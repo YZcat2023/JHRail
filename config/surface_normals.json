@@ -26,7 +26,7 @@
       "skip_transparent": true,
       "skip_emissive": true,
       "triplanar_sharpness": 0.35,
-      "normal_scale": 0.12
+      "normal_scale": 0.36
     },
     "concrete": {
       "texture": "res://assets/textures/normals/concrete_nor_gl.png",
