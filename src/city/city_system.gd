@@ -27,6 +27,11 @@ var last_stats: Dictionary = {}
 var _plans: Array = []
 var _built := false
 var _prim_meshes: Dictionary = {}
+var _lamp_lights: Array = []
+var utility_pole_spots: Array = []
+var utility_lamp_spots: Array = []
+var _light_pool: UtilityLightPool
+var _night_darkness := 0.0
 
 static func normalize_area(raw: Variant) -> Dictionary:
 	if not (raw is Dictionary):
@@ -81,11 +86,21 @@ func clear_geometry() -> void:
 	city_root = null
 	_plans.clear()
 	_built = false
+	_lamp_lights.clear()
+	utility_pole_spots.clear()
+	utility_lamp_spots.clear()
+	if _light_pool != null and is_instance_valid(_light_pool):
+		_light_pool.clear_lights()
 
 func _free_root_only() -> void:
 	if city_root != null and is_instance_valid(city_root):
 		city_root.queue_free()
 	city_root = null
+	_lamp_lights.clear()
+	utility_pole_spots.clear()
+	utility_lamp_spots.clear()
+	if _light_pool != null and is_instance_valid(_light_pool):
+		_light_pool.clear_lights()
 
 func _rect_depth(a: Dictionary, x: float, z: float) -> float:
 	# 正数 = 在矩形内且到最近边的距离；负数 = 在矩形外到最近边的距离（取负）。
@@ -262,14 +277,28 @@ func _plan_area(a: Dictionary, field: TerrainField, road_net) -> void:
 			if not blocked:
 				plan["furniture"].append({"type": "tree", "u": tu + rng.randf_range(-0.6, 0.6), "v": side * 3.86, "size": rng.randf_range(0.85, 1.2)})
 		tu += rng.randf_range(10.5, 15.0)
+	# 2000s–2010s 城市路灯轮换：单臂钠灯 / 红灯笼杆 / 玉兰灯 / 双挑臂钠灯。
+	var lamp_cycle: Array = ["sodium_single", "lantern", "yulan", "sodium_double"]
+	if style == "construction":
+		lamp_cycle = ["sodium_single", "sodium_double"]
+	else:
+		var rot := int(a["seed"]) % lamp_cycle.size()
+		if rot > 0:
+			lamp_cycle = lamp_cycle.slice(rot) + lamp_cycle.slice(0, rot)
+	# 电杆站在人行道靠街心一侧，横担沿垂直街方向展开也不穿店面（5.92 m 立面红线）。
 	var pu := u0 + 6.0
+	var pole_idx := 0
 	while pu < u1 - 4.0:
-		plan["furniture"].append({"type": "pole", "u": pu, "v": -5.42})
-		pu += rng.randf_range(25.0, 31.0)
+		var want_tf := pole_idx > 0 and (pole_idx % 4 == 1 or rng.randf() < 0.16)
+		plan["furniture"].append({"type": "pole", "u": pu, "v": -4.72, "style": "concrete", "transformer": want_tf})
+		pu += rng.randf_range(26.0, 32.0)
+		pole_idx += 1
 	var lu := u0 + 14.0
-	while lu < u1 - 4.0:
-		plan["furniture"].append({"type": "lamp", "u": lu, "v": 5.44})
-		lu += rng.randf_range(27.0, 34.0)
+	var lamp_idx := 0
+	while lu < u1 - 4.5:
+		plan["furniture"].append({"type": "lamp", "u": lu, "v": 4.82, "style": String(lamp_cycle[lamp_idx % lamp_cycle.size()])})
+		lu += rng.randf_range(26.0, 32.0)
+		lamp_idx += 1
 	_plans.append(plan)
 
 func plan(areas: Array, field: TerrainField, road_net = null) -> Array:
@@ -410,6 +439,7 @@ func _create_materials() -> Dictionary:
 	lamp.metallic = 0.5
 	_prim_meshes["lamp_mat"] = lamp
 	mats["clutter"] = CityClutterFactory.create_materials()
+	mats["utility"] = CityUtilityFactory.create_materials()
 	return mats
 
 func _ensure_materials() -> void:
@@ -423,10 +453,34 @@ func update_weather(wet: float, frost: float = 0.0) -> void:
 	var pm: Dictionary = materials.get("paving_mats", {}) as Dictionary
 	PavingSurfaceFactory.apply_weather(pm, wet, frost)
 	RoadSurfaceFactory.apply_weather({"asphalt": materials["asphalt"], "gravel": materials["earth"], "markings": materials["markings"]}, wet, frost)
+	var um: Dictionary = materials.get("utility", {}) as Dictionary
+	if not um.is_empty():
+		CityUtilityFactory.apply_weather(um, wet, frost)
+
+func _ensure_light_pool() -> void:
+	if _light_pool != null and is_instance_valid(_light_pool):
+		return
+	_light_pool = UtilityLightPool.new()
+	_light_pool.name = "UtilityLights"
+	_light_pool.pool_size = 10
+	add_child(_light_pool)
+	_light_pool.set_lights(_lamp_lights)
+
+func update_night(darkness: float, cam_pos: Vector3, active_radius: float = 165.0) -> void:
+	_night_darkness = clampf(darkness, 0.0, 1.0)
+	var um: Dictionary = materials.get("utility", {}) as Dictionary
+	if not um.is_empty():
+		CityUtilityFactory.apply_night(um, _night_darkness)
+	if _light_pool != null and is_instance_valid(_light_pool):
+		_light_pool.update_pool(_night_darkness, cam_pos, active_radius)
 
 func build(field: TerrainField) -> void:
 	_free_root_only()
 	_ensure_materials()
+	_ensure_light_pool()
+	_lamp_lights.clear()
+	utility_pole_spots.clear()
+	utility_lamp_spots.clear()
 	var t0 := Time.get_ticks_msec()
 	city_root = Node3D.new()
 	city_root.name = "CityGeometry"
@@ -436,6 +490,8 @@ func build(field: TerrainField) -> void:
 		"tiles_missing": 0, "tiles_lifted": 0, "tiles_cracked": 0, "tiles_sunken": 0,
 		"sites": 0, "fence_panels": 0, "piles": 0, "workers": 0, "excavators": 0, "cranes": 0,
 		"rubble_heaps": 0, "brick_stacks": 0, "trees": 0, "poles": 0, "lamps": 0,
+		"poles_concrete": 0, "transformer_poles": 0, "pole_lamps": 0,
+		"lamps_sodium": 0, "lamps_double": 0, "lamps_yulan": 0, "lamps_lantern": 0,
 		"content_bounds": [], "area_bounds_from_rects": [],
 		"clutter_total": 0, "clutter_stool": 0, "clutter_umbrella": 0, "clutter_bicycle": 0,
 		"clutter_maza": 0, "clutter_coal_stove": 0, "clutter_bollard": 0, "clutter_vat": 0,
@@ -508,11 +564,16 @@ func build(field: TerrainField) -> void:
 	total["build_ms"] = Time.get_ticks_msec() - t0
 	last_stats = total
 	_built = true
+	_ensure_light_pool()
+	_light_pool.set_lights(_lamp_lights)
 	print("[city] 区域 %d | 商铺 %d | 招牌 %d（竖 %d）| 地砖 %d（缺 %d 翘 %d 裂 %d 沉 %d）| 工地 %d（围挡 %d 桩 %d 工人 %d 挖机 %d 塔吊 %d）| 树 %d 杆 %d 灯 %d | 杂物 %d | 用时 %d ms" % [
 		int(total["areas"]), int(total["buildings"]), int(total["signs"]), int(total["signs_vertical"]),
 		int(total["tiles"]), int(total["tiles_missing"]), int(total["tiles_lifted"]), int(total["tiles_cracked"]), int(total["tiles_sunken"]),
 		int(total["sites"]), int(total["fence_panels"]), int(total["piles"]), int(total["workers"]), int(total["excavators"]), int(total["cranes"]),
 		int(total["trees"]), int(total["poles"]), int(total["lamps"]), int(total["clutter_total"]), int(total["build_ms"])])
+	print("[city/utility] 混凝土杆 %d（柱上变压器 %d / 杆挂灯 %d）| 路灯 钠灯 %d（双挑 %d） / 玉兰 %d / 灯笼 %d | 夜间光点 %d" % [
+		int(total.get("poles_concrete", 0)), int(total.get("transformer_poles", 0)), int(total.get("pole_lamps", 0)),
+		int(total.get("lamps_sodium", 0)), int(total.get("lamps_double", 0)), int(total.get("lamps_yulan", 0)), int(total.get("lamps_lantern", 0)), _lamp_lights.size()])
 
 func _world_aabb(mi: MeshInstance3D) -> AABB:
 	var ab := mi.get_aabb()
@@ -653,15 +714,13 @@ func _commit_clutter(b0: CityBatch, b1: CityBatch, pivot: Vector3, area_root: No
 
 func _build_furniture(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> void:
 	var earth: Material = mats["earth"]
-	var plain: Material = mats["plain"]
-	var metal: Material = mats["metal"]
+	var wood: Material = mats["wood"]
 	var cyl := _tube("cyl")
 	var sph := _tube("sphere")
-	var pole_mat: Material = _prim_meshes["pole_mat"] as Material
-	var lamp_mat: Material = _prim_meshes["lamp_mat"] as Material
-	var wood: Material = mats["wood"]
 	var tile_top := CityPavingBuilder.TILE_Y
-	var pole_tops: Array = []
+	var umats: Dictionary = mats["utility"] as Dictionary
+	var pole_records: Array = []
+	var yaw := CityLayout.basis_yaw(xf)
 	for raw in plan["furniture"]:
 		var f: Dictionary = raw as Dictionary
 		var u := float(f["u"])
@@ -694,37 +753,36 @@ func _build_furniture(batch: CityBatch, mats: Dictionary, field: TerrainField, x
 				batch.primitive(key, fm, sph, Transform3D(Basis.IDENTITY.scaled(Vector3(br * 2.0, br * 2.0 * 0.82, br * 2.0)), Vector3(bx, by, bz)))
 			stats["trees"] = int(stats.get("trees", 0)) + 1
 		elif t == "pole":
-			var height := 8.4
-			var base := Vector3(w.x, gy + tile_top, w.y)
-			batch.primitive("pole", pole_mat, cyl, Transform3D(Basis.IDENTITY.scaled(Vector3(0.26, height, 0.26)), base + Vector3(0.0, height * 0.5, 0.0)))
-			var top := base + Vector3(0.0, height * 0.92, 0.0)
-			var wc := CityLayout.to_world(xf, u, v)
-			var b_yaw := CityLayout.basis_yaw(xf)
-			# 横担（垂直街道方向）
-			batch.box("metal", metal, top, Vector3(1.55, 0.08, 0.10), b_yaw, Color(0.32, 0.30, 0.27))
-			batch.box("metal", metal, top + Vector3(0.0, 0.55, 0.0), Vector3(1.05, 0.06, 0.08), b_yaw, Color(0.32, 0.30, 0.27))
-			for ix in [-0.62, 0.0, 0.62]:
-				var iw := CityLayout.to_world(xf, u, v + float(ix))
-				batch.box("plain", plain, Vector3(iw.x, top.y + 0.12, iw.y), Vector3(0.08, 0.16, 0.08), Basis.IDENTITY, Color(0.78, 0.78, 0.72))
-				pole_tops.append(Vector3(iw.x, top.y + 0.16, iw.y))
+			var pxf := Transform3D(yaw, Vector3(w.x, gy + tile_top, w.y))
+			var opts := {
+				"road_sign": -signf(v), "transformer": bool(f.get("transformer", false)),
+				"wood_arm": bool(f.get("wood_arm", false)), "clamp_lamp": bool(f.get("clamp_lamp", false)),
+			}
+			var out := CityUtilityFactory.build_utility_pole(batch, umats, pxf, rng.randf_range(0.0, 90.0), rng, opts, stats)
+			utility_pole_spots.append(pxf.origin)
 			stats["poles"] = int(stats.get("poles", 0)) + 1
+			stats["poles_concrete"] = int(stats.get("poles_concrete", 0)) + 1
+			if out.get("light", null) != null:
+				_lamp_lights.append(out["light"])
+			pole_records.append({"pos": Vector3(w.x, gy + tile_top, w.y), "anchors": out["anchors"] as Array})
 		elif t == "lamp":
-			var height2 := 6.4
-			var base2 := Vector3(w.x, gy + tile_top, w.y)
-			batch.primitive("lamp", lamp_mat, cyl, Transform3D(Basis.IDENTITY.scaled(Vector3(0.15, height2, 0.15)), base2 + Vector3(0.0, height2 * 0.5, 0.0)))
-			var top2 := base2 + Vector3(0.0, height2 - 0.1, 0.0)
-			var arm_end := CityLayout.to_world3(xf, u, v - signf(v) * 1.55, gy + tile_top + height2 + 0.12)
-			batch.beam("metal", metal, top2, arm_end, 0.07, 0.07, Color(0.30, 0.32, 0.34))
-			batch.box("plain", plain, arm_end + Vector3(0.0, -0.05, 0.0), Vector3(0.58, 0.13, 0.26), CityLayout.basis_yaw(xf), Color(0.82, 0.82, 0.78))
-			stats["lamps"] = int(stats.get("lamps", 0)) + 1
-	# 电线：按每根电杆 3 个挂点依次连接，中间下垂
-	for pi in range(0, (pole_tops.size() / 3) - 1):
-		for k in 3:
-			var pa: Vector3 = pole_tops[pi * 3 + k]
-			var pb: Vector3 = pole_tops[(pi + 1) * 3 + k]
-			var mid := (pa + pb) * 0.5 + Vector3(0.0, -0.65, 0.0)
-			batch.beam("metal", metal, pa, mid, 0.035, 0.035, Color(0.10, 0.10, 0.10))
-			batch.beam("metal", metal, mid, pb, 0.035, 0.035, Color(0.10, 0.10, 0.10))
+			var lxf := Transform3D(yaw, Vector3(w.x, gy + tile_top, w.y))
+			utility_lamp_spots.append(lxf.origin)
+			var style := String(f.get("style", "sodium_single"))
+			var lights := CityUtilityFactory.build_street_lamp(batch, umats, lxf, style, rng, stats, {"road_sign": -signf(v), "rural": false})
+			_lamp_lights.append_array(lights)
+	# 7 根架空线（上层 3 根 10kV + 下层 4 根低压），抛物线垂度 0.6–0.9 m。
+	for pi in range(0, pole_records.size() - 1):
+		var pa: Dictionary = pole_records[pi] as Dictionary
+		var pb: Dictionary = pole_records[pi + 1] as Dictionary
+		var dist := (pa["pos"] as Vector3).distance_to(pb["pos"] as Vector3)
+		if dist > 70.0:
+			continue
+		var aa: Array = pa["anchors"] as Array
+		var bb: Array = pb["anchors"] as Array
+		var sag := 0.62 + clampf(dist * 0.006, 0.0, 0.26)
+		for k in mini(aa.size(), bb.size()):
+			CityUtilityFactory.build_wire(batch, umats, aa[k] as Vector3, bb[k] as Vector3, sag, 0.028 if k < 3 else 0.020, 7)
 
 func get_stats() -> Dictionary:
 	return last_stats

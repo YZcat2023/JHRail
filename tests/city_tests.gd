@@ -17,7 +17,9 @@ func _initialize() -> void:
 	_test_paving_textures()
 	_test_sign_factory()
 	_test_normalize_area()
+	_test_utility_factory()
 	var ctx := _make_world()
+	_test_rural_utilities(ctx)
 	_test_city_generation(ctx)
 	_test_determinism_and_reseed(ctx)
 	_test_construction_style(ctx)
@@ -64,6 +66,64 @@ func _city_for_tree(center: Vector2) -> CitySystem:
 	var net = (get_meta("ctx") as Dictionary)["net"]
 	cs.plan(cs.area_rects, field, net)
 	return cs
+
+
+func _test_utility_factory() -> void:
+	print("\n[city/utility] 2000s–2010s 电线杆与路灯工厂")
+	var mats := CityUtilityFactory.create_materials()
+	for key in ["concrete", "steel", "wire", "ceramic", "lamp_sodium", "lamp_white", "lamp_red"]:
+		ok(mats.has(key), "材质键 %s 存在" % key)
+	var sodium := mats["lamp_sodium"] as StandardMaterial3D
+	CityUtilityFactory.apply_night(mats, 0.0)
+	ok(is_zero_approx(sodium.emission_energy_multiplier), "白天灯罩发光关闭")
+	CityUtilityFactory.apply_night(mats, 1.0)
+	ok(sodium.emission_energy_multiplier > 4.0, "夜间钠灯材质发光已点亮")
+	CityUtilityFactory.apply_weather(mats, 1.0, 0.0)
+	ok((mats["concrete"] as StandardMaterial3D).roughness < 0.75, "雨天混凝土杆材质变湿反光")
+	var batch := CityBatch.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261217
+	var stats: Dictionary = {}
+	var pole_opts := {"transformer": true, "clamp_lamp": true, "road_sign": 1.0}
+	var out := CityUtilityFactory.build_utility_pole(batch, mats, Transform3D.IDENTITY, 3.0, rng, pole_opts, stats)
+	ok((out["anchors"] as Array).size() == 7, "混凝土杆双横担共 3+4=7 个挂线点")
+	ok(bool(out["has_transformer"]), "柱上变压器已生成")
+	ok(out["light"] != null, "杆挂高压钠灯已生成")
+	ok(int(stats.get("transformer_poles", 0)) == 1 and int(stats.get("pole_lamps", 0)) == 1, "电杆统计写入变压器/杆挂灯")
+	var anchors_b := CityUtilityFactory.build_utility_pole(batch, mats, Transform3D(Basis.IDENTITY, Vector3(30.0, 0.0, 0.0)), 4.0, rng, {}, stats)["anchors"] as Array
+	var wire_n := CityUtilityFactory.build_wire(batch, mats, out["anchors"][0] as Vector3, anchors_b[0] as Vector3, 0.7)
+	ok(wire_n == 7, "相邻电杆导线按 7 段垂度折线拟合")
+	var lights: Array = []
+	for i in 4:
+		var style: String = ["sodium_single", "sodium_double", "yulan", "lantern"][i]
+		lights.append_array(CityUtilityFactory.build_street_lamp(batch, mats, Transform3D(Basis.IDENTITY, Vector3(float(i) * 4.0, 0.0, 0.0)), style, rng, stats))
+	ok(int(stats.get("lamps", 0)) == 4, "四种 2000s–2010s 路灯均可生成")
+	ok(int(stats.get("lamps_lantern", 0)) == 1 and int(stats.get("lamps_yulan", 0)) == 1 and int(stats.get("lamps_double", 0)) == 1, "双挑/玉兰/灯笼样式统计正确")
+	ok(lights.size() == 7, "四盏灯共生成 7 个夜间光点（含两组三灯笼的合并光点）")
+	var holder := Node3D.new()
+	get_root().add_child(holder)
+	var n := batch.commit(holder, "UtilityTest")
+	ok(n >= 5, "工厂批次提交为合并网格（%d 条材质流）" % n)
+	holder.queue_free()
+
+func _test_rural_utilities(ctx: Dictionary) -> void:
+	print("\n[rural/utility] 部分乡村电杆与路灯")
+	var track: TrackPath = ctx["track"] as TrackPath
+	var field: TerrainField = ctx["field"] as TerrainField
+	var net: RoadNetwork = ctx["net"] as RoadNetwork
+	var rus := RuralUtilitySystem.new()
+	get_root().add_child(rus)
+	var st := rus.build(track, field, net, null, null, null, 20261217)
+	ok(int(st.get("edges", 0)) > 0, "只选择部分乡村/郊外道路（%d 条）" % int(st.get("edges", 0)))
+	ok(int(st.get("poles", 0)) >= 8, "生成乡村混凝土电线杆 %d 根" % int(st.get("poles", 0)))
+	ok(int(st.get("poles", 0)) <= RuralUtilitySystem.MAX_POLES, "乡村电杆数量受上限约束")
+	ok(int(st.get("poles_concrete", 0)) == int(st.get("poles", 0)), "乡村杆全部为拔梢混凝土杆")
+	ok(int(st.get("wire_spans", 0)) > 0 and int(st.get("wires", 0)) > 0, "乡村有连续跨距的 7 线架空线路")
+	ok(int(st.get("lamps", 0)) > 0, "部分乡村道路配有钠灯/灯笼路灯（%d 盏）" % int(st.get("lamps", 0)))
+	ok(int(st.get("light_points", 0)) > 0 and rus.light_pool != null, "乡村路灯注册到夜间照明池")
+	var st2 := rus.build(track, field, net, null, null, null, 20261217)
+	ok(int(st2.get("poles", 0)) == int(st.get("poles", 0)) and int(st2.get("lamps", 0)) == int(st.get("lamps", 0)), "同一景物种子下乡村设施布局可复现")
+	rus.queue_free()
 
 func _test_paving_textures() -> void:
 	print("\n[city/paving] 旧城压模方砖图集与材质")

@@ -28,6 +28,7 @@ var slope_protection: SlopeProtection
 var road_system: RoadSystem
 var city_system: CitySystem
 var birds: BirdSystem
+var rural_utilities: RuralUtilitySystem
 var snow_field
 var track_nodes: Dictionary
 var tunnels: Node3D = null
@@ -197,6 +198,9 @@ func _build_world() -> void:
 	scenery.name = "Scenery"
 	add_child(scenery)
 	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
+	rural_utilities = RuralUtilitySystem.new()
+	rural_utilities.name = "RuralUtilities"
+	add_child(rural_utilities)
 
 	train_sim = TrainSim.new(Consist.by_preset(consist_preset))
 	var cls := train_sim.classification()
@@ -386,9 +390,35 @@ func _generate_scenery(seed: int) -> void:
 	if weather != null:
 		weather.set_terrain(field)
 	scenery.update_streaming(train_sim.s)
+	_rebuild_rural_utilities(seed)
 	var st := scenery.get_stats()
 	var source := "自动随机（用户未指定）" if scenery_seed_cli == 0 and config_seed == 0 else "用户指定"
 	print("[scenery] 生成 %.2fs | 种子 %d (%s) | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, seed, source, int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
+
+func _rebuild_rural_utilities(scenery_seed: int) -> void:
+	if rural_utilities == null or not is_instance_valid(rural_utilities):
+		return
+	if track == null or field == null or road_system == null or not is_instance_valid(road_system):
+		return
+	rural_utilities.build(track, field, road_system.network, city_system, farmland, scenery, scenery_seed)
+	if weather_model != null:
+		rural_utilities.update_weather(weather_model.wetness, weather_model.frost)
+		var d := clampf(1.0 - weather_model.daylight(weather_model.time_hours) * 1.2, 0.0, 1.0)
+		_update_utility_night(d)
+
+func _update_utility_night(darkness: float) -> void:
+	var cp := Vector3.ZERO
+	var vcam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if vcam != null and is_instance_valid(vcam):
+		cp = vcam.global_position
+	elif cam_rig != null and cam_rig.cam != null and is_instance_valid(cam_rig.cam):
+		cp = cam_rig.cam.global_position
+	elif train_node != null and is_instance_valid(train_node):
+		cp = train_node.global_position + Vector3(0.0, 8.0, 0.0)
+	if city_system != null and is_instance_valid(city_system):
+		city_system.update_night(darkness, cp)
+	if rural_utilities != null and is_instance_valid(rural_utilities):
+		rural_utilities.update_night(darkness, cp)
 
 func _on_plugins_changed() -> void:
 	# 插件目录变化后按同一景物种子重生成（新注册的景物类型进入随机目录）
@@ -834,6 +864,7 @@ func _process(delta: float) -> void:
 	var darkness := clampf(1.0 - weather_model.daylight(weather_model.time_hours) * 1.2, 0.0, 1.0)
 	var gloom := float(weather_model.current.get("cloud", 0.0)) * 0.6 + float(weather_model.current.get("fog", 0.0)) * 30.0
 	train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
+	_update_utility_night(darkness)
 	cam_rig.update(dt)
 	_sync_free_coord_to_camera()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
@@ -1352,6 +1383,8 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 		road_system.update_weather(w, fr)
 	if city_system != null and is_instance_valid(city_system):
 		city_system.update_weather(w, fr)
+	if rural_utilities != null and is_instance_valid(rural_utilities):
+		rural_utilities.update_weather(w, fr)
 	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
@@ -1756,6 +1789,7 @@ func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 	if weather != null:
 		weather.set_terrain(field)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	_rebuild_rural_utilities(current_scenery_seed)
 	if hud != null:
 		hud.set_route_info(_route_info())
 	if spacing_changed:
@@ -1941,6 +1975,7 @@ func apply_editor_city(doc: JHRailRouteDoc) -> void:
 	city_system.plan(doc.city_areas(), field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
 	_apply_all_pads()
 	_city_build_and_wet()
+	_rebuild_rural_utilities(current_scenery_seed)
 	if hud != null:
 		hud.set_route_info(_route_info())
 	var st := city_system.get_stats()
