@@ -252,37 +252,68 @@ static func _attach_vehicle_beads_after(base: Material) -> void:
 	_surface_wet_mats.append(wm)
 	_vehicle_bead_mats.append(wm)
 
-# One static edge map per car. Four strips represent +X, -X, +Z, -Z.
-# Each texel stores the height and depth interval of the closest ledge above it.
+# Only complete texels inside a solid lower rim can deposit on the adjacent wall.
 static func _ledge_map(boxes: Array[AABB]) -> Texture2D:
 	var image := Image.create(512, 512, false, Image.FORMAT_RGBAH)
 	boxes.sort_custom(func(a: AABB, b: AABB): return a.position.y > b.position.y)
 	for box in boxes:
 		var y := box.position.y
-		if box.size.y > 1.25 or y < 0.12 or y > 6.0:
-			continue
-		for side in 4:
-			var axis := 0 if side < 2 else 2
-			var along := 2 - axis
-			if box.size[along] < 0.23 or box.size[along] < box.size.y * 0.65:
-				continue
-			var extent := 16.0 if axis == 0 else 4.0
-			var x0 := clampi(floori(256 + 256 * box.position[along] / extent), 0, 512)
-			var x1 := clampi(ceili(256 + 256 * box.end[along] / extent), 0, 512)
-			var top := ceili(y * 128 / 6.0)
-			var bottom := maxi(0, top - 31)
-			var front := box.end[axis] if side % 2 == 0 else -box.position[axis]
-			var back := front - box.size[axis]
-			if front > 0.0 and x1 > x0:
-				image.fill_rect(Rect2i(x0, side * 128 + bottom, x1 - x0, top - bottom), Color(y, front, back, 1))
+		var axis := 0 if box.size.x < box.size.z else 2
+		var along := 2 - axis
+		var positive := box.get_center()[axis] > 0.0
+		var side := axis + (0 if positive else 1)
+		var extent := 16.0 if axis == 0 else 4.0
+		var x0 := clampi(ceili(256 + 256 * box.position[along] / extent), 0, 512)
+		var x1 := clampi(floori(256 + 256 * box.end[along] / extent), 0, 512)
+		var top := ceili(y * 128 / 6.0)
+		var bottom := maxi(0, top - 12)
+		var front := box.end[axis] if positive else -box.position[axis]
+		if x1 > x0:
+			image.fill_rect(Rect2i(x0, side * 128 + bottom, x1 - x0, top - bottom), Color(y, front, front - box.size[axis], 1))
 	return ImageTexture.create_from_image(image)
+
+# Intersect the spans of the front and rear lower edges. Never bridge holes
+# between disconnected pieces in a shared mesh. Ignore paint and thin trim.
+static func _solid_rims(mesh: Mesh, frame: Transform3D, boxes: Array[AABB]) -> void:
+	var bounds := frame * mesh.get_aabb()
+	var axis := 0 if bounds.size.x < bounds.size.z else 2
+	var along := 2 - axis
+	var y := bounds.position.y
+	if y < 0.12 or y > 6.0 or bounds.size.y < 0.035 or bounds.size.y > 1.25:
+		return
+	if bounds.size[axis] < 0.015 or bounds.size[along] < 0.23:
+		return
+	# Mirrored parts can share a mesh. Pair only nearby edges on the same side.
+	var edges: Array[Vector3] = []
+	var faces := frame * mesh.get_faces()
+	for i in range(0, faces.size(), 3):
+		for k in 3:
+			var a := faces[i+k]
+			var b := faces[i+(k+1)%3]
+			if maxf(a.y,b.y) > y + 0.012 or absf(a[axis]-b[axis]) > 0.003:
+				continue
+			var edge := Vector3(minf(a[along],b[along]), maxf(a[along],b[along]), a[axis])
+			if edge.y - edge.x >= maxf(0.23,bounds.size.y*0.65) and not edges.has(edge):
+				edges.append(edge)
+	for rear in edges:
+		for outer in edges:
+			var thickness := absf(outer.z) - absf(rear.z)
+			if outer.z*rear.z <= 0 or thickness < 0.015 or thickness > 0.55:
+				continue
+			var rim := bounds
+			rim.position[axis] = minf(rear.z,outer.z)
+			rim.size[axis] = thickness
+			rim.position[along] = maxf(rear.x,outer.x)
+			rim.size[along] = minf(rear.y,outer.y) - rim.position[along]
+			if rim.size[along] >= 0.23:
+				boxes.append(rim)
 
 static func _collect_ledges(node: Node, parent_frame: Transform3D, boxes: Array[AABB]) -> void:
 	var frame := parent_frame
 	if node is Node3D and not node.get_parent() is TrailerVisual:
 		frame = parent_frame * node.transform
 	if node is MeshInstance3D and node.mesh != null and node.visible:
-		boxes.append(frame * node.mesh.get_aabb())
+		_solid_rims(node.mesh, frame, boxes)
 	for child in node.get_children():
 		_collect_ledges(child, frame, boxes)
 

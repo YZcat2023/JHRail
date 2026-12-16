@@ -66,17 +66,23 @@ void fragment() {
 		vec4 edge = texture(ledge_map, uv);
 		drop = edge.r - h;
 		lip = edge.g - depth;
-		valid = edge.a * smoothstep(-0.14, -0.02, depth - edge.b);
+		valid = edge.a * step(0.0, uv.x) * (1.0-step(1.0,uv.x)) * step(0.0,h)
+			* (1.0-smoothstep(0.005,0.014,edge.b-depth)) * step(depth-edge.b,0.045);
 	}
 	valid *= smoothstep(0.002,0.028,lip) * (1.0-smoothstep(0.55,0.92,lip));
 	valid *= 1.0 - smoothstep(0.26,0.76,abs(rest_normal.y));
 	float source_y = drop + h;
-	float lane = along * 0.39 + source_y * 0.717 + 0.025*patch.b;
-	float t = clamp(drop / (0.65 + patch.b), 0.002, 0.997);
-	float runs = texture(grime_mask, vec2(lane, t)).a;
-	float breakup = smoothstep(0.08,0.52,0.55*patch.b+0.55*b.b+0.25*a.r);
-	float stain = grime_strength * streak_strength * valid * smoothstep(-0.018,0.012,drop)
-		* exp(-max(drop,0.0)*3.6) * (0.25+breakup) * (runs + 0.42*exp(-max(drop,0.0)*14.0));
+	// Anchor broken patches to the source. Both length and density vary along it.
+	float seed = source_y * 1.371 + facing * 0.37 + (side_x ? 0.19 : 0.0);
+	float group = texture(grime_mask, vec2(along*0.63,seed)).b;
+	float fine = texture(grime_mask, vec2(along*2.13,seed+0.315)).r;
+	float cover = smoothstep(0.405,0.625,group*0.68+fine*0.52);
+	float reach_down = 0.035 + 0.32*cover*cover;
+	float t = clamp(drop/reach_down,0.002,0.997);
+	float lane = along*0.39 + seed + 0.067*group + 0.012*a.b;
+	float runs = texture(grime_mask, vec2(lane,t)).a;
+	float stain = grime_strength * streak_strength * valid * step(0.0,drop)
+		* cover * (1.0-smoothstep(0.0,1.0,t)) * (1.35*runs + fine*exp(-t*8.0));
 	amount += stain;
 	ALBEDO = mix(dust_tint, mud_tint, max(mud, stain / max(amount, 0.001)));
 	ROUGHNESS = mix(0.94, 0.78, mud);
