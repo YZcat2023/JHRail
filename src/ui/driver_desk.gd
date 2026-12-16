@@ -8,6 +8,8 @@ var hud: CanvasLayer
 var right := false
 var bank := false
 var drag := -1
+var light_overlay: ColorRect
+var lit := false
 
 func _ready() -> void:
 	var glass := ColorRect.new()
@@ -37,6 +39,39 @@ void fragment(){
 	resized.connect(func(): mat.set_shader_parameter('extent',size))
 	glass.material = mat
 	add_child(glass)
+	if not right and not bank:
+		make_lights()
+		light_overlay.hide()
+
+# Local additive light pools clipped to the inside of each bezel.
+func make_lights() -> void:
+	light_overlay = ColorRect.new()
+	light_overlay.mouse_filter = MOUSE_FILTER_IGNORE
+	light_overlay.size = Vector2(434,222)
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """
+shader_type canvas_item;
+render_mode unshaded, blend_add;
+float pool(vec2 q) {
+    float d = dot(q,q);
+    return .32*exp(-d/410.) + .50*exp(-d/90.) + .44*exp(-d/12.);
+}
+float ring(vec2 q, float r) {
+    float edge = r-length(q);
+    vec2 lamp = vec2(.8,.6)*(r-1.8);
+    return smoothstep(0.,1.5,edge)*(1.-smoothstep(1.,8.,edge))*(.16+pool(abs(q)-lamp));
+}
+void fragment(){
+    vec2 p = UV*vec2(434.,222.);
+    float light = ring(p-vec2(106.,111.),76.) + ring(p-vec2(268.,111.),62.);
+    vec2 q = abs(p-vec2(378.,113.5));
+    float edge = min(32.-q.x,63.5-q.y);
+    light += smoothstep(0.,2.,edge)*(1.-smoothstep(1.,7.,edge))*(.11+pool(q-vec2(30.,38.)));
+    COLOR = vec4(vec3(.10,1.,.30)*light,1.);
+}"""
+	light_overlay.material = mat
+	add_child(light_overlay)
 
 func box(r: Rect2, c: Color, radius := 5) -> void:
 	var style := StyleBoxFlat.new()
@@ -71,7 +106,7 @@ func dial(o: Vector2,r: float,value: float,limit: int,unit: String,second := -1.
 	var ink := INK if air else WHITE
 	draw_circle(o+Vector2(2,4),r+1,Color('00000088'),true,-1,true)
 	for i in 6:
-		draw_circle(o,r-[0,1,3,5,7,9][i],[Color('878c8c'),Color('090b0d'),Color('484c4e'),Color('131416'),Color('080909'),Color('e7e6dc') if air else Color('17191a')][i],true,-1,true)
+		draw_circle(o,r-[0,1,3,5,7,9][i],[Color('878c8c'),Color('090b0d'),Color('484c4e'),Color('131416'),Color('080909'),(Color('b6bdb6') if lit else Color('e7e6dc')) if air else Color('17191a')][i],true,-1,true)
 	draw_arc(o,r-4,3.3,5.4,48,Color('adb2b3'),1.4,true)
 	for i in 61:
 		var u := Vector2.from_angle(deg_to_rad(135+4.5*i))
@@ -130,14 +165,14 @@ func electric_meter(power_kw: float) -> void:
 		for k in 61:
 			var t := k/60.0
 			edge.append(Vector2(378+side*(24+3*sin(PI*t)),168-109*t))
-		draw_polyline(edge,Color('edf1eb'),5,true)
+		draw_polyline(edge,Color('97aba0') if lit else Color('edf1eb'),5,true)
 		var count := 30 if side<0 else 40
 		for k in range(count+1):
 			var t := float(k)/count
 			var pt := Vector2(378+side*(24+3*sin(PI*t)),168-109*t)
 			var major := k%(5 if side<0 else 10)==0
 			draw_line(pt,pt-Vector2(side*(8 if major else 5),0),WHITE,1,true)
-			if major: text(pt.x-side*(15 if side<0 else 16),pt.y+3,str(k if side<0 else k*10-200),9)
+			if major: text(pt.x-side*(15 if side<0 else 16),pt.y+3,str(k if side<0 else k*10-200),9,WHITE)
 		var ratio := KV/30.0 if side<0 else clampf((amps+200)/400,0,1)
 		var y := 168-109*ratio
 		var x: float = 378+side*(24+3*sin(PI*ratio))
@@ -154,16 +189,15 @@ func _draw() -> void:
 	var sim: TrainSim = hud.driver_sim
 	if sim==null: return
 	if not right:
+		lit = hud.lamps[3]
+		light_overlay.visible = lit
 		var pipe := 0 if sim.emergency else roundi(500-140*sim.brake)
 		var cyl := roundi(380*sim.cylinder_ratio())
 		plate(Rect2(9,9,416,204))
 		dial(Vector2(106,111),85,sim.speed_kmh(),120,'km/h')
 		dial(Vector2(268,111),71,pipe,600,'kPa',cyl)
 		electric_meter(sim.power_kw())
-		if hud.lamps[3]:
-			for o in [Vector2(106,111),Vector2(268,111)]:
-				draw_arc(o,78 if o.x==106 else 64,0,TAU,100,Color('ffdc8ebb'),3,true)
-		else: box(Rect2(19,22,393,177),Color('050b1322'),5)
+		if not lit: box(Rect2(19,22,393,177),Color('050b1322'),5)
 		return
 	for y in [0,179]:
 		plate(Rect2(10,y+10,276,149))
@@ -342,3 +376,5 @@ func _gui_input(event: InputEvent) -> void:
 		2: sim.brake = v
 		3: sim.independent = v
 	queue_redraw()
+
+
