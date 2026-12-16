@@ -1227,7 +1227,7 @@ func _test_camera_orbit_interior(main) -> void:
 	rig.update((rig.free_glide_dur) * 0.5)
 	var glide_mid: Vector3 = rig.free_pos
 	ok(glide_mid.distance_to(glide_start) > 0.5 and glide_mid.distance_to(rig.free_glide_to) > 0.5, "点击地面移动为渐进动画：中途机位在起终点之间")
-	ok(cam.global_position.distance_to(rig.free_pos) > 0.01, "点击地面飞行途中相机有运动抖动 (偏移 %.3f m)" % cam.global_position.distance_to(rig.free_pos))
+	ok(cam.global_position.distance_to(rig.free_pos) > 0.004 and cam.global_position.distance_to(rig.free_pos) < 0.06, "点击地面飞行途中有柔和轻微运动抖动 (偏移 %.3f m)" % cam.global_position.distance_to(rig.free_pos))
 	rig.update(rig.free_glide_dur + 0.2)
 	ok(not rig.free_glide_active and rig.free_pos.distance_to(rig.free_glide_to) < 0.01, "平滑飞行结束到达落点上方")
 	ok(Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(g_guess.x, g_guess.z)) < 6.0, "自由视角点击空白地面：机位移到落点上方 (偏差 %.2f m)" % Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(g_guess.x, g_guess.z)))

@@ -190,14 +190,16 @@ func _apply_free_pose() -> void:
 	var pos := free_pos
 	var look := free_pos + dir
 	if free_glide_active:
-		# 飞行途中带手扶式运动抖动：两端归零，中段最明显
+		# 飞行途中带很轻的柔和平稳抖动：两端平滑归零，中段最明显（低频、小幅度）
 		var env := sin(clampf(free_glide_t, 0.0, 1.0) * PI)
+		env = env * env
 		if env > 0.0001:
 			var right := Vector3(cos(free_yaw), 0.0, -sin(free_yaw))
 			var t := free_shake_clock
-			var jitter := right * (sin(t * 73.0) * 0.055) + Vector3.UP * (sin(t * 57.0 + 1.1) * 0.07)
-			pos += jitter * env
-			look += right * (sin(t * 67.0 + 0.4) * 0.22 * env) + Vector3.UP * (sin(t * 49.0 + 2.0) * 0.16 * env)
+			var sway_x := sin(t * 5.2) * 0.6 + sin(t * 8.3 + 0.9) * 0.4
+			var sway_y := sin(t * 6.4 + 1.4) * 0.6 + sin(t * 9.1 + 2.3) * 0.4
+			pos += (right * (sway_x * 0.012) + Vector3.UP * (sway_y * 0.016)) * env
+			look += (right * (sin(t * 4.6 + 0.5) * 0.020) + Vector3.UP * (sin(t * 5.8 + 1.9) * 0.014)) * env
 	_apply_look(pos, look)
 
 ## 推进点击空白地面后的平滑机位飞行（ease-in-out）与抖动时钟。
@@ -206,7 +208,8 @@ func _advance_free_glide(dt: float) -> void:
 		return
 	free_shake_clock += dt
 	free_glide_t = minf(1.0, free_glide_t + dt / maxf(free_glide_dur, 0.01))
-	var k := free_glide_t * free_glide_t * (3.0 - 2.0 * free_glide_t)
+	var k := free_glide_t
+	k = k * k * k * (k * (k * 6.0 - 15.0) + 10.0)
 	free_pos = free_glide_from.lerp(free_glide_to, k)
 	if free_glide_t >= 1.0:
 		free_pos = free_glide_to
