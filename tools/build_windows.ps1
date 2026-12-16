@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  将 JHRail 打包为 Windows x86_64 release（JHRail.exe + JHRail.pck）。
+  将 JHRail 打包为 Windows x86_64 release 单文件 JHRail.exe（PCK 已内嵌）。
 .DESCRIPTION
   依赖：
   1. Godot 4.8.stable 编辑器/控制台程序（默认取项目根 godot_console.exe 或 WinGet Links）。
@@ -63,6 +63,9 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $log = Join-Path $outDir 'export.log'
 $importLog = Join-Path $outDir 'import.log'
 $outExe = Join-Path $outDir 'JHRail.exe'
+
+# 清理上次产物，避免切换内嵌/分离 PCK 后残留旧文件。
+foreach ($stale in @($outExe, (Join-Path $outDir 'JHRail.pck'))) { if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force } }
 
 if (-not $SkipImport) {
   Write-Host "[1/3] 导入资源（--headless --import）..."

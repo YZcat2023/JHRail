@@ -124,7 +124,7 @@ func _load_manifest(base: String, manifest_path: String) -> Dictionary:
 		rec["errors"].append("dependencies 必须是数组")
 	var entry := String(m.get("entry", "mod.gd"))
 	rec["entry_path"] = base.path_join(entry)
-	if not FileAccess.file_exists(rec["entry_path"]):
+	if not ResourceLoader.exists(rec["entry_path"]):
 		rec["valid"] = false
 		rec["errors"].append("入口脚本不存在: " + entry)
 	else:
