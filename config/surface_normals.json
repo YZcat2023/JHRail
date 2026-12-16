@@ -16,7 +16,7 @@
   "profiles": {
     "vehicle_gentle": {
       "texture": "res://assets/textures/normals/vehicle_gentle_nor_gl.png",
-      "strength": 0.9,
+      "strength": 1.8,
       "uv_scale": 0.2,
       "world_space": false,
       "offset": [
