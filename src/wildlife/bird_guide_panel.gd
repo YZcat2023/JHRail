@@ -13,7 +13,6 @@ const COL_LINE := Color(0.72, 0.61, 0.42, 0.42)
 
 var system = null
 var _root: Control
-var _chip: Button
 var _overlay: Control
 var _panel: PanelContainer
 var _title_label: Label
@@ -45,19 +44,11 @@ func _apply_fonts() -> void:
 	var f := SystemFont.new()
 	f.font_names = names
 	f.font_weight = 500
-	var b := SystemFont.new()
-	b.font_names = names
-	b.font_weight = 700
 	var th := Theme.new()
 	th.default_font = f
 	th.default_font_size = 14
 	if _panel != null:
 		_panel.theme = th
-	if _chip != null:
-		var th2 := Theme.new()
-		th2.default_font = b
-		th2.default_font_size = 13
-		_chip.theme = th2
 
 func is_open() -> bool:
 	return _open
@@ -68,8 +59,6 @@ func set_capture_hidden(hidden: bool) -> void:
 		_open = false
 		if _overlay != null:
 			_overlay.visible = false
-	if _chip != null:
-		_chip.visible = (not hidden) and (not _open)
 
 func _style(bg: Color, border: Color, radius: int = 14, border_px: int = 1, left_accent: Color = Color(-1, -1, -1, -1)) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -136,15 +125,6 @@ func _build_ui() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
-	# 常驻小按钮（左上 HUD 下方）
-	_chip = _make_button("B · 飞羽图鉴  7 区 / 10 种", 13)
-	_chip.name = "BirdGuideChip"
-	_chip.position = Vector2(24.0, 98.0)
-	_chip.custom_minimum_size = Vector2(226.0, 36.0)
-	_chip.size = Vector2(226.0, 36.0)
-	_chip.tooltip_text = "打开飞鸟图鉴：按区域查看 10 种常见鸟与当前随机动作（B）"
-	_chip.pressed.connect(toggle)
-	_root.add_child(_chip)
 	# 全屏遮罩
 	_overlay = Control.new()
 	_overlay.name = "BirdGuideOverlay"
@@ -243,7 +223,6 @@ func _build_ui() -> void:
 	_all_btn.tooltip_text = "让当前季节全部飞鸟同时随机换动作"
 	_all_btn.pressed.connect(_on_all_pressed)
 	footer.add_child(_all_btn)
-	_chip.visible = not _capture_hidden and system != null and not system.agents.is_empty()
 
 func _build_region_card(rid: String) -> PanelContainer:
 	var rd: Dictionary = BirdCatalog.region(rid)
@@ -312,15 +291,12 @@ func open() -> void:
 		return
 	_open = true
 	_overlay.visible = true
-	_chip.visible = false
 	refresh_now()
 
 func close() -> void:
 	_open = false
 	if _overlay != null:
 		_overlay.visible = false
-	if _chip != null:
-		_chip.visible = (not _capture_hidden) and system != null and not system.agents.is_empty()
 
 func toggle() -> void:
 	if _open:
@@ -343,10 +319,6 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
-	if _chip != null and not _open:
-		var should_show: bool = (not _capture_hidden) and system != null and not system.agents.is_empty()
-		if _chip.visible != should_show:
-			_chip.visible = should_show
 	if not _open:
 		return
 	_first_live_timer -= delta
@@ -396,8 +368,6 @@ func _refresh_season_labels() -> void:
 		if btn != null and is_instance_valid(btn):
 			btn.text = "%s · %d只" % [String(sp.get("name", sid)), cnt]
 			btn.add_theme_color_override("font_color", COL_TEXT if cnt > 0 else COL_MUTED)
-	if _chip != null and is_instance_valid(_chip):
-		_chip.text = "B · 飞羽图鉴  %s / %d 种" % [BirdCatalog.season_name(s), BirdCatalog.season_present_species(s).size()]
 	for rid in _region_btns.keys():
 		var rb: Button = _region_btns[rid]
 		if rb == null or not is_instance_valid(rb):
