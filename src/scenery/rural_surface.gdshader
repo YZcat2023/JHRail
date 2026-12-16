@@ -96,5 +96,6 @@ void fragment(){
 	c=mix(c,vec3(lum),tone.z*.22);
 	c*=vec3(1.0+.075*warm,1.0+.012*(tone.y*2.0-1.0),1.0-.085*warm)*mix(.88,1.12,tone.y);
 	ALBEDO=c;
-	ROUGHNESS=ceramic?.32:.89;
+	// 室外旧瓷砖偏哑光，避免白瓷砖在阳光下反光过强
+	ROUGHNESS=ceramic?mix(.54,.68,cloud):.89;
 }
