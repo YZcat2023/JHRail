@@ -9,6 +9,9 @@ uniform vec3 fog_color = vec3(0.72, 0.77, 0.82);
 // 近景无雾：相机水平距离 near_start 内密度为 0，到 near_end 渐入（与深度雾 fog_depth_begin 呼应）。
 uniform float near_start = 28.0;
 uniform float near_end = 78.0;
+// 远距退场：深度雾在 far_end 外已把物体完全刷成雾色，FogVolume 再叠加散射只会把雾中物体加亮到比背景更白。
+uniform float far_start = 42.0;
+uniform float far_end = 88.0;
 
 float hash31(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -41,9 +44,10 @@ void fog() {
 	layer *= smoothstep(-6.0, -1.0, h);
 	// 雾团边缘软过渡，雾团之间留出清晰空气（不是均匀灰幕）。
 	float body = smoothstep(0.36, 0.72, patches);
-	// 近景清零：相机周围一圈不生成雾团密度，雾只在中远景累积并随风漂移。
+	// 近景清零：相机周围一圈不生成雾团密度，雾只在中景累积并随风漂移。
 	float dc = distance(WORLD_POSITION.xz, cam_pos.xz);
 	float near_fade = smoothstep(near_start, near_end, dc);
-	DENSITY = strength * layer * body * near_fade;
+	float far_fade = 1.0 - smoothstep(far_start, far_end, dc);
+	DENSITY = strength * layer * body * near_fade * far_fade;
 	ALBEDO = fog_color;
 }

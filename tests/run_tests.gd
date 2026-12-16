@@ -1187,7 +1187,7 @@ func _test_weather_controls() -> void:
 	var fe := wf.env
 	ok(fe.fog_mode == Environment.FOG_MODE_DEPTH and fe.fog_depth_begin >= 20.0 and fe.fog_depth_end > fe.fog_depth_begin + 80.0, "雾天深度雾为 FOG_MODE_DEPTH：begin=%.0fm end=%.0fm（近景无雾、远处渐隐）" % [fe.fog_depth_begin, fe.fog_depth_end])
 	ok(fe.fog_density > 0.9 and fe.fog_depth_curve > 1.2, "雾天深度雾远端不透明度足够 density=%.2f curve=%.2f" % [fe.fog_density, fe.fog_depth_curve])
-	ok(fe.volumetric_fog_enabled and fe.volumetric_fog_density < 0.004 and wf.mist.visible and wf.mist.size.x >= 400.0, "雾天原生体积雾启用：低全域底雾 %.4f + FogVolume 采样范围 %.0fm" % [fe.volumetric_fog_density, wf.mist.size.x])
+	ok(fe.volumetric_fog_enabled and fe.volumetric_fog_density < 0.001 and wf.mist.visible and wf.mist.size.x >= 400.0, "雾天原生体积雾启用：极低全域底雾（<0.001，避免远背景压暗、雾中树反白） %.4f + FogVolume 采样范围 %.0fm" % [fe.volumetric_fog_density, wf.mist.size.x])
 	var mstrength: Variant = wf.mist_mat.get_shader_parameter("strength")
 	ok(mstrength != null and float(mstrength) > 0.008 and float(mstrength) < 0.03, "FogVolume 雾团为近地补充层、密度不过曝 strength=%.3f" % float(mstrength if mstrength != null else 0.0))
 	var msh := load("res://src/weather/mist.gdshader") as Shader

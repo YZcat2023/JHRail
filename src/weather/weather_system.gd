@@ -791,10 +791,12 @@ func _apply() -> void:
 	env.fog_sun_scatter = 0.12 * day * (1.0 - cloud) * (1.0 - fog_k)
 	env.fog_sky_affect = lerpf(0.18, 0.08, day * (1.0 - overcast_k))
 	env.fog_aerial_perspective = lerpf(0.35, 0.22, day * (1.0 - overcast_k))
-	# 原生体积雾：非雾天保留原密度；雾天只留很低的全域底雾（避免近景整片发灰），
-	# 结构与光影交给随相机采样的 FogVolume（mist.gdshader：3D 噪声雾团 + 高度衰减 + 近景清零）。
+	# 原生体积雾：非雾天保留原密度；雾天只留极低的全域底雾（约 1.5%，≈0.0004/m）。
+	# 体积雾的散射色比深度雾的 fog_light_color 偏暗，且随路径长度累积：密度若到 0.002/m，
+	# 400m 外背景会被压暗十几级，而 165m 处已到深度雾饱和色的树只被压暗几级，
+	# 于是树反而比背后的雾更白（轮廓倒置）。压到 0.015 倍后两者差 ≤1 灰阶。
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.07, mist_mix)
+	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.015, mist_mix)
 	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_albedo = fog_col.lightened(0.25).lerp(Color(0.92, 0.95, 0.99), mist_mix)
