@@ -45,7 +45,12 @@ func reset_catalog() -> void:
 	# 树 / 灌木 / 草全部来自第三方：树 = plugins/cosmo_trees（addons/cosmo_tree_gen），草 = OpenGrass。
 	# 这里只保留非植物道具。
 	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
-	_register_builtin("house", func() -> Mesh: return PropMeshFactory.house_mesh(), 1.0, "building", Vector2(0.85, 1.15), true)
+	var styles := ["灰墙瓦房", "夯土老屋", "木廊楼", "半敞砖棚", "水泥挑廊楼", "瓷砖两层楼", "瓷砖平房", "红砖阳台楼"]
+	for kind in styles.size():
+		var id := "house" if kind == 0 else "house_%d" % kind
+		_register_builtin(id, PropMeshFactory.house_mesh.bind(kind), 1.0, "building", Vector2(0.93, 1.05), true)
+		catalog[id]["display_name"] = styles[kind]
+		SurfaceNormalManager.apply_builtin_metadata("house", catalog[id])
 	_pending_catalog_rebuild = true
 
 func _register_builtin(id: String, builder: Callable, weight: float, category: String, scale_range: Vector2, shadow: bool, far_builder: Callable = Callable()) -> void:
@@ -114,6 +119,7 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 		chunks[ci] = chunk
 		total_instances += int(chunk["count"])
 		sig_parts.append("%d|%s" % [ci, String(chunk["sig"])])
+	preload("res://src/scenery/house_yards.gd").new().populate(chunks, building_pads, field, base_seed)
 	layout_signature = "\n".join(sig_parts).sha256_text()
 	_pending_catalog_rebuild = false
 	update_streaming(0.0)

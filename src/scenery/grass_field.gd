@@ -285,6 +285,18 @@ func _rebuild_mask() -> void:
 						if m <= 0.0:
 							break
 			bytes[row + ix] = int(round(clampf(m, 0.0, 1.0) * 255.0))
+	# Clear after slope reinforcement, including the bilinear sampling fringe.
+	for pad in pads:
+		if not pad.get("yard", false):
+			continue
+		var cx := int((float(pad.x) - ox) / sx)
+		var cz := int((float(pad.z) - oz) / sz)
+		var reach := ceili(10.5 / minf(sx, sz)) + 1
+		for iz in range(maxi(0, cz-reach), mini(n, cz+reach+1)):
+			for ix in range(maxi(0, cx-reach), mini(n, cx+reach+1)):
+				var offset := Vector2(ox+(ix+0.5)*sx-float(pad.x), oz+(iz+0.5)*sz-float(pad.z))
+				if offset.length_squared() <= 13.5*13.5:
+					bytes[iz*n+ix] = 0
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
 	_mask_tex = ImageTexture.create_from_image(img)
 	open_grass.mask_rect = MASK_RECT

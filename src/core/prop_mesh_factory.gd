@@ -453,47 +453,8 @@ static func _finish(st: SurfaceTool, mesh: ArrayMesh, material: Material) -> voi
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, material)
 
-static func house_mesh() -> ArrayMesh:
-	var parts: Array = []
-	var wall := _wall_material_plaster()
-	var roof := _roof_material()
-	var trim := mat(Color(0.20, 0.17, 0.14), 0.82)
-	var glass := mat(Color(0.10, 0.14, 0.18), 0.16, 0.35)
-	glass.metallic_specular = 0.75
-	var stone := mat(Color(0.42, 0.40, 0.37), 0.94)
-	var W := 8.6
-	var D := 6.0
-	var wall_h := 3.1
-	# 勒脚 + 墙体
-	parts.append(_box_part(Vector3(W + 0.16, 0.42, D + 0.16), Vector3(0, 0.21, 0), Vector3.ZERO, stone))
-	parts.append(_box_part(Vector3(W, wall_h, D), Vector3(0, 0.42 + wall_h * 0.5, 0), Vector3.ZERO, wall))
-	var eave_y := 0.42 + wall_h
-	var rise := 2.05
-	_gable_roof(parts, eave_y, W * 0.5, D * 0.5, rise, 0.55, roof, wall)
-	# 门窗（正面 z+ 与背面 z-）
-	var fz := D * 0.5
-	for wx in [-2.45, 2.45]:
-		_add_window(parts, Vector3(wx, 1.95, 0.0), Vector3(1.25, 1.35, 0.0), fz, trim, glass)
-		_add_window(parts, Vector3(wx, 1.95, 0.0), Vector3(1.25, 1.35, 0.0), -fz, trim, glass)
-	# 侧窗（±X 面，用薄盒直接做）
-	for sx in [-1.0, 1.0]:
-		for wz in [-1.35, 1.35]:
-			parts.append(_box_part(Vector3(0.06, 1.30, 1.10), Vector3(float(sx) * (W * 0.5 + 0.035), 1.95, wz), Vector3.ZERO, glass))
-			parts.append(_box_part(Vector3(0.12, 0.09, 1.28), Vector3(float(sx) * (W * 0.5 + 0.045), 2.64, wz), Vector3.ZERO, trim))
-			parts.append(_box_part(Vector3(0.12, 0.09, 1.28), Vector3(float(sx) * (W * 0.5 + 0.045), 1.26, wz), Vector3.ZERO, trim))
-			parts.append(_box_part(Vector3(0.12, 1.38, 0.09), Vector3(float(sx) * (W * 0.5 + 0.045), 1.95, wz - 0.64), Vector3.ZERO, trim))
-			parts.append(_box_part(Vector3(0.12, 1.38, 0.09), Vector3(float(sx) * (W * 0.5 + 0.045), 1.95, wz + 0.64), Vector3.ZERO, trim))
-	# 正门 + 门框 + 门前台阶
-	parts.append(_box_part(Vector3(1.02, 2.12, 0.08), Vector3(0.0, 1.48, fz + 0.045), Vector3.ZERO, mat(Color(0.24, 0.18, 0.13), 0.7)))
-	parts.append(_box_part(Vector3(1.26, 0.10, 0.14), Vector3(0.0, 2.59, fz + 0.055), Vector3.ZERO, trim))
-	parts.append(_box_part(Vector3(0.10, 2.24, 0.14), Vector3(-0.58, 1.48, fz + 0.055), Vector3.ZERO, trim))
-	parts.append(_box_part(Vector3(0.10, 2.24, 0.14), Vector3(0.58, 1.48, fz + 0.055), Vector3.ZERO, trim))
-	parts.append(_box_part(Vector3(1.65, 0.16, 0.55), Vector3(0.0, 0.38, fz + 0.32), Vector3.ZERO, stone))
-	# 烟囱
-	var chim := _wall_material_brick()
-	parts.append(_box_part(Vector3(0.62, 1.85, 0.62), Vector3(2.55, eave_y + rise * 0.62, -1.25), Vector3.ZERO, chim))
-	parts.append(_box_part(Vector3(0.74, 0.12, 0.74), Vector3(2.55, eave_y + rise * 0.62 + 0.98, -1.25), Vector3.ZERO, stone))
-	return combine(parts)
+static func house_mesh(kind := 0) -> ArrayMesh:
+	return preload("res://src/scenery/rural_house.gd").new().build(kind)
 
 static func brick_hut_mesh() -> ArrayMesh:
 	var parts: Array = []
