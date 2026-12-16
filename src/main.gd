@@ -18,6 +18,7 @@ var snow_thickness_cli := -1
 var grass_preset := "medium"
 var farmland_quality := "medium"
 var traffic_count := 34
+var pedestrians_enabled := true
 
 var track: TrackPath
 var field: TerrainField
@@ -29,6 +30,7 @@ var road_system: RoadSystem
 var city_system: CitySystem
 var birds: BirdSystem
 var rural_utilities: RuralUtilitySystem
+var pedestrians: PedestrianSystem
 var snow_field
 var track_nodes: Dictionary
 var tunnels: Node3D = null
@@ -142,6 +144,7 @@ func _parse_args() -> void:
 	traffic_count = int(args.get("traffic", "34"))
 	if args.has("no-traffic"):
 		traffic_count = 0
+	pedestrians_enabled = not args.has("no-pedestrians")
 	if not GrassField.QUALITIES.has(grass_preset):
 		grass_preset = GrassField.DEFAULT_QUALITY
 	farmland_quality = String(args.get("farmland", "medium")).to_lower()
@@ -240,8 +243,17 @@ func _build_world() -> void:
 	add_child(birds)
 	birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
 
+	if pedestrians_enabled:
+		pedestrians = PedestrianSystem.new()
+		pedestrians.name = "Pedestrians"
+		add_child(pedestrians)
+		pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+
 func _bird_seed() -> int:
 	return int(hash("jhrail-birds-%d" % track_seed) & 0x7fffffff) + 1
+
+func _pedestrian_seed() -> int:
+	return int(hash("jhrail-pedestrians-%d" % track_seed) & 0x7fffffff) + 1
 
 func _setup_plugins() -> void:
 	plugin_api = PluginAPI.new()
@@ -394,6 +406,8 @@ func _generate_scenery(seed: int) -> void:
 	var st := scenery.get_stats()
 	var source := "自动随机（用户未指定）" if scenery_seed_cli == 0 and config_seed == 0 else "用户指定"
 	print("[scenery] 生成 %.2fs | 种子 %d (%s) | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, seed, source, int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.rebuild()
 
 func _rebuild_rural_utilities(scenery_seed: int) -> void:
 	if rural_utilities == null or not is_instance_valid(rural_utilities):
@@ -561,6 +575,8 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if birds != null and is_instance_valid(birds):
 		birds.set_capture_ui_hidden(capture_mode)
 		birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
 	cam_rig.track = track
 	cam_rig.set_mode(cam_rig.mode)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
@@ -896,6 +912,12 @@ func _process(delta: float) -> void:
 		if birds.season != int(weather_model.season):
 			birds.set_season(int(weather_model.season))
 		birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours)
+	if pedestrians != null and is_instance_valid(pedestrians):
+		var ped_cam: Camera3D = get_viewport().get_camera_3d()
+		if ped_cam == null and cam_rig != null:
+			ped_cam = cam_rig.cam
+		if ped_cam != null:
+			pedestrians.update_system(dt, ped_cam.global_position)
 	if snow_field != null and cam_rig.cam != null:
 		snow_field.update_snow(dt, cam_rig.cam.global_position, weather_model.snow_cover, weather_model.wind_vector(), weather_model.snow_thickness_m())
 	scenery.update_streaming(train_sim.s)
@@ -1386,6 +1408,8 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	if rural_utilities != null and is_instance_valid(rural_utilities):
 		rural_utilities.update_weather(w, fr)
 	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.set_weather(w, sn, fr)
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
 		grass.set_season(int(weather_model.season))
@@ -1753,6 +1777,8 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	if birds != null and is_instance_valid(birds):
 		birds.set_capture_ui_hidden(capture_mode)
 		birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
 	if cam_rig != null:
 		cam_rig.track = track
 		cam_rig.set_mode(cam_rig.mode)
@@ -1789,6 +1815,8 @@ func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 	if weather != null:
 		weather.set_terrain(field)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.rebuild()
 	_rebuild_rural_utilities(current_scenery_seed)
 	if hud != null:
 		hud.set_route_info(_route_info())
@@ -1877,6 +1905,8 @@ func apply_editor_ground_type(doc: JHRailRouteDoc) -> void:
 	if weather != null:
 		weather.set_terrain(field)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.rebuild()
 	if hud != null:
 		hud.set_route_info(_route_info())
 	print("[editor] 地表类型 → %s (%s)" % [TerrainField.surface_name(String(doc.ground.get("surface_type", "meadow"))), String(doc.ground.get("surface_type", "meadow"))])
@@ -1946,6 +1976,8 @@ func _city_build_and_wet() -> void:
 		city_system.build(field)
 	if weather_model != null and terrain != null and track_nodes.has("materials"):
 		_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if pedestrians != null and is_instance_valid(pedestrians):
+		pedestrians.rebuild()
 
 func _prepare_city_from_saved_route() -> void:
 	# 开局 / 切换线路：按当前线路已保存文档里的城市区域规划并生成；没有文档或没有区域就清空。

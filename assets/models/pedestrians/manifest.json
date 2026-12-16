@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "generator": "MakeHuman hm08 via MPFB2 2.0.18 (Blender 4.2) + procedural 2000s accessories",
+  "note": "2000年代东亚行人库：朴素旧衣、大包小包、沧桑肤色；role 供 Godot 行人系统按场合挑选。",
+  "source_licenses": {
+    "makehuman_assets": "MakeHuman community assets, CC0 (see LICENSE.ASSETS.md in the MakeHuman asset repo)",
+    "mpfb2": "MPFB2 code, GPL-3.0 (used only as an offline generation tool; no MPFB code ships in the game)"
+  },
+  "variants": [
+    {
+      "id": "migrant_m_red",
+      "label": "青年民工·旧红T恤·编织袋",
+      "role": "migrant",
+      "file": "migrant_m_red.glb",
+      "height_m": 1.642,
+      "tris": 18153,
+      "file_kb": 2123,
+      "carry": "r",
+      "luggage": [
+        "woven"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.944
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.944
+      ]
+    },
+    {
+      "id": "migrant_m_blue",
+      "label": "中年民工·深蓝棉外套·帆布包",
+      "role": "migrant",
+      "file": "migrant_m_blue.glb",
+      "height_m": 1.603,
+      "tris": 15402,
+      "file_kb": 1922,
+      "carry": "l",
+      "luggage": [
+        "duffel"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.946
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.946
+      ]
+    },
+    {
+      "id": "migrant_m_pole",
+      "label": "中年民工·旧条纹衫·扁担挑两袋",
+      "role": "migrant",
+      "file": "migrant_m_pole.glb",
+      "height_m": 1.629,
+      "tris": 15422,
+      "file_kb": 1991,
+      "carry": "none",
+      "luggage": [
+        "shoulder_pole"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.946
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.946
+      ]
+    },
+    {
+      "id": "migrant_m_worker_overall",
+      "label": "工地工人·旧蓝背带工装·橙安全帽",
+      "role": "worker",
+      "file": "migrant_m_worker_overall.glb",
+      "height_m": 1.753,
+      "tris": 17085,
+      "file_kb": 2071,
+      "carry": "none",
+      "luggage": [],
+      "headgear": "helmet_orange",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.965
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.965
+      ]
+    },
+    {
+      "id": "migrant_m_worker_jacket",
+      "label": "工地工人·旧棉衣·橙安全帽",
+      "role": "worker",
+      "file": "migrant_m_worker_jacket.glb",
+      "height_m": 1.734,
+      "tris": 15345,
+      "file_kb": 1889,
+      "carry": "none",
+      "luggage": [],
+      "headgear": "helmet_orange",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.946
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.946
+      ]
+    },
+    {
+      "id": "migrant_f_braid",
+      "label": "中年女民工·旧蓝套装·白蓝编织袋",
+      "role": "migrant",
+      "file": "migrant_f_braid.glb",
+      "height_m": 1.498,
+      "tris": 14390,
+      "file_kb": 1873,
+      "carry": "l",
+      "luggage": [
+        "woven"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.95
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.95
+      ]
+    },
+    {
+      "id": "traveler_f_maroon",
+      "label": "青年女旅客·暗红上衣·拉杆箱",
+      "role": "traveler",
+      "file": "traveler_f_maroon.glb",
+      "height_m": 1.509,
+      "tris": 14467,
+      "file_kb": 1963,
+      "carry": "r",
+      "luggage": [
+        "suitcase"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.949
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.949
+      ]
+    },
+    {
+      "id": "traveler_f_white",
+      "label": "青年女旅客·素色上衣·双肩包",
+      "role": "traveler",
+      "file": "traveler_f_white.glb",
+      "height_m": 1.524,
+      "tris": 14239,
+      "file_kb": 1908,
+      "carry": "none",
+      "luggage": [
+        "backpack"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.949
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.949
+      ]
+    },
+    {
+      "id": "traveler_m_office",
+      "label": "男白领·深色西装·拉杆箱",
+      "role": "office",
+      "file": "traveler_m_office.glb",
+      "height_m": 1.673,
+      "tris": 18230,
+      "file_kb": 1838,
+      "carry": "r",
+      "luggage": [
+        "suitcase"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.965
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.965
+      ]
+    },
+    {
+      "id": "traveler_m_student",
+      "label": "男学生·灰白T恤·深色双肩包",
+      "role": "traveler",
+      "file": "traveler_m_student.glb",
+      "height_m": 1.618,
+      "tris": 17172,
+      "file_kb": 1894,
+      "carry": "none",
+      "luggage": [
+        "backpack"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.957
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.957
+      ]
+    },
+    {
+      "id": "elder_m_veteran",
+      "label": "老年男子·旧灰蓝外套·帆布包·布帽",
+      "role": "elder",
+      "file": "elder_m_veteran.glb",
+      "height_m": 1.704,
+      "tris": 13802,
+      "file_kb": 1946,
+      "carry": "r",
+      "luggage": [
+        "duffel"
+      ],
+      "headgear": "cap_grey",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.947
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.947
+      ]
+    },
+    {
+      "id": "elder_f_granny",
+      "label": "老年女子·暗蓝外套·旧布包",
+      "role": "elder",
+      "file": "elder_f_granny.glb",
+      "height_m": 1.475,
+      "tris": 14390,
+      "file_kb": 1930,
+      "carry": "l",
+      "luggage": [
+        "duffel"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.938
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.938
+      ]
+    },
+    {
+      "id": "migrant_m_duo",
+      "label": "中年民工·土黄外套·大包小包",
+      "role": "migrant",
+      "file": "migrant_m_duo.glb",
+      "height_m": 1.625,
+      "tris": 14668,
+      "file_kb": 2071,
+      "carry": "l",
+      "luggage": [
+        "woven",
+        "duffel"
+      ],
+      "headgear": "",
+      "hand_l": [
+        0.278,
+        -0.202,
+        0.946
+      ],
+      "hand_r": [
+        -0.278,
+        -0.202,
+        0.946
+      ]
+    }
+  ]
+}

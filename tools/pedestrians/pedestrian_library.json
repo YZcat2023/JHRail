@@ -1,0 +1,843 @@
+{
+  "version": 1,
+  "note": "JHRail 2000年代东亚行人库：MakeHuman hm08 基底 + MPFB2 参数化生成。role 供 Godot 行人系统挑选场合使用。",
+  "variants": [
+    {
+      "id": "migrant_m_red",
+      "label": "青年民工·旧红T恤·编织袋",
+      "role": "migrant",
+      "gender": 1.0,
+      "age": 0.52,
+      "muscle": 0.58,
+      "weight": 0.44,
+      "height": 0.47,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_male",
+      "skin_grade": {
+        "sat": 0.8,
+        "value": 0.84,
+        "tint": [
+          1.0,
+          0.89,
+          0.77
+        ],
+        "mottle": 0.45
+      },
+      "clothes": "male_casualsuit01",
+      "clothes_grade": {
+        "sat": 0.52,
+        "value": 0.72,
+        "hue_shift": 128.0,
+        "tint": [
+          1.0,
+          0.9,
+          0.84
+        ],
+        "mottle": 0.55
+      },
+      "shoes": "shoes04",
+      "shoes_grade": {
+        "sat": 0.35,
+        "value": 0.62
+      },
+      "hair": "short01",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "woven",
+          "mat": "woven_red",
+          "anchor": "hand_r"
+        }
+      ],
+      "carry": "r"
+    },
+    {
+      "id": "migrant_m_blue",
+      "label": "中年民工·深蓝棉外套·帆布包",
+      "role": "migrant",
+      "gender": 1.0,
+      "age": 0.68,
+      "muscle": 0.62,
+      "weight": 0.5,
+      "height": 0.45,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "middleage_asian_male",
+      "skin_grade": {
+        "sat": 0.76,
+        "value": 0.8,
+        "tint": [
+          1.0,
+          0.87,
+          0.74
+        ],
+        "mottle": 0.6
+      },
+      "clothes": "male_casualsuit05",
+      "clothes_grade": {
+        "sat": 0.5,
+        "value": 0.66,
+        "tint": [
+          0.8,
+          0.9,
+          1.04
+        ],
+        "mottle": 0.5
+      },
+      "shoes": "shoes04",
+      "shoes_grade": {
+        "sat": 0.3,
+        "value": 0.55
+      },
+      "hair": "short04",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "duffel",
+          "mat": "canvas_navy",
+          "anchor": "hand_l"
+        }
+      ],
+      "carry": "l"
+    },
+    {
+      "id": "migrant_m_pole",
+      "label": "中年民工·旧条纹衫·扁担挑两袋",
+      "role": "migrant",
+      "gender": 1.0,
+      "age": 0.63,
+      "muscle": 0.68,
+      "weight": 0.52,
+      "height": 0.46,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "middleage_asian_male",
+      "skin_grade": {
+        "sat": 0.74,
+        "value": 0.78,
+        "tint": [
+          1.0,
+          0.86,
+          0.73
+        ],
+        "mottle": 0.65
+      },
+      "clothes": "male_casualsuit03",
+      "clothes_grade": {
+        "sat": 0.38,
+        "value": 0.62,
+        "tint": [
+          0.96,
+          0.92,
+          0.8
+        ],
+        "mottle": 0.6
+      },
+      "shoes": "shoes01",
+      "shoes_grade": {
+        "sat": 0.35,
+        "value": 0.58
+      },
+      "hair": "short02",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "shoulder_pole",
+          "mat": "woven_whiteblue",
+          "mat_alt": "woven_red"
+        }
+      ],
+      "carry": "none"
+    },
+    {
+      "id": "migrant_m_worker_overall",
+      "label": "工地工人·旧蓝背带工装·橙安全帽",
+      "role": "worker",
+      "gender": 1.0,
+      "age": 0.56,
+      "muscle": 0.62,
+      "weight": 0.5,
+      "height": 0.47,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_male",
+      "skin_grade": {
+        "sat": 0.76,
+        "value": 0.8,
+        "tint": [
+          1.0,
+          0.87,
+          0.75
+        ],
+        "mottle": 0.6
+      },
+      "clothes": "male_worksuit01",
+      "clothes_grade": {
+        "sat": 0.5,
+        "value": 0.62,
+        "tint": [
+          0.78,
+          0.9,
+          1.04
+        ],
+        "mottle": 0.6
+      },
+      "shoes": "shoes03",
+      "shoes_grade": {
+        "sat": 0.25,
+        "value": 0.6
+      },
+      "hair": "short01",
+      "hair_tone": "black",
+      "headgear": "helmet_orange",
+      "luggage": [],
+      "carry": "none"
+    },
+    {
+      "id": "migrant_m_worker_jacket",
+      "label": "工地工人·旧棉衣·橙安全帽",
+      "role": "worker",
+      "gender": 1.0,
+      "age": 0.72,
+      "muscle": 0.6,
+      "weight": 0.48,
+      "height": 0.45,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "middleage_asian_male",
+      "skin_grade": {
+        "sat": 0.74,
+        "value": 0.78,
+        "tint": [
+          1.0,
+          0.86,
+          0.73
+        ],
+        "mottle": 0.65
+      },
+      "clothes": "male_casualsuit05",
+      "clothes_grade": {
+        "sat": 0.42,
+        "value": 0.58,
+        "tint": [
+          0.98,
+          0.94,
+          0.86
+        ],
+        "mottle": 0.65
+      },
+      "shoes": "shoes04",
+      "shoes_grade": {
+        "sat": 0.3,
+        "value": 0.55
+      },
+      "hair": "short04",
+      "hair_tone": "black",
+      "headgear": "helmet_orange",
+      "luggage": [],
+      "carry": "none"
+    },
+    {
+      "id": "migrant_f_braid",
+      "label": "中年女民工·旧蓝套装·白蓝编织袋",
+      "role": "migrant",
+      "gender": 0.0,
+      "age": 0.66,
+      "muscle": 0.5,
+      "weight": 0.52,
+      "height": 0.46,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "middleage_asian_female",
+      "skin_grade": {
+        "sat": 0.78,
+        "value": 0.82,
+        "tint": [
+          1.0,
+          0.88,
+          0.77
+        ],
+        "mottle": 0.55
+      },
+      "clothes": "female_casualsuit01",
+      "clothes_grade": {
+        "sat": 0.44,
+        "value": 0.62,
+        "hue_shift": 108.0,
+        "tint": [
+          0.84,
+          0.92,
+          1.02
+        ],
+        "mottle": 0.62
+      },
+      "shoes": "shoes05",
+      "shoes_grade": {
+        "sat": 0.18,
+        "value": 0.62
+      },
+      "hair": "braid01",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "woven",
+          "mat": "woven_whiteblue",
+          "anchor": "hand_l"
+        }
+      ],
+      "carry": "l"
+    },
+    {
+      "id": "traveler_f_maroon",
+      "label": "青年女旅客·暗红上衣·拉杆箱",
+      "role": "traveler",
+      "gender": 0.0,
+      "age": 0.5,
+      "muscle": 0.42,
+      "weight": 0.42,
+      "height": 0.47,
+      "proportions": 0.55,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_female",
+      "skin_grade": {
+        "sat": 0.85,
+        "value": 0.9,
+        "tint": [
+          1.0,
+          0.91,
+          0.82
+        ],
+        "mottle": 0.3
+      },
+      "clothes": "female_casualsuit01",
+      "clothes_grade": {
+        "sat": 0.55,
+        "value": 0.72,
+        "hue_shift": 122.0,
+        "tint": [
+          1.0,
+          0.9,
+          0.86
+        ],
+        "mottle": 0.4
+      },
+      "shoes": "shoes05",
+      "shoes_grade": {
+        "sat": 0.2,
+        "value": 0.68
+      },
+      "hair": "ponytail01",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "suitcase",
+          "mat": "suitcase_dark",
+          "anchor": "hand_r"
+        }
+      ],
+      "carry": "r"
+    },
+    {
+      "id": "traveler_f_white",
+      "label": "青年女旅客·素色上衣·双肩包",
+      "role": "traveler",
+      "gender": 0.0,
+      "age": 0.55,
+      "muscle": 0.46,
+      "weight": 0.48,
+      "height": 0.48,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_female",
+      "skin_grade": {
+        "sat": 0.84,
+        "value": 0.88,
+        "tint": [
+          1.0,
+          0.9,
+          0.8
+        ],
+        "mottle": 0.3
+      },
+      "clothes": "female_casualsuit01",
+      "clothes_grade": {
+        "sat": 0.24,
+        "value": 0.78,
+        "tint": [
+          0.95,
+          0.94,
+          0.9
+        ],
+        "mottle": 0.35
+      },
+      "shoes": "shoes02",
+      "shoes_grade": {
+        "sat": 0.3,
+        "value": 0.62
+      },
+      "hair": "bob01",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "backpack",
+          "mat": "canvas_olive",
+          "anchor": "back"
+        }
+      ],
+      "carry": "none"
+    },
+    {
+      "id": "traveler_m_office",
+      "label": "男白领·深色西装·拉杆箱",
+      "role": "office",
+      "gender": 1.0,
+      "age": 0.5,
+      "muscle": 0.46,
+      "weight": 0.5,
+      "height": 0.5,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_male",
+      "skin_grade": {
+        "sat": 0.84,
+        "value": 0.88,
+        "tint": [
+          1.0,
+          0.9,
+          0.8
+        ],
+        "mottle": 0.3
+      },
+      "clothes": "male_elegantsuit01",
+      "clothes_grade": {
+        "sat": 0.35,
+        "value": 0.72,
+        "tint": [
+          0.94,
+          0.96,
+          1.02
+        ],
+        "mottle": 0.25
+      },
+      "shoes": "shoes03",
+      "shoes_grade": {
+        "sat": 0.3,
+        "value": 0.65
+      },
+      "hair": "short02",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "suitcase",
+          "mat": "suitcase_dark",
+          "anchor": "hand_r"
+        }
+      ],
+      "carry": "r"
+    },
+    {
+      "id": "traveler_m_student",
+      "label": "男学生·灰白T恤·深色双肩包",
+      "role": "traveler",
+      "gender": 1.0,
+      "age": 0.46,
+      "muscle": 0.45,
+      "weight": 0.44,
+      "height": 0.49,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.95,
+        "caucasian": 0.05
+      },
+      "skin": "young_asian_male",
+      "skin_grade": {
+        "sat": 0.82,
+        "value": 0.86,
+        "tint": [
+          1.0,
+          0.9,
+          0.8
+        ],
+        "mottle": 0.35
+      },
+      "clothes": "male_casualsuit06",
+      "clothes_grade": {
+        "sat": 0.55,
+        "value": 0.88,
+        "tint": [
+          0.95,
+          0.94,
+          0.9
+        ],
+        "mottle": 0.35,
+        "light_replace": {
+          "max_sat": 0.28,
+          "min_value": 0.55,
+          "color": [
+            0.68,
+            0.7,
+            0.66
+          ]
+        }
+      },
+      "shoes": "shoes05",
+      "shoes_grade": {
+        "sat": 0.25,
+        "value": 0.66
+      },
+      "hair": "short03",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "backpack",
+          "mat": "canvas_navy",
+          "anchor": "back"
+        }
+      ],
+      "carry": "none"
+    },
+    {
+      "id": "elder_m_veteran",
+      "label": "老年男子·旧灰蓝外套·帆布包·布帽",
+      "role": "elder",
+      "gender": 1.0,
+      "age": 0.86,
+      "muscle": 0.36,
+      "weight": 0.38,
+      "height": 0.44,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "old_asian_male",
+      "skin_grade": {
+        "sat": 0.7,
+        "value": 0.8,
+        "tint": [
+          1.0,
+          0.88,
+          0.78
+        ],
+        "mottle": 0.75
+      },
+      "clothes": "male_casualsuit02",
+      "clothes_grade": {
+        "sat": 0.3,
+        "value": 0.55,
+        "tint": [
+          0.84,
+          0.9,
+          1.0
+        ],
+        "mottle": 0.65
+      },
+      "shoes": "shoes04",
+      "shoes_grade": {
+        "sat": 0.3,
+        "value": 0.52
+      },
+      "hair": "short04",
+      "hair_tone": "grey",
+      "headgear": "cap_grey",
+      "luggage": [
+        {
+          "type": "duffel",
+          "mat": "canvas_olive",
+          "anchor": "hand_r"
+        }
+      ],
+      "carry": "r"
+    },
+    {
+      "id": "elder_f_granny",
+      "label": "老年女子·暗蓝外套·旧布包",
+      "role": "elder",
+      "gender": 0.0,
+      "age": 0.86,
+      "muscle": 0.34,
+      "weight": 0.4,
+      "height": 0.43,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "old_asian_female",
+      "skin_grade": {
+        "sat": 0.72,
+        "value": 0.82,
+        "tint": [
+          1.0,
+          0.88,
+          0.78
+        ],
+        "mottle": 0.75
+      },
+      "clothes": "female_casualsuit01",
+      "clothes_grade": {
+        "sat": 0.26,
+        "value": 0.55,
+        "tint": [
+          0.84,
+          0.88,
+          1.0
+        ],
+        "mottle": 0.65
+      },
+      "shoes": "shoes04",
+      "shoes_grade": {
+        "sat": 0.25,
+        "value": 0.5
+      },
+      "hair": "bob01",
+      "hair_tone": "grey_light",
+      "luggage": [
+        {
+          "type": "duffel",
+          "mat": "canvas_khaki",
+          "anchor": "hand_l"
+        }
+      ],
+      "carry": "l"
+    },
+    {
+      "id": "migrant_m_duo",
+      "label": "中年民工·土黄外套·大包小包",
+      "role": "migrant",
+      "gender": 1.0,
+      "age": 0.64,
+      "muscle": 0.6,
+      "weight": 0.5,
+      "height": 0.455,
+      "proportions": 0.5,
+      "race": {
+        "african": 0.0,
+        "asian": 0.96,
+        "caucasian": 0.04
+      },
+      "skin": "middleage_asian_male",
+      "skin_grade": {
+        "sat": 0.75,
+        "value": 0.79,
+        "tint": [
+          1.0,
+          0.87,
+          0.74
+        ],
+        "mottle": 0.6
+      },
+      "clothes": "male_casualsuit02",
+      "clothes_grade": {
+        "sat": 0.42,
+        "value": 0.64,
+        "tint": [
+          1.02,
+          0.94,
+          0.74
+        ],
+        "mottle": 0.6
+      },
+      "shoes": "shoes01",
+      "shoes_grade": {
+        "sat": 0.35,
+        "value": 0.58
+      },
+      "hair": "short01",
+      "hair_tone": "black",
+      "luggage": [
+        {
+          "type": "woven",
+          "mat": "woven_blue",
+          "anchor": "back"
+        },
+        {
+          "type": "duffel",
+          "mat": "canvas_khaki",
+          "anchor": "hand_l"
+        }
+      ],
+      "carry": "l"
+    }
+  ],
+  "materials": {
+    "woven_red": {
+      "base": [
+        0.72,
+        0.16,
+        0.12
+      ],
+      "stripe_a": [
+        0.92,
+        0.88,
+        0.8
+      ],
+      "stripe_b": [
+        0.14,
+        0.24,
+        0.55
+      ],
+      "pattern": "woven",
+      "weave": 0.25
+    },
+    "woven_whiteblue": {
+      "base": [
+        0.86,
+        0.86,
+        0.82
+      ],
+      "stripe_a": [
+        0.16,
+        0.3,
+        0.62
+      ],
+      "stripe_b": [
+        0.74,
+        0.2,
+        0.16
+      ],
+      "pattern": "woven",
+      "weave": 0.22
+    },
+    "woven_blue": {
+      "base": [
+        0.16,
+        0.28,
+        0.52
+      ],
+      "stripe_a": [
+        0.8,
+        0.82,
+        0.84
+      ],
+      "stripe_b": [
+        0.1,
+        0.16,
+        0.34
+      ],
+      "pattern": "woven",
+      "weave": 0.25
+    },
+    "canvas_navy": {
+      "base": [
+        0.1,
+        0.14,
+        0.25
+      ],
+      "pattern": "canvas",
+      "weave": 0.35
+    },
+    "canvas_olive": {
+      "base": [
+        0.28,
+        0.29,
+        0.18
+      ],
+      "pattern": "canvas",
+      "weave": 0.35
+    },
+    "canvas_khaki": {
+      "base": [
+        0.52,
+        0.44,
+        0.3
+      ],
+      "pattern": "canvas",
+      "weave": 0.35
+    },
+    "suitcase_dark": {
+      "base": [
+        0.12,
+        0.13,
+        0.16
+      ],
+      "pattern": "suitcase",
+      "weave": 0.3
+    },
+    "helmet_orange": {
+      "base": [
+        0.92,
+        0.42,
+        0.06
+      ],
+      "pattern": "plain",
+      "weave": 0.08
+    },
+    "cap_grey": {
+      "base": [
+        0.27,
+        0.3,
+        0.27
+      ],
+      "pattern": "canvas",
+      "weave": 0.28
+    },
+    "metal_dark": {
+      "base": [
+        0.16,
+        0.16,
+        0.17
+      ],
+      "pattern": "plain",
+      "weave": 0.05
+    },
+    "pole_wood": {
+      "base": [
+        0.34,
+        0.25,
+        0.16
+      ],
+      "pattern": "plain",
+      "weave": 0.16
+    },
+    "rope_cloth": {
+      "base": [
+        0.42,
+        0.38,
+        0.28
+      ],
+      "pattern": "canvas",
+      "weave": 0.3
+    }
+  }
+}
