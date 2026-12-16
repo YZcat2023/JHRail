@@ -96,6 +96,7 @@ void fragment(){
 	c=mix(c,vec3(lum),tone.z*.22);
 	c*=vec3(1.0+.075*warm,1.0+.012*(tone.y*2.0-1.0),1.0-.085*warm)*mix(.88,1.12,tone.y);
 	ALBEDO=c;
-	// 室外旧瓷砖偏哑光，避免白瓷砖在阳光下反光过强
-	ROUGHNESS=ceramic?mix(.54,.68,cloud):.89;
+	// 白瓷砖保留釉面高反射；用云噪声让反射略有斑驳
+	ROUGHNESS=ceramic?mix(.14,.26,cloud):.89;
+	SPECULAR=ceramic?.68:.35;
 }
