@@ -13,8 +13,8 @@ var _jobs: Array = [
 	{"name": "06_summer_corn_close", "crop": "corn", "season": 1, "weather": WeatherModel.Type.PARTLY_CLOUDY, "time": 14.0, "mode": "wide"},
 	{"name": "07_autumn_rice_close", "crop": "rice", "season": 2, "weather": WeatherModel.Type.PARTLY_CLOUDY, "time": 15.0, "mode": "close"},
 	{"name": "08_autumn_patchwork", "crop": "winter_wheat", "season": 2, "weather": WeatherModel.Type.CLEAR, "time": 15.5, "mode": "top"},
-	{"name": "09_winter_harvest_close", "crop": "corn", "season": 3, "weather": WeatherModel.Type.CLEAR, "time": 13.0, "mode": "low"},
-	{"name": "10_winter_patchwork", "crop": "corn", "season": 3, "weather": WeatherModel.Type.CLEAR, "time": 13.5, "mode": "top"},
+	{"name": "09_winter_harvest_close", "crop": "__fallow", "season": 3, "weather": WeatherModel.Type.CLEAR, "time": 13.0, "mode": "low"},
+	{"name": "10_winter_patchwork", "crop": "__fallow", "season": 3, "weather": WeatherModel.Type.CLEAR, "time": 13.5, "mode": "top"},
 	{"name": "11_winter_wheat_snow", "crop": "winter_wheat", "season": 3, "weather": WeatherModel.Type.SNOW, "time": 11.0, "mode": "wide", "snow": 0.82},
 	{"name": "12_spring_napa_close", "crop": "napa", "season": 0, "weather": WeatherModel.Type.CLEAR, "time": 9.5, "mode": "low"},
 ]
@@ -27,15 +27,26 @@ func _frames(n: int) -> void:
 		await process_frame
 
 func _find_field(crop_id: String) -> Dictionary:
-	for fd in _main.farmland.fields:
-		var crop: Dictionary = _main.farmland.Catalog.CROPS[int(fd["crop_idx"])]
-		if String(crop["id"]) == crop_id and _main.farmland.mask_at(float(fd["x"]), float(fd["z"])) > 0.62:
-			return fd
-	for fd in _main.farmland.fields:
-		var crop: Dictionary = _main.farmland.Catalog.CROPS[int(fd["crop_idx"])]
-		if String(crop["id"]) == crop_id:
-			return fd
-	return _main.farmland.fields[0]
+	# 选田心 mask 最高的同作物田块；"__fallow" 选当季收割/休耕的裸田（田心 mask 最高）。
+	var fm = _main.farmland
+	var best: Dictionary = {}
+	var best_m := -1.0
+	for i in fm.fields.size():
+		var fd: Dictionary = fm.fields[i]
+		var crop: Dictionary = fm.Catalog.CROPS[int(fd["crop_idx"])]
+		var want_fallow := crop_id == "__fallow"
+		if want_fallow:
+			if int(fm._field_stage(i)) != 0:
+				continue
+		elif String(crop["id"]) != crop_id:
+			continue
+		var m: float = fm.mask_at(float(fd["x"]), float(fd["z"]))
+		if m > best_m:
+			best_m = m
+			best = fd
+	if not best.is_empty():
+		return best
+	return fm.fields[0]
 
 func _set_env(job: Dictionary) -> void:
 	var wm: WeatherModel = _main.weather_model
@@ -46,8 +57,7 @@ func _set_env(job: Dictionary) -> void:
 	wm.set_season(int(job["season"]))
 	wm.set_time(float(job["time"]))
 	wm.set_snow_thickness_m(0.20)
-	if job.has("snow"):
-		wm.set_snow_cover(float(job["snow"]))
+	wm.set_snow_cover(float(job.get("snow", 0.0)))
 	_main.weather.update(0.05)
 	_main.terrain.set_season(int(job["season"]))
 	_main.grass.set_season(int(job["season"]))

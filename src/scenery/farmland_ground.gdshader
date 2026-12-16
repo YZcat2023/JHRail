@@ -96,7 +96,8 @@ void fragment() {
 	float paddy = step(1.5, state) * step(state, 2.5);
 	float veg = step(2.5, state);
 	float bare = 1.0 - smoothstep(0.45, 1.45, state);
-	vec3 soil = field_colors[owner];
+	// 基础土色统一压深到湿润深褐土（原目录土色过亮会晒成白沙）
+	vec3 soil = field_colors[owner] * vec3(0.095, 0.100, 0.140);
 	soil *= 0.76 + 0.42 * broad + 0.16 * (mid - 0.5);
 	float furrow_strength = mix(0.18, 0.62, clamp(bare + veg * 0.72, 0.0, 1.0));
 	vec3 dry_soil = soil * mix(0.80, 1.24, ridge * furrow_strength + (1.0 - furrow_strength) * 0.45);
@@ -104,10 +105,10 @@ void fragment() {
 
 	// 收割地：短茬根与拖拉机压痕，让裸地仍保留参数化田块记忆。
 	float stubble = bare * smoothstep(0.58, 0.88, vnoise(p * 9.0 + vec2(2.0, 5.0))) * 0.34;
-	dry_soil = mix(dry_soil, vec3(0.48, 0.39, 0.22), stubble * (1.0 - paddy));
+	dry_soil = mix(dry_soil, vec3(0.10, 0.078, 0.040), stubble * (1.0 - paddy));
 
 	// 水田：泥面 + 浅水反射。
-	vec3 mud = dry_soil * vec3(0.42, 0.50, 0.40);
+	vec3 mud = dry_soil * vec3(0.85, 0.92, 0.78);
 	float water_l = smoothstep(0.30, 0.84, wave + (mid - 0.5) * 0.32);
 	vec3 water_col = mix(vec3(0.045, 0.072, 0.055), vec3(0.095, 0.145, 0.110), mid);
 	vec3 paddy_col = mix(mud, water_col, 0.34 + water_l * 0.34);
@@ -117,9 +118,9 @@ void fragment() {
 	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
 	float bund_w = 1.10 + 0.34 * vnoise(p * 0.16 + 4.0);
 	float bund = 1.0 - smoothstep(bund_w * 0.50, bund_w, boundary);
-	vec3 bund_col = vec3(0.29, 0.23, 0.14) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
+	vec3 bund_col = vec3(0.052, 0.042, 0.028) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
 	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - paddy * 0.75);
-	bund_col = mix(bund_col, vec3(0.22, 0.31, 0.12), grass * 0.50);
+	bund_col = mix(bund_col, vec3(0.050, 0.085, 0.032), grass * 0.50);
 	col = mix(col, bund_col, bund * 0.90);
 
 	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
@@ -130,7 +131,7 @@ void fragment() {
 	col = mix(col, vec3(0.68, 0.74, 0.82), clamp(frost, 0.0, 1.0) * 0.18);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.94, 0.67, w), 0.36, paddy * water_l * 0.82);
-	SPECULAR = mix(mix(0.22, 0.38, w), 0.38, paddy * water_l);
+	ROUGHNESS = mix(mix(0.80, 0.56, w), 0.36, paddy * water_l * 0.82);
+	SPECULAR = mix(mix(0.30, 0.42, w), 0.38, paddy * water_l);
 	ALPHA = clamp(mask, 0.0, 1.0);
 }
