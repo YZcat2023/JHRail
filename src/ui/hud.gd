@@ -87,6 +87,9 @@ var env_pill: PanelContainer
 var env_label: Label
 var btn_center: Button
 var btn_plugins: Button
+signal lamp_changed(index: int, enabled: bool)
+var lamps := [true,true,true,false,false]
+var light_bank: Control
 var driver_sim: TrainSim
 var instruments: Control
 var levers: Control
@@ -662,8 +665,8 @@ func _build_hud() -> void:
 	cam_hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	cam_hint_panel.offset_left = -336.0
 	cam_hint_panel.offset_right = 336.0
-	cam_hint_panel.offset_top = -144.0
-	cam_hint_panel.offset_bottom = -104.0
+	cam_hint_panel.offset_top = -227.0
+	cam_hint_panel.offset_bottom = -187.0
 	cam_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cam_hint_panel.visible = false
 	hud_layer_root.add_child(cam_hint_panel)
@@ -677,8 +680,8 @@ func _build_hud() -> void:
 	cam_hold_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	cam_hold_panel.offset_left = -160.0
 	cam_hold_panel.offset_right = 160.0
-	cam_hold_panel.offset_top = -206.0
-	cam_hold_panel.offset_bottom = -158.0
+	cam_hold_panel.offset_top = -289.0
+	cam_hold_panel.offset_bottom = -241.0
 	cam_hold_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cam_hold_panel.visible = false
 	hud_layer_root.add_child(cam_hold_panel)
@@ -699,12 +702,22 @@ func _build_hud() -> void:
 	drive_touch_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	drive_touch_panel.offset_left = -392.0
 	drive_touch_panel.offset_right = -24.0
-	drive_touch_panel.offset_top = -264.0
+	drive_touch_panel.offset_top = -372.0
 	drive_touch_panel.offset_bottom = -24.0
 	drive_touch_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud_layer_root.add_child(drive_touch_panel)
 	_register_control("touch_panel", drive_touch_panel)
 	levers = _desk(drive_touch_panel, true)
+	var bank := PanelContainer.new()
+	bank.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	bank.offset_left = -165
+	bank.offset_right = 165
+	bank.offset_top = -177
+	bank.offset_bottom = -69
+	hud_layer_root.add_child(bank)
+	light_bank = _desk(bank,false)
+	light_bank.bank = true
+	light_bank.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	# HUD 装饰槽：修改器可在此绘制自建节点
 	hud_decor_slot = Control.new()
@@ -772,6 +785,7 @@ func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 	_touch_drive_enabled = enabled
 	if drive_touch_panel != null:
 		drive_touch_panel.visible = enabled
+		light_bank.get_parent().visible = enabled
 	if touch_toggle_button != null:
 		touch_toggle_button.set_pressed_no_signal(enabled)
 		touch_toggle_button.text = "触屏驾驶面板：已开启" if enabled else "触屏驾驶面板：已关闭"
@@ -872,6 +886,12 @@ func update_hud(d: Dictionary) -> void:
 	elif brk_v >= 0.98 and speed < 0.2:
 		status_text = "停车待命"
 		color_key = "jade"
+	elif brk_v > 0.0:
+		status_text = "全列制动"
+	elif driver_sim != null and driver_sim.independent > 0.0:
+		status_text = "机车制动"
+	elif driver_sim != null and driver_sim.direction == 0:
+		status_text = "中立"
 	elif thr_v > 0.04:
 		status_text = "牵引运行"
 		color_key = "jade"
@@ -1557,7 +1577,7 @@ func _build_vehicle_page() -> ScrollContainer:
 	tv.add_theme_constant_override("separation", 6)
 	touch_card.add_child(tv)
 	tv.add_child(_make_label("触屏驾驶面板", 16, "gold"))
-	tv.add_child(_make_wrap("右下角常驻触控大热区（含喇叭）：按住加减，点按视角、喇叭或紧急；关闭后不影响键盘驾驶。", 12, "text_muted"))
+	tv.add_child(_make_wrap("速度手柄上下推拉，换向和大小闸沿圆弧转动。停车回零后换向。大闸控制全列，小闸控制机车。关闭面板不影响键盘驾驶。", 12, "text_muted"))
 	touch_toggle_button = _make_button("触屏驾驶面板：已开启", "touch", 54.0, 14)
 	touch_toggle_button.toggle_mode = true
 	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)

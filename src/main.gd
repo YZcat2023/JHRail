@@ -255,6 +255,7 @@ func _build_ui() -> void:
 	add_child(hud)
 	hud.driver_sim = train_sim
 	hud.setup(plugins)
+	hud.lamp_changed.connect(train_node.switch_lamp)
 	hud.attach_weather_model(weather_model)
 	hud.route_requested.connect(_on_route_requested)
 	hud.scenery_density_changed.connect(_on_scenery_density_changed)

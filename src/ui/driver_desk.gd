@@ -6,6 +6,7 @@ const INK := Color('151a1e')
 const RED := Color('ff7765')
 var hud: CanvasLayer
 var right := false
+var bank := false
 var drag := -1
 
 func _ready() -> void:
@@ -23,12 +24,12 @@ uniform bool split;
 void fragment(){
  vec2 wh=extent;
  vec2 p=UV*wh;
- if(split){wh.y=115.; if(p.y>=120.) p.y-=125.;}
+ if(split){wh.y=169.; if(p.y>=174.) p.y-=179.;}
  vec2 q=abs(p-wh*.5)-wh*.5+16.;
  float d=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.)-16.;
  float grain=fract(52.982*fract(dot(FRAGCOORD.xy,vec2(.06711,.005837))));
- vec3 c=mix(vec3(.31,.34,.36),vec3(.17,.19,.21),p.y/wh.y);
- c=mix(c,textureLod(screen,SCREEN_UV,3.5).rgb,.16)+.026*(grain-.5);
+ vec3 c=mix(vec3(.42,.45,.48),vec3(.24,.27,.30),p.y/wh.y);
+ c=mix(c,textureLod(screen,SCREEN_UV,3.5).rgb,.11)+.026*(grain-.5);
  COLOR=vec4(c+.22*smoothstep(-1.7,-.5,d),1.-smoothstep(-1.,0.,d));
 }"""
 	mat.set_shader_parameter('split',right)
@@ -47,77 +48,268 @@ func text(x: float,y: float,t: String,px := 14,c := WHITE) -> void:
 	var f: Font = hud.theme.font('body')
 	draw_string(f,Vector2(round(x-f.get_string_size(t,0,-1,px).x/2),y),t,0,-1,px,c)
 
+func screw(x: float,y: float) -> void:
+	var o := Vector2(x,y)
+	draw_circle(o,4,Color('111415'),true,-1,true)
+	draw_circle(o-Vector2(.4,.6),3,Color('81878a'),true,-1,true)
+	draw_line(o-Vector2(2,1),o+Vector2(2,1),INK,1.5,true)
+
+func plate(r: Rect2) -> void:
+	box(r.grow(1),Color('94999b'),6)
+	box(r,Color('080a0c'))
+	box(r.grow(-2),Color('24282b'),4)
+	for x in [r.position.x+9,r.end.x-9]:
+		for y in [r.position.y+9,r.end.y-9]: screw(x,y)
+
+func badge(x: float,y: float,t: String,w: float) -> void:
+	box(Rect2(x-w/2,y-13,w,19),Color('949897'),2)
+	box(Rect2(x-w/2+1,y-12,w-2,17),Color('16191b'),2)
+	text(x,y+1,t,12)
+
 func dial(o: Vector2,r: float,value: float,limit: int,unit: String,second := -1.0) -> void:
-	for i in 4:
-		draw_circle(o,r-[0,2,4,7][i],[INK,Color('99a1a3'),Color('30353a'),Color('11171b')][i],true,-1,true)
+	var air := second>=0
+	var ink := INK if air else WHITE
+	draw_circle(o+Vector2(2,4),r+1,Color('00000088'),true,-1,true)
+	for i in 6:
+		draw_circle(o,r-[0,1,3,5,7,9][i],[Color('878c8c'),Color('090b0d'),Color('484c4e'),Color('131416'),Color('080909'),Color('e7e6dc') if air else Color('17191a')][i],true,-1,true)
+	draw_arc(o,r-4,3.3,5.4,48,Color('adb2b3'),1.4,true)
 	for i in 61:
 		var u := Vector2.from_angle(deg_to_rad(135+4.5*i))
 		var major := i%10==0
-		draw_line(o+u*(r-11),o+u*(r-(22 if major else 16)),WHITE if second>=0 or i<50 else RED,2 if major else 1,true)
+		draw_line(o+u*(r-11),o+u*(r-(22 if major else (19 if i%5==0 else 16))),ink if air or i<50 else RED,2 if major else 1,true)
 		if major:
 			var p := o+u*(r-32)
-			text(p.x,p.y+4,str(roundi(limit*i/60.0)),12)
-	text(o.x,o.y+32,unit,12)
-	for v in [second,value]:
+			text(p.x,p.y+4,str(roundi(limit*i/60.0)),12,ink)
+	text(o.x,o.y+27,unit,13,ink)
+	for j in 2:
+		var v := second if j==0 else value
 		if v<0: continue
 		var u := Vector2.from_angle(deg_to_rad(135+270*minf(v/limit,1)))
-		var n := u.orthogonal()*3
-		draw_colored_polygon(PackedVector2Array([o-u*10+n,o+u*(r-12),o-u*10-n]),GOLD if v==value else WHITE)
+		var n := u.orthogonal()*2.5
+		draw_colored_polygon(PackedVector2Array([o-u*12+n,o+u*(r-13),o-u*12-n]),(INK if j else Color('b33122')) if air else Color('ffe893'))
 	draw_circle(o,7,INK)
 	draw_circle(o,4,Color('adb4b4'))
-	if second<0: text(o.x,o.y+56,'%.1f'%value,21,GOLD)
+	if not air:
+		box(Rect2(o.x-24,o.y+34,48,21),Color('080b0b'),2)
+		text(o.x,o.y+50,'%.1f'%value,16,Color('cce9d5'))
+
+const LAMPS := ['前照灯','副照灯','标志灯','仪表灯','司机室灯']
+
+func switches() -> void:
+	for x in [8,322]:
+		for y in [9,99]: screw(x,y)
+	for i in 5:
+		var x := 41+62*i
+		var on: bool = hud.lamps[i]
+		box(Rect2(x-10,22,22,50),Color('8c9193'),2)
+		box(Rect2(x-10,21,21,49),Color('101214'),2)
+		box(Rect2(x-8,24,17,43),Color('303336'),1)
+		text(x-20,32,'开',11,WHITE if on else Color('bfc3c5'))
+		text(x-20,68,'关',11,WHITE if not on else Color('bfc3c5'))
+		var y := 16 if on else 47
+		var base := 54 if on else 34
+		draw_colored_polygon(PackedVector2Array([Vector2(x-7,base),Vector2(x+8,base),Vector2(x+11,y+6),Vector2(x-11,y+6)]),Color('131518'))
+		box(Rect2(x-9,mini(base,y+9),15,absi(base-y-9)),Color('25292d'),2)
+		box(Rect2(x-12,y,24,20),Color('0b0c0e'),3)
+		box(Rect2(x-11,y+1,19,16),Color('22262a'),2)
+		box(Rect2(x-10,y+3,18,3),Color('747a7d'),1)
+		box(Rect2(x-10,y+5,18,2),WHITE,1)
+		draw_rect(Rect2(x-31.5,78.5,57,18),Color('d2d6d6'),false,1.0)
+		text(x-3,92,LAMPS[i],12)
+
+func electric_meter(power_kw: float) -> void:
+	# Ideal input current, ignoring losses and power factor; no live line-voltage model.
+	const KV := 25.0
+	var amps := power_kw/KV
+	badge(378,35,'网压 / 电流',76)
+	box(Rect2(341,45,74,153),Color('090b0e'),4)
+	box(Rect2(343,47,70,149),Color('42464a'),3)
+	box(Rect2(346,50,64,127),Color('131518'),2)
+	for side in [-1,1]:
+		var edge := PackedVector2Array()
+		for k in 61:
+			var t := k/60.0
+			edge.append(Vector2(378+side*(24+3*sin(PI*t)),168-109*t))
+		draw_polyline(edge,Color('edf1eb'),5,true)
+		var count := 30 if side<0 else 40
+		for k in range(count+1):
+			var t := float(k)/count
+			var pt := Vector2(378+side*(24+3*sin(PI*t)),168-109*t)
+			var major := k%(5 if side<0 else 10)==0
+			draw_line(pt,pt-Vector2(side*(8 if major else 5),0),WHITE,1,true)
+			if major: text(pt.x-side*(15 if side<0 else 16),pt.y+3,str(k if side<0 else k*10-200),9)
+		var ratio := KV/30.0 if side<0 else clampf((amps+200)/400,0,1)
+		var y := 168-109*ratio
+		var x: float = 378+side*(24+3*sin(PI*ratio))
+		draw_line(Vector2(x+side*4,y),Vector2(x-side*9,y),Color('71eabb'),3,true)
+	screw(350,186)
+	screw(406,186)
+	box(Rect2(357,180,42,13),Color('d6e6df'),1)
+	text(378,190,'kV     A',10,INK)
 
 func _draw() -> void:
+	if bank:
+		switches()
+		return
 	var sim: TrainSim = hud.driver_sim
 	if sim==null: return
 	if not right:
 		var pipe := 0 if sim.emergency else roundi(500-140*sim.brake)
 		var cyl := roundi(380*sim.cylinder_ratio())
-		dial(Vector2(103,100),89,sim.speed_kmh(),120,'km/h')
-		dial(Vector2(265,90),69,pipe,600,'kPa',cyl)
-		text(380,51,'风压 · 估算',12)
-		text(380,84,'列管 %03d'%pipe,15,GOLD)
-		text(380,115,'闸缸 %03d'%cyl,15)
-		text(310,181,'牵引力 %.1f kN    功率 %.0f kW'%[sim.last_te/1000,sim.power_kw()],13)
-		text(103,210,hud.speed_status_pill.text,14,RED if sim.emergency or sim.slipping else WHITE)
-		text(310,209,hud.distance_label.text,13)
+		plate(Rect2(9,9,416,204))
+		dial(Vector2(106,111),85,sim.speed_kmh(),120,'km/h')
+		dial(Vector2(268,111),71,pipe,600,'kPa',cyl)
+		electric_meter(sim.power_kw())
+		if hud.lamps[3]:
+			for o in [Vector2(106,111),Vector2(268,111)]:
+				draw_arc(o,78 if o.x==106 else 64,0,TAU,100,Color('ffdc8ebb'),3,true)
+		else: box(Rect2(19,22,393,177),Color('050b1322'),5)
 		return
+	for y in [0,179]:
+		plate(Rect2(10,y+10,276,149))
+		draw_line(Vector2(148,y+20),Vector2(148,y+149),Color('545759'),1)
 	for i in 4:
-		var x := 16+184*(i%2)
-		var y := 125*floori(i/2.0)
+		var x := 68+138*(i%2)
+		var y := 179*floori(i/2.0)
 		var v: float = [(sim.direction+1)*.5,sim.throttle,sim.brake,sim.independent][i]
-		text(x+32,y+29,['换向','速度手柄','大闸','小闸'][i],15)
-		text(x+125,y+29,['后退','中立','前进'][sim.direction+1] if i==0 else '%d%%'%roundi(v*100),16,GOLD)
-		box(Rect2(x,y+59,152,10),INK)
-		for k in (3 if i==0 else 11):
-			var dx: float = x+8+k*(68 if i==0 else 13.6)
-			draw_line(Vector2(dx,y+51),Vector2(dx,y+43 if i==0 or k%5==0 else y+47),WHITE,1,true)
-		var cx := x+8+136*v
-		box(Rect2(cx-15,y+49,30,31),Color('090d10'))
-		box(Rect2(cx-13,y+50,26,25),Color('343b41'))
-		box(Rect2(cx-11,y+51,22,3),Color('83898b'))
-		box(Rect2(cx-1.5,y+54,3,18),GOLD,1)
-		text(x+10,y+100,['后','零','缓解','缓解'][i],12)
-		if i==0: text(x+76,y+100,'中',12)
-		text(x+142,y+100,['前','牵引','全列','机车'][i],12)
+		var names := [['前','中','后'],['满','半','零'],['缓解','常用','全制'],['缓解','半制','全制']]
+		badge(x+11,y+144,['换 向','速度手柄','大 闸','小 闸'][i],76)
+		if i!=1:
+			rotary(i,1-v if i==0 else v,names[i])
+			continue
+		box(Rect2(x-18,y+23,36,101),Color('61676a'),10)
+		box(Rect2(x-17,y+24,34,99),Color('0b0d0e'),9)
+		box(Rect2(x-9,y+26,18,95),Color('020304'),7)
+		for k in 11:
+			var yy := y+34+k*7.8
+			draw_line(Vector2(x+20,yy),Vector2(x+(30 if k%5==0 else 25),yy),WHITE,1,true)
+			if k%5==0: text(x+48,yy+4,names[i][k/5],12)
+		var h := y+34+78*(1-v if i<2 else v)
+		var pivot := Vector2(x,y+75)
+		var head := Vector2(x-9,h)
+		for j in 5:
+			draw_circle(pivot,17-j*3,[Color('07090b'),Color('c4c8c7'),Color('494e50'),Color('17191a'),Color('afb2af')][j],true,-1,true)
+		draw_line(pivot+Vector2(4,3),head+Vector2(4,3),Color('000000aa'),15,true)
+		for j in 4:
+			var shift := Vector2(-j*1.3,0)
+			draw_line(pivot+shift,head+shift,[Color('32373c'),Color('969b9e'),WHITE,Color('868e90')][j],12-j*3,true)
+		grip(head,i)
+	for i in 3:
+		var y := [57,117,245][i] as int
+		box(Rect2(302,y-27,50,54),Color('1c2023'),6)
+		box(Rect2(305,y-25,44,46),Color('a2392c') if i==2 else Color('40464b'),4)
+		draw_line(Vector2(309,y-23),Vector2(345,y-23),Color('ffffff55'),2)
+		text(327,y+4,['鸣笛','视角','紧急'][i],14)
+	text(327,296,'大 %d%%'%roundi(sim.brake*100),12)
+	text(327,318,'小 %d%%'%roundi(sim.independent*100),12)
+
+const SWEEP := 0.76
+const STEEL := ['232831','616974','939ba7','dddfe3','f5f4f3','c2c7cb','989fab','727a85','525963','333a44','757e8a','a8acb4','343940']
+
+func hub(i: int) -> Vector2:
+	return Vector2(115+138*(i%2),74+179*floori(i/2.0))
+
+func steel_rod(a: Vector2,b: Vector2,r: float) -> void:
+	var normal := (b-a).normalized().orthogonal()
+	draw_line(a,b,Color('101216'),2*r+2,true)
+	for j in STEEL.size():
+		var shift := normal*r*(j/6.0-1)
+		draw_line(a+shift,b+shift,Color(STEEL[j]),r/6+.55,true)
+
+func rotary(i: int,v: float,labels: Array) -> void:
+	var o := hub(i)
+	draw_arc(o,68,PI-SWEEP,PI+SWEEP,64,Color('0c0e0f'),8,true)
+	for k in 11:
+		var u := Vector2.from_angle(PI+SWEEP*(1-k*.2))
+		draw_line(o+u*64,o+u*(74 if k%5==0 else 70),WHITE,1.5,true)
+		if k%5==0:
+			text(o.x+(-88 if k==5 else -5),o.y+4+(k-5)*9.6,labels[k/5],12)
+	var rim := ['111214','303337','181a1d','101113'] if i==0 else ['0a0c0e','bfc3c4','555b60','121619']
+	for j in 4:
+		draw_circle(o,24-j*2,Color(rim[j]),true,-1,true)
+	draw_set_transform(o,SWEEP*(1-2*v))
+	if i==0:
+		box(Rect2(-63,-4,65,8),Color('08090a'),3)
+		box(Rect2(-58,-3,50,2),Color('242629'),1)
+		box(Rect2(-76,-8,39,16),Color('060708'),6)
+		box(Rect2(-74,-7,36,7),Color('1e2022'),4)
+		box(Rect2(-72,-5,31,2),Color('383a3c'),1)
+		draw_circle(Vector2.ZERO,16,Color('050608'),true,-1,true)
+		draw_circle(Vector2.ZERO,14,Color('161719'),true,-1,true)
+	elif i==2:
+		# Polished round bar passes through the valve head, seen directly from above.
+		draw_circle(Vector2.ZERO,16,Color('777e88'),true,-1,true)
+		draw_circle(Vector2.ZERO,13,Color('c2c6cc'),true,-1,true)
+		steel_rod(Vector2(18,0),Vector2(-74,0),6)
+		steel_rod(Vector2(-16,0),Vector2(-73,0),8)
+		for d in [14,18,71]:
+			steel_rod(Vector2(-d,0),Vector2(-d-2,0),9)
+		steel_rod(Vector2(-74,0),Vector2(-76,0),7)
+	else:
+		steel_rod(Vector2.ZERO,Vector2(-23,5),4)
+		steel_rod(Vector2(-22,5),Vector2(-46,0),4)
+		for j in 24:
+			var t := j/23.0
+			var rad := 5+7*smoothstep(0,1,t)
+			var pt := Vector2(-40-24*t,0)
+			draw_circle(pt,rad,Color('08090b'),true,-1,true)
+			draw_circle(pt-Vector2(0,1),rad*.85,Color('1b1c20'),true,-1,true)
+		for j in 9:
+			draw_circle(Vector2(-64,-3),8-j,Color('202125').lerp(Color('67686b'),pow(j/9.0,3)),true,-1,true)
+		draw_circle(Vector2.ZERO,14,Color('555b61'),true,-1,true)
+		for j in 3:
+			var points := PackedVector2Array()
+			for k in 6:
+				points.append(Vector2.from_angle(TAU*k/6)*(13-2*j))
+			draw_colored_polygon(points,[Color('282c31'),Color('d4d7da'),Color('858e98')][j])
+	draw_set_transform(Vector2.ZERO)
+
+func grip(p: Vector2,i: int) -> void:
+	var w := [11,23,15,12][i] as int
+	var radius := 13 if i==0 else 6
+	box(Rect2(p.x-w+3,p.y-10,w*2,28),Color('00000099'),radius)
+	for k in 13:
+		var c := Color('090a0b').lerp(Color('54585b'),pow(1.0-absf(k-8)/9.0,3))
+		box(Rect2(p.x-w+k*.35,p.y-13+k*.24,w*2-k*.7,27-k*1.2),c,radius)
+	box(Rect2(p.x-w*.55,p.y-9,w*1.1,2),Color('ffffff66'),1)
+	if i>1: draw_line(p-Vector2(w-4,0),p+Vector2(w-4,0),Color('858789'),1)
 
 func _gui_input(event: InputEvent) -> void:
 	var sim: TrainSim = hud.driver_sim
 	if sim==null or hud.is_overlay_open(): return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		if bank:
+			var idx := floori((event.position.x-7)/62.0)
+			if event.pressed and idx>=0 and idx<5:
+				hud.lamps[idx] = not hud.lamps[idx]
+				hud.lamp_changed.emit(idx,hud.lamps[idx])
+				hud.instruments.queue_redraw()
+				queue_redraw()
+			return
 		drag = -1
-		if not event.pressed or fmod(event.position.y,125)>115: return
-		var col := int(event.position.x>=184)
-		if event.position.y<38 and col==0: return
-		drag = col+2*int(event.position.y>=125)
+		hud._on_touch_hold('emergency',false)
+		if not event.pressed: return
+		var p: Vector2 = event.position
+		if p.x>=290:
+			if absf(p.y-57)<27: hud._on_touch_tap('horn')
+			elif absf(p.y-117)<27: hud._on_touch_tap('camera_cycle')
+			elif absf(p.y-245)<27: hud._on_touch_hold('emergency',true)
+			return
+		if fmod(p.y,179)<15 or fmod(p.y,179)>130: return
+		drag = int(p.x>=148)+2*int(p.y>=179)
 	elif not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT): return
 	if drag<0: return
-	var v := clampf((event.position.x-24-184*(drag%2))/136.0,0,1)
+	var v := clampf((event.position.y-34-179*floori(drag/2.0))/78.0,0,1)
+	if drag!=1:
+		var delta: Vector2 = event.position-hub(drag)
+		if delta.length()<12 or delta.x>0: return
+		v = clampf(.5+atan2(delta.y,-delta.x)/(2*SWEEP),0,1)
 	match drag:
 		0:
-			if not sim.select_direction(roundi(v*2)-1): hud.show_toast('请停车并将速度手柄回零后换向')
-		1: sim.throttle = v
+			if not sim.select_direction(1-roundi(v*2)):
+				hud.show_toast('请停车并将速度手柄回零后换向')
+				drag = -1
+		1: sim.throttle = 1-v
 		2: sim.brake = v
 		3: sim.independent = v
 	queue_redraw()
-

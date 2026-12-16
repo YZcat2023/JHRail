@@ -409,6 +409,16 @@ func _add_tail_for_node(n: Node3D, tier: String) -> void:
 	add_child(tl)
 	tail_lights.append(tl)
 
+var cab_lamp := OmniLight3D.new()
+var lamp_groups := [[],[],[]]
+
+func switch_lamp(index: int, enabled: bool) -> void:
+	if index == 4:
+		cab_lamp.visible = enabled
+	elif index >= 0 and index < 3:
+		for light in lamp_groups[index]:
+			light.visible = enabled
+
 func _add_lights() -> void:
 	headlights.clear()
 	tail_lights.clear()
@@ -428,6 +438,28 @@ func _add_lights() -> void:
 			_add_spot_for_node(n as Node3D, tier)
 	if headlights.is_empty():
 		_add_default_headlights()
+	var half := _target_loco_length() * .5
+	for spot in headlights:
+		var tier: String = spot.get_meta('light_tier')
+		lamp_groups[{'l':0,'m':1,'s':2}[tier]].append(spot)
+	lamp_groups[2].append_array(tail_lights)
+	for group in 3:
+		if not lamp_groups[group].is_empty(): continue
+		for side in [-1,1]:
+			var lamp := SpotLight3D.new()
+			lamp.position = Vector3(side*1.0,2.3 if group!=0 else 3.7,-half-.1)
+			lamp.spot_range = [95,42,2][group]
+			lamp.spot_angle = [24,38,65][group]
+			lamp.light_energy = [3.0,1.4,.35][group]
+			lamp.light_color = Color('ffebcd')
+			add_child(lamp)
+			lamp_groups[group].append(lamp)
+	cab_lamp.position = Vector3(0,3.4,-half+3.4)
+	cab_lamp.omni_range = 3.3
+	cab_lamp.light_energy = 1.6
+	cab_lamp.light_color = Color('ffe6bc')
+	cab_lamp.visible = false
+	add_child(cab_lamp)
 
 # ---------------- 车窗雨滴（GLB window / SS1 窗框兜底） ----------------
 
