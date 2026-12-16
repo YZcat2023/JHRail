@@ -207,7 +207,7 @@ const SWEEP := 0.76
 const STEEL := ['232831','616974','939ba7','dddfe3','f5f4f3','c2c7cb','989fab','727a85','525963','333a44','757e8a','a8acb4','343940']
 
 func hub(i: int) -> Vector2:
-	return Vector2(115+138*(i%2),74+179*floori(i/2.0))
+	return Vector2(71,74) if i==0 else Vector2(93+138*(i%2),253)
 
 func steel_rod(a: Vector2,b: Vector2,r: float) -> void:
 	var normal := (b-a).normalized().orthogonal()
@@ -216,35 +216,60 @@ func steel_rod(a: Vector2,b: Vector2,r: float) -> void:
 		var shift := normal*r*(j/6.0-1)
 		draw_line(a+shift,b+shift,Color(STEEL[j]),r/6+.55,true)
 
+func plinth(o: Vector2, reverser: bool) -> void:
+	# Fixed engraved face, separate from the moving spindle.
+	draw_circle(o+Vector2(1,2),52,Color('08090b'),true,-1,true)
+	draw_circle(o,52,Color('585a5e') if reverser else Color('b4b0a7'),true,-1,true)
+	draw_circle(o,51,Color('18191d') if reverser else Color('101114'),true,-1,true)
+	draw_arc(o,50.5,PI,PI*1.65,48,Color('ffffff44'),1,true)
+	if not reverser:
+		for k in 60:
+			var u := Vector2.from_angle(k*TAU/60)
+			draw_line(o+u*49,o+u*(44 if k%5==0 else 47),Color('d7d3c7'),1,true)
+
+func reverser(o: Vector2,angle: float) -> void:
+	plinth(o,true)
+	for k in 3:
+		var pos := o-Vector2.from_angle(SWEEP*(1-k))*35
+		text(pos.x,pos.y+4,['后退','0','前进'][k],12)
+	draw_set_transform(o,angle)
+	box(Rect2(8,-4,54,8),Color('060709'),3)
+	box(Rect2(12,-3,42,2),Color('303136'),1)
+	box(Rect2(41,-9,32,18),Color('050608'),6)
+	box(Rect2(42,-8,30,11),Color('1b1c20'),5)
+	box(Rect2(45,-6,23,2),Color('37383b'),1)
+	for j in 4:
+		draw_circle(Vector2.ZERO,21-j,[Color('060709'),Color('323338'),Color('090a0c'),Color('202125')][j],true,-1,true)
+	# Plain triangular index, not the painted red emblem.
+	draw_polyline(PackedVector2Array([Vector2(-14,0),Vector2(7,-9),Vector2(7,9),Vector2(-14,0)]),Color('c2c3c4'),1.6,true)
+	draw_set_transform(Vector2.ZERO)
+
 func rotary(i: int,v: float,labels: Array) -> void:
 	var o := hub(i)
-	draw_arc(o,68,PI-SWEEP,PI+SWEEP,64,Color('0c0e0f'),8,true)
-	for k in 11:
-		var u := Vector2.from_angle(PI+SWEEP*(1-k*.2))
-		draw_line(o+u*64,o+u*(74 if k%5==0 else 70),WHITE,1.5,true)
-		if k%5==0:
-			text(o.x+(-88 if k==5 else -5),o.y+4+(k-5)*9.6,labels[k/5],12)
-	var rim := ['111214','303337','181a1d','101113'] if i==0 else ['0a0c0e','bfc3c4','555b60','121619']
-	for j in 4:
-		draw_circle(o,24-j*2,Color(rim[j]),true,-1,true)
-	draw_set_transform(o,SWEEP*(1-2*v))
+	var angle := SWEEP*(1-2*v)
 	if i==0:
-		box(Rect2(-63,-4,65,8),Color('08090a'),3)
-		box(Rect2(-58,-3,50,2),Color('242629'),1)
-		box(Rect2(-76,-8,39,16),Color('060708'),6)
-		box(Rect2(-74,-7,36,7),Color('1e2022'),4)
-		box(Rect2(-72,-5,31,2),Color('383a3c'),1)
-		draw_circle(Vector2.ZERO,16,Color('050608'),true,-1,true)
-		draw_circle(Vector2.ZERO,14,Color('161719'),true,-1,true)
-	elif i==2:
-		# Polished round bar passes through the valve head, seen directly from above.
-		draw_circle(Vector2.ZERO,16,Color('777e88'),true,-1,true)
-		draw_circle(Vector2.ZERO,13,Color('c2c6cc'),true,-1,true)
-		steel_rod(Vector2(18,0),Vector2(-74,0),6)
-		steel_rod(Vector2(-16,0),Vector2(-73,0),8)
-		for d in [14,18,71]:
-			steel_rod(Vector2(-d,0),Vector2(-d-2,0),9)
-		steel_rod(Vector2(-74,0),Vector2(-76,0),7)
+		reverser(o,-angle)
+		return
+	plinth(o,false)
+	for k in 3:
+		var pos := o+Vector2.from_angle(SWEEP*(1-k))*31
+		text(pos.x,pos.y+4,labels[k],11)
+	for j in 4:
+		draw_circle(o,18-j,[Color('9c9ea1'),Color('383a40'),Color('15171c'),Color('818890')][j],true,-1,true)
+	draw_set_transform(o,angle)
+	draw_line(Vector2(42,0),Vector2(50,0),GOLD,2.5,true)
+	if i==2:
+		# One-sided, round-ended polished handle, capped at the spindle.
+		steel_rod(Vector2.ZERO,Vector2(-34,0),5)
+		for j in 2:
+			var end := Vector2(-27-34*j,0)
+			draw_circle(end,10,Color('2a2d33'),true,-1,true)
+			draw_circle(end,9,Color('929ba5'),true,-1,true)
+			draw_circle(end+Vector2(-1,-2),6,Color('c3cbd1'),true,-1,true)
+		steel_rod(Vector2(-27,0),Vector2(-61,0),9)
+		draw_arc(Vector2(-61,0),8,PI,PI*1.5,18,Color('e5ebef'),2,true)
+		for j in 5:
+			draw_circle(Vector2.ZERO,14-j*2,[Color('42474f'),Color('e3e5e8'),Color('858d96'),Color('b0b7be'),Color('c5cbd1')][j],true,-1,true)
 	else:
 		steel_rod(Vector2.ZERO,Vector2(-23,5),4)
 		steel_rod(Vector2(-22,5),Vector2(-46,0),4)
@@ -302,8 +327,12 @@ func _gui_input(event: InputEvent) -> void:
 	var v := clampf((event.position.y-34-179*floori(drag/2.0))/78.0,0,1)
 	if drag!=1:
 		var delta: Vector2 = event.position-hub(drag)
-		if delta.length()<12 or delta.x>0: return
-		v = clampf(.5+atan2(delta.y,-delta.x)/(2*SWEEP),0,1)
+		if delta.length()<12: return
+		# The engraved scale and handle are on opposite sides of the spindle.
+		if (drag==0 and delta.x<0) or (drag!=0 and delta.x>0):
+			delta = -delta
+		var angle := atan2(-delta.y,delta.x) if drag==0 else atan2(-delta.y,-delta.x)
+		v = clampf(.5-angle/(2*SWEEP),0,1)
 	match drag:
 		0:
 			if not sim.select_direction(1-roundi(v*2)):
