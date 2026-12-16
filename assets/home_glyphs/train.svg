@@ -6,5 +6,6 @@
   <rect x="970" y="280" width="104" height="74" rx="8"/>
   <path d="M815 372H1107V403H815Z"/>
   <circle cx="863" cy="449" r="26"/><circle cx="1059" cy="449" r="26"/>
-  <path d="M838 516H882L818 586H775Z M1084 516H1040L1104 586H1147Z M824 548H1098V573H824Z"/>
+  <path d="M838 516H882L818 586H775Z M1084 516H1040L1104 586H1147Z"/>
+  <rect x="824" y="548" width="274" height="25"/>
 </svg>
