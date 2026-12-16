@@ -759,8 +759,8 @@ func _apply() -> void:
 			var fb: float = env.fog_depth_begin
 			var fe: float = env.fog_depth_end
 			fog_soft_mat.set_shader_parameter("blur_begin", fb + 2.0)
-			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.50)
-			fog_soft_mat.set_shader_parameter("max_radius_px", 34.0 * fog_k)
+			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.43)
+			fog_soft_mat.set_shader_parameter("max_radius_px", 46.0 * fog_k)
 
 	_apply_clouds3(cloud, precip_k, snow, overcast_k, storm, flash, low, day, wv, wind, fog_k)
 
