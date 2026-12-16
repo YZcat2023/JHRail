@@ -161,10 +161,10 @@ func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMe
 	if kind in [3,7]: wall=brick
 	if kind==5: wall=texture(0,'a39e91')
 	if kind==8: wall=brick
-	if kind==9: wall=texture(2,'d8cbb4')
-	if kind==10: wall=texture(2,'e6e2d8',1)
-	if kind==11: wall=texture(2,'a9c4c8',2)
-	if kind==12: wall=texture(2,'d9c49a',3)
+	if kind==9: wall=texture(2,'e2ded4')
+	if kind==10: wall=texture(2,'eeece6',1)
+	if kind==11: wall=texture(2,'e8e6de',2)
+	if kind==12: wall=texture(2,'e5ded0',3)
 	glass=PropMeshFactory.mat(Color('394b56'),.2,.23)
 	box(cement,0,.2,0,w+.13,.4,z*2+.12)
 	box(wall,0,(top+.4)/2,-z+.12,w,top-.4,.24)
