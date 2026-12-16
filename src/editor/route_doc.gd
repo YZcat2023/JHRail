@@ -1,0 +1,416 @@
+class_name JHRailRouteDoc
+extends RefCounted
+## 线路编辑文档：线路元数据、可编辑控制点、地表、景物/绿植、信号、环境基线与水系数据。
+## 不包含任何随机种子/骰子，也不包含车辆；线路编辑只维护静态世界本身。
+
+const SAVE_DIR := "user://editor/routes"
+const ACCENTS := [
+	{"id": "vermilion", "name": "朱砂", "color": Color(0.88, 0.34, 0.24), "hint": "老胡桃木 · 枪灰钢 · 黄铜刻度"},
+	{"id": "gold", "name": "鎏金", "color": Color(0.86, 0.68, 0.34), "hint": "暖金刻度 · 深胡桃木 · 哑光钢"},
+	{"id": "jade", "name": "青玉", "color": Color(0.34, 0.72, 0.62), "hint": "青玉色点缀 · 冷银拉丝钢"},
+]
+const WEATHER_OPTIONS := [
+	{"id": 0, "name": "晴"}, {"id": 1, "name": "多云"}, {"id": 2, "name": "阴"}, {"id": 3, "name": "雨"},
+	{"id": 4, "name": "雷雨"}, {"id": 5, "name": "雷暴"}, {"id": 6, "name": "雪"}, {"id": 7, "name": "雾"},
+]
+const SEASON_NAMES := ["春", "夏", "秋", "冬"]
+const GRASS_QUALITY_NAMES := {"off": "关闭", "low": "低", "medium": "中", "high": "高", "ultra": "极致"}
+const GROUND_TYPE_IDS := ["meadow", "saline", "alpine", "bare", "wetland", "desert", "tundra", "snowfield"]
+const ACCESSORY_SPECS := [
+	{"id": "catenary", "name": "接触网", "hint": "沿轨道布置支柱、腕臂与接触悬挂导线；排除区间不立支柱、不架导线。"},
+	{"id": "fence", "name": "围栏", "hint": "沿轨道两侧连续布置路侧围栏；排除区间整段留空。"},
+]
+
+var route_id := "custom_route"
+var code := "JH-2000"
+var name := "京沪·千禧试验线"
+var tagline := "新世纪的第一班电力客车"
+var year := "2000.12"
+var accent := "vermilion"
+var control_points: Array[Vector2] = []
+var speed_limit_kmh := 90.0
+var sleeper_spacing_m := 0.6
+var mast_spacing_m := 45.0
+var ground := {"surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
+var scenery := {"density": 1.0, "tree_density": 1.0, "near_density": 1.0, "house_density": 1.0, "weights": {}, "manual": []}
+var grass_quality := "medium"
+var signal_layout := {"block_count": 6, "offset_ratio": 0.35}
+var env := {"time_hours": 6.5, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
+var water := {"bodies": [], "dig": [], "version": 0}
+## 线路附属品：整段应用 + 按控制点圈出的排除区间（[start_idx, end_idx]，沿递增索引方向）。
+var accessories := {
+	"catenary": {"enabled": true, "exclusions": []},
+	"fence": {"enabled": false, "exclusions": [], "style": 0},
+}
+
+static func accessory_name(id: String) -> String:
+	for spec in ACCESSORY_SPECS:
+		if String(spec["id"]) == id:
+			return String(spec["name"])
+	return id
+
+func _accessory_state(id: String) -> Dictionary:
+	if not accessories.has(id) or not (accessories[id] is Dictionary):
+		accessories[id] = {"enabled": id == "catenary", "exclusions": []}
+	var st: Dictionary = accessories[id]
+	if not (st.get("exclusions", []) is Array):
+		st["exclusions"] = []
+	return st
+
+func accessory_enabled(id: String) -> bool:
+	return bool(_accessory_state(id).get("enabled", false))
+
+func set_accessory_enabled(id: String, enabled: bool) -> void:
+	_accessory_state(id)["enabled"] = enabled
+
+func accessory_exclusions(id: String) -> Array:
+	var raw = _accessory_state(id)["exclusions"]
+	return raw if raw is Array else []
+
+func add_accessory_exclusion(id: String, a: int, b: int) -> bool:
+	var n := control_points.size()
+	if n < 3:
+		return false
+	var ia := posmod(a, n)
+	var ib := posmod(b, n)
+	if ia == ib:
+		return false
+	var exs := accessory_exclusions(id)
+	for pair in exs:
+		if pair is Array and int(pair[0]) == ia and int(pair[1]) == ib:
+			return false
+	exs.append([ia, ib])
+	return true
+
+func remove_accessory_exclusion(id: String, idx: int) -> bool:
+	var exs := accessory_exclusions(id)
+	if idx < 0 or idx >= exs.size():
+		return false
+	exs.remove_at(idx)
+	return true
+
+func _shift_accessory_exclusions_for_insert(insert_at: int) -> void:
+	for spec in ACCESSORY_SPECS:
+		var exs := accessory_exclusions(String(spec["id"]))
+		for k in exs.size():
+			var pair = exs[k]
+			if not (pair is Array) or (pair as Array).size() < 2:
+				continue
+			var a := int(pair[0])
+			var b := int(pair[1])
+			if a >= insert_at:
+				a += 1
+			if b >= insert_at:
+				b += 1
+			exs[k] = [a, b]
+
+func _drop_accessory_exclusions_at(removed_idx: int) -> void:
+	for spec in ACCESSORY_SPECS:
+		var exs := accessory_exclusions(String(spec["id"]))
+		var kept: Array = []
+		for pair in exs:
+			if not (pair is Array) or (pair as Array).size() < 2:
+				continue
+			var a := int(pair[0])
+			var b := int(pair[1])
+			if a == removed_idx or b == removed_idx:
+				continue
+			if a > removed_idx:
+				a -= 1
+			if b > removed_idx:
+				b -= 1
+			kept.append([a, b])
+		exs.clear()
+		exs.append_array(kept)
+
+## 返回该附属品当前允许铺设的弧长区段 [Vector2(start_s, end_s)]。
+## 关闭或整环被排除时返回 []；区段 end 允许超过 track.length 一次以跨环缝。
+func accessory_allowed_spans(track: TrackPath, id: String) -> Array:
+	if not accessory_enabled(id):
+		return []
+	if track == null or track.length <= 0.0:
+		return []
+	var length := track.length
+	var n := control_points.size()
+	var cs := track.control_point_offsets()
+	if n < 3 or cs.size() != n:
+		return [Vector2(0.0, length)]
+	var intervals: Array = []
+	for pair in accessory_exclusions(id):
+		if not (pair is Array) or (pair as Array).size() < 2:
+			continue
+		var a := int(pair[0])
+		var b := int(pair[1])
+		if a < 0 or b < 0 or a >= n or b >= n or a == b:
+			continue
+		var sa := cs[a]
+		var sb := cs[b]
+		if absf(sb - sa) <= 0.05:
+			continue
+		if sb > sa:
+			intervals.append(Vector2(sa, sb))
+		else:
+			intervals.append(Vector2(sa, length))
+			intervals.append(Vector2(0.0, sb))
+	if intervals.is_empty():
+		return [Vector2(0.0, length)]
+	intervals.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.x < y.x)
+	var merged: Array = []
+	for raw in intervals:
+		var iv: Vector2 = raw
+		if iv.y - iv.x <= 0.05:
+			continue
+		if merged.is_empty():
+			merged.append(iv)
+			continue
+		var last: Vector2 = merged[merged.size() - 1]
+		if iv.x > last.y + 0.05:
+			merged.append(iv)
+		else:
+			last.y = maxf(last.y, iv.y)
+			merged[merged.size() - 1] = last
+	if merged.is_empty():
+		return [Vector2(0.0, length)]
+	var spans: Array = []
+	var m := merged.size()
+	var first: Vector2 = merged[0]
+	for k in m:
+		var cur: Vector2 = merged[k]
+		var next_start := 0.0
+		if k == m - 1:
+			next_start = first.x + length
+		else:
+			var nxt: Vector2 = merged[k + 1]
+			next_start = nxt.x
+		if next_start - cur.y > 0.5:
+			spans.append(Vector2(cur.y, next_start))
+	if spans.size() == 1:
+		var only: Vector2 = spans[0]
+		if only.x <= 0.5 and only.y >= length - 0.5:
+			return [Vector2(0.0, length)]
+	return spans
+
+static func normalize_accent(id: String) -> String:
+	var raw := id.strip_edges().to_lower()
+	if raw == "vermillion" or raw == "dim_placeholder" or raw == "":
+		return "vermilion"
+	for a in ACCENTS:
+		if String(a["id"]) == raw:
+			return raw
+	return "vermilion"
+
+static func accent_spec(id: String) -> Dictionary:
+	var nid := normalize_accent(id)
+	for a in ACCENTS:
+		if String(a["id"]) == nid:
+			return a
+	return ACCENTS[0]
+
+func reset_default_loop(radius: float = 230.0, n_points: int = 32) -> void:
+	control_points.clear()
+	for i in n_points:
+		var th := TAU * float(i) / float(n_points)
+		var r := radius * (1.0 + 0.07 * sin(3.0 * th + 0.4) + 0.035 * cos(5.0 * th))
+		control_points.append(Vector2(cos(th) * r, sin(th) * r))
+
+static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
+	var doc := JHRailRouteDoc.new()
+	doc.route_id = String(route.get("id", "custom_route"))
+	doc.code = String(route.get("code", "JH-2000")).to_upper()
+	doc.name = String(route.get("name", "自定义环线"))
+	doc.tagline = String(route.get("tagline", ""))
+	doc.year = String(route.get("year", "2000.12"))
+	doc.accent = normalize_accent(String(route.get("accent", "dim_placeholder")))
+	if track != null:
+		doc.control_points = track.control_points_xz()
+	if doc.control_points.size() < 6:
+		doc.reset_default_loop()
+	# 给三条内置线路不同的初始地表类型，便于一打开就能看到具体类型的效果
+	match doc.route_id:
+		"chengyu_1999":
+			doc.ground["surface_type"] = "alpine"
+			doc.ground["relief_strength"] = 1.35
+		"guangnan_2001":
+			doc.ground["surface_type"] = "wetland"
+			doc.env["weather"] = 1
+			doc.env["temp_c"] = 18.0
+			doc.env["snow_cm"] = 5.0
+		_:
+			doc.ground["surface_type"] = "meadow"
+	return doc
+
+static func default_catalog_route() -> Dictionary:
+	return {"id": "jinghu_2000", "code": "JH-2000", "name": "京沪·千禧试验线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
+
+func build_track(p_track: TrackPath) -> void:
+	if control_points.size() < 3:
+		reset_default_loop()
+	p_track.from_control_points(control_points)
+
+func point_count() -> int:
+	return control_points.size()
+
+func move_point(idx: int, x: float, z: float) -> void:
+	if idx < 0 or idx >= control_points.size():
+		return
+	control_points[idx] = Vector2(clampf(x, -440.0, 440.0), clampf(z, -440.0, 440.0))
+
+func add_point_after(idx: int) -> int:
+	if control_points.size() == 0:
+		reset_default_loop()
+		return control_points.size() - 1
+	if control_points.size() >= 72:
+		return clampi(idx, 0, control_points.size() - 1)
+	var i := posmod(idx, control_points.size())
+	var a := control_points[i]
+	var b := control_points[(i + 1) % control_points.size()]
+	var np := (a + b) * 0.5
+	control_points.insert(i + 1, np)
+	_shift_accessory_exclusions_for_insert(i + 1)
+	return i + 1
+
+func remove_point(idx: int) -> int:
+	if control_points.size() <= 8:
+		return clampi(idx, 0, control_points.size() - 1)
+	var i := clampi(idx, 0, control_points.size() - 1)
+	control_points.remove_at(i)
+	_drop_accessory_exclusions_at(i)
+	return mini(i, control_points.size() - 1)
+
+func set_code(value: String) -> void:
+	code = value.strip_edges().to_upper().substr(0, 16)
+
+func set_accent(id: String) -> void:
+	accent = normalize_accent(id)
+
+func to_dict() -> Dictionary:
+	var pts: Array = []
+	for p in control_points:
+		pts.append([p.x, p.y])
+	var g := ground.duplicate(true)
+	g["surface_type"] = String(g.get("surface_type", "meadow"))
+	return {
+		"kind": "jhrail_route", "version": 1,
+		"route_id": route_id, "code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
+		"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
+		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
+		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
+		"signal": signal_layout.duplicate(true), "env": env.duplicate(true), "water": water.duplicate(true),
+		"accessories": accessories.duplicate(true),
+	}
+
+static func from_dict(d: Dictionary) -> JHRailRouteDoc:
+	var doc := JHRailRouteDoc.new()
+	doc.route_id = String(d.get("route_id", doc.route_id))
+	doc.code = String(d.get("code", doc.code)).to_upper()
+	doc.name = String(d.get("name", doc.name))
+	doc.tagline = String(d.get("tagline", doc.tagline))
+	doc.year = String(d.get("year", doc.year))
+	doc.accent = normalize_accent(String(d.get("accent", doc.accent)))
+	doc.control_points.clear()
+	var pts: Array = d.get("control_points", [])
+	for raw in pts:
+		if raw is Array and (raw as Array).size() >= 2:
+			doc.control_points.append(Vector2(float(raw[0]), float(raw[1])))
+	if doc.control_points.size() < 6:
+		doc.reset_default_loop()
+	doc.speed_limit_kmh = float(d.get("speed_limit_kmh", doc.speed_limit_kmh))
+	doc.sleeper_spacing_m = clampf(float(d.get("sleeper_spacing_m", doc.sleeper_spacing_m)), 0.45, 1.0)
+	doc.mast_spacing_m = clampf(float(d.get("mast_spacing_m", doc.mast_spacing_m)), 25.0, 90.0)
+	var g: Dictionary = d.get("ground", {})
+	for k in g.keys():
+		doc.ground[k] = g[k]
+	if not GROUND_TYPE_IDS.has(String(doc.ground.get("surface_type", "meadow"))):
+		doc.ground["surface_type"] = "meadow"
+	var sc: Dictionary = d.get("scenery", {})
+	for k in sc.keys():
+		doc.scenery[k] = sc[k]
+	var gq := String(d.get("grass_quality", doc.grass_quality))
+	doc.grass_quality = gq if GRASS_QUALITY_NAMES.has(gq) else "medium"
+	var sg: Dictionary = d.get("signal", {})
+	for k in sg.keys():
+		doc.signal_layout[k] = sg[k]
+	var ev: Dictionary = d.get("env", {})
+	for k in ev.keys():
+		doc.env[k] = ev[k]
+	doc.env["weather"] = clampi(int(doc.env.get("weather", 0)), 0, 7)
+	doc.env["season"] = clampi(int(doc.env.get("season", 1)), 0, 3)
+	doc.env["snow_cm"] = clampf(float(doc.env.get("snow_cm", 8.0)), 5.0, 26.0)
+	doc.env["temp_c"] = clampf(float(doc.env.get("temp_c", 0.0)), -20.0, 40.0)
+	doc.env["time_hours"] = fposmod(float(doc.env.get("time_hours", 6.5)), 24.0)
+	var wt: Dictionary = d.get("water", {})
+	for k in wt.keys():
+		doc.water[k] = wt[k]
+	var acc: Dictionary = d.get("accessories", {}) if d.get("accessories", {}) is Dictionary else {}
+	for spec in ACCESSORY_SPECS:
+		var aid := String(spec["id"])
+		var st := doc._accessory_state(aid)
+		var src = acc.get(aid, null)
+		if not (src is Dictionary):
+			continue
+		st["enabled"] = bool(src.get("enabled", aid == "catenary"))
+		if aid == "fence":
+			st["style"] = clampi(int(src.get("style", 0)), 0, 5)
+		var exs: Array = []
+		var raw_exs = src.get("exclusions", [])
+		if raw_exs is Array:
+			for pair in raw_exs:
+				if not (pair is Array) or (pair as Array).size() < 2:
+					continue
+				var a := int(pair[0])
+				var b := int(pair[1])
+				if a >= 0 and b >= 0 and a < doc.control_points.size() and b < doc.control_points.size() and a != b:
+					exs.append([a, b])
+		st["exclusions"] = exs
+	return doc
+
+func doc_path() -> String:
+	return "%s/%s.json" % [SAVE_DIR, route_id.validate_filename()]
+
+static func saved_path(route_id: String) -> String:
+	return "%s/%s.json" % [SAVE_DIR, route_id.validate_filename()]
+
+static func has_saved(route_id: String) -> bool:
+	return FileAccess.file_exists(saved_path(route_id))
+
+func save_to_disk() -> String:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SAVE_DIR))
+	var path := doc_path()
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(to_dict(), "\t"))
+		f.close()
+	return path
+
+static func load_saved(route_id: String) -> JHRailRouteDoc:
+	var path := saved_path(route_id)
+	if not FileAccess.file_exists(path):
+		return null
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if parsed is Dictionary:
+		return from_dict(parsed)
+	return null
+
+static func list_saved_ids() -> PackedStringArray:
+	var out := PackedStringArray()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SAVE_DIR))
+	var dir := DirAccess.open(SAVE_DIR)
+	if dir == null:
+		return out
+	for name in dir.get_files():
+		if name.ends_with(".json"):
+			out.append(name.get_basename())
+	out.sort()
+	return out
+
+func terrain_params() -> Dictionary:
+	return {
+		"surface_type": String(ground.get("surface_type", "meadow")),
+		"relief_strength": float(ground.get("relief_strength", 1.0)),
+		"relief_scale": float(ground.get("relief_scale", 1.0)),
+		"leveling_width": float(ground.get("leveling_width", 22.0)),
+		"tunnel_trigger_m": clampf(float(ground.get("tunnel_trigger_m", 7.5)), 7.5, 14.0),
+	}
+
+func environment_params() -> Dictionary:
+	return env.duplicate(true)
