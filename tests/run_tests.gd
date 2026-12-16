@@ -201,6 +201,7 @@ func _test_weather_vehicle_rain() -> void:
 		tcur = tcur.next_pass
 		tguard += 1
 	PropMeshFactory.update_runoff(0.0, 0.0)
+	ok(paths.find("res://src/weather/environment_grime.gdshader") == 0 and paths.count("res://src/weather/environment_grime.gdshader") == 1 and paths.find("res://src/weather/snow_coat.gdshader") == 1, "固定旧化仅一次，位于积雪前")
 	var i_wet := paths.find("res://src/weather/surface_puddle.gdshader")
 	var i_bead := paths.find("res://src/weather/vehicle_rain_beads.gdshader")
 	var i_run := paths.find("res://src/weather/runoff.gdshader")

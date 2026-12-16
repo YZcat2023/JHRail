@@ -162,6 +162,27 @@ static func _apply_wind(sm: ShaderMaterial, s: float, d: Vector2) -> void:
 	sm.set_shader_parameter("wind_strength", 0.06 + 0.36 * s)
 	sm.set_shader_parameter("wind_speed", 0.85 + 1.5 * s)
 
+## Keep weather passes intact. Negative transparent priority draws dirt under snow.
+const GRIME := preload("res://src/weather/environment_grime.gdshader")
+
+static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2D = null) -> void:
+	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
+		return
+	if base.next_pass is ShaderMaterial and base.next_pass.shader == GRIME:
+		return
+	var coat := ShaderMaterial.new()
+	coat.shader = GRIME
+	coat.set_shader_parameter("grime_mask", preload("res://assets/textures/weather/grime_mask.png"))
+	if ledges != null:
+		coat.set_shader_parameter("ledge_map", ledges)
+	coat.render_priority = -1
+	coat.set_shader_parameter("vehicle_mode", vehicle)
+	coat.set_shader_parameter("grime_strength", 0.62 if vehicle else 0.42)
+	coat.next_pass = base.next_pass
+	base.next_pass = coat
+	if _runoff_tails.erase(base.get_instance_id()):
+		_runoff_tails[coat.get_instance_id()] = weakref(coat)
+
 static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
 	if mat == null or mat.has_meta("jhrail_snow_coat"):
 		return
@@ -231,11 +252,49 @@ static func _attach_vehicle_beads_after(base: Material) -> void:
 	_surface_wet_mats.append(wm)
 	_vehicle_bead_mats.append(wm)
 
+# One static edge map per car. Four strips represent +X, -X, +Z, -Z.
+# Each texel stores the height and depth interval of the closest ledge above it.
+static func _ledge_map(boxes: Array[AABB]) -> Texture2D:
+	var image := Image.create(512, 512, false, Image.FORMAT_RGBAH)
+	boxes.sort_custom(func(a: AABB, b: AABB): return a.position.y > b.position.y)
+	for box in boxes:
+		var y := box.position.y
+		if box.size.y > 1.25 or y < 0.12 or y > 6.0:
+			continue
+		for side in 4:
+			var axis := 0 if side < 2 else 2
+			var along := 2 - axis
+			if box.size[along] < 0.23 or box.size[along] < box.size.y * 0.65:
+				continue
+			var extent := 16.0 if axis == 0 else 4.0
+			var x0 := clampi(floori(256 + 256 * box.position[along] / extent), 0, 512)
+			var x1 := clampi(ceili(256 + 256 * box.end[along] / extent), 0, 512)
+			var top := ceili(y * 128 / 6.0)
+			var bottom := maxi(0, top - 31)
+			var front := box.end[axis] if side % 2 == 0 else -box.position[axis]
+			var back := front - box.size[axis]
+			if front > 0.0 and x1 > x0:
+				image.fill_rect(Rect2i(x0, side * 128 + bottom, x1 - x0, top - bottom), Color(y, front, back, 1))
+	return ImageTexture.create_from_image(image)
+
+static func _collect_ledges(node: Node, parent_frame: Transform3D, boxes: Array[AABB]) -> void:
+	var frame := parent_frame
+	if node is Node3D and not node.get_parent() is TrailerVisual:
+		frame = parent_frame * node.transform
+	if node is MeshInstance3D and node.mesh != null and node.visible:
+		boxes.append(frame * node.mesh.get_aabb())
+	for child in node.get_children():
+		_collect_ledges(child, frame, boxes)
+
 ## 给任意节点子树里的不透明 MeshInstance3D 材质挂 snow_coat next_pass；
 ## vehicle_beads=true 时仅给车漆材质追加雨水层（不改 GLB / 程序化网格及其 UV）。
-static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false) -> void:
+static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, rest: Transform3D = Transform3D.IDENTITY, ledges: Texture2D = null) -> void:
 	if root == null:
 		return
+	if vehicle_beads and ledges == null and not root is TrailerVisual:
+		var boxes: Array[AABB] = []
+		_collect_ledges(root, rest, boxes)
+		ledges = _ledge_map(boxes)
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		if mi.has_meta("solid_snow"):
@@ -254,8 +313,23 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false) ->
 		elif mi.mesh != null:
 			for s in mi.mesh.get_surface_count():
 				_attach_snow_coat(_wet_surface(mi.get_active_material(s)), vehicle_beads)
+		if mi.mesh != null:
+			for surface in mi.mesh.get_surface_count():
+				var base := mi.get_active_material(surface)
+				attach_grime(base, vehicle_beads, ledges)
+			# Freeze the part-to-car transform once, including import scale and orientation.
+			var frame := (rest * mi.transform) if vehicle_beads else Transform3D.IDENTITY
+			var rows := frame.basis.transposed()
+			for i in 3:
+				var r := rows[i]
+				mi.set_instance_shader_parameter("grime_row%d" % i, Vector4(r.x, r.y, r.z, frame.origin[i]))
+			if not vehicle_beads:
+				mi.set_instance_shader_parameter("grime_floor", mi.mesh.get_aabb().position.y)
+	var child_frame := rest
+	if root is Node3D and not root is TrailerVisual and not root.get_parent() is TrailerVisual:
+		child_frame = rest * root.transform
 	for c in root.get_children():
-		attach_snow_coat_to_tree(c, vehicle_beads)
+		attach_snow_coat_to_tree(c, vehicle_beads, child_frame, ledges)
 
 static func set_snow_coat(snow_cover: float, thickness_m: float, wind_vec: Vector2) -> void:
 	var cov := clampf(snow_cover, 0.0, 1.0)

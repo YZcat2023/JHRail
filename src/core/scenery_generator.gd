@@ -127,6 +127,7 @@ func _ensure_meshes() -> void:
 			e["_mesh"] = mesh
 			SurfaceNormalManager.apply_to_mesh(mesh, e, String(e.get("plugin_id", "builtin")))
 			for surface in mesh.get_surface_count():
+				PropMeshFactory.attach_grime(mesh.surface_get_material(surface))
 				PropMeshFactory.attach_runoff(mesh.surface_get_material(surface))
 		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
 			var far_mesh = (e["builder_far"] as Callable).call()
@@ -368,6 +369,11 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "MM_" + String(t)
 		mmi.multimesh = mm
+		mmi.set_instance_shader_parameter("grime_floor", mm.mesh.get_aabb().position.y)
+		if mm.mesh.has_meta("rain_eaves"):
+			var edges: PackedVector3Array = mm.mesh.get_meta("rain_eaves")
+			if edges.size() >= 2:
+				mmi.set_instance_shader_parameter("grime_eave", Vector3(absf(edges[0].x), edges[0].y, absf(edges[0].z)))
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(entry["shadow"]) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if has_far:
 			mmi.visibility_range_end = 250.0
