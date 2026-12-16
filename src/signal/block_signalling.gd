@@ -1,16 +1,13 @@
 class_name BlockSignalling
 extends RefCounted
-## 1980 年代中国铁路三显示自动闭塞的纯逻辑模型。
-## - 轨道电路闭路式检查：分区空闲→轨道继电器吸起；列车占用/断轨→落下。
-## - 三显示：红灯=本分区占用；黄灯=本分区空闲、下一分区占用；绿灯=本分区及下一分区均空闲。
-## - 灯丝监督：绿灯或黄灯断丝→自动转红灯；红灯断丝→禁止开放并灭灯，按停车办理。
-## 该模型不包含道岔与站内进路联锁，站内 6502 逻辑见调研文档中的边界说明。
+## 游戏四显示闭塞。红黄引导和白灯仅在指定分区试验。
+const GUIDE_KMH := 25.0
 
-enum Aspect { RED = 0, YELLOW = 1, GREEN = 2, DARK = 3 }
+enum Aspect { RED = 0, YELLOW = 1, GREEN = 2, DARK = 3, GREEN_YELLOW = 4, RED_YELLOW = 5, WHITE = 6 }
 
-const ASPECT_NAMES := ["红灯", "黄灯", "绿灯", "灭灯"]
-const ASPECT_SHORT := ["红", "黄", "绿", "灭"]
-const ASPECT_CODES := ["R", "Y", "G", "D"]
+const ASPECT_NAMES := ["红灯", "黄灯", "绿灯", "灭灯", "绿黄灯", "红黄灯", "白灯"]
+const ASPECT_SHORT := ["红", "黄", "绿", "灭", "绿黄", "红黄", "白"]
+const ASPECT_CODES := ["R", "Y", "G", "D", "GY", "RY", "W"]
 const LAMP_RED := 0
 const LAMP_YELLOW := 1
 const LAMP_GREEN := 2
@@ -27,6 +24,10 @@ var train_occupied := PackedByteArray()
 var manual_occupied := PackedByteArray()
 var command_aspects := PackedInt32Array()
 var aspects := PackedInt32Array()
+var guide_index := -1
+var white_index := -1
+## 解挂后留在轨道上的车列：每项 {head_s, length}，与运行列车一起计入 train_occupied。
+var extra_segments: Array = []
 ## 展平存储：索引 = signal_index * 3 + lamp_index（0 红、1 黄、2 绿）。
 var lamp_faults := PackedByteArray()
 
@@ -39,6 +40,8 @@ func configure(p_track_length: float, p_block_count: int = DEFAULT_BLOCK_COUNT, 
 	train_occupied.resize(block_count)
 	manual_occupied.resize(block_count)
 	command_aspects.resize(block_count)
+	guide_index = -1
+	white_index = -1
 	aspects.resize(block_count)
 	lamp_faults.resize(block_count * 3)
 	for i in block_count:
@@ -49,6 +52,7 @@ func configure(p_track_length: float, p_block_count: int = DEFAULT_BLOCK_COUNT, 
 		aspects[i] = Aspect.GREEN
 	for i in block_count * 3:
 		lamp_faults[i] = 0
+	extra_segments.clear()
 
 func signal_boundary(signal_index: int) -> float:
 	var i := posmod(signal_index, block_count)
@@ -91,19 +95,30 @@ func signal_order_from(s: float) -> Array:
 	order.sort_custom(func(a, b) -> bool: return float(a["distance"]) < float(b["distance"]))
 	return order
 
-func update_train_occupancy(head_s: float, train_length: float = 0.0) -> void:
+func set_extra_segments(items: Array) -> void:
+	extra_segments = items.duplicate(true)
+
+func _mark_train_segment(head_s: float, train_length: float, out_bits: PackedByteArray) -> void:
 	var length := clampf(train_length, 0.0, track_length - 0.01)
 	var tail_s := head_s - length
 	for i in block_count:
-		train_occupied[i] = 0
 		var b := signal_boundary(i)
 		var base := int(floor((head_s - b) / track_length))
 		for k in range(base - 1, base + 2):
 			var bs := b + float(k) * track_length
 			var be := bs + block_length
 			if head_s >= bs - 0.000000001 and tail_s < be - 0.000000001:
-				train_occupied[i] = 1
+				out_bits[i] = 1
 				break
+
+func update_train_occupancy(head_s: float, train_length: float = 0.0) -> void:
+	for i in block_count:
+		train_occupied[i] = 0
+	_mark_train_segment(head_s, train_length, train_occupied)
+	for item in extra_segments:
+		if item is Dictionary:
+			var seg: Dictionary = item
+			_mark_train_segment(float(seg.get("head_s", 0.0)), float(seg.get("length", 0.0)), train_occupied)
 
 func recompute_aspects() -> void:
 	# 先把所有区段的轨道继电器状态合并完毕，再判下一区段；否则环线末尾会读到上一轮旧状态。
@@ -112,9 +127,13 @@ func recompute_aspects() -> void:
 	for i in block_count:
 		var cmd := Aspect.GREEN
 		if occupied[i] != 0:
-			cmd = Aspect.RED
+			cmd = Aspect.RED_YELLOW if i == guide_index and train_occupied[i] == 0 else Aspect.RED
+		elif i == white_index:
+			cmd = Aspect.WHITE
 		elif occupied[(i + 1) % block_count] != 0:
 			cmd = Aspect.YELLOW
+		elif occupied[(i + 2) % block_count] != 0:
+			cmd = Aspect.GREEN_YELLOW
 		command_aspects[i] = cmd
 		aspects[i] = _resolve_lamp_fault(i, cmd)
 
@@ -124,9 +143,9 @@ func _resolve_lamp_fault(signal_index: int, commanded: int) -> int:
 		return Aspect.DARK
 	if commanded == Aspect.RED:
 		return Aspect.RED
-	if commanded == Aspect.YELLOW and lamp_faults[signal_index * 3 + LAMP_YELLOW] != 0:
+	if (commanded == Aspect.YELLOW or commanded == Aspect.GREEN_YELLOW or commanded == Aspect.RED_YELLOW) and lamp_faults[signal_index * 3 + LAMP_YELLOW] != 0:
 		return Aspect.RED
-	if commanded == Aspect.GREEN and lamp_faults[signal_index * 3 + LAMP_GREEN] != 0:
+	if (commanded == Aspect.GREEN or commanded == Aspect.GREEN_YELLOW) and lamp_faults[signal_index * 3 + LAMP_GREEN] != 0:
 		return Aspect.RED
 	return commanded
 
@@ -137,10 +156,16 @@ func refresh(head_s: float, train_length: float = 0.0) -> void:
 func set_manual_occupied(block_index: int, value: bool) -> void:
 	if block_index < 0 or block_index >= block_count:
 		return
+	if block_index == guide_index and not value:
+		guide_index = -1
+	if block_index == white_index and value:
+		white_index = -1
 	manual_occupied[block_index] = 1 if value else 0
 	recompute_aspects()
 
 func clear_manual_occupancy() -> void:
+	guide_index = -1
+	white_index = -1
 	for i in block_count:
 		manual_occupied[i] = 0
 	recompute_aspects()

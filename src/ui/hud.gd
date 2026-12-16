@@ -8,7 +8,6 @@ extends CanvasLayer
 signal route_requested(route_id: String, seed_value: int)
 signal scenery_density_changed(density: float)
 signal reseed_scenery_requested
-signal camera_mode_requested(mode: int)
 signal camera_cycle_requested
 signal train_reset_requested
 signal horn_requested
@@ -18,6 +17,7 @@ signal signal_quick_test_requested(kind: String)
 signal signal_trip_ack_requested
 signal touch_drive_toggled(enabled: bool)
 signal theme_refreshed
+signal home_page_requested(page_id: String)
 
 const PAGE_ORDER := ["routes", "signals", "vehicles", "plugins", "diagram"]
 const PAGE_META := {
@@ -34,7 +34,7 @@ const PAGE_META := {
 	"vehicles": {
 		"kicker": "CONTROL CONSOLE / 03",
 		"title": "车辆",
-		"subtitle": "韶山1型 0809 号机车、观察视角与触屏驾驶。",
+		"subtitle": "韶山1型 0809 号机车、绕车观察与触屏驾驶。",
 	},
 	"plugins": {
 		"kicker": "CONTROL CONSOLE / 04",
@@ -57,6 +57,7 @@ var train_diagram: JHRailTrainDiagram
 var gui_context: JHRailGuiContext
 var theme: JHRailMillenniumTheme
 var prefs: Dictionary = {}
+var key_bindings: JHRailKeyBindings
 
 var root: Control
 var hud_layer_root: Control
@@ -69,7 +70,6 @@ var sidebar_panel: PanelContainer
 var sidebar_art: JHRailY2KBackdrop
 var sidebar_decor_slot: Control
 var paper_backdrop: JHRailY2KBackdrop
-var mark: JHRailMark
 var loco_glyph: JHRailLocoGlyph
 var sidebar_mod_status: Label
 var header_route_pill: Label
@@ -81,12 +81,16 @@ var nav_buttons: Dictionary = {}
 var pages: Dictionary = {}
 var current_page: String = "routes"
 
-var top_left_panel: PanelContainer
-var header_meta_label: Label
-var env_pill: PanelContainer
-var env_label: Label
-var btn_center: Button
-var btn_plugins: Button
+var env_display: EnvironmentReadout
+var instrument_weather: WeatherModel
+var last_night := false
+var right_folded := false
+var menu_button: JHRailHomeWidgets.GlassButton
+var menu_panel: JHRailHomeWidgets.GlassPanel
+var menu_catcher: Control
+var _menu_open := false
+var _menu_buttons: Dictionary = {}
+var _glass_fonts: JHRailHomeWidgets.Fonts
 signal lamp_changed(index: int, enabled: bool)
 var lamps := [true,true,true,false,false]
 var light_bank: Control
@@ -94,10 +98,11 @@ var driver_sim: TrainSim
 var instruments: Control
 var levers: Control
 
-func _desk(panel: PanelContainer, right: bool) -> Control:
+func _desk(panel: PanelContainer, right: bool, bank_view := false) -> Control:
 	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var view := preload("res://src/ui/driver_desk.gd").new()
 	view.right = right
+	view.bank = bank_view
 	view.hud = self
 	view.mouse_filter = Control.MOUSE_FILTER_STOP if right else Control.MOUSE_FILTER_IGNORE
 	panel.add_child(view)
@@ -114,12 +119,8 @@ var distance_label: Label
 var traction_label: Label
 var drive_touch_panel: PanelContainer
 var touch_toggle_button: Button
-var help_panel: PanelContainer
-var help_label: Label
 var touch_actions: Dictionary = {}
 
-const HELP_FULL := "W/S 牵引 · A/D 制动 · 空格 紧急 · F 喇叭 · R 信号解锁 · C 视角 · [ ] 天气 · K 天气调节 · TAB 控制中心 · P 插件"
-const HELP_COMPACT := "W/S牵引 · A/D制动 · 空格紧急 · F喇叭 · TAB控制中心 · P插件"
 
 var route_hero_name: Label
 var route_hero_code: Label
@@ -140,7 +141,6 @@ var _density_wait := 0.22
 
 var vehicle_live_values: Dictionary = {}
 var consist_summary_label: Label
-var camera_buttons: Dictionary = {}
 var vehicle_extra_slot: VBoxContainer
 
 var plugin_summary_label: Label
@@ -157,7 +157,7 @@ var plugins_extra_slot: VBoxContainer
 var _plugin_subpage: String = "content"
 var _rebuilding := false
 
-var toast_panel: PanelContainer
+var toast_panel: JHRailHomeWidgets.GlassPanel
 var toast_label: Label
 var _toast_time := 0.0
 
@@ -199,17 +199,18 @@ var _route_info: Dictionary = {}
 var _last_hud_data: Dictionary = {}
 var _camera_mode := 0
 var _touch_drive_enabled := true
-var cam_hint_panel: PanelContainer
-var cam_hint_label: Label
 var cam_hold_panel: PanelContainer
 var cam_hold_label: Label
 var cam_hold_bar: CamHoldBar
+var coupler_hover_icon: Control
 var _camera_focus: Dictionary = {}
 
 func setup(p_manager: PluginManager) -> void:
 	manager = p_manager
 	layer = 10
 	prefs = JHRailPrefs.load_data()
+	key_bindings = JHRailKeyBindings.new()
+	key_bindings.changed.connect(_on_key_bindings_changed)
 	theme = JHRailMillenniumTheme.new(String(prefs.get("theme_preset", "vermilion")))
 	_touch_drive_enabled = bool(prefs.get("touch_drive", true))
 	root = Control.new()
@@ -220,10 +221,9 @@ func setup(p_manager: PluginManager) -> void:
 	add_child(root)
 	_ui_controls["root"] = root
 	_build_hud()
-	root.resized.connect(_layout_help_bar)
-	_layout_help_bar.call_deferred()
 	_build_overlay()
 	_build_toast()
+	_build_coupler_hover_icon()
 	gui_context = JHRailGuiContext.new()
 	gui_context.hud = self
 	gui_context.theme = theme
@@ -232,6 +232,26 @@ func setup(p_manager: PluginManager) -> void:
 	set_theme_preset(theme.preset_id, false)
 	_set_page("routes", false)
 	set_overlay_visible(false)
+
+func attach_key_bindings(bindings: JHRailKeyBindings) -> void:
+	if bindings == null:
+		bindings = JHRailKeyBindings.new()
+	if key_bindings != null and key_bindings != bindings and key_bindings.changed.is_connected(_on_key_bindings_changed):
+		key_bindings.changed.disconnect(_on_key_bindings_changed)
+	key_bindings = bindings
+	if not key_bindings.changed.is_connected(_on_key_bindings_changed):
+		key_bindings.changed.connect(_on_key_bindings_changed)
+	_refresh_weather_key_hint()
+
+func _on_key_bindings_changed() -> void:
+	_refresh_weather_key_hint()
+	_refresh_menu_labels()
+
+func _refresh_weather_key_hint() -> void:
+	if weather_panel == null:
+		return
+	var b := key_bindings if key_bindings != null else JHRailKeyBindings.new()
+	weather_panel.set_toggle_key_name(b.key_name("weather_panel"))
 
 func attach_gui_mods(p_mods: JHRailGuiModManager) -> void:
 	gui_mods = p_mods
@@ -261,13 +281,17 @@ func _input(event: InputEvent) -> void:
 		return
 	if root == null or not root.visible:
 		return
-	if ke.keycode == KEY_TAB:
+	if key_bindings.matches_event(ke, "control_center"):
+		set_menu_open(false)
 		set_overlay_visible(not overlay.visible, current_page)
+		get_viewport().set_input_as_handled()
+	elif ke.keycode == KEY_ESCAPE and _menu_open:
+		set_menu_open(false)
 		get_viewport().set_input_as_handled()
 	elif ke.keycode == KEY_ESCAPE and overlay.visible:
 		set_overlay_visible(false)
 		get_viewport().set_input_as_handled()
-	elif ke.keycode == KEY_K:
+	elif key_bindings.matches_event(ke, "weather_panel"):
 		toggle_weather_panel()
 		get_viewport().set_input_as_handled()
 	elif ke.keycode == KEY_M:
@@ -284,6 +308,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
+	_update_instrument_daylight()
 	if _toast_time > 0.0:
 		_toast_time -= delta
 		if _toast_time <= 0.0 and toast_panel != null:
@@ -295,12 +320,14 @@ func _process(delta: float) -> void:
 			scenery_density_changed.emit(clampf(_density_pending, 0.4, 1.6))
 
 func is_overlay_open() -> bool:
-	return (overlay != null and overlay.visible and root != null and root.visible) or (weather_panel != null and weather_panel.visible)
+	return _menu_open or (overlay != null and overlay.visible and root != null and root.visible) or (weather_panel != null and weather_panel.visible)
 
 func set_root_visible(v: bool) -> void:
 	if root != null:
 		root.visible = v
 	if not v:
+		clear_coupler_hover()
+		set_menu_open(false)
 		if weather_panel != null:
 			weather_panel.set_panel_visible(false)
 		_release_touch_actions()
@@ -311,6 +338,8 @@ func open_settings_page(page_id: String) -> void:
 func set_overlay_visible(v: bool, page_id: String = "") -> void:
 	if overlay == null:
 		return
+	if v and _menu_open:
+		set_menu_open(false)
 	overlay.visible = v
 	if toast_panel != null and toast_panel.visible:
 		_layout_toast()
@@ -318,6 +347,7 @@ func set_overlay_visible(v: bool, page_id: String = "") -> void:
 		weather_panel.set_panel_visible(false)
 	_release_touch_actions()
 	if v:
+		clear_coupler_hover()
 		if page_id != "":
 			_set_page(page_id, true)
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -331,6 +361,21 @@ func set_overlay_visible(v: bool, page_id: String = "") -> void:
 		if gui_mods != null:
 			gui_mods.notify_ui_event("overlay_closed", {"page": current_page})
 
+func set_coupler_hover(gap_index: int, screen_pos: Vector2) -> void:
+	if coupler_hover_icon == null:
+		return
+	coupler_hover_icon.show_gap(gap_index, screen_pos)
+
+func clear_coupler_hover() -> void:
+	if coupler_hover_icon != null:
+		coupler_hover_icon.clear_gap()
+
+func _build_coupler_hover_icon() -> void:
+	coupler_hover_icon = preload("res://src/ui/coupler_hover_icon.gd").new()
+	coupler_hover_icon.name = "CouplerHoverIcon"
+	coupler_hover_icon.z_index = 80
+	root.add_child(coupler_hover_icon)
+
 func toggle_plugin_panel() -> void:
 	if overlay.visible and current_page == "plugins":
 		set_overlay_visible(false)
@@ -343,7 +388,18 @@ func set_plugin_panel_visible(v: bool) -> void:
 	else:
 		set_overlay_visible(false)
 
+func _update_instrument_daylight() -> void:
+	if instrument_weather == null or light_bank == null:
+		return
+	var night := instrument_weather.daylight(instrument_weather.time_hours) < 0.35
+	if night != last_night:
+		last_night = night
+		lamps[3] = night
+		light_bank.queue_redraw()
+		instruments.queue_redraw()
 func attach_weather_model(m: WeatherModel) -> void:
+	instrument_weather = m
+	_update_instrument_daylight()
 	if weather_panel == null:
 		weather_panel = WeatherPanel.new()
 		weather_panel.name = "WeatherPanel"
@@ -351,6 +407,7 @@ func attach_weather_model(m: WeatherModel) -> void:
 		root.add_child(weather_panel)
 	weather_panel.set_theme_ref(theme)
 	weather_panel.setup(m)
+	_refresh_weather_key_hint()
 
 func toggle_weather_panel() -> void:
 	set_weather_panel_visible(not (weather_panel != null and weather_panel.visible))
@@ -359,6 +416,8 @@ func set_weather_panel_visible(v: bool) -> void:
 	if weather_panel == null:
 		return
 	if v:
+		if _menu_open:
+			set_menu_open(false)
 		if overlay != null and overlay.visible:
 			set_overlay_visible(false)
 		weather_panel.z_index = 55
@@ -483,6 +542,129 @@ func _make_panel(kind: String) -> PanelContainer:
 	_bind_panel(p, kind)
 	return p
 
+class EnvironmentReadout extends Control:
+	const LED_RED := Color("ff4940")
+	const SEGMENTS := [63,6,91,79,102,109,125,7,127,111]
+	var face: Font
+	var values := ["晴","10:00","20","轨面干燥","等待"]
+
+	func refresh(weather: String,clock: String,temp: int,surface: String,signal_text: String = "等待") -> void:
+		var next := [weather,clock,str(temp),surface,signal_text]
+		if values != next:
+			values = next
+			queue_redraw()
+
+	func caption(x: int,y: int,t: String,px: int,c: Color) -> void:
+		var width := face.get_string_size(t,0,-1,px).x
+		var pos := Vector2(round(x-width/2),y)
+		if c == LED_RED:
+			draw_string_outline(face,pos,t,0,-1,px,3,Color("ff170912"))
+			draw_string_outline(face,pos,t,0,-1,px,1,Color("ff210e30"))
+		draw_string(face,pos,t,0,-1,px,c)
+
+	func digits(x: float,t: String) -> void:
+		var endpoints := [Vector2(2,0),Vector2(14,0),Vector2(16,2),Vector2(16,12),Vector2(16,16),Vector2(16,26),Vector2(14,28),Vector2(2,28),Vector2(0,26),Vector2(0,16),Vector2(0,12),Vector2(0,2),Vector2(2,14),Vector2(14,14)]
+		for ch in t:
+			if ch == ":":
+				for y in [38,50]:
+					draw_circle(Vector2(x+1,y),5,Color("ff17091a"),true,-1,true)
+					draw_circle(Vector2(x+1,y),2,LED_RED)
+				x += 9
+				continue
+			var mask: int = 64 if ch=="-" else SEGMENTS[int(ch)]
+			var o := Vector2(x,30)
+			for k in 7:
+				var a: Vector2 = o+endpoints[2*k]
+				var b: Vector2 = o+endpoints[2*k+1]
+				if mask & (1<<k):
+					draw_line(a,b,Color("ff0a0714"),11,true)
+					draw_line(a,b,Color("ff170929"),7,true)
+					draw_line(a,b,Color("ff25174a"),5,true)
+				draw_line(a,b,LED_RED if mask & (1<<k) else Color("301819"),3,true)
+			x += 22
+
+	func _draw() -> void:
+		for i in 3:
+			var frame := StyleBoxFlat.new()
+			frame.set_corner_radius_all(10-i*2)
+			frame.bg_color = [Color("727779"),Color("353b3f"),Color("101314")][i]
+			draw_style_box(frame,Rect2(Vector2.ZERO,size).grow(-[0,1,5][i]))
+		for x in [98,225,326,430]: draw_line(Vector2(x,15),Vector2(x,61),Color("404240"))
+		for i in 5: caption([52,161,276,377,482][i],22,["天气","时间","气温","轨面","通过信号"][i],12,Color("bdc0b9"))
+		caption(52,53,values[0],18,LED_RED)
+		digits(116,values[1])
+		digits(266-11*values[2].length(),values[2])
+		caption(310,51,"°C",16,LED_RED)
+		caption(377,53,values[3].trim_prefix("轨面"),18,LED_RED)
+		var aspect_name: String = String(values[4])
+		if aspect_name in ["绿灯", "黄灯", "红灯", "绿黄灯", "红黄灯", "白灯"]:
+			var lamp_center := Vector2(482.0, 47.0)
+			draw_circle(lamp_center + Vector2(0,1),12,Color("180b0d"))
+			draw_circle(lamp_center,10,Color("30383a"))
+			var top_color := Color("101516")
+			var bottom_color := Color("101516")
+			match aspect_name:
+				"绿灯": top_color = Color("55f28b"); bottom_color = Color("55f28b")
+				"黄灯": top_color = Color("ffd34f"); bottom_color = Color("ffd34f")
+				"红灯": top_color = LED_RED; bottom_color = LED_RED
+				"绿黄灯": top_color = Color("55f28b"); bottom_color = Color("ffd34f")
+				"红黄灯": top_color = LED_RED; bottom_color = Color("ffd34f")
+				"白灯": top_color = Color("fff8e8"); bottom_color = Color("fff8e8")
+			draw_circle(lamp_center,8.2,top_color)
+			if top_color != bottom_color:
+				var lower_half := PackedVector2Array([lamp_center])
+				for segment in 17:
+					var angle := PI * float(segment) / 16.0
+					lower_half.append(lamp_center + Vector2(cos(angle), sin(angle)) * 8.2)
+				draw_colored_polygon(lower_half,bottom_color)
+				draw_arc(lamp_center,8.2,0.0,TAU,32,Color("aeb7b6"),0.8,true)
+			draw_circle(lamp_center+Vector2(-2.5,-3),1.8,Color(1,1,1,0.5))
+		else:
+			caption(482,53,aspect_name,18,LED_RED)
+
+class FoldButton extends Button:
+	var right_side := false
+	func _draw() -> void:
+		var c := size*.5
+		var dx := 1 if right_side != button_pressed else -1
+		draw_colored_polygon(PackedVector2Array([c+Vector2(dx*7,0),c+Vector2(-dx*5,-9),c+Vector2(-dx*5,9)]),Color("f2f4f3"))
+
+func _add_fold_button(right_side: bool) -> void:
+	var b := FoldButton.new()
+	b.name = "FoldRight" if right_side else "FoldLeft"
+	b.right_side = right_side
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.set_anchors_preset(Control.PRESET_CENTER_RIGHT if right_side else Control.PRESET_CENTER_LEFT)
+	b.offset_left = -42 if right_side else 4
+	b.offset_right = -4 if right_side else 42
+	b.offset_top = -30
+	b.offset_bottom = 30
+	for state in ["normal","hover","pressed","hover_pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("525e65ec") if state.begins_with("hover") else Color("282f34de")
+		style.set_corner_radius_all(10)
+		style.set_border_width_all(1)
+		style.border_color = Color("aab2b58c")
+		b.add_theme_stylebox_override(state,style)
+	var side := "右侧" if right_side else "左侧"
+	b.tooltip_text = "收起"+side
+	b.toggled.connect(func(folded: bool):
+		b.tooltip_text = ("展开" if folded else "收起")+side
+		if right_side:
+			right_folded = folded
+			signal_widget.visible = false
+			drive_touch_panel.visible = _touch_drive_enabled and not folded
+			if folded:
+				_release_touch_actions()
+				levers.drag = -1
+		else:
+			env_display.visible = not folded
+			speed_panel.visible = not folded
+	)
+	hud_layer_root.add_child(b)
+
 func _build_hud() -> void:
 	hud_layer_root = Control.new()
 	hud_layer_root.name = "HudLayer"
@@ -490,85 +672,25 @@ func _build_hud() -> void:
 	hud_layer_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud_layer_root)
 
-	# 左上：品牌与线路信息
-	top_left_panel = _make_panel("hud_dark")
-	top_left_panel.position = Vector2(24, 24)
-	top_left_panel.custom_minimum_size = Vector2(520, 88)
-	top_left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_layer_root.add_child(top_left_panel)
-	_register_control("hud_header", top_left_panel)
-	var tlm := MarginContainer.new()
-	tlm.add_theme_constant_override("margin_left", 2)
-	tlm.add_theme_constant_override("margin_right", 8)
-	tlm.add_theme_constant_override("margin_top", 0)
-	tlm.add_theme_constant_override("margin_bottom", 0)
-	tlm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_left_panel.add_child(tlm)
-	var tlh := HBoxContainer.new()
-	tlh.add_theme_constant_override("separation", 12)
-	tlh.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tlm.add_child(tlh)
-	mark = JHRailMark.new()
-	mark.custom_minimum_size = Vector2(48, 48)
-	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tlh.add_child(mark)
-	var tlv := VBoxContainer.new()
-	tlv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tlv.add_theme_constant_override("separation", 1)
-	tlv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tlh.add_child(tlv)
-	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 9)
-	title_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tlv.add_child(title_row)
-	title_row.add_child(_make_label("JHRail · 千禧线网", 20, "text_on_dark", "display"))
-	title_row.add_child(_make_pill("25 kV · 电力", "jade", "text_on_dark"))
-	header_meta_label = _make_label("京沪·千禧试验线 · 追尾视角 · FPS 60", 13, "text_on_dark_muted")
-	tlv.add_child(header_meta_label)
+	env_display = EnvironmentReadout.new()
+	env_display.name = "EnvironmentReadout"
+	env_display.face = theme.font("body")
+	env_display.position = Vector2(24,24)
+	env_display.size = Vector2(540,76)
+	env_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer_root.add_child(env_display)
+	_register_control("hud_header",env_display)
 
-	# 顶部中央：环境状态胶囊
-	env_pill = _make_panel("hud_pill")
-	env_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	env_pill.offset_left = -225.0
-	env_pill.offset_right = 225.0
-	env_pill.offset_top = 24.0
-	env_pill.offset_bottom = 70.0
-	env_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_layer_root.add_child(env_pill)
-	env_label = _make_label("晴 · 10:00 · 20°C · 轨面干燥", 14, "text_on_dark")
-	env_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	env_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	env_pill.add_child(env_label)
-
-	# 右上：触达设置中心与插件管理
-	var top_right := HBoxContainer.new()
-	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	top_right.offset_left = -560.0
-	top_right.offset_right = -24.0
-	top_right.offset_top = 24.0
-	top_right.offset_bottom = 82.0
-	top_right.alignment = BoxContainer.ALIGNMENT_END
-	top_right.add_theme_constant_override("separation", 10)
-	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_layer_root.add_child(top_right)
-	btn_plugins = _make_button("插件  P", "touch", 56.0, 15)
-	btn_plugins.custom_minimum_size.x = 112.0
-	btn_plugins.pressed.connect(toggle_plugin_panel)
-	top_right.add_child(btn_plugins)
-	btn_center = _make_button("控制中心  TAB", "primary", 56.0, 15)
-	btn_center.custom_minimum_size.x = 164.0
-	btn_center.pressed.connect(func() -> void: open_settings_page(current_page))
-	top_right.add_child(btn_center)
-
-	# 右上常驻：三显示自动闭塞与下一架通过信号机
+	# 右上常驻：正视八灯位通过信号机与闭塞状态
 	signal_widget = JHRailSignalWidget.new()
 	signal_widget.name = "SignalWidget"
 	signal_widget.theme_ref = theme
 	signal_widget.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	signal_widget.offset_left = -412.0
+	signal_widget.offset_left = -232.0
 	signal_widget.offset_right = -24.0
 	signal_widget.offset_top = 94.0
-	signal_widget.offset_bottom = 342.0
+	signal_widget.offset_bottom = 512.0
+	signal_widget.visible = false
 	signal_widget.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer_root.add_child(signal_widget)
 	_register_control("signal_widget", signal_widget)
@@ -645,36 +767,7 @@ func _build_hud() -> void:
 	traction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sv.add_child(traction_label)
 
-	# 底部中间：键盘提示（位于速度卡与触屏面板之间，随宽度自适应）
-	help_panel = _make_panel("help_bar")
-	help_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	help_panel.offset_left = 470.0
-	help_panel.offset_right = -404.0
-	help_panel.offset_top = -58.0
-	help_panel.offset_bottom = -22.0
-	help_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_layer_root.add_child(help_panel)
-	help_label = _make_label(HELP_FULL, 12, "text_on_dark")
-	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	help_panel.add_child(help_label)
-
-	# 环绕 / 车内视角底部提示条与长按进度（仅对应视角显示）
-	cam_hint_panel = _make_panel("help_bar")
-	cam_hint_panel.name = "CameraHintPanel"
-	cam_hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	cam_hint_panel.offset_left = -336.0
-	cam_hint_panel.offset_right = 336.0
-	cam_hint_panel.offset_top = -227.0
-	cam_hint_panel.offset_bottom = -187.0
-	cam_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cam_hint_panel.visible = false
-	hud_layer_root.add_child(cam_hint_panel)
-	cam_hint_label = _make_label("", 13, "text_on_dark")
-	cam_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cam_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	cam_hint_panel.add_child(cam_hint_label)
-
+	# 视角长按进度（仅环绕视角长按车体时显示）
 	cam_hold_panel = _make_panel("hud_control")
 	cam_hold_panel.name = "CameraHoldPanel"
 	cam_hold_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -715,9 +808,10 @@ func _build_hud() -> void:
 	bank.offset_top = -177
 	bank.offset_bottom = -69
 	hud_layer_root.add_child(bank)
-	light_bank = _desk(bank,false)
-	light_bank.bank = true
+	light_bank = _desk(bank,false,true)
 	light_bank.mouse_filter = Control.MOUSE_FILTER_STOP
+	_add_fold_button(false)
+	_add_fold_button(true)
 
 	# HUD 装饰槽：修改器可在此绘制自建节点
 	hud_decor_slot = Control.new()
@@ -726,17 +820,132 @@ func _build_hud() -> void:
 	hud_decor_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud_decor_slot)
 	_register_slot("hud_decor", hud_decor_slot)
+	_build_hud_menu()
 
-func _layout_help_bar() -> void:
-	if help_panel == null or help_label == null or root == null:
+func _make_glass_label(text: String, font_size: int, color: Color, bold: bool = false) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_override("font", _glass_fonts.bold if bold else _glass_fonts.ui)
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.05, 0.46))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_constant_override("shadow_outline_size", 2)
+	return l
+
+func _build_hud_menu() -> void:
+	# 半透明液态玻璃菜单按钮 + 弹出菜单：控件与样式全部引用毛玻璃首页的共享实现
+	_glass_fonts = JHRailHomeWidgets.Fonts.new()
+	menu_catcher = Control.new()
+	menu_catcher.name = "HudMenuCatcher"
+	menu_catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	menu_catcher.visible = false
+	menu_catcher.gui_input.connect(_on_menu_catcher_input)
+	hud_layer_root.add_child(menu_catcher)
+
+	menu_button = JHRailHomeWidgets.GlassButton.new(_glass_fonts)
+	menu_button.name = "MenuButton"
+	menu_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	menu_button.offset_left = -152.0
+	menu_button.offset_right = -24.0
+	menu_button.offset_top = 24.0
+	menu_button.offset_bottom = 80.0
+	menu_button.configure("菜单", "menu", 128.0, 56.0, JHRailHome.LOOK_BTN, 15, 19, 14.0)
+	menu_button.pressed.connect(toggle_menu)
+	hud_layer_root.add_child(menu_button)
+	_register_control("menu_button", menu_button)
+
+	menu_panel = JHRailHomeWidgets.GlassPanel.new()
+	menu_panel.name = "HudMenuPanel"
+	menu_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	menu_panel.apply_look(JHRailHome.LOOK_PANEL)
+	menu_panel.set_margins(22.0, 18.0)
+	menu_panel.custom_minimum_size = Vector2(352.0, 0.0)
+	menu_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	menu_panel.offset_left = -376.0
+	menu_panel.offset_right = -24.0
+	menu_panel.offset_top = 92.0
+	menu_panel.offset_bottom = 92.0
+	menu_panel.visible = false
+	hud_layer_root.add_child(menu_panel)
+	_register_control("menu_panel", menu_panel)
+
+	var menu_v := VBoxContainer.new()
+	menu_v.name = "MenuItems"
+	menu_v.add_theme_constant_override("separation", 8)
+	menu_panel.add_child(menu_v)
+
+	var head := VBoxContainer.new()
+	head.add_theme_constant_override("separation", 2)
+	menu_v.add_child(head)
+	head.add_child(_make_glass_label("驾驶菜单", 20, JHRailHome.COL_TEXT, true))
+	head.add_child(_make_glass_label("控制中心、插件、设置与首页", 12, JHRailHome.COL_MUTED))
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0.0, 4.0)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_v.add_child(gap)
+
+	_add_menu_item(menu_v, "control_center", "控制中心", "gear", true)
+	_add_menu_item(menu_v, "plugins", "插件管理   P", "plug", false)
+	_add_menu_item(menu_v, "shortcuts", "快捷键设置", "menu", false)
+	_add_menu_item(menu_v, "home", "返回首页   F8", "home", false)
+	_refresh_menu_labels()
+	menu_panel.call_deferred("reset_size")
+
+func _add_menu_item(parent: VBoxContainer, id: String, text: String, icon: String, primary: bool) -> void:
+	var b := JHRailHomeWidgets.GlassButton.new(_glass_fonts)
+	b.name = "MenuItem_" + id
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.configure(text, icon, 308.0, 54.0, JHRailHome.LOOK_BTN_PRIMARY if primary else JHRailHome.LOOK_BTN, 15, 19, 14.0)
+	b.set_active(primary)
+	b.pressed.connect(_on_menu_item_pressed.bind(id))
+	parent.add_child(b)
+	_menu_buttons[id] = b
+
+func _refresh_menu_labels() -> void:
+	if _menu_buttons.is_empty():
 		return
-	var w := root.size.x
-	if w < 10.0:
-		w = get_viewport().get_visible_rect().size.x
-	help_panel.visible = w >= 1120.0
-	var compact := w < 1500.0
-	help_label.text = HELP_COMPACT if compact else HELP_FULL
-	help_label.add_theme_font_size_override("font_size", 11 if compact else 12)
+	var bk := key_bindings if key_bindings != null else JHRailKeyBindings.new()
+	if _menu_buttons.has("control_center"):
+		(_menu_buttons["control_center"] as JHRailHomeWidgets.GlassButton).set_label_text("控制中心   " + bk.key_name("control_center"))
+
+func is_menu_open() -> bool:
+	return _menu_open
+
+func toggle_menu() -> void:
+	set_menu_open(not _menu_open)
+
+func set_menu_open(v: bool) -> void:
+	_menu_open = v
+	if menu_panel != null:
+		menu_panel.visible = v
+		if v:
+			menu_panel.call_deferred("reset_size")
+	if menu_catcher != null:
+		menu_catcher.visible = v
+	if menu_button != null:
+		menu_button.set_active(v)
+
+func _on_menu_catcher_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		set_menu_open(false)
+		if is_inside_tree():
+			get_viewport().set_input_as_handled()
+
+func _on_menu_item_pressed(id: String) -> void:
+	set_menu_open(false)
+	match id:
+		"control_center":
+			open_settings_page(current_page)
+		"plugins":
+			toggle_plugin_panel()
+		"shortcuts":
+			home_page_requested.emit("settings")
+		"home":
+			home_page_requested.emit("")
 
 func _make_drive_button(text: String, variant: String, action: String, hold: bool) -> Button:
 	var b := _make_button(text, variant, 54.0, 14)
@@ -784,7 +993,7 @@ func is_touch_emergency_held() -> bool:
 func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 	_touch_drive_enabled = enabled
 	if drive_touch_panel != null:
-		drive_touch_panel.visible = enabled
+		drive_touch_panel.visible = enabled and not right_folded
 		light_bank.get_parent().visible = enabled
 	if touch_toggle_button != null:
 		touch_toggle_button.set_pressed_no_signal(enabled)
@@ -803,11 +1012,6 @@ func _on_touch_toggle_pressed() -> void:
 
 func set_camera_mode(mode: int) -> void:
 	_camera_mode = clampi(mode, 0, JHCatalog.CAMERA_MODES.size() - 1)
-	for id in camera_buttons.keys():
-		var b = camera_buttons[id]
-		if is_instance_valid(b):
-			(b as Button).set_pressed_no_signal(int(id) == _camera_mode)
-	_update_header_meta()
 	if gui_mods != null:
 		gui_mods.notify_vehicle_changed(_vehicle_event_info())
 
@@ -815,13 +1019,6 @@ func set_camera_focus(info: Dictionary) -> void:
 	_camera_focus = info
 	var m := int(info.get("mode", 0))
 	var in_focus_mode := (m == CameraRig.Mode.ORBIT or m == CameraRig.Mode.INTERIOR) and root != null and root.visible
-	if cam_hint_panel != null:
-		if cam_hint_panel.visible != in_focus_mode:
-			cam_hint_panel.visible = in_focus_mode
-		if in_focus_mode:
-			var hint := String(info.get("hint", ""))
-			if cam_hint_label.text != hint:
-				cam_hint_label.text = hint
 	var hp := float(info.get("hold_progress", 0.0))
 	var show_hold := in_focus_mode and m == CameraRig.Mode.ORBIT and hp > 0.0001
 	if cam_hold_panel != null:
@@ -842,16 +1039,30 @@ func _vehicle_event_info() -> Dictionary:
 		"touch_drive": _touch_drive_enabled,
 	}
 
-func _update_header_meta(fps: float = -1.0) -> void:
-	if header_meta_label == null:
-		return
-	var f := fps if fps >= 0.0 else float(_last_hud_data.get("fps", 0.0))
-	var code := String(_route_info.get("code", "JHRail"))
-	var cam_name := String(JHCatalog.CAMERA_MODES[_camera_mode]["name"])
-	header_meta_label.text = "%s  ·  %s  ·  FPS %d" % [code, cam_name, int(round(f))]
+func _surface_readout_text(d: Dictionary) -> String:
+	var wet := float(d.get("wetness", 0.0))
+	var snow := float(d.get("snow_cover", 0.0))
+	if snow > 8.0:
+		return "有积雪"
+	if wet > 12.0:
+		return "湿滑"
+	if wet > 2.0:
+		return "微湿"
+	return "干燥"
+
+func _signal_readout_text(raw: Variant) -> String:
+	if not raw is Dictionary:
+		return "等待"
+	var next: Dictionary = raw.get("next", {})
+	if next.is_empty():
+		return "等待"
+	return String(next.get("aspect_name", "未知"))
 
 func update_hud(d: Dictionary) -> void:
 	_last_hud_data = d
+	if env_display != null:
+		env_display.refresh(String(d.get("weather", "晴")), String(d.get("hour", "10:00")), roundi(float(d.get("temp", 20))), _surface_readout_text(d), _signal_readout_text(d.get("signal", {})))
+	_update_instrument_daylight()
 	if train_diagram != null:
 		train_diagram.update_state(d)
 	if weather_panel != null and weather_panel.visible:
@@ -865,6 +1076,7 @@ func update_hud(d: Dictionary) -> void:
 	var brk := int(round(brk_v * 100.0))
 	var slipping := bool(d.get("slipping", false))
 	var emergency := bool(d.get("emergency", false))
+
 	instruments.queue_redraw()
 	levers.queue_redraw()
 	speed_value_label.text = "%.1f" % speed
@@ -907,8 +1119,6 @@ func update_hud(d: Dictionary) -> void:
 		surface = "轨面湿滑"
 	elif wet > 2.0:
 		surface = "轨面微湿"
-	env_label.text = "%s  ·  %s  ·  %d°C  ·  %s" % [String(d.get("weather", "晴")), String(d.get("hour", "10:00")), int(round(float(d.get("temp", 20.0)))), surface]
-	_update_header_meta(float(d.get("fps", 0.0)))
 	var live := {
 		"speed": "%.1f" % speed,
 		"te": "%.1f" % float(d.get("te_kn", 0.0)),
@@ -936,14 +1146,19 @@ func update_hud(d: Dictionary) -> void:
 			signal_panel.update_from_snapshot(sig as Dictionary)
 
 func _build_toast() -> void:
-	toast_panel = _make_panel("toast")
+	# 与菜单/编辑器同款液态玻璃提示：磨砂 + 圆角，比旧胡桃木金框更轻更小。
+	if _glass_fonts == null:
+		_glass_fonts = JHRailHomeWidgets.Fonts.new()
+	toast_panel = JHRailHomeWidgets.GlassPanel.new()
 	toast_panel.name = "Toast"
 	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_panel.z_index = 60
 	toast_panel.visible = false
+	toast_panel.apply_look(JHRailHome.LOOK_PANEL)
+	toast_panel.set_margins(16.0, 6.0)
 	root.add_child(toast_panel)
 	_layout_toast()
-	toast_label = _make_label("", 14, "text_on_dark")
+	toast_label = _make_glass_label("", 13, JHRailHome.COL_TEXT)
 	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -953,14 +1168,14 @@ func _layout_toast() -> void:
 	if toast_panel == null:
 		return
 	toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	toast_panel.offset_left = -320.0
-	toast_panel.offset_right = 320.0
+	toast_panel.offset_left = -230.0
+	toast_panel.offset_right = 230.0
 	if overlay != null and overlay.visible:
 		toast_panel.offset_top = 8.0
-		toast_panel.offset_bottom = 58.0
+		toast_panel.offset_bottom = 46.0
 	else:
 		toast_panel.offset_top = 90.0
-		toast_panel.offset_bottom = 142.0
+		toast_panel.offset_bottom = 128.0
 
 func show_toast(text: String, _tone: String = "info") -> void:
 	if toast_panel == null:
@@ -1156,7 +1371,7 @@ func _build_sidebar(parent: HBoxContainer) -> void:
 	var nav_defs := [
 		["routes", "01", "线路", "区段 · 景物 · 种子"],
 		["signals", "02", "信号", "闭塞 · 信号机 · 断丝"],
-		["vehicles", "03", "车辆", "机车 · 视角 · 触屏"],
+		["vehicles", "03", "车辆", "机车 · 环绕 · 触屏"],
 		["plugins", "04", "插件管理", "内容插件 · 界面风格"],
 		["diagram", "05", "运行图", "黑底蓝图 · 列车位置"],
 	]
@@ -1547,25 +1762,6 @@ func _build_vehicle_page() -> ScrollContainer:
 	_add_vehicle_live_metric(live_grid, "power", "输出功率", "kW")
 	lv.add_child(_make_wrap("主模型：res://assets/models/ss1/ss1_r24.glb；加载失败时保留程序化简化机车回退。", 12, "text_muted"))
 
-	var view_card := _make_panel("card")
-	view_card.custom_minimum_size.x = 286.0
-	mid.add_child(view_card)
-	var vv := VBoxContainer.new()
-	vv.add_theme_constant_override("separation", 6)
-	view_card.add_child(vv)
-	vv.add_child(_make_label("观察视角", 16, "gold"))
-	vv.add_child(_make_label("与 C 键同步 · 整行可触", 12, "text_muted"))
-	var cam_group := ButtonGroup.new()
-	for cm in JHCatalog.CAMERA_MODES:
-		var cd: Dictionary = cm
-		var mode_id := int(cd["id"])
-		var cb := _make_button("%s  ·  %s" % [String(cd["name"]), String(cd["hint"])], "segment", 54.0, 14)
-		cb.toggle_mode = true
-		cb.button_group = cam_group
-		cb.toggled.connect(_on_camera_button_toggled.bind(mode_id))
-		vv.add_child(cb)
-		camera_buttons[mode_id] = cb
-
 	var actions := HBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_theme_constant_override("separation", 12)
@@ -1617,10 +1813,6 @@ func _add_vehicle_live_metric(parent: HBoxContainer, key: String, caption: Strin
 	row.add_child(u)
 	block.add_child(_make_label(caption, 11, "text_muted"))
 	vehicle_live_values[key] = val
-
-func _on_camera_button_toggled(pressed: bool, mode_id: int) -> void:
-	if pressed:
-		camera_mode_requested.emit(mode_id)
 
 func _build_plugins_page() -> VBoxContainer:
 	var v := VBoxContainer.new()
@@ -1773,7 +1965,6 @@ func set_route_info(info: Dictionary) -> void:
 	if train_diagram != null:
 		train_diagram.set_route_info(_route_info)
 	_refresh_route_cards()
-	_update_header_meta()
 	if gui_mods != null:
 		gui_mods.notify_route_changed(_route_info)
 
@@ -1874,8 +2065,6 @@ func refresh_visual_theme() -> void:
 		var rr = r["target"]
 		if is_instance_valid(rr):
 			(rr as ColorRect).color = theme.with_alpha(String(r["color_key"]), float(r["alpha"]))
-	if mark != null:
-		mark.set_theme_ref(theme)
 	if _sidebar_mark != null:
 		_sidebar_mark.set_theme_ref(theme)
 	if sidebar_art != null:
@@ -1924,7 +2113,6 @@ func refresh_visual_theme() -> void:
 	_refresh_route_cards()
 	_refresh_theme_preset_buttons()
 	_refresh_sidebar_summary()
-	_update_header_meta()
 	theme_refreshed.emit()
 
 func _refresh_sidebar_summary() -> void:
@@ -2117,3 +2305,9 @@ func _on_open_user_dir() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		OS.shell_open(d)
 		show_toast("已打开用户修改器目录：user://gui_mods", "info")
+
+
+
+
+
+

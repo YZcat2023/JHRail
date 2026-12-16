@@ -50,6 +50,7 @@ var frost_manual: float = -1.0
 var cloud_manual: float = -1.0
 var temp_manual: float = NAN
 var standing_water_manual: float = -1.0
+var snow_cover_manual: float = -1.0
 
 var rng: RandomNumberGenerator
 var current_type: int = Type.PARTLY_CLOUDY
@@ -115,6 +116,14 @@ func set_snow_thickness_level(level: int) -> void:
 func set_snow_thickness_m(m: float) -> void:
 	snow_thickness_meters = clampf(m, SNOW_THICKNESS_MIN_M, SNOW_THICKNESS_MAX_M)
 	snow_thickness_level = snow_thickness_level_from_m(snow_thickness_meters)
+
+## 独立设置地表积雪覆盖 0..1；<0 恢复随天气自动。与降雪天气(snow_manual/weather_type)解耦。
+func set_snow_cover(v: float) -> void:
+	if v < 0.0:
+		snow_cover_manual = -1.0
+		return
+	snow_cover_manual = clampf(v, 0.0, 1.0)
+	snow_cover = snow_cover_manual
 
 func snow_thickness_m() -> float:
 	return snow_thickness_meters
@@ -287,6 +296,7 @@ func clear_manual() -> void:
 	cloud_manual = -1.0
 	temp_manual = NAN
 	standing_water_manual = -1.0
+	snow_cover_manual = -1.0
 
 func manual_active() -> Array:
 	var out: Array = []
@@ -298,6 +308,7 @@ func manual_active() -> Array:
 	if rain_manual >= 0.0: out.append("雨")
 	if snow_manual >= 0.0: out.append("雪")
 	if standing_water_manual >= 0.0: out.append("积水")
+	if snow_cover_manual >= 0.0: out.append("积雪")
 	return out
 
 func trigger_fog_event(strength: float = 0.8) -> void:
@@ -386,17 +397,21 @@ func update(dt: float) -> void:
 		var drain_time := lerpf(PUDDLE_DRAIN_MAX, PUDDLE_DRAIN_MIN, clampf(sun_dry * (0.55 + 0.45 * warmth), 0.0, 1.0))
 		standing_water = maxf(standing_water - dt / drain_time, puddle_target)
 		standing_water = clampf(standing_water, 0.0, 1.0)
-	var snow_target: float
-	if snow_manual >= 0.0:
-		snow_target = clampf(snow_manual * 1.15, 0.0, 1.0)
+	if snow_cover_manual >= 0.0:
+		# 独立积雪覆盖：晴天/暖天/非降雪天气下也保持，不受 weather_type 或 snow_manual 影响。
+		snow_cover = snow_cover_manual
 	else:
-		snow_target = float(profile(target_type)["snow_cover"])
-	if fast_settle:
-		snow_cover = clampf(move_toward(snow_cover, snow_target, dt * settle_rate), 0.0, 1.0)
-	elif snow_target > snow_cover:
-		snow_cover = minf(snow_cover + dt / 35.0, snow_target)
-	else:
-		snow_cover = maxf(snow_cover - dt / 240.0, snow_target)
+		var snow_target: float
+		if snow_manual >= 0.0:
+			snow_target = clampf(snow_manual * 1.15, 0.0, 1.0)
+		else:
+			snow_target = float(profile(target_type)["snow_cover"])
+		if fast_settle:
+			snow_cover = clampf(move_toward(snow_cover, snow_target, dt * settle_rate), 0.0, 1.0)
+		elif snow_target > snow_cover:
+			snow_cover = minf(snow_cover + dt / 35.0, snow_target)
+		else:
+			snow_cover = maxf(snow_cover - dt / 240.0, snow_target)
 	var frost_target := _auto_frost(rain_now, snow_now, temp_now)
 	if frost_manual >= 0.0:
 		frost = move_toward(frost, clampf(frost_manual, 0.0, 1.0), dt * maxf(0.55, settle_rate))
@@ -492,4 +507,5 @@ func snapshot() -> Dictionary:
 		"snow_manual": snow_manual >= 0.0, "frost_manual": frost_manual >= 0.0,
 		"cloud_manual": cloud_manual >= 0.0, "temp_manual": not is_nan(temp_manual),
 		"standing_water_manual": standing_water_manual >= 0.0,
+		"snow_cover_manual": snow_cover_manual >= 0.0,
 	}

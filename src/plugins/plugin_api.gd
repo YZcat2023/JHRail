@@ -10,6 +10,7 @@ const SURFACE_KEYS := [
 
 var manager
 var scenery: SceneryGenerator
+var grass: GrassField
 var weather_model: WeatherModel
 var train_sim: TrainSim
 var current_plugin_id: String = ""

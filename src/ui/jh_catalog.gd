@@ -54,9 +54,38 @@ const CAMERA_MODES := [
 	{"id": 0, "name": "追尾视角", "hint": "全车与线路"},
 	{"id": 1, "name": "司机室视角", "hint": "第一人称"},
 	{"id": 2, "name": "线路旁视角", "hint": "轨旁定格"},
-	{"id": 3, "name": "环绕视角", "hint": "点车环绕"},
+	{"id": 3, "name": "环绕视角", "hint": "默认 · 绕车自由旋转"},
 	{"id": 4, "name": "车内视角", "hint": "极简内饰"},
+	{"id": 5, "name": "自由视角", "hint": "空白处连点 4 下"},
 ]
+
+const STATION_PROGRESS := [0.005, 0.255, 0.505, 0.755]
+const STATION_SETS := {
+	"jinghu_2000": ["千禧站", "春晓站", "长河站", "望江站"],
+	"chengyu_1999": ["渝州站", "山城站", "嘉陵站", "朝天站"],
+	"guangnan_2001": ["晨光站", "海风站", "银湾站", "南国站"],
+}
+
+static func station_names(route_id: String) -> Array:
+	if STATION_SETS.has(route_id):
+		return (STATION_SETS[route_id] as Array).duplicate()
+	return ["起点站", "东环站", "南环站", "西环站"]
+
+## 沿线坐标文本：最近站名 + 行别 + K 里程（如「千禧站上行K0+120m」）。
+static func coordinate_label(route_id: String, track_len: float, s_m: float, direction_label: String = "上行") -> String:
+	var names := station_names(route_id)
+	var ss := fposmod(s_m, maxf(track_len, 1.0))
+	var best_i := 0
+	var best_d := INF
+	for i in STATION_PROGRESS.size():
+		var st_s := float(STATION_PROGRESS[i]) * track_len
+		var d := absf(wrapf(ss - st_s, -track_len * 0.5, track_len * 0.5))
+		if d < best_d:
+			best_d = d
+			best_i = i
+	var km := int(floor(ss / 1000.0))
+	var m := int(floor(fposmod(ss, 1000.0)))
+	return "%s%sK%d+%03dm" % [String(names[best_i % names.size()]), direction_label, km, m]
 
 static func route_by_id(route_id: String) -> Dictionary:
 	for route in ROUTES:

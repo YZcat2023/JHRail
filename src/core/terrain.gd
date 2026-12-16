@@ -17,7 +17,9 @@ var meadow_texture: Texture2D
 var autumn_texture: Texture2D
 var winter_texture: Texture2D
 var snow_texture: Texture2D
+var rock_texture: Texture2D
 var mid_normal_texture: Texture2D
+var ground_type := "meadow"
 var triangle_count: int = 0
 var season: int = 1
 var season_base_color := Color(0.86, 0.93, 0.78)
@@ -31,6 +33,8 @@ func _load_tex(path: String) -> Texture2D:
 
 func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	field = p_field
+	ground_type = String(field.surface_type) if field != null else "meadow"
+	season_base_color = season_base_color_for(season, ground_type)
 	field.ensure_baked()
 	var cols := TerrainField.COLS
 	var rows := TerrainField.ROWS
@@ -55,9 +59,12 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 			verts[k] = Vector3(x, field.grid_height(ix, iz), z)
 			norms[k] = field.grid_normal(ix, iz)
 			uvs[k] = Vector2(x, z) / UV_TILE_M
-			vcols[k] = field.ground_color(x, z)
+			vcols[k] = field.ground_color(x, z, season)
 	for iz in cells_z:
 		for ix in cells_x:
+			# 隧道洞口净空内断开低路堑与高山体之间的地形连接，由洞门墙与衬砌遮住断口。
+			if field.should_skip_terrain_cell(ix, iz):
+				continue
 			var a := iz * cols + ix
 			var b := a + 1
 			var c := a + cols
@@ -83,11 +90,12 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	autumn_texture = _load_tex(TEX_DIR + "leafy_grass_Diffuse_2k.jpg")
 	winter_texture = _load_tex(TEX_DIR + "forrest_ground_01_Diffuse_2k.jpg")
 	snow_texture = _load_tex(TEX_DIR + "snow_ground_Diffuse_2k.jpg")
+	rock_texture = _load_tex(TEX_DIR + "rock_albedo.jpg")
 	mid_normal_texture = _load_tex(NORMAL_DIR + "ground_mid_nor_gl.png")
 	material = StandardMaterial3D.new()
 	# 压一点曝光并略偏橄榄绿，避免晴天实拍草甸贴图被高光冲成荧光绿
-	material.albedo_color = Color(0.86, 0.93, 0.78)
-	material.albedo_texture = meadow_texture
+	material.albedo_color = season_base_color
+	material.albedo_texture = _base_texture_for(ground_type, season)
 	material.vertex_color_use_as_albedo = true
 	material.normal_enabled = true
 	material.normal_texture = _load_tex(TEX_DIR + "forrest_ground_01_nor_gl_2k.jpg")
@@ -130,7 +138,10 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 func rebuild(p_field: TerrainField) -> void:
 	build(p_field)
 
-static func season_base_color_for(s: int) -> Color:
+static func season_base_color_for(s: int, p_ground_type: String = "meadow") -> Color:
+	if p_ground_type != "meadow":
+		var arr: Array = TerrainField.surface_spec(p_ground_type)["color"]
+		return Color(float(arr[0]), float(arr[1]), float(arr[2]))
 	match s:
 		2:
 			return Color(0.70, 0.63, 0.47)   # 秋：落叶/枯草地表压暖压暗，避免亮成荧光黄
@@ -139,20 +150,53 @@ static func season_base_color_for(s: int) -> Color:
 		_:
 			return Color(0.86, 0.93, 0.78)
 
+func _base_texture_for(p_ground_type: String, s: int) -> Texture2D:
+	match p_ground_type:
+		"saline":
+			return snow_texture if snow_texture != null else meadow_texture
+		"alpine":
+			return rock_texture if rock_texture != null else winter_texture
+		"bare":
+			return winter_texture if winter_texture != null else meadow_texture
+		"wetland":
+			return meadow_texture
+		"desert":
+			return autumn_texture if autumn_texture != null else meadow_texture
+		"tundra":
+			return winter_texture if winter_texture != null else meadow_texture
+		"snowfield":
+			return snow_texture if snow_texture != null else meadow_texture
+		_:
+			if s == 2 and autumn_texture != null:
+				return autumn_texture
+			if s == 3 and winter_texture != null:
+				return winter_texture
+			return meadow_texture
+
+## 切换具体地表类型（草地/盐碱地/高山/裸土/湿地/荒漠/苔原/雪原）：只改外观与顶点色。
+func set_ground_type(id: String) -> void:
+	var nid := String(TerrainField.surface_spec(id)["id"])
+	if nid == ground_type:
+		return
+	ground_type = nid
+	if field != null:
+		field.apply_terrain_params({"surface_type": nid})
+		season = int(season)
+	season_base_color = season_base_color_for(season, ground_type)
+	if material != null:
+		material.albedo_texture = _base_texture_for(ground_type, season)
+		material.albedo_color = season_base_color
+	_refresh_season_colors()
+
 ## 季节驱动地表贴图与顶点色：秋换落叶/枯草地表并转暖黄，冬换枯枝干草偏冷灰，春夏回草甸绿。
 func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
 	if ns == season:
 		return
 	season = ns
-	season_base_color = season_base_color_for(ns)
+	season_base_color = season_base_color_for(ns, ground_type)
 	if material != null:
-		if ns == 2 and autumn_texture != null:
-			material.albedo_texture = autumn_texture
-		elif ns == 3 and winter_texture != null:
-			material.albedo_texture = winter_texture
-		else:
-			material.albedo_texture = meadow_texture
+		material.albedo_texture = _base_texture_for(ground_type, ns)
 		material.albedo_color = season_base_color
 	_refresh_season_colors()
 

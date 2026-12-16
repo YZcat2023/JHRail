@@ -24,6 +24,9 @@ var track: TrackPath
 var model_root: Node3D
 var loco_model: Node3D
 var trailer_visual: TrailerVisual
+var detached_root: Node3D
+var detached_cuts: Array = []
+var detached_seq := 0
 var headlights: Array = []
 var tail_lights: Array = []
 var model_loaded := false
@@ -48,6 +51,10 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	_load_model()
 	if not model_loaded:
 		_add_fallback_loco()
+	detached_root = Node3D.new()
+	detached_root.name = "DetachedConsists"
+	detached_root.top_level = true
+	add_child(detached_root)
 	trailer_visual = TrailerVisual.new()
 	trailer_visual.name = "TrailingVehicles"
 	add_child(trailer_visual)
@@ -80,12 +87,8 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 				paint.clearcoat_roughness = 0.24
 				paint.set_meta("jhrail_vehicle_paint", true)
 				mi.set_surface_override_material(surface, paint)
-			if str(mi.name).begins_with(SS1_HULL_PREFIX) or "主灯直筒" in mi.name:
-				mi.set_meta("solid_snow", true)
 	PropMeshFactory.attach_snow_coat_to_tree(model_root, true)
 	PropMeshFactory.attach_snow_coat_to_tree(trailer_visual, true)
-	if model_loaded:
-		_build_roof_snow()
 	_setup_plugin_parts()
 	if model_loaded:
 		_build_exterior_window_rain()
@@ -1062,7 +1065,269 @@ func sync_to_track() -> void:
 	global_transform = track.sample_transform(sim.s)
 	if trailer_visual != null:
 		trailer_visual.sync_to_track(sim.s)
-	PropMeshFactory.set_vehicle_frame(global_position, global_transform.basis)
+	PropMeshFactory.set_vehicle_frame(global_position, global_transform.basis, sim.v * float(sim.travel_sign))
+
+## 在第 gap_index 与 gap_index+1 节车之间解挂：后部编组留在原地独立渲染并返回信息。
+func uncouple_at(gap_index: int) -> Dictionary:
+	if sim == null or sim.consist == null or track == null:
+		return {"ok": false, "reason": "列车尚未就绪"}
+	var vehicles: Array[VehicleSpec] = sim.consist.vehicles
+	var n := vehicles.size()
+	if gap_index < 0 or gap_index >= n - 1:
+		return {"ok": false, "reason": "连接口无效"}
+	var offsets: Array = sim.consist.placement_offsets()
+	if gap_index + 1 >= offsets.size():
+		return {"ok": false, "reason": "连接口偏移缺失"}
+	var tail_head_s := float(sim.s) - float(offsets[gap_index + 1])
+	var tail_velocity := float(sim.v) * float(sim.travel_sign)
+	var tail_consist := Consist.new().set_train_number(sim.consist.train_number)
+	for i in range(gap_index + 1, n):
+		tail_consist.add(vehicles[i])
+	var tail_length := tail_consist.total_length_with_gaps_m()
+	if detached_root == null:
+		detached_root = Node3D.new()
+		detached_root.name = "DetachedConsists"
+		detached_root.top_level = true
+		add_child(detached_root)
+	detached_seq += 1
+	var cut_visual := TrailerVisual.new()
+	cut_visual.name = "DetachedCut_%d" % detached_seq
+	detached_root.add_child(cut_visual)
+	cut_visual.setup(track, tail_consist, true)
+	_dress_trailer_visual(cut_visual)
+	cut_visual.sync_to_track(tail_head_s)
+	detached_cuts.append({
+		"visual": cut_visual,
+		"consist": tail_consist,
+		"head_s": tail_head_s,
+		"velocity": tail_velocity,
+		"length": tail_length,
+		"vehicles": tail_consist.vehicles.size(),
+		"cut_gap": gap_index,
+	})
+	var front_consist := Consist.new().set_train_number(sim.consist.train_number)
+	for i in range(0, gap_index + 1):
+		front_consist.add(vehicles[i])
+	sim.set_consist(front_consist)
+	if trailer_visual != null:
+		trailer_visual.retain_prefix(front_consist)
+	sync_to_track()
+	return {
+		"ok": true,
+		"gap_index": gap_index,
+		"front_vehicles": front_consist.vehicles.size(),
+		"detached_vehicles": tail_consist.vehicles.size(),
+		"tail_head_s": tail_head_s,
+		"tail_velocity_mps": tail_velocity,
+		"tail_length": tail_length,
+		"train_length_m": sim.train_length_m,
+	}
+
+## 解挂后的独立车列：继承初速度，在自然阻力下惯性溜行并逐渐停稳。
+## 返回本步发生的自动连挂事件（主车列 absorbed，或停留车列之间合并）。
+func step_detached(dt: float) -> Array:
+	var events: Array = []
+	if track == null or detached_cuts.is_empty():
+		return events
+	for item in detached_cuts:
+		if item is Dictionary:
+			var cut: Dictionary = item
+			_advance_detached_cut(cut, dt)
+			var visual: Variant = cut.get("visual", null)
+			if visual != null and is_instance_valid(visual):
+				(visual as TrailerVisual).sync_to_track(float(cut.get("head_s", 0.0)))
+	_try_auto_couple_main(events)
+	_auto_couple_cuts(events)
+	return events
+
+func _advance_detached_cut(cut: Dictionary, dt: float) -> void:
+	var vel := float(cut.get("velocity", 0.0))
+	if absf(vel) <= 1e-6:
+		cut["velocity"] = 0.0
+		return
+	var con := cut.get("consist", null) as Consist
+	if con == null or con.vehicles.is_empty():
+		cut["velocity"] = 0.0
+		return
+	var speed := absf(vel)
+	var mass := maxf(con.total_mass_kg(), 1.0)
+	var f_res := 0.0
+	for vh in con.vehicles:
+		f_res += vh.resistance_n(speed)
+	var decel := f_res / mass
+	var next_speed := speed - decel * dt
+	if next_speed <= 0.01:
+		next_speed = 0.0
+	var dir := 1.0 if vel > 0.0 else -1.0
+	cut["velocity"] = dir * next_speed
+	if next_speed > 0.0:
+		cut["head_s"] = float(cut.get("head_s", 0.0)) + dir * next_speed * dt
+
+func _wrapped_delta(from_s: float, to_s: float) -> float:
+	if track == null or track.length <= 0.0:
+		return to_s - from_s
+	return wrapf(to_s - from_s, -track.length * 0.5, track.length * 0.5)
+
+## 两段车列的端面间隙（正=还有空隙）与是否正在接近；间距回到连挂车钩间距以内即挂上。
+func _couple_ready(front_con: Consist, front_head_s: float, front_v: float, rear_con: Consist, rear_head_s: float, rear_v: float) -> bool:
+	if front_con == null or rear_con == null or front_con.vehicles.is_empty() or rear_con.vehicles.is_empty():
+		return false
+	var front_rear := front_head_s - front_con.tail_behind_first_m()
+	var rear_front := rear_head_s + rear_con.vehicles[0].length_m * 0.5
+	var gap := _wrapped_delta(rear_front, front_rear)
+	var closing := (front_v - rear_v) < -1e-5
+	return gap <= Consist.VEHICLE_GAP_M + 0.02 and (closing or gap <= Consist.VEHICLE_GAP_M - 0.06)
+
+func _try_auto_couple_main(events: Array) -> void:
+	if sim == null or sim.consist == null or sim.consist.vehicles.is_empty():
+		return
+	var i := 0
+	while i < detached_cuts.size():
+		var cut: Dictionary = detached_cuts[i]
+		var con := cut.get("consist", null) as Consist
+		if con == null or con.vehicles.is_empty():
+			i += 1
+			continue
+		var cut_head := float(cut.get("head_s", 0.0))
+		# 正常行车时解挂车列位于主车列后方（s 更小）；只从后方接触时自动连挂。
+		if _wrapped_delta(sim.s, cut_head) >= 0.0:
+			i += 1
+			continue
+		var main_v := float(sim.v) * float(sim.travel_sign)
+		var cut_v := float(cut.get("velocity", 0.0))
+		if _couple_ready(sim.consist, sim.s, main_v, con, cut_head, cut_v):
+			_couple_cut_into_main(i, events)
+		else:
+			i += 1
+
+func _couple_cut_into_main(cut_index: int, events: Array) -> void:
+	var cut: Dictionary = detached_cuts[cut_index]
+	var tail_con := cut.get("consist", null) as Consist
+	if tail_con == null or tail_con.vehicles.is_empty():
+		return
+	var main_con := sim.consist
+	var main_v := float(sim.v) * float(sim.travel_sign)
+	var tail_v := float(cut.get("velocity", 0.0))
+	var m_main := maxf(main_con.total_mass_kg(), 1.0)
+	var m_tail := maxf(tail_con.total_mass_kg(), 1.0)
+	var merged_v := (m_main * main_v + m_tail * tail_v) / (m_main + m_tail)
+	var merged := Consist.new().set_train_number(main_con.train_number)
+	for vh in main_con.vehicles:
+		merged.add(vh)
+	for vh in tail_con.vehicles:
+		merged.add(vh)
+	var visual: Variant = cut.get("visual", null)
+	if visual != null and is_instance_valid(visual):
+		var vnode := visual as Node
+		if vnode.get_parent() != null:
+			vnode.get_parent().remove_child(vnode)
+		vnode.queue_free()
+	detached_cuts.remove_at(cut_index)
+	sim.set_consist(merged)
+	sim.set_state(sim.s, absf(merged_v))
+	if absf(merged_v) > 1e-4:
+		var sgn := 1 if merged_v > 0.0 else -1
+		sim.travel_sign = sgn
+		if sim.direction != 0:
+			sim.direction = sgn
+	else:
+		sim.v = 0.0
+	if trailer_visual != null:
+		trailer_visual.setup(track, merged, false)
+		_dress_trailer_visual(trailer_visual)
+	sync_to_track()
+	events.append({
+		"type": "couple_main",
+		"vehicles": tail_con.vehicles.size(),
+		"total_vehicles": merged.vehicles.size(),
+		"speed_kmh": absf(merged_v) * 3.6,
+		"cut_gap": int(cut.get("cut_gap", -1)),
+	})
+
+func _auto_couple_cuts(events: Array) -> void:
+	var merged_any := true
+	while merged_any and detached_cuts.size() >= 2:
+		merged_any = false
+		for i in detached_cuts.size():
+			for j in range(i + 1, detached_cuts.size()):
+				if _try_couple_cut_pair(i, j, events):
+					merged_any = true
+					break
+			if merged_any:
+				break
+
+func _try_couple_cut_pair(i: int, j: int, events: Array) -> bool:
+	var a: Dictionary = detached_cuts[i]
+	var b: Dictionary = detached_cuts[j]
+	var ca := a.get("consist", null) as Consist
+	var cb := b.get("consist", null) as Consist
+	if ca == null or cb == null or ca.vehicles.is_empty() or cb.vehicles.is_empty():
+		return false
+	var ha := float(a.get("head_s", 0.0))
+	var hb := float(b.get("head_s", 0.0))
+	var front_i := i
+	var rear_i := j
+	if _wrapped_delta(ha, hb) < 0.0:
+		front_i = j
+		rear_i = i
+	var front: Dictionary = detached_cuts[front_i]
+	var rear: Dictionary = detached_cuts[rear_i]
+	var front_con := front.get("consist", null) as Consist
+	var rear_con := rear.get("consist", null) as Consist
+	var front_v := float(front.get("velocity", 0.0))
+	var rear_v := float(rear.get("velocity", 0.0))
+	if not _couple_ready(front_con, float(front.get("head_s", 0.0)), front_v, rear_con, float(rear.get("head_s", 0.0)), rear_v):
+		return false
+	var m_front := maxf(front_con.total_mass_kg(), 1.0)
+	var m_rear := maxf(rear_con.total_mass_kg(), 1.0)
+	var merged_v := (m_front * front_v + m_rear * rear_v) / (m_front + m_rear)
+	var merged := Consist.new().set_train_number(front_con.train_number)
+	for vh in front_con.vehicles:
+		merged.add(vh)
+	for vh in rear_con.vehicles:
+		merged.add(vh)
+	var rear_visual: Variant = rear.get("visual", null)
+	if rear_visual != null and is_instance_valid(rear_visual):
+		var rnode := rear_visual as Node
+		if rnode.get_parent() != null:
+			rnode.get_parent().remove_child(rnode)
+		rnode.queue_free()
+	detached_cuts.remove_at(rear_i)
+	front["consist"] = merged
+	front["vehicles"] = merged.vehicles.size()
+	front["length"] = merged.total_length_with_gaps_m()
+	front["velocity"] = merged_v
+	var front_visual := front.get("visual", null) as TrailerVisual
+	if front_visual != null and is_instance_valid(front_visual):
+		front_visual.setup(track, merged, true)
+		_dress_trailer_visual(front_visual)
+		front_visual.sync_to_track(float(front.get("head_s", 0.0)))
+	events.append({
+		"type": "couple_cuts",
+		"vehicles": rear_con.vehicles.size(),
+		"total_vehicles": merged.vehicles.size(),
+		"speed_kmh": absf(merged_v) * 3.6,
+	})
+	return true
+
+## 为运行时新建的解挂车列补齐与主编组一致的材质/积雪/雨水附着层。
+func _dress_trailer_visual(tv: TrailerVisual) -> void:
+	if tv == null:
+		return
+	SurfaceNormalManager.apply_to_tree(tv, {"surface_group": "vehicle"}, "vehicle")
+	PropMeshFactory.attach_snow_coat_to_tree(tv, true)
+
+func clear_detached_cuts() -> void:
+	for item in detached_cuts:
+		var cut: Dictionary = item
+		var visual: Variant = cut.get("visual", null)
+		if visual != null and is_instance_valid(visual):
+			var vnode := visual as Node
+			if vnode.get_parent() != null:
+				vnode.get_parent().remove_child(vnode)
+			vnode.queue_free()
+	detached_cuts.clear()
+	detached_seq = 0
 
 # ---------------- 车辆查询 / 拾取包围盒 / 车内视角切换 ----------------
 
@@ -1165,11 +1430,12 @@ func _build_roof_snow() -> void:
 		surfaces.append([mi.mesh.generate_triangle_mesh(), tr, tr.affine_inverse()])
 	const NX := 87
 	const NZ := 539
+	const CELL := 0.04
 	var heights := PackedFloat32Array()
 	heights.resize(NX * NZ)
 	for j in NZ:
 		for i in NX:
-			var ray := Vector3((i - 43) * 0.04, 5.5, (j - 269) * 0.04)
+			var ray := Vector3((i - 43) * CELL, 5.5, (j - 269) * CELL)
 			var k := j * NX + i
 			for item in surfaces:
 				var inv: Transform3D = item[2]
@@ -1178,58 +1444,88 @@ func _build_roof_snow() -> void:
 					var pt: Vector3 = item[1] * hit.position
 					if pt.y > 4.38:
 						heights[k] = maxf(heights[k], pt.y)
-	# The falloff follows the curved metal, with metre-scale wind scour and smaller scallops.
+	# Measure distance from each sampled roof point to the real silhouette of the
+	# ray-hit mask. Hard-coded hull extents left the snow cap with ruler-straight sides.
+	const EDGE_CAP := 0.56
+	var edge_m := PackedFloat32Array()
+	edge_m.resize(heights.size())
+	edge_m.fill(EDGE_CAP + CELL)
+	for j in NZ:
+		for i in NX:
+			var k := j * NX + i
+			if heights[k] <= 0.0:
+				continue
+			var boundary := i == 0 or i == NX - 1 or j == 0 or j == NZ - 1
+			if not boundary:
+				boundary = heights[k - 1] <= 0.0 or heights[k + 1] <= 0.0 or heights[k - NX] <= 0.0 or heights[k + NX] <= 0.0
+			if boundary:
+				edge_m[k] = 0.0
+	var diagonal := CELL * 1.41421356
+	for j in range(1, NZ - 1):
+		for i in range(1, NX - 1):
+			var k := j * NX + i
+			if heights[k] <= 0.0:
+				continue
+			edge_m[k] = minf(edge_m[k], minf(edge_m[k - 1] + CELL, minf(edge_m[k - NX] + CELL, minf(edge_m[k - NX - 1] + diagonal, edge_m[k - NX + 1] + diagonal))))
+	for j in range(NZ - 2, 0, -1):
+		for i in range(NX - 2, 0, -1):
+			var k := j * NX + i
+			if heights[k] <= 0.0:
+				continue
+			edge_m[k] = minf(edge_m[k], minf(edge_m[k + 1] + CELL, minf(edge_m[k + NX] + CELL, minf(edge_m[k + NX - 1] + diagonal, edge_m[k + NX + 1] + diagonal))))
+	for k in edge_m.size():
+		edge_m[k] = minf(edge_m[k], EDGE_CAP)
+	# Height/contour retention: snow catches on upward-facing roof shelves, while
+	# lamp housings and sloping shoulders keep a lower, field-like support value.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var noise := FastNoiseLite.new()
 	noise.seed = 713
 	noise.frequency = 1.85
 	noise.fractal_octaves = 3
-	var shoulder := PackedFloat32Array()
-	shoulder.resize(heights.size())
+	var support := PackedFloat32Array()
+	support.resize(heights.size())
 	for j in NZ:
 		for i in NX:
-			var k := j*NX+i
+			var k := j * NX + i
 			if heights[k] <= 0.0:
 				continue
-			var x := (i-43)*0.04
-			var z := (j-269)*0.04
-			var irregular := noise.get_noise_2d(x,z) + 0.33*noise.get_noise_2d(3.1*x,3.1*z)
-			var lamp := smoothstep(10.14,10.48,absf(z))*(1.0-smoothstep(0.16,0.31,absf(x)))
-			var lower := 4.455 - lamp*0.073 + irregular*0.106
-			var curve := smoothstep(lower, lower+0.132, heights[k])
-			var rim := minf(1.72-absf(x),10.76-absf(z))
-			var end := smoothstep(0.012+0.054*irregular,0.16+0.088*irregular,rim)
-			shoulder[k] = curve*end*(1.0+irregular*0.16)
-	# Smooth across the lamp transition without moving the zero-depth contact line.
+			var x := (i - 43) * CELL
+			var z := (j - 269) * CELL
+			var irregular := noise.get_noise_2d(x, z) + 0.33 * noise.get_noise_2d(3.1 * x, 3.1 * z)
+			var lamp := smoothstep(10.14, 10.48, absf(z)) * (1.0 - smoothstep(0.16, 0.31, absf(x)))
+			var lower := 4.455 - lamp * 0.073 + irregular * 0.106
+			var curve := smoothstep(lower, lower + 0.132, heights[k])
+			support[k] = clampf(curve * (1.0 + irregular * 0.10), 0.0, 1.0)
+	# Smooth support without moving the sampled contact line.
 	for pass_idx in 4:
-		var soft := shoulder.duplicate()
-		for k in range(NX+1, heights.size()-NX-1):
-			if shoulder[k] > 0.0:
-				soft[k] = (4.0*shoulder[k]+shoulder[k-1]+shoulder[k+1]+shoulder[k-NX]+shoulder[k+NX])*0.125
-		shoulder = soft
+		var soft := support.duplicate()
+		for k in range(NX + 1, heights.size() - NX - 1):
+			if support[k] > 0.0:
+				soft[k] = (4.0 * support[k] + support[k - 1] + support[k + 1] + support[k - NX] + support[k + NX]) * 0.125
+		support = soft
 	for j in NZ:
 		for i in NX:
-			var k := j*NX+i
-			st.set_uv(Vector2(shoulder[k], 0.0))
+			var k := j * NX + i
+			st.set_uv(Vector2(edge_m[k], support[k]))
 			var grad := Vector4.ZERO
 			for axis in [1, NX]:
-				var a: int = k-axis if k>=axis and heights[k-axis]>0.0 else k
-				var b: int = k+axis if k+axis<heights.size() and heights[k+axis]>0.0 else k
-				var dist := 0.08 if a!=k and b!=k else 0.04
-				var idx := 0 if axis==1 else 1
-				grad[idx] = (heights[b]-heights[a])/dist
-				grad[idx+2] = (shoulder[b]-shoulder[a])/dist
-			st.set_normal(Vector3(-grad.x,1.0,-grad.y).normalized())
-			st.set_uv2(Vector2(grad.z,grad.w))
-			st.add_vertex(Vector3((i-43)*0.04, heights[k]-0.015, (j-269)*0.04))
-			if j > 0 and i > 0 and minf(minf(heights[k], heights[k-1]), minf(heights[k-NX], heights[k-NX-1])) > 0.0:
-				for idx in [k-NX-1,k-NX,k,k-NX-1,k,k-1]:
+				var a: int = k - axis if k >= axis and heights[k - axis] > 0.0 else k
+				var b: int = k + axis if k + axis < heights.size() and heights[k + axis] > 0.0 else k
+				var dist := 0.08 if a != k and b != k else 0.04
+				var idx := 0 if axis == 1 else 1
+				grad[idx] = (heights[b] - heights[a]) / dist
+				grad[idx + 2] = (support[b] - support[a]) / dist
+			st.set_normal(Vector3(-grad.x, 1.0, -grad.y).normalized())
+			st.set_uv2(Vector2(grad.z, grad.w))
+			st.add_vertex(Vector3((i - 43) * CELL, heights[k] - 0.015, (j - 269) * CELL))
+			if j > 0 and i > 0 and minf(minf(heights[k], heights[k - 1]), minf(heights[k - NX], heights[k - NX - 1])) > 0.0:
+				for idx in [k - NX - 1, k - NX, k, k - NX - 1, k, k - 1]:
 					st.add_index(idx)
 	var cap := MeshInstance3D.new()
 	cap.name = "RoofSnow"
 	cap.mesh = st.commit()
-	cap.custom_aabb = AABB(Vector3(-1.8,4.3,-10.8),Vector3(3.6,0.7,21.6))
+	cap.custom_aabb = AABB(Vector3(-1.8, 4.3, -10.8), Vector3(3.6, 0.7, 21.6))
 	# 车顶积水只挂在真实车体材质（attach_snow_coat_to_tree）的 next_pass 上，贴着车顶几何；
 	# RoofSnow 是独立积雪帽（顶点在车顶下 1.5 cm），不再串水洼层，避免出现错位/重复的水面。
 	var mat := ShaderMaterial.new()

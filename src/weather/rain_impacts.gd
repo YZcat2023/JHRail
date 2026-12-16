@@ -518,6 +518,18 @@ func _rebuild_vehicles() -> void:
 				var twa := _subtree_local_aabb(node, node)
 				if twa.size != Vector3.ZERO:
 					_add_vehicle_record(node, twa, node)
+	# 解挂后留在原地的独立车列：每节车同样参与车顶溅水与檐口滴水。
+	var detached_root := train_node.get_node_or_null("DetachedConsists")
+	if detached_root != null:
+		for cut in detached_root.get_children():
+			if not (cut is Node3D) or not is_instance_valid(cut):
+				continue
+			for n in cut.get_children():
+				if n is Node3D and is_instance_valid(n):
+					var dnode := n as Node3D
+					var dwa := _subtree_local_aabb(dnode, dnode)
+					if dwa.size != Vector3.ZERO:
+						_add_vehicle_record(dnode, dwa, dnode)
 
 ## 用真实车顶网格采样整圈支撑点：任何一点落空、偏离中心处的切平面、法线突变（檐口/凸起/折角）都拒绝。
 ## 以中心命中点的局部切平面为基准，倾斜平顶（如 20° 屋面）可通过，边缘外悬会被拒绝。
@@ -612,15 +624,15 @@ func _building_drips(dt: float, wet: float) -> void:
 		var length_m := a.distance_to(b)
 		var lanes := maxi(1, roundi(length_m * 2.8))
 		# 固定汇水点，不规则间距；重雨时一颗大滴后常跟一颗小滴。
-		var count := minf(8.0, float(edge["acc"]) + dt * length_m * wet * (1.6 + wet * 5.5) * fade)
+		var count := minf(8.0, float(edge["acc"]) + dt * length_m * wet * (7.0 + wet * 24.0) * fade)
 		edge["acc"] = fmod(count, 1.0)
 		for i in int(count):
 			var lane := rng.randi_range(0, lanes - 1)
 			var t := (lane + 0.5 + 0.33 * sin(lane * 73.13 + a.x + a.z)) / lanes
 			var pos := a.lerp(b, t) - Vector3.UP * 0.006
 			var hang := rng.randf_range(0.06, 0.27)
-			_spawn_drip(pos, Vector3.DOWN * 0.09, rng.randf_range(1.1, 1.8), hang)
-			if rng.randf() < wet * 0.38:
+			_spawn_drip(pos, Vector3.DOWN * 0.09, rng.randf_range(0.72, 1.02), hang)
+			if rng.randf() < wet * 0.52:
 				_spawn_drip(pos, Vector3.DOWN * 0.14, 0.85, hang + 0.09)
 
 func _spawn_drip(pos: Vector3, vel: Vector3, size: float, hang := 0.0) -> void:
@@ -686,8 +698,11 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 	# 车顶溅水 + 檐口滴水
 	for vi in _vehicles.size():
 		var v: Dictionary = _vehicles[vi]
-		var node: Node3D = v["node"]
-		if node == null or not is_instance_valid(node):
+		var node_ref: Variant = v.get("node", null)
+		if node_ref == null or not is_instance_valid(node_ref):
+			continue
+		var node := node_ref as Node3D
+		if node == null:
 			continue
 		var gx := _world_xform(node)
 		if _cam != null and is_instance_valid(_cam) and gx.origin.distance_to(_cam.global_position) > 85.0:
@@ -725,7 +740,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 		# 檐口滴水（依赖车顶湿润度：雨停后还会持续约十几秒）
 		var wet := _roof_wetness * gate
 		if wet > 0.03 and (_cam == null or gx.origin.distance_to(_cam.global_position) < PropMeshFactory.RUNOFF_RANGE.y + aabb.size.length()):
-			v["drip_accum"] = float(v["drip_accum"]) + (2.0 + 14.0 * wet) * wet * dt
+			v["drip_accum"] = float(v["drip_accum"]) + (7.0 + 26.0 * wet) * wet * dt
 			var b3 := 0
 			while float(v["drip_accum"]) >= 1.0 and b3 < 8:
 				v["drip_accum"] = float(v["drip_accum"]) - 1.0
@@ -734,7 +749,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 				var ep: Vector3 = eaves[rng.randi() % eaves.size()]
 				var wpos := gx * ep
 				var dvel := train_vel * 0.72 + Vector3(rng.randf_range(-0.25, 0.25), -0.15, rng.randf_range(-0.25, 0.25))
-				_spawn_drip(wpos, dvel, rng.randf_range(0.75, 1.05))
+				_spawn_drip(wpos, dvel, rng.randf_range(0.58, 0.82))
 
 	_step_splashes(dt)
 	_step_rings(dt)

@@ -5,7 +5,8 @@ extends Node3D
 ## 本类只负责：
 ##   - 把 TerrainField 的高度场烘成 OpenGrass 需要的红通道高度图（纹理像素中心与地形顶点对齐）；
 ##   - 生成密度遮罩：轨枕道砟走廊不长草、建筑地基不长草，轨旁由稀到密；
-##   - 画质档（off / low / medium / high / ultra）与真实天气风速/风向驱动。
+##   - 画质档（off / low / medium / high / ultra）与真实天气风速/风向驱动；
+##   - 区域草层混合：主层 + 最多 2 个点缀层（各自独立 OpenGrass 参数/预设），用于四区植被插件。
 
 const OPEN_GRASS_PRESET := "meadow"
 const QUALITIES: Array[String] = ["off", "low", "medium", "high", "ultra"]
@@ -22,6 +23,8 @@ const HEIGHT_RECT := Rect2(
 ## 道砟坡脚约 3 + 3 = 6 m：5.6 m 起有草，15 m 外满密度。
 const GRASS_START_M := 5.6
 const GRASS_FULL_M := 15.0
+const FLOAT_LAYER_KEYS: Array[String] = ["density", "blade_height", "blade_width", "clumping", "dryness", "seed_heads", "backlight", "arch", "flexibility", "tile_size"]
+const COLOR_LAYER_KEYS: Array[String] = ["root_color", "tip_color", "dry_color", "head_color", "head_color_2"]
 
 var field: TerrainField
 var track: TrackPath
@@ -35,6 +38,7 @@ var road_mask_query: Callable = Callable()
 
 var _height_tex: ImageTexture
 var _mask_tex: ImageTexture
+var _slope_tex: ImageTexture
 var _height_min := 0.0
 var _height_scale := 1.0
 var _wind_strength := -1.0
@@ -46,6 +50,12 @@ var _snow_cover := 0.0
 var _snow_thickness := 0.13
 var _snow_dirty := true
 var _season: int = 1  # 0 春 / 1 夏 / 2 秋 / 3 冬（与 WeatherModel.Season 对齐）
+
+var _layer_nodes: Array[OpenGrass3D] = []
+var _layer_bases: Array[Dictionary] = []
+var _layer_meta: Array[Dictionary] = []
+var _grass_region := ""
+var _grass_species: Array = []
 
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY) -> void:
@@ -62,7 +72,12 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 		# 起伏只有 ±1.7 m 的缓丘，地平线剔除收益近乎为零、还要每帧维护坡表，关掉。
 		open_grass.horizon_culling = false
 		open_grass.blade_horizon_culling = false
-	open_grass.apply_preset(preset_name)
+	_clear_extra_layers()
+	_layer_nodes = [open_grass]
+	_configure_grass_node(open_grass, preset_name, {}, true)
+	_grass_region = ""
+	_grass_species.clear()
+	_layer_meta = [{"role": "matrix", "label": "默认草甸", "preset": preset_name, "species": []}]
 	_capture_base_look()
 	_set_quality(p_quality if QUALITIES.has(p_quality) else DEFAULT_QUALITY)
 	_rebuild_textures()
@@ -79,9 +94,31 @@ func set_quality(p_quality: String) -> void:
 	_set_quality(p_quality)
 
 func get_stats() -> Dictionary:
+	_ensure_layer_nodes()
 	var blades := open_grass.blade_count() if (open_grass != null and quality != "off") else 0
+	var layers: Array = []
+	for i in _layer_nodes.size():
+		var node := _layer_nodes[i]
+		if node == null:
+			continue
+		var meta: Dictionary = _layer_meta[i] if i < _layer_meta.size() else {}
+		layers.append({
+			"role": String(meta.get("role", "matrix")),
+			"label": String(meta.get("label", "")),
+			"preset": String(meta.get("preset", preset_name)),
+			"species": (meta.get("species", []) as Array).duplicate(),
+			"blade_height": node.blade_height,
+			"density": node.density,
+			"density_scale": node.density_scale,
+			"seed_heads": node.seed_heads,
+			"head_shape": node.head_shape,
+			"tile_size": node.tile_size,
+		})
+	var main_preset := preset_name
+	if not _layer_meta.is_empty():
+		main_preset = String(_layer_meta[0].get("preset", preset_name))
 	return {
-		"preset": preset_name,
+		"preset": main_preset,
 		"quality": quality,
 		"radius": open_grass.radius if open_grass != null else 0.0,
 		"density": open_grass.density if open_grass != null else 0.0,
@@ -96,21 +133,112 @@ func get_stats() -> Dictionary:
 		"snow_cover": _snow_cover,
 		"snow_thickness_m": _snow_thickness,
 		"season": _season,
+		"region": _grass_region,
+		"mix": _grass_species.duplicate(),
+		"layer_count": layers.size(),
+		"layers": layers,
 	}
+
+## 区域草层混合：layers 来自 regional_flora 的 grass_layers（最多 3 层，空数组恢复默认草甸）。
+func set_regional_mix(region_id: String, layers: Array) -> void:
+	if open_grass == null:
+		return
+	_clear_extra_layers()
+	_layer_nodes = [open_grass]
+	_layer_meta.clear()
+	_grass_species.clear()
+	_grass_region = region_id
+	if layers.is_empty():
+		_configure_grass_node(open_grass, preset_name, {}, true)
+		_layer_meta.append({"role": "matrix", "label": "默认草甸", "preset": preset_name, "species": []})
+		_capture_base_look()
+		_set_quality(quality)
+		_rebuild_textures()
+		_apply_look()
+		return
+	var max_layers := mini(layers.size(), 3)
+	for i in max_layers:
+		var ly: Dictionary = layers[i]
+		var node: OpenGrass3D
+		if i == 0:
+			node = open_grass
+		else:
+			node = OpenGrass3D.new()
+			node.name = "OpenGrass_%s" % String(ly.get("role", "layer%d" % i))
+			add_child(node)
+			_layer_nodes.append(node)
+		var p_preset := String(ly.get("preset", OPEN_GRASS_PRESET))
+		_configure_grass_node(node, p_preset, ly, i == 0)
+		var ids: Array = []
+		for sid in ly.get("species", []):
+			ids.append(String(sid))
+			_grass_species.append(String(sid))
+		_layer_meta.append({
+			"role": String(ly.get("role", "matrix")),
+			"label": String(ly.get("label", "")),
+			"preset": p_preset,
+			"species": ids,
+		})
+	_capture_base_look()
+	_set_quality(quality)
+	_rebuild_textures()
+	_apply_look()
+
+func _configure_grass_node(node: OpenGrass3D, p_preset: String, overrides: Dictionary, primary: bool) -> void:
+	node.apply_preset(p_preset)
+	for key in FLOAT_LAYER_KEYS:
+		if overrides.has(key):
+			node.set(key, float(overrides[key]))
+	for key in COLOR_LAYER_KEYS:
+		if overrides.has(key):
+			node.set(key, _arr_color(overrides[key], Color.WHITE))
+	if overrides.has("head_shape"):
+		node.head_shape = int(overrides["head_shape"])
+	node.trails = primary
+	node.horizon_culling = false
+	node.blade_horizon_culling = false
+	if primary:
+		node.name = "OpenGrass"
+
+func _arr_color(v: Variant, fallback: Color) -> Color:
+	if v is Array and (v as Array).size() >= 3:
+		var a: Array = v
+		return Color(float(a[0]), float(a[1]), float(a[2]), float(a[3]) if a.size() > 3 else 1.0)
+	return fallback
+
+func _ensure_layer_nodes() -> void:
+	if open_grass == null:
+		return
+	if _layer_nodes.is_empty() or _layer_nodes[0] != open_grass:
+		_layer_nodes = [open_grass]
+
+func _clear_extra_layers() -> void:
+	for i in range(1, _layer_nodes.size()):
+		var node := _layer_nodes[i]
+		if node != null and is_instance_valid(node) and node != open_grass:
+			if node.get_parent() == self:
+				remove_child(node)
+			node.queue_free()
+	_layer_nodes.clear()
+	_layer_bases.clear()
 
 ## 真实天气风：strength01 为 0..1 的风力，dir 为世界 (x, z) 方向。
 ## 只在数值有变化时写入，避免每帧把 OpenGrass 的 look 置脏。
 func set_wind(strength01: float, dir: Vector2) -> void:
 	if open_grass == null:
 		return
+	_ensure_layer_nodes()
 	var s := clampf(strength01, 0.0, 1.0)
 	var d := dir.normalized() if dir.length_squared() > 1e-8 else Vector2(1.0, 0.35)
 	if absf(s - _wind_strength) > 0.006 or d.dot(_wind_dir) < 0.9996:
 		_wind_strength = s
 		_wind_dir = d
 		# 无风也留一点轻微摆动；雷暴（wind≈0.95）时接近满幅
-		open_grass.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
-		open_grass.wind_direction = d
+		for node in _layer_nodes:
+			if node == null:
+				continue
+			node.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
+			node.wind_direction = d
 
 ## 季节驱动草色：秋季草地整体转金黄/枯黄（草叶、草穗、枯黄比例一起变），冬季转枯灰褐，春夏恢复青绿。
 func set_season(s: int) -> void:
@@ -137,40 +265,27 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 	_apply_look()
 
 func _capture_base_look() -> void:
-	_base_look = {
-		"root_color": open_grass.root_color,
-		"tip_color": open_grass.tip_color,
-		"dry_color": open_grass.dry_color,
-		"dryness": open_grass.dryness,
-		"head_color": open_grass.head_color,
-		"head_color_2": open_grass.head_color_2,
-	}
+	if open_grass == null:
+		return
+	_ensure_layer_nodes()
+	_layer_bases.clear()
+	for node in _layer_nodes:
+		_layer_bases.append({
+			"root_color": node.root_color,
+			"tip_color": node.tip_color,
+			"dry_color": node.dry_color,
+			"dryness": node.dryness,
+			"head_color": node.head_color,
+			"head_color_2": node.head_color_2,
+		})
+	_base_look = _layer_bases[0] if not _layer_bases.is_empty() else {}
 
 func _apply_look() -> void:
 	if open_grass == null or _base_look.is_empty():
 		return
-	var root_base: Color = _base_look["root_color"]
-	var tip_base: Color = _base_look["tip_color"]
-	var dry_base: Color = _base_look["dry_color"]
-	var head_base: Color = _base_look["head_color"]
-	var head2_base: Color = _base_look["head_color_2"]
-	var dry_val := float(_base_look["dryness"])
-	if _season == 2:
-		# 秋：草叶尖转金黄、枯黄比例大幅提高，草穗转枯褐
-		root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
-		tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
-		dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
-		head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
-		head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
-		dry_val = lerpf(dry_val, 0.92, 0.85)
-	elif _season == 3:
-		# 冬：草色褪成枯灰褐（积雪由 snow_cover 叠加覆盖）
-		root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
-		tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
-		dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
-		head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
-		head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
-		dry_val = lerpf(dry_val, 0.95, 0.85)
+	_ensure_layer_nodes()
+	if _layer_bases.size() != _layer_nodes.size():
+		_capture_base_look()
 	var w := 0.0
 	var sn := 0.0
 	if _weather_key != "":
@@ -178,32 +293,69 @@ func _apply_look() -> void:
 		if parts.size() >= 2:
 			w = clampf(float(parts[0]), 0.0, 1.0)
 			sn = clampf(float(parts[1]), 0.0, 1.0)
-	if w > 0.0 or sn > 0.0:
-		# 有雨/雪/霜时在季节色上再叠加：淋湿变深，积雪/结霜转冷变淡（挂雪细节由 grass.gdshader 按 snow_cover 叠加）
-		var snow_col := Color(0.80, 0.85, 0.93)
-		root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
-		tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
-		dry_base = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
-		head_base = head_base.darkened(0.08 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
-		head2_base = head2_base.darkened(0.08 * w).lerp(snow_col.darkened(0.18), sn * 0.45)
-	open_grass.root_color = root_base
-	open_grass.tip_color = tip_base
-	open_grass.dry_color = dry_base
-	open_grass.head_color = head_base
-	open_grass.head_color_2 = head2_base
-	open_grass.dryness = dry_val
+	var snow_col := Color(0.80, 0.85, 0.93)
+	for i in _layer_nodes.size():
+		var node := _layer_nodes[i]
+		if node == null:
+			continue
+		var base: Dictionary = _layer_bases[i]
+		var root_base: Color = base["root_color"]
+		var tip_base: Color = base["tip_color"]
+		var dry_base: Color = base["dry_color"]
+		var head_base: Color = base["head_color"]
+		var head2_base: Color = base["head_color_2"]
+		var dry_val := float(base["dryness"])
+		if _season == 2:
+			# 秋：草叶尖转金黄、枯黄比例大幅提高，草穗转枯褐
+			root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
+			tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
+			dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
+			head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
+			head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
+			dry_val = lerpf(dry_val, 0.92, 0.85)
+		elif _season == 3:
+			# 冬：草色褪成枯灰褐（积雪由 snow_cover 叠加覆盖）
+			root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
+			tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
+			dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
+			head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
+			head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
+			dry_val = lerpf(dry_val, 0.95, 0.85)
+		if w > 0.0 or sn > 0.0:
+			# 有雨/雪/霜时在季节色上再叠加：淋湿变深，积雪/结霜转冷变淡（挂雪细节由 grass.gdshader 按 snow_cover 叠加）
+			root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
+			tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
+			dry_base = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+			head_base = head_base.darkened(0.08 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+			head2_base = head2_base.darkened(0.08 * w).lerp(snow_col.darkened(0.18), sn * 0.45)
+		node.root_color = root_base
+		node.tip_color = tip_base
+		node.dry_color = dry_base
+		node.head_color = head_base
+		node.head_color_2 = head2_base
+		node.dryness = dry_val
 	_push_snow_uniforms()
 
 ## 把积雪量 / 雪厚写进 OpenGrass 的 grass.gdshader（JHRail 追加的 snow_cover / snow_thickness_m uniform）。
 func _push_snow_uniforms() -> void:
 	if open_grass == null:
 		return
-	var mat := open_grass.get("_material") as ShaderMaterial
-	if mat == null:
-		return
-	mat.set_shader_parameter(&"snow_cover", _snow_cover)
-	mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
-	_snow_dirty = false
+	_ensure_layer_nodes()
+	var any_missing := false
+	for node in _layer_nodes:
+		if node == null:
+			continue
+		var mat := node.get("_material") as ShaderMaterial
+		if mat == null:
+			any_missing = true
+			continue
+		mat.set_shader_parameter(&"snow_cover", _snow_cover)
+		mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
+		mat.set_shader_parameter(&"slope_mask", _slope_tex)
+		mat.set_shader_parameter(&"slope_mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))
+		mat.set_shader_parameter(&"use_slope_mask", _slope_tex != null)
+		mat.set_shader_parameter(&"slope_height_scale", 0.42)
+	_snow_dirty = any_missing
 
 func _process(_delta: float) -> void:
 	# OpenGrass 的 ShaderMaterial 在首帧 _rebuild() 里才创建；创建前写入的雪参数在这里补推。
@@ -214,13 +366,17 @@ func _set_quality(p_quality: String) -> void:
 	quality = p_quality
 	if open_grass == null:
 		return
-	if quality == "off":
-		open_grass.visible = false
-		open_grass.set_process(false)
-		return
-	open_grass.visible = true
-	open_grass.set_process(true)
-	open_grass.apply_quality(quality)
+	_ensure_layer_nodes()
+	for node in _layer_nodes:
+		if node == null:
+			continue
+		if quality == "off":
+			node.visible = false
+			node.set_process(false)
+		else:
+			node.visible = true
+			node.set_process(true)
+			node.apply_quality(quality)
 
 func _rebuild_textures() -> void:
 	if field == null or open_grass == null:
@@ -249,20 +405,27 @@ func _rebuild_heightmap() -> void:
 	_height_tex = ImageTexture.create_from_image(img)
 	_height_min = lo
 	_height_scale = span
-	open_grass.position = Vector3(0.0, _height_min, 0.0)
-	open_grass.terrain_rect = HEIGHT_RECT
-	open_grass.height_scale = _height_scale
-	open_grass.heightmap = _height_tex
+	_ensure_layer_nodes()
+	for node in _layer_nodes:
+		if node == null:
+			continue
+		node.position = Vector3(0.0, _height_min, 0.0)
+		node.terrain_rect = HEIGHT_RECT
+		node.height_scale = _height_scale
+		node.heightmap = _height_tex
 
 func _rebuild_mask() -> void:
 	var n := MASK_SIZE
 	var bytes := PackedByteArray()
+	var slope_bytes := PackedByteArray()
 	bytes.resize(n * n)
+	slope_bytes.resize(n * n)
 	var inv := 1.0 / float(n)
 	var ox := MASK_RECT.position.x
 	var oz := MASK_RECT.position.y
 	var sx := MASK_RECT.size.x * inv
 	var sz := MASK_RECT.size.y * inv
+	var cut_max_d := TerrainField.FLAT_RADIUS + TerrainField.CUT_RUN_PER_RISE * 14.0
 	for iz in n:
 		var z := oz + (float(iz) + 0.5) * sz
 		var row := iz * n
@@ -284,7 +447,14 @@ func _rebuild_mask() -> void:
 						m *= smoothstep(r * 0.92, rr, dist)
 						if m <= 0.0:
 							break
+			var sm := 0.0
+			# 挖方切坡护坡：格内草皮加密并压短，让混凝土骨架露出来。
+			if d > TerrainField.FLAT_RADIUS - 0.8 and d < cut_max_d:
+				if field.mesh_height_at(x, z) > TerrainField.TRACK_HEIGHT + 0.04 and field.is_cut_face(x, z):
+					sm = 1.0
+					m = maxf(m, 0.95)
 			bytes[row + ix] = int(round(clampf(m, 0.0, 1.0) * 255.0))
+			slope_bytes[row + ix] = int(round(clampf(sm, 0.0, 1.0) * 255.0))
 	# Clear after slope reinforcement, including the bilinear sampling fringe.
 	for pad in pads:
 		if not pad.get("yard", false):
@@ -299,5 +469,12 @@ func _rebuild_mask() -> void:
 					bytes[iz*n+ix] = 0
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
 	_mask_tex = ImageTexture.create_from_image(img)
-	open_grass.mask_rect = MASK_RECT
-	open_grass.mask = _mask_tex
+	var slope_img := Image.create_from_data(n, n, false, Image.FORMAT_R8, slope_bytes)
+	_slope_tex = ImageTexture.create_from_image(slope_img)
+	_snow_dirty = true
+	_ensure_layer_nodes()
+	for node in _layer_nodes:
+		if node == null:
+			continue
+		node.mask_rect = MASK_RECT
+		node.mask = _mask_tex

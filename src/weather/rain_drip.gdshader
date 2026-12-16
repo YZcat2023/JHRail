@@ -6,10 +6,12 @@ void vertex() {
 }
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
-	p.x *= 1.14 - 0.32 * p.y;
+	p.x *= 1.10 - 0.18 * p.y;
 	float r = dot(p,p);
-	float glint = 1.0 - smoothstep(0.01, 0.22, dot(p - vec2(-0.26, -0.3), p - vec2(-0.26, -0.3)));
-	float rim = smoothstep(0.32, 0.86, r);
-	ALBEDO = mix(vec3(0.035,0.055,0.075), vec3(0.55,0.66,0.76), 0.32 + 0.26*p.x + 0.34*rim + glint);
-	ALPHA = (1.0 - smoothstep(0.52, 1.0, r)) * (0.26 + 0.18*glint) * fade;
+	float glint = 1.0 - smoothstep(0.012, 0.095, dot(p - vec2(-0.25, -0.28), p - vec2(-0.25, -0.28)));
+	float body = 1.0 - smoothstep(0.48, 1.0, r);
+	float shade = smoothstep(0.18, 0.92, r);
+	ALBEDO = mix(vec3(0.018,0.028,0.038), vec3(0.20,0.27,0.34), 0.30 + 0.30*shade);
+	ALBEDO = mix(ALBEDO, vec3(0.55,0.65,0.74), glint * 0.24);
+	ALPHA = body * (0.34 + 0.18*shade + 0.12*glint) * fade;
 }

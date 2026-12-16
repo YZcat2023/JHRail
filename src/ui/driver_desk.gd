@@ -55,19 +55,19 @@ shader_type canvas_item;
 render_mode unshaded, blend_add;
 float pool(vec2 q) {
     float d = dot(q,q);
-    return .32*exp(-d/410.) + .50*exp(-d/90.) + .44*exp(-d/12.);
+    return .32*exp(-d/156.) + .50*exp(-d/28.) + .44*exp(-d/4.);
 }
 float ring(vec2 q, float r) {
     float edge = r-length(q);
     vec2 lamp = vec2(.8,.6)*(r-1.8);
-    return smoothstep(0.,1.5,edge)*(1.-smoothstep(1.,8.,edge))*(.16+pool(abs(q)-lamp));
+    return smoothstep(0.,1.5,edge)*(1.-smoothstep(1.,max(8.,r*.32),edge))*(.16+pool(abs(q)-lamp));
 }
 void fragment(){
     vec2 p = UV*vec2(434.,222.);
     float light = ring(p-vec2(106.,111.),76.) + ring(p-vec2(268.,111.),62.);
     vec2 q = abs(p-vec2(378.,113.5));
     float edge = min(32.-q.x,63.5-q.y);
-    light += smoothstep(0.,2.,edge)*(1.-smoothstep(1.,7.,edge))*(.11+pool(q-vec2(30.,38.)));
+    light += smoothstep(0.,2.,edge)*(1.-smoothstep(1.,16.,edge))*(.11+pool(q-vec2(30.,38.)));
     COLOR = vec4(vec3(.10,1.,.30)*light,1.);
 }"""
 	light_overlay.material = mat
@@ -228,12 +228,12 @@ func _draw() -> void:
 			var shift := Vector2(-j*1.3,0)
 			draw_line(pivot+shift,head+shift,[Color('32373c'),Color('969b9e'),WHITE,Color('868e90')][j],12-j*3,true)
 		grip(head,i)
-	for i in 3:
-		var y := [57,117,245][i] as int
+	for i in 2:
+		var y := [57,117][i] as int
 		box(Rect2(302,y-27,50,54),Color('1c2023'),6)
-		box(Rect2(305,y-25,44,46),Color('a2392c') if i==2 else Color('40464b'),4)
+		box(Rect2(305,y-25,44,46),Color('a2392c') if i==1 else Color('40464b'),4)
 		draw_line(Vector2(309,y-23),Vector2(345,y-23),Color('ffffff55'),2)
-		text(327,y+4,['鸣笛','视角','紧急'][i],14)
+		text(327,y+4,['鸣笛','紧急'][i],14)
 	text(327,296,'大 %d%%'%roundi(sim.brake*100),12)
 	text(327,318,'小 %d%%'%roundi(sim.independent*100),12)
 
@@ -351,8 +351,7 @@ func _gui_input(event: InputEvent) -> void:
 		var p: Vector2 = event.position
 		if p.x>=290:
 			if absf(p.y-57)<27: hud._on_touch_tap('horn')
-			elif absf(p.y-117)<27: hud._on_touch_tap('camera_cycle')
-			elif absf(p.y-245)<27: hud._on_touch_hold('emergency',true)
+			elif absf(p.y-117)<27: hud._on_touch_hold('emergency',true)
 			return
 		if fmod(p.y,179)<15 or fmod(p.y,179)>130: return
 		drag = int(p.x>=148)+2*int(p.y>=179)
@@ -376,5 +375,3 @@ func _gui_input(event: InputEvent) -> void:
 		2: sim.brake = v
 		3: sim.independent = v
 	queue_redraw()
-
-

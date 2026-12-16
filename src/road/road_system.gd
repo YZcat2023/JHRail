@@ -6,9 +6,11 @@ var network: RoadNetwork
 var traffic: RoadTrafficSystem
 var library: RoadVehicleLibrary
 var materials: Dictionary = {}
+var concrete_materials: Dictionary = {}
 var snow_pass_asphalt: ShaderMaterial
 var snow_pass_gravel: ShaderMaterial
 var road_root: Node3D
+var underpass_root: Node3D
 var traffic_root: Node3D
 var built := false
 var last_build_stats: Dictionary = {}
@@ -20,7 +22,7 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 	road_root.name = "RoadGeometry"
 	add_child(road_root)
 	network = RoadNetwork.new()
-	network.build_demo()
+	network.build_demo(field.track)
 	network.finalize(field)
 	materials = RoadSurfaceFactory.create_materials()
 	var snow_tex: Texture2D = null
@@ -44,6 +46,9 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 		road_root.add_child(mi)
 	road_root.add_child(RoadMeshBuilder.build_roadside_posts(network))
 	_add_dead_end_barriers()
+	concrete_materials = ConcreteSurfaceFactory.create_materials()
+	underpass_root = RoadUnderpassBuilder.build_all(network, concrete_materials)
+	road_root.add_child(underpass_root)
 	if build_traffic and target_vehicles > 0:
 		library = RoadVehicleLibrary.new()
 		library.load_catalog()
@@ -58,9 +63,10 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 	built = true
 	last_build_stats = get_stats()
 	last_build_stats["build_ms"] = Time.get_ticks_msec() - t0
-	print("[road] 路网 %d 节点 / %d 边 / %d 车道 / %d 断头路 | 沥青 %.0f m / 碎石 %.0f m | 车辆 %d 辆（素材 %d，回退可用）| 用时 %.0f ms" % [
+	print("[road] 路网 %d 节点 / %d 边 / %d 车道 / %d 断头路 / %d 座铁路下穿框架桥 | 沥青 %.0f m / 碎石 %.0f m | 车辆 %d 辆（素材 %d，回退可用）| 用时 %.0f ms" % [
 		int(last_build_stats["network"]["nodes"]), int(last_build_stats["network"]["edges"]), int(last_build_stats["network"]["lanes"]),
-		int(last_build_stats["network"]["dead_ends"]), float(last_build_stats["network"]["asphalt_m"]), float(last_build_stats["network"]["gravel_m"]),
+		int(last_build_stats["network"]["dead_ends"]), int(last_build_stats["network"]["underpasses"]),
+		float(last_build_stats["network"]["asphalt_m"]), float(last_build_stats["network"]["gravel_m"]),
 		target_vehicles, library.entry_count(), float(last_build_stats["build_ms"])])
 
 func _clear_built() -> void:
@@ -73,6 +79,8 @@ func _clear_built() -> void:
 	traffic_root = null
 	network = null
 	materials.clear()
+	concrete_materials.clear()
+	underpass_root = null
 	snow_pass_asphalt = null
 	snow_pass_gravel = null
 	built = false
@@ -105,6 +113,8 @@ func update_weather(wet: float, frost: float = 0.0) -> void:
 	if materials.is_empty():
 		return
 	RoadSurfaceFactory.apply_weather(materials, wet, frost)
+	if not concrete_materials.is_empty():
+		ConcreteSurfaceFactory.apply_weather(concrete_materials, wet, frost)
 
 func traffic_block_at(x: float, z: float, clearance: float = 0.0) -> bool:
 	return network != null and built and network.blocks_scenery(x, z, clearance)
@@ -128,5 +138,7 @@ func get_stats() -> Dictionary:
 	var cat: Dictionary = library.catalog_summary() if library != null else {}
 	return {
 		"network": ns, "traffic": ts, "catalog": cat,
+		"underpasses": network.underpasses.size() if network != null else 0,
 		"has_pbr": bool(materials.get("has_asphalt_textures", false)) and bool(materials.get("has_gravel_textures", false)),
+		"has_concrete_pbr": bool(concrete_materials.get("has_textures", false)),
 	}

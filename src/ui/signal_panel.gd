@@ -223,6 +223,18 @@ func _build() -> void:
 	clear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clear_btn.pressed.connect(_on_quick_pressed.bind("clear"))
 	quick_row.add_child(clear_btn)
+	var white_btn := _button("白灯调车试验", "touch", 52.0, 13)
+	white_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	white_btn.pressed.connect(_on_quick_pressed.bind("white"))
+	quick_row.add_child(white_btn)
+	var green_yellow_btn := _button("绿黄预告试验", "touch", 52.0, 13)
+	green_yellow_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	green_yellow_btn.pressed.connect(_on_quick_pressed.bind("green_yellow"))
+	quick_row.add_child(green_yellow_btn)
+	var red_yellow_btn := _button("红黄引导试验", "touch_danger", 52.0, 13)
+	red_yellow_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	red_yellow_btn.pressed.connect(_on_quick_pressed.bind("red_yellow"))
+	quick_row.add_child(red_yellow_btn)
 
 	var grid := GridContainer.new()
 	grid.columns = 2

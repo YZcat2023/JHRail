@@ -1,12 +1,12 @@
 class_name CameraRig
 extends Node3D
-## 相机控制：追尾 / 司机室 / 线路旁 / 环绕 / 车内 五种视角，按 C 依次切换。
-## - 追尾与轨旁取景会根据编组长度（可动车辆 + 拖车）自动拉远，保证整列可见。
-## - 环绕视角：点击任意一节车即以其为轴心，左键拖动自由旋转、滚轮缩放；在车上长按 1.2 秒，或不断拉近到相机贴近/切入车体时，自动进入该车车内。
+## 相机控制：默认绕车自由旋转（环绕）；另含车内、自由视角与旧追尾/司机室/线路旁，按 C 依次切换。
+## - 环绕视角（默认）：点击任意一节车即以其为轴心，左键拖动自由旋转、滚轮缩放；在车上长按 1.2 秒，或不断拉近到相机贴近/切入车体时，自动进入该车车内。
+## - 自由视角：在空白处连续点击 4 下进入；相机脱离列车停在原地，左键拖动环顾、滚轮缩放视野，点击任意车体即可重新追随该车回到环绕视角。
 ## - 车内视角：极简程序化内饰（见 VehicleInterior），拖动环顾、滚轮缩放视野，右键 / Esc 返回环绕视角。
 
-enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR }
-const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角"]
+enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE }
+const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角", "自由视角"]
 const MOTOR_HALF_LEN := 10.75
 const CAB_EYE_HEIGHT := 3.45
 const BASE_FOV := 62.0
@@ -23,8 +23,15 @@ const INTERIOR_FOV_MIN := 28.0
 const INTERIOR_FOV_MAX := 75.0
 const INTERIOR_LOOK_YAW_LIMIT := 2.6
 const INTERIOR_LOOK_PITCH_LIMIT := 1.15
+const FREE_LOOK_PITCH_LIMIT := 1.45
+const FREE_FOV_MIN := 28.0
+const FREE_FOV_MAX := 75.0
+const COUPLER_HOVER_HEIGHT := 1.0
+const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
+const COUPLER_HOVER_MIN_PX := 18.0
+const COUPLER_HOVER_MAX_PX := 110.0
 
-var mode: int = Mode.CHASE
+var mode: int = Mode.ORBIT
 var cam: Camera3D
 var train_node: TrainNode
 var track: TrackPath
@@ -37,6 +44,14 @@ var orbit_target := 0
 var orbit_yaw := ORBIT_DEFAULT_YAW
 var orbit_pitch := ORBIT_DEFAULT_PITCH
 var orbit_dist := 30.0
+# 自由视角状态（相机脱离列车，固定在进入时的世界位置）
+var free_pos := Vector3.ZERO
+var free_yaw := 0.0
+var free_pitch := 0.0
+var free_fov := BASE_FOV
+var free_beacon: Node3D
+var free_coord_label := ""
+var free_coord_pos := Vector3.ZERO
 # 车内视角状态
 var interior_target := 0
 var interior_yaw := 0.0
@@ -48,6 +63,8 @@ var hold_progress := 0.0
 var hold_target := -1
 # 鼠标悬停到的车辆（主控更新，-1 表示无）
 var hover_target := -1
+# 鼠标悬停到的相邻车钩间隙（连接口序号，-1 表示无）
+var hover_coupler_gap := -1
 
 func setup(p_train: TrainNode, p_track: TrackPath) -> void:
 	train_node = p_train
@@ -66,6 +83,12 @@ func set_mode(m: int) -> void:
 	mode = posmod(m, MODE_NAMES.size())
 	cancel_hold()
 	hover_target = -1
+	hover_coupler_gap = -1
+	if prev == Mode.FREE and mode != Mode.FREE:
+		_hide_free_beacon()
+	if mode == Mode.FREE and prev != Mode.FREE:
+		_enter_free_state(free_coord_label if free_coord_label != "" else "自由视角", free_coord_pos if free_coord_label != "" else _default_free_ground_pos())
+		return
 	if mode == Mode.ORBIT and prev != Mode.ORBIT:
 		if prev == Mode.INTERIOR:
 			# 从车内退出：沿用该车，给一个舒服的默认环绕机位
@@ -84,6 +107,115 @@ func set_mode(m: int) -> void:
 func cycle_mode() -> String:
 	set_mode(mode + 1)
 	return MODE_NAMES[mode]
+
+# ---------------- 自由视角 ----------------
+
+func _default_free_ground_pos() -> Vector3:
+	if track != null:
+		var s := 0.0
+		if train_node != null and train_node.sim != null:
+			s = train_node.sim.s
+		var p := track.point_at(s, 8.0, 0.0)
+		return Vector3(p.x, 0.06, p.z)
+	return Vector3.ZERO
+
+func _ensure_free_beacon() -> void:
+	if free_beacon != null and is_instance_valid(free_beacon):
+		return
+	free_beacon = preload("res://src/train/free_coord_beacon.gd").new()
+	free_beacon.name = "FreeCoordBeacon"
+	add_child(free_beacon)
+	free_beacon.setup()
+	free_beacon.visible = false
+
+func _show_free_beacon(label: String, ground_pos: Vector3) -> void:
+	_ensure_free_beacon()
+	free_coord_label = label
+	free_coord_pos = ground_pos
+	free_beacon.global_position = ground_pos
+	free_beacon.set_coordinate(label)
+	free_beacon.face_camera(cam.global_position if cam != null else Vector3.ZERO)
+
+func _hide_free_beacon() -> void:
+	if free_beacon != null and is_instance_valid(free_beacon):
+		free_beacon.hide_coordinate()
+
+func _enter_free_state(label: String, ground_pos: Vector3) -> void:
+	free_pos = cam.global_position if cam != null else Vector3.ZERO
+	var fwd := -cam.global_transform.basis.z if cam != null else Vector3.FORWARD
+	free_yaw = atan2(-fwd.x, -fwd.z)
+	free_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
+	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
+	mode = Mode.FREE
+	cancel_hold()
+	hover_target = -1
+	hover_coupler_gap = -1
+	_apply_interior_visibility()
+	if cam != null:
+		cam.fov = free_fov
+	_show_free_beacon(label, ground_pos)
+	_apply_free_pose()
+	if free_beacon != null and cam != null:
+		free_beacon.face_camera(cam.global_position)
+
+## 从环绕/其他视角进入自由视角：记录当前机位、显示贴地荧光坐标窗口。
+func enter_free(label: String, ground_pos: Vector3) -> bool:
+	if cam == null or train_node == null:
+		return false
+	_enter_free_state(label, ground_pos)
+	return true
+
+func _free_look_dir() -> Vector3:
+	var cp := cos(free_pitch)
+	return Vector3(-sin(free_yaw) * cp, sin(free_pitch), -cos(free_yaw) * cp)
+
+func _apply_free_pose() -> void:
+	if cam == null:
+		return
+	cam.fov = free_fov
+	var dir := _free_look_dir()
+	_apply_look(free_pos, free_pos + dir)
+
+func free_drag(delta: Vector2) -> void:
+	if mode != Mode.FREE:
+		return
+	free_yaw = wrapf(free_yaw - delta.x * 0.0045, -PI, PI)
+	free_pitch = clampf(free_pitch - delta.y * 0.0038, -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
+	_apply_free_pose()
+
+func free_zoom(steps: float) -> void:
+	if mode != Mode.FREE:
+		return
+	free_fov = clampf(free_fov * pow(0.90, steps), FREE_FOV_MIN, FREE_FOV_MAX)
+	if cam != null:
+		cam.fov = free_fov
+
+## 自由视角下点击车体：重新追随该车并回到环绕视角（默认舒适机位）。
+func focus_from_free(idx: int) -> bool:
+	var n := _vehicle_count()
+	if mode != Mode.FREE or n <= 0 or idx < 0 or idx >= n:
+		return false
+	orbit_target = idx
+	mode = Mode.ORBIT
+	_hide_free_beacon()
+	cancel_hold()
+	hover_target = -1
+	_default_orbit_view(idx)
+	if cam != null:
+		cam.fov = BASE_FOV
+	_snap()
+	return true
+
+func exit_free() -> void:
+	if mode != Mode.FREE:
+		return
+	mode = Mode.ORBIT
+	_hide_free_beacon()
+	cancel_hold()
+	hover_target = -1
+	if cam != null:
+		cam.fov = BASE_FOV
+	_snap()
 
 # ---------------- 车辆查询 ----------------
 
@@ -153,6 +285,8 @@ func orbit_zoom(steps: float) -> void:
 			enter_interior(orbit_target)
 	elif mode == Mode.INTERIOR:
 		interior_fov = clampf(interior_fov * pow(0.90, steps), INTERIOR_FOV_MIN, INTERIOR_FOV_MAX)
+	elif mode == Mode.FREE:
+		free_zoom(steps)
 
 ## 目标车辆的水平朝向基（车头 -Z 在水平面上的投影，不含轨道超高侧倾）。
 ## 环绕角以该基为准，相机才会随车保持用户拖出来的相对视角，而不是被弯道带着自转。
@@ -210,6 +344,7 @@ func enter_interior(idx: int) -> bool:
 	var n := _vehicle_count()
 	if n <= 0:
 		return false
+	_hide_free_beacon()
 	interior_target = clampi(idx, 0, n - 1)
 	orbit_target = interior_target
 	cancel_hold()
@@ -236,6 +371,40 @@ func _apply_interior_visibility() -> void:
 	if train_node == null:
 		return
 	train_node.set_interior_vehicle(interior_target if mode == Mode.INTERIOR else -1)
+
+## 解挂后主编组变短：收拢目标索引；若当前车内/环绕目标已被解挂则退回仍在运行的车辆。
+func handle_consist_changed() -> void:
+	cancel_hold()
+	hover_target = -1
+	hover_coupler_gap = -1
+	var n := _vehicle_count()
+	if n <= 0:
+		orbit_target = 0
+		interior_target = 0
+		if mode == Mode.INTERIOR:
+			mode = Mode.ORBIT
+			_apply_interior_visibility()
+			if cam != null:
+				cam.fov = BASE_FOV
+			_snap()
+		return
+	var max_i := n - 1
+	var interior_lost := interior_target > max_i
+	var orbit_lost := orbit_target > max_i
+	interior_target = clampi(interior_target, 0, max_i)
+	orbit_target = clampi(orbit_target, 0, max_i)
+	if mode == Mode.INTERIOR and interior_lost:
+		mode = Mode.ORBIT
+		orbit_target = max_i
+		_default_orbit_view(orbit_target)
+		_apply_interior_visibility()
+		if cam != null:
+			cam.fov = BASE_FOV
+		_snap()
+		return
+	if mode == Mode.ORBIT and orbit_lost:
+		_default_orbit_view(orbit_target)
+	_apply_interior_visibility()
 
 # ---------------- 拾取（射线 vs 车体本地包围盒） ----------------
 
@@ -284,6 +453,83 @@ static func ray_aabb(o: Vector3, d: Vector3, box: AABB) -> float:
 		return -1.0
 	return maxf(tmin, 0.0)
 
+# ---------------- 车钩间隙悬停拾取 ----------------
+
+## 相邻两车连接处（第 gap_index 与 gap_index+1 节之间）的空隙中心，位于轨面以上车钩高度。
+func coupler_gap_world_transform(gap_index: int) -> Transform3D:
+	var n := _vehicle_count()
+	if n < 2 or gap_index < 0 or gap_index >= n - 1 or track == null or train_node == null or train_node.sim == null:
+		return Transform3D.IDENTITY
+	var offsets: Array = train_node.sim.placement_offsets()
+	if gap_index >= offsets.size():
+		return Transform3D.IDENTITY
+	var behind := float(offsets[gap_index]) + _vehicle_length(gap_index) * 0.5 + Consist.VEHICLE_GAP_M * 0.5
+	var s_gap := float(train_node.sim.s) - behind
+	var xf := track.sample_transform(s_gap)
+	xf.origin += xf.basis.y * COUPLER_HOVER_HEIGHT
+	return xf
+
+func coupler_gap_screen_pos(gap_index: int, screen_pos_hint: Vector2 = Vector2.ZERO) -> Vector2:
+	if cam == null or gap_index < 0:
+		return screen_pos_hint
+	var wp := coupler_gap_world_transform(gap_index).origin
+	if cam.is_position_behind(wp):
+		return screen_pos_hint
+	return cam.unproject_position(wp)
+
+func _nearest_vehicle_ray_t(origin: Vector3, dir: Vector3) -> float:
+	var best := INF
+	for i in _vehicle_count():
+		var tf := train_node.vehicle_world_transform(i)
+		var inv := tf.affine_inverse()
+		var t := ray_aabb(inv * origin, inv.basis * dir, train_node.vehicle_pick_bounds(i))
+		if t >= 0.0 and t < best:
+			best = t
+	return best
+
+## 鼠标位于相邻车钩之间的空隙范围内时返回连接口序号（0 = 第1/2节之间），否则 -1。
+func pick_coupler_gap(screen_pos: Vector2) -> int:
+	hover_coupler_gap = -1
+	var n := _vehicle_count()
+	if cam == null or train_node == null or track == null or n < 2:
+		return -1
+	var origin := cam.project_ray_origin(screen_pos)
+	var dir := cam.project_ray_normal(screen_pos)
+	var nearest_vehicle_t := _nearest_vehicle_ray_t(origin, dir)
+	var half := COUPLER_HOVER_HALF
+	var box := AABB(-half, half * 2.0)
+	var best := -1
+	var best_score := INF
+	for gap in n - 1:
+		var xf := coupler_gap_world_transform(gap)
+		var wp := xf.origin
+		if cam.is_position_behind(wp):
+			continue
+		var inv := xf.affine_inverse()
+		var t_box := ray_aabb(inv * origin, inv.basis * dir, box)
+		var sp := cam.unproject_position(wp)
+		var scale_px := 0.0
+		for corner in [Vector3(half.x, 0.0, 0.0), Vector3(-half.x, 0.0, 0.0), Vector3(0.0, half.y, 0.0), Vector3(0.0, -half.y, 0.0), Vector3(0.0, 0.0, half.z), Vector3(0.0, 0.0, -half.z)]:
+			var cw: Vector3 = xf * (corner as Vector3)
+			if not cam.is_position_behind(cw):
+				scale_px = maxf(scale_px, cam.unproject_position(cw).distance_to(sp))
+		var screen_r := clampf(scale_px, COUPLER_HOVER_MIN_PX, COUPLER_HOVER_MAX_PX)
+		var screen_dist := screen_pos.distance_to(sp)
+		var in_box := t_box >= 0.0
+		var in_screen := screen_dist <= screen_r
+		if not (in_box or in_screen):
+			continue
+		var depth := maxf((wp - origin).dot(dir), 0.0)
+		var occluder_limit := t_box if in_box else maxf(depth - 0.35, 0.0)
+		if nearest_vehicle_t < INF and nearest_vehicle_t + 0.05 < occluder_limit:
+			continue
+		var score := (depth - 1000.0) if in_box else screen_dist
+		if score < best_score:
+			best_score = score
+			best = gap
+	hover_coupler_gap = best
+	return best
+
 # ---------------- 姿态 ----------------
 
 func _train_frame() -> Transform3D:
@@ -322,6 +568,9 @@ func _apply_interior_pose() -> void:
 func _snap() -> void:
 	if cam == null or train_node == null or track == null:
 		return
+	if mode == Mode.FREE:
+		_apply_free_pose()
+		return
 	if mode == Mode.ORBIT:
 		_apply_orbit_pose()
 		return
@@ -354,6 +603,11 @@ func _apply_look(pos: Vector3, look: Vector3) -> void:
 
 func update(dt: float) -> void:
 	if cam == null or train_node == null or track == null:
+		return
+	if mode == Mode.FREE:
+		_apply_free_pose()
+		if free_beacon != null and is_instance_valid(free_beacon) and free_beacon.visible:
+			free_beacon.face_camera(cam.global_position)
 		return
 	if mode == Mode.ORBIT:
 		if hold_active:
@@ -399,8 +653,11 @@ func get_focus_info() -> Dictionary:
 	idx = clampi(idx, 0, maxi(n - 1, 0))
 	var vname := train_node.vehicle_display_name(idx) if train_node != null and n > 0 else ""
 	var hint := ""
-	if mode == Mode.ORBIT:
-		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · Esc 回追尾" % vname
+	if mode == Mode.FREE:
+		vname = "自由视角"
+		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮变焦 · 点击车体重新跟随 · Esc 返回环绕" % free_coord_label
+	elif mode == Mode.ORBIT:
+		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:
 		hint = "车内视角 · %s · 左键拖动环顾 · 滚轮缩放 · 右键 / Esc 返回环绕" % vname
 	return {

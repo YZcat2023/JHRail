@@ -1,0 +1,136 @@
+shader_type spatial;
+render_mode cull_disabled, depth_draw_always;
+
+uniform sampler2D farm_mask : filter_linear, repeat_disable;
+uniform vec4 mask_rect = vec4(-500.0, -500.0, 1000.0, 1000.0);
+uniform vec2 warp_phase = vec2(0.0, 0.0);
+uniform int field_count = 0;
+uniform vec2 field_centers[96];
+uniform vec2 field_rows[96];
+uniform vec3 field_colors[96];
+uniform float field_state[96];
+uniform float field_row_spacing[96];
+uniform float season = 1.0;
+uniform float wetness = 0.0;
+uniform float frost = 0.0;
+
+varying vec3 world_pos;
+
+float hash21(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float fbm(vec2 p) {
+	float s = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		s += a * vnoise(p);
+		p = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * p * 2.03 + vec2(1.7, 9.2);
+		a *= 0.5;
+	}
+	return s;
+}
+
+// 与 FarmlandField.warp_at() 完全同式：CPU 分类和 GPU 地表分田共享同一条曲边。
+vec2 field_warp(vec2 p) {
+	return vec2(
+		sin(p.y * 0.0105 + p.x * 0.0031 + warp_phase.x) * 7.5 + sin(p.y * 0.0240 - p.x * 0.0080 + 1.7) * 2.6 + sin((p.x + p.y) * 0.0390 + 0.4) * 0.7,
+		cos(p.x * 0.0112 - p.y * 0.0038 + warp_phase.y) * 7.5 + cos(p.x * 0.0220 + p.y * 0.0070 + 2.2) * 2.6 + cos((p.x - p.y) * 0.0360 + 1.1) * 0.7
+	);
+}
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 p = world_pos.xz;
+	vec2 uv = (p - mask_rect.xy) / mask_rect.zw;
+	if (uv != clamp(uv, vec2(0.0), vec2(1.0))) { discard; }
+	float mask = texture(farm_mask, uv).r;
+	if (mask < 0.01) { discard; }
+
+	vec2 q = p + field_warp(p);
+	float d1 = 1.0e9;
+	float d2 = 1.0e9;
+	int owner = 0;
+	for (int i = 0; i < field_count; i++) {
+		vec2 v = q - field_centers[i];
+		float d = dot(v, v);
+		if (d < d1) {
+			d2 = d1;
+			d1 = d;
+			owner = i;
+		} else if (d < d2) {
+			d2 = d;
+		}
+	}
+	float boundary = sqrt(d2) - sqrt(d1);
+	float state = field_state[owner];
+	vec2 row = field_rows[owner];
+	float spacing = max(field_row_spacing[owner], 0.18);
+
+	float broad = fbm(p * 0.085 + 13.0);
+	float mid = fbm(p * 0.42 + 4.7);
+	float micro = vnoise(p * 5.3) * 0.55 + vnoise(p * 13.0) * 0.45;
+
+	// 垄沟与跨行微地形：远处根据屏幕导数淡出，防止摩尔纹。
+	float across = dot(p, vec2(-row.y, row.x));
+	float along = dot(p, row);
+	float wobble = sin(along * 0.11 + broad * 5.0) * 0.11;
+	float wave = 0.5 + 0.5 * sin((across + wobble) * 6.2831853 / spacing);
+	float lod = clamp(fwidth(across) / spacing * 1.7, 0.0, 1.0);
+	wave = mix(wave, 0.5, lod);
+	float ridge = smoothstep(0.32, 0.68, wave);
+
+	// field_state: 0=收割裸地/留茬，1=旱作，2=水田/藕田，3=精耕菜地。
+	float paddy = step(1.5, state) * step(state, 2.5);
+	float veg = step(2.5, state);
+	float bare = 1.0 - smoothstep(0.45, 1.45, state);
+	vec3 soil = field_colors[owner];
+	soil *= 0.76 + 0.42 * broad + 0.16 * (mid - 0.5);
+	float furrow_strength = mix(0.18, 0.62, clamp(bare + veg * 0.72, 0.0, 1.0));
+	vec3 dry_soil = soil * mix(0.80, 1.24, ridge * furrow_strength + (1.0 - furrow_strength) * 0.45);
+	dry_soil *= 0.84 + 0.28 * micro;
+
+	// 收割地：短茬根与拖拉机压痕，让裸地仍保留参数化田块记忆。
+	float stubble = bare * smoothstep(0.58, 0.88, vnoise(p * 9.0 + vec2(2.0, 5.0))) * 0.34;
+	dry_soil = mix(dry_soil, vec3(0.48, 0.39, 0.22), stubble * (1.0 - paddy));
+
+	// 水田：泥面 + 浅水反射。
+	vec3 mud = dry_soil * vec3(0.56, 0.62, 0.58);
+	float water_l = smoothstep(0.22, 0.72, wave + (mid - 0.5) * 0.25);
+	vec3 water_col = mix(vec3(0.075, 0.105, 0.085), vec3(0.18, 0.24, 0.20), mid);
+	vec3 paddy_col = mix(mud, water_col, water_l * 0.72);
+
+	vec3 col = mix(dry_soil, paddy_col, paddy);
+
+	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
+	float bund_w = 1.10 + 0.34 * vnoise(p * 0.16 + 4.0);
+	float bund = 1.0 - smoothstep(bund_w * 0.50, bund_w, boundary);
+	vec3 bund_col = vec3(0.29, 0.23, 0.14) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
+	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - paddy * 0.75);
+	bund_col = mix(bund_col, vec3(0.22, 0.31, 0.12), grass * 0.50);
+	col = mix(col, bund_col, bund * 0.90);
+
+	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
+	float w = clamp(wetness, 0.0, 1.0);
+	col *= mix(1.0, 0.67, w * (1.0 - paddy * 0.6));
+	float winter = step(2.5, season);
+	col = mix(col, col * vec3(0.90, 0.92, 0.96), winter * 0.32);
+	col = mix(col, vec3(0.68, 0.74, 0.82), clamp(frost, 0.0, 1.0) * 0.18);
+
+	ALBEDO = col;
+	ROUGHNESS = mix(mix(0.94, 0.67, w), 0.22, paddy * water_l * 0.90);
+	SPECULAR = mix(mix(0.22, 0.38, w), 0.62, paddy * water_l);
+	ALPHA = clamp(mask, 0.0, 1.0);
+}

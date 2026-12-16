@@ -1,0 +1,609 @@
+class_name FarmlandField
+extends Node3D
+## 参数化农田：扭曲 Voronoi 共享曲边 + 贴地土壤/垄沟/水田层 + 近景 MultiMesh 3D 作物。
+## - CPU 分类与 GPU 地表着色器使用同一个 field_warp，因此相邻田块的边界严格重合；
+## - 田块作物从目录中取，按四季 stages 自动收割为带垄沟裸地；
+## - 近景实例以相机为中心流式重建，不把 1 km² 的全部作物一次性放进场景。
+
+const Catalog = preload("res://src/scenery/farmland_catalog.gd")
+const CropMeshes = preload("res://src/scenery/farmland_crop_meshes.gd")
+const GROUND_SHADER = preload("res://src/scenery/farmland_ground.gdshader")
+const CROP_SHADER = preload("res://src/scenery/crop.gdshader")
+const SNOW_SHADER = preload("res://src/weather/patch_snow.gdshader")
+
+const CAP := 96
+const MASK_SIZE := 384
+const MASK_RECT := Rect2(-TerrainField.HALF, -TerrainField.HALF, TerrainField.WORLD_SIZE, TerrainField.WORLD_SIZE)
+const FIELDS_X := 9
+const FIELDS_Z := 10
+const STEP_X := 112.0
+const STEP_Z := 100.0
+const QUALITIES: Array[String] = ["off", "low", "medium", "high"]
+const QUALITY_RADIUS := {"low": 66.0, "medium": 104.0, "high": 142.0}
+const QUALITY_SPACING := {"low": 2.85, "medium": 2.35, "high": 2.15}
+const QUALITY_DENSITY := {"low": 0.58, "medium": 0.86, "high": 1.0}
+
+var field: TerrainField
+var quality := "medium"
+var road_mask_query: Callable = Callable()
+var pads: Array = []
+var base_seed := 0
+var fields: Array = []
+
+var _warp_phase := Vector2.ZERO
+var _mask_bytes := PackedByteArray()
+var _mask_tex: ImageTexture
+var _coverage_noise: FastNoiseLite
+var _ground_mesh_instance: MeshInstance3D
+var _ground_mat: ShaderMaterial
+var _snow_mat: ShaderMaterial
+var _crop_nodes: Dictionary = {}
+var _crop_mats: Dictionary = {}
+var _crop_meshes: Dictionary = {}
+var _season := -1
+var _weather_key := ""
+var _wet := 0.0
+var _snow := 0.0
+var _frost := 0.0
+var _snow_thickness := 0.13
+var _wind_strength := -1.0
+var _wind_dir := Vector2.ZERO
+var _last_center := Vector2(1.0e9, 1.0e9)
+var _active_instances := 0
+var _active_crop_kinds := 0
+var _last_instance_ms := 0.0
+var _last_mask_ms := 0.0
+var _last_ground_ms := 0.0
+var _field_active_current := 0
+
+func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_seed: int = 8801, p_quality: String = "medium") -> void:
+	field = p_field
+	road_mask_query = p_road_mask
+	pads = p_pads if p_pads != null else []
+	base_seed = p_seed
+	quality = p_quality if QUALITIES.has(p_quality) else "medium"
+	_warp_phase = Vector2(fposmod(float(p_seed) * 0.0173 + 0.8, TAU), fposmod(float(p_seed) * 0.0119 + 2.1, TAU))
+	_coverage_noise = FastNoiseLite.new()
+	_coverage_noise.seed = p_seed + 41
+	_coverage_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_coverage_noise.frequency = 0.0036
+	_coverage_noise.fractal_octaves = 3
+	_generate_fields()
+	_rebuild_mask()
+	_build_ground()
+	_build_crop_nodes()
+	_last_center = Vector2(1.0e9, 1.0e9)
+	_season = -1
+	set_wind(0.18, Vector2(1, 0.3))
+	set_weather(0.0, 0.0, 0.0, 0.13)
+	set_season(1)
+	_apply_quality()
+
+func refresh_pads(p_pads: Array = []) -> void:
+	if field == null:
+		return
+	var keep_center := _last_center
+	pads = p_pads if p_pads != null else []
+	_rebuild_mask()
+	if _ground_mat != null:
+		_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
+	_last_center = keep_center
+	if keep_center.x < 90000.0 and quality != "off":
+		_last_center = Vector2(1.0e9, 1.0e9)
+		_rebuild_instances(keep_center)
+
+func set_quality(q: String) -> void:
+	if not QUALITIES.has(q):
+		return
+	quality = q
+	_apply_quality()
+
+func _apply_quality() -> void:
+	if quality == "off":
+		for node in _crop_nodes.values():
+			var mmi := node as MultiMeshInstance3D
+			if mmi != null:
+				mmi.visible = false
+		_active_instances = 0
+		_active_crop_kinds = 0
+		return
+	for node in _crop_nodes.values():
+		var mmi := node as MultiMeshInstance3D
+		if mmi != null:
+			mmi.visible = mmi.multimesh != null and mmi.multimesh.instance_count > 0
+	_last_center = Vector2(1.0e9, 1.0e9)
+
+func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float = 0.13) -> void:
+	var w := clampf(wet, 0.0, 1.0)
+	var sn := clampf(maxf(snow, frost * 0.45), 0.0, 1.0)
+	var fr := clampf(frost, 0.0, 1.0)
+	var th := clampf(thickness_m, 0.02, 0.40)
+	var key := "%.2f:%.2f:%.2f:%.3f" % [w, sn, fr, th]
+	if key == _weather_key:
+		return
+	_weather_key = key
+	_wet = w
+	_snow = sn
+	_frost = fr
+	_snow_thickness = th
+	for mat in _crop_mats.values():
+		var sm := mat as ShaderMaterial
+		if sm == null:
+			continue
+		sm.set_shader_parameter("wetness", _wet)
+		sm.set_shader_parameter("snow_cover", _snow)
+		sm.set_shader_parameter("snow_thickness_m", _snow_thickness)
+	if _ground_mat != null:
+		_ground_mat.set_shader_parameter("wetness", _wet)
+		_ground_mat.set_shader_parameter("frost", _frost)
+	if _snow_mat != null:
+		_snow_mat.set_shader_parameter("snow_cover", _snow)
+		_snow_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+
+func set_wind(strength01: float, dir: Vector2) -> void:
+	var s := clampf(strength01, 0.0, 1.0)
+	var d := dir.normalized() if dir.length_squared() > 1e-8 else Vector2(1.0, 0.3)
+	if absf(s - _wind_strength) < 0.006 and d.dot(_wind_dir) > 0.9994:
+		return
+	_wind_strength = s
+	_wind_dir = d
+	for mat in _crop_mats.values():
+		var sm := mat as ShaderMaterial
+		if sm == null:
+			continue
+		sm.set_shader_parameter("wind_strength", s)
+		sm.set_shader_parameter("wind_dir", d)
+
+func set_season(s: int) -> void:
+	var ns := clampi(s, 0, 3)
+	if ns == _season:
+		return
+	_season = ns
+	for ci in Catalog.CROPS.size():
+		var crop: Dictionary = Catalog.CROPS[ci]
+		var mat: ShaderMaterial = _crop_mats.get(String(crop["id"]), null)
+		if mat == null:
+			continue
+		mat.set_shader_parameter("season", float(ns))
+		mat.set_shader_parameter("bloom", Catalog.season_value(crop, "bloom", ns))
+		mat.set_shader_parameter("fruit", Catalog.season_value(crop, "fruit", ns))
+		mat.set_shader_parameter("ripe", Catalog.season_value(crop, "ripe", ns))
+	_update_ground_state()
+	if field != null:
+		_update_field_counts()
+		_last_center = Vector2(1.0e9, 1.0e9)
+
+## 相机移动后按阈值重建近景；无位置变化时直接返回。
+func update_streaming(center_pos: Vector3, force: bool = false) -> void:
+	if field == null or quality == "off":
+		return
+	var c := Vector2(center_pos.x, center_pos.z)
+	var threshold := 13.0 if quality == "medium" else (18.0 if quality == "high" else 9.0)
+	if not force and c.distance_squared_to(_last_center) < threshold * threshold:
+		return
+	_last_center = c
+	_rebuild_instances(c)
+
+func get_stats() -> Dictionary:
+	var crop_names := PackedStringArray()
+	for f in fields:
+		var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+		var nm := String(crop["name"])
+		if not crop_names.has(nm):
+			crop_names.append(nm)
+	return {
+		"fields": fields.size(),
+		"crop_catalog": Catalog.count(),
+		"field_crop_kinds": crop_names.size(),
+		"active_fields": _field_active_current,
+		"active_instances": _active_instances,
+		"active_crop_kinds": _active_crop_kinds,
+		"quality": quality,
+		"radius": float(QUALITY_RADIUS.get(quality, 0.0)) if quality != "off" else 0.0,
+		"season": _season,
+		"mask_ms": _last_mask_ms,
+		"instance_ms": _last_instance_ms,
+		"ground_ms": _last_ground_ms,
+		"crop_names": Array(crop_names),
+	}
+
+func mask_at(x: float, z: float) -> float:
+	if _mask_bytes.is_empty():
+		return 0.0
+	var fx := (x - MASK_RECT.position.x) / MASK_RECT.size.x * float(MASK_SIZE - 1)
+	var fz := (z - MASK_RECT.position.y) / MASK_RECT.size.y * float(MASK_SIZE - 1)
+	if fx < 0.0 or fz < 0.0 or fx > float(MASK_SIZE - 1) or fz > float(MASK_SIZE - 1):
+		return 0.0
+	var ix := clampi(int(round(fx)), 0, MASK_SIZE - 1)
+	var iz := clampi(int(round(fz)), 0, MASK_SIZE - 1)
+	return float(_mask_bytes[iz * MASK_SIZE + ix]) / 255.0
+
+func grass_mask_at(x: float, z: float) -> float:
+	return 1.0 - smoothstep(0.04, 0.55, mask_at(x, z))
+
+func block_scenery_at(x: float, z: float, clearance: float = 0.0) -> bool:
+	if mask_at(x, z) < 0.22:
+		return false
+	# 林缘/农舍与田边留出足够净空，避免树冠压到田埂和作物。
+	var r := maxf(clearance, 4.0) * 0.72
+	for o in [Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+		if mask_at(x + o.x, z + o.y) > 0.12:
+			return true
+	return false
+
+func warp_at(x: float, z: float) -> Vector2:
+	return Vector2(
+		sin(z * 0.0105 + x * 0.0031 + _warp_phase.x) * 7.5 + sin(z * 0.0240 - x * 0.0080 + 1.7) * 2.6 + sin((x + z) * 0.0390 + 0.4) * 0.7,
+		cos(x * 0.0112 - z * 0.0038 + _warp_phase.y) * 7.5 + cos(x * 0.0220 + z * 0.0070 + 2.2) * 2.6 + cos((x - z) * 0.0360 + 1.1) * 0.7)
+
+## 返回 [田块索引, 最近两条 Voronoi 边界的间距(m)]；间隙越大越靠田块内部。
+func classify_at(x: float, z: float) -> Array:
+	var w := warp_at(x, z)
+	var qx := x + w.x
+	var qz := z + w.y
+	var d1 := 1.0e20
+	var d2 := 1.0e20
+	var bi := -1
+	for i in fields.size():
+		var f: Dictionary = fields[i]
+		var dx: float = qx - float(f["x"])
+		var dz: float = qz - float(f["z"])
+		var d := dx * dx + dz * dz
+		if d < d1:
+			d2 = d1
+			d1 = d
+			bi = i
+		elif d < d2:
+			d2 = d
+	return [bi, sqrt(maxf(d2, 0.0)) - sqrt(maxf(d1, 0.0))]
+
+func _generate_fields() -> void:
+	fields.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = base_seed * 7919 + 3107
+	# 先保证目录里每一种作物至少出现一次，再按权重补足到 90 块。
+	var bag: Array = []
+	for c in Catalog.CROPS:
+		bag.append(String(c["id"]))
+	var total_weight := 0
+	for c in Catalog.CROPS:
+		total_weight += int(c.get("weight", 5))
+	while bag.size() < FIELDS_X * FIELDS_Z:
+		var pick := rng.randi_range(0, maxi(total_weight - 1, 0))
+		for c in Catalog.CROPS:
+			pick -= int(c.get("weight", 5))
+			if pick < 0:
+				bag.append(String(c["id"]))
+				break
+	# Fisher-Yates 确定性洗牌
+	for i in range(bag.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = bag[i]
+		bag[i] = bag[j]
+		bag[j] = tmp
+	var k := 0
+	for iz in FIELDS_Z:
+		for ix in FIELDS_X:
+			var x := -STEP_X * float(FIELDS_X - 1) * 0.5 + float(ix) * STEP_X + rng.randf_range(-30.0, 30.0)
+			var z := -STEP_Z * float(FIELDS_Z - 1) * 0.5 + float(iz) * STEP_Z + rng.randf_range(-27.0, 27.0)
+			var cid := String(bag[k])
+			var ci := Catalog.index_of(cid)
+			k += 1
+			var crop: Dictionary = Catalog.CROPS[ci]
+			var row_angle := rng.randf_range(-0.46, 0.46)
+			var soil_c: Color = Catalog.color3(crop.get("soil"), Color(0.33, 0.24, 0.15))
+			var v := rng.randf_range(0.84, 1.14)
+			soil_c = Color(soil_c.r * v, soil_c.g * v, soil_c.b * v)
+			var fallow: bool = rng.randf() < float(crop.get("winter_fallow", 0.0))
+			fields.append({
+				"x": x, "z": z, "crop_idx": ci, "row_angle": row_angle,
+				"soil": soil_c, "winter_fallow": fallow,
+			})
+	_update_field_counts()
+
+func _field_stage(idx: int) -> float:
+	var f: Dictionary = fields[idx]
+	var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+	var st := Catalog.season_value(crop, "stages", maxi(_season, 0))
+	if _season == 3 and bool(f.get("winter_fallow", false)):
+		st = 0.0
+	return st
+
+func _field_state(idx: int) -> float:
+	var st := _field_stage(idx)
+	if st <= 0.02:
+		return 0.0
+	var f: Dictionary = fields[idx]
+	var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+	if Catalog.is_paddy(crop):
+		return 2.0
+	if String(crop.get("group", "")) == "蔬菜" or String(crop.get("group", "")).begins_with("水生蔬菜"):
+		return 3.0
+	return 1.0
+
+func _update_field_counts() -> void:
+	var n := 0
+	for i in fields.size():
+		if _field_stage(i) > 0.02:
+			n += 1
+	_field_active_current = n
+
+func _update_ground_state() -> void:
+	if _ground_mat == null or fields.is_empty():
+		return
+	var states := PackedFloat32Array()
+	states.resize(CAP)
+	for i in fields.size():
+		states[i] = _field_state(i)
+	_ground_mat.set_shader_parameter("field_state", states)
+
+func _rebuild_mask() -> void:
+	var t0 := Time.get_ticks_msec()
+	var n := MASK_SIZE
+	var bytes := PackedByteArray()
+	bytes.resize(n * n)
+	var ox := MASK_RECT.position.x
+	var oz := MASK_RECT.position.y
+	var sx := MASK_RECT.size.x / float(n)
+	var sz := MASK_RECT.size.y / float(n)
+	for iz in n:
+		var z := oz + (float(iz) + 0.5) * sz
+		var row := iz * n
+		for ix in n:
+			var x := ox + (float(ix) + 0.5) * sx
+			var d := field.distance_to_track(x, z)
+			var m := smoothstep(25.0, 34.0, d)
+			if m > 0.0:
+				# 片区级农田覆盖带：留出成片草甸/林缘，避免整张地图都是耕地。
+				var cv := _coverage_noise.get_noise_2d(x, z)
+				m *= smoothstep(-0.14, 0.10, cv)
+			if m > 0.0:
+				var edge := minf(471.0 - absf(x), 471.0 - absf(z))
+				m *= smoothstep(0.0, 20.0, edge)
+			if m > 0.0 and road_mask_query.is_valid():
+				m *= clampf(float(road_mask_query.call(x, z)), 0.0, 1.0)
+			if m > 0.0 and not pads.is_empty():
+				for pad in pads:
+					var pd: Dictionary = pad
+					if bool(pd.get("yard", false)):
+						continue
+					var dx := x - float(pd.get("x", 0.0))
+					var dz := z - float(pd.get("z", 0.0))
+					var r := float(pd.get("radius", 3.0))
+					var rr := r + float(pd.get("blend", 7.0)) * 0.8 + 3.5
+					var dist := sqrt(dx * dx + dz * dz)
+					if dist < rr:
+						m *= smoothstep(r * 0.95, rr, dist)
+						if m <= 0.002:
+							break
+			bytes[row + ix] = int(round(clampf(m, 0.0, 1.0) * 255.0))
+	_mask_bytes = bytes
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
+	_mask_tex = ImageTexture.create_from_image(img)
+	_last_mask_ms = float(Time.get_ticks_msec() - t0)
+
+func _build_ground() -> void:
+	var t0 := Time.get_ticks_msec()
+	if _ground_mesh_instance != null and is_instance_valid(_ground_mesh_instance):
+		remove_child(_ground_mesh_instance)
+		_ground_mesh_instance.queue_free()
+	field.ensure_baked()
+	var cols := TerrainField.COLS
+	var rows := TerrainField.ROWS
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	verts.resize(cols * rows)
+	norms.resize(cols * rows)
+	for iz in rows:
+		var z := -TerrainField.HALF + float(iz) * TerrainField.CELL_SIZE
+		for ix in cols:
+			var x := -TerrainField.HALF + float(ix) * TerrainField.CELL_SIZE
+			var k := iz * cols + ix
+			verts[k] = Vector3(x, field.grid_height(ix, iz) + 0.045, z)
+			norms[k] = field.grid_normal(ix, iz)
+	for iz in rows - 1:
+		for ix in cols - 1:
+			var a := iz * cols + ix
+			var b := a + 1
+			var c := a + cols
+			var d := c + 1
+			idx.append(a); idx.append(b); idx.append(c)
+			idx.append(b); idx.append(d); idx.append(c)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_ground_mat = ShaderMaterial.new()
+	_ground_mat.shader = GROUND_SHADER
+	_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
+	_ground_mat.set_shader_parameter("mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))
+	_ground_mat.set_shader_parameter("warp_phase", _warp_phase)
+	_ground_mat.set_shader_parameter("field_count", fields.size())
+	_ground_mat.set_shader_parameter("season", float(maxi(_season, 0)))
+	_ground_mat.set_shader_parameter("mask_height_bias", 0.045)
+	_apply_ground_static_uniforms()
+	mesh.surface_set_material(0, _ground_mat)
+	_snow_mat = ShaderMaterial.new()
+	_snow_mat.shader = SNOW_SHADER
+	_snow_mat.set_shader_parameter("retention", 0.93)
+	_snow_mat.set_shader_parameter("snow_cover", _snow)
+	_snow_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+	var snow_tex := load("res://assets/textures/terrain/snow_ground_Diffuse_2k.jpg") as Texture2D
+	if snow_tex != null:
+		_snow_mat.set_shader_parameter("snow_tex", snow_tex)
+	_ground_mat.next_pass = _snow_mat
+	if ClassDB.class_exists("PropMeshFactory") or true:
+		PropMeshFactory.register_snow_material(_snow_mat)
+	_ground_mesh_instance = MeshInstance3D.new()
+	_ground_mesh_instance.name = "FarmlandGround"
+	_ground_mesh_instance.mesh = mesh
+	_ground_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_ground_mesh_instance)
+	_last_ground_ms = float(Time.get_ticks_msec() - t0)
+
+func _apply_ground_static_uniforms() -> void:
+	if _ground_mat == null:
+		return
+	var centers := PackedVector2Array()
+	var rows_v := PackedVector2Array()
+	var colors := PackedVector3Array()
+	var spacings := PackedFloat32Array()
+	centers.resize(CAP); rows_v.resize(CAP); colors.resize(CAP); spacings.resize(CAP)
+	for i in CAP:
+		centers[i] = Vector2(99999.0, 99999.0)
+		rows_v[i] = Vector2(1.0, 0.0)
+		colors[i] = Vector3(0.3, 0.22, 0.14)
+		spacings[i] = 0.4
+	for i in fields.size():
+		var f: Dictionary = fields[i]
+		var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+		var a := float(f["row_angle"])
+		centers[i] = Vector2(float(f["x"]), float(f["z"]))
+		rows_v[i] = Vector2(cos(a), sin(a))
+		var sc: Color = f["soil"]
+		colors[i] = Vector3(sc.r, sc.g, sc.b)
+		spacings[i] = float(crop.get("row_spacing", 0.45))
+	_ground_mat.set_shader_parameter("field_centers", centers)
+	_ground_mat.set_shader_parameter("field_rows", rows_v)
+	_ground_mat.set_shader_parameter("field_colors", colors)
+	_ground_mat.set_shader_parameter("field_row_spacing", spacings)
+	_update_ground_state()
+
+func _build_crop_nodes() -> void:
+	for n in _crop_nodes.values():
+		if n != null and is_instance_valid(n):
+			remove_child(n)
+			n.queue_free()
+	_crop_nodes.clear()
+	_crop_mats.clear()
+	_crop_meshes.clear()
+	for ci in Catalog.CROPS.size():
+		var crop: Dictionary = Catalog.CROPS[ci]
+		var id := String(crop["id"])
+		var mesh := CropMeshes.build(crop)
+		_crop_meshes[id] = mesh
+		var mat := ShaderMaterial.new()
+		mat.shader = CROP_SHADER
+		mat.set_shader_parameter("leaf_color", Catalog.color3(crop.get("leaf")))
+		mat.set_shader_parameter("mature_color", Catalog.color3(crop.get("mature")))
+		mat.set_shader_parameter("fruit_color", Catalog.color3(crop.get("fruit_color")))
+		mat.set_shader_parameter("flower_color", Catalog.color3(crop.get("flower")))
+		mat.set_shader_parameter("stem_color", Catalog.color3(crop.get("leaf")).darkened(0.28))
+		mat.set_shader_parameter("wetness", _wet)
+		mat.set_shader_parameter("snow_cover", _snow)
+		mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+		mat.set_shader_parameter("wind_strength", maxf(_wind_strength, 0.0))
+		mat.set_shader_parameter("wind_dir", _wind_dir if _wind_dir.length_squared() > 0.1 else Vector2(1, 0.3))
+		_crop_mats[id] = mat
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = 0
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Crop_" + id
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visible = false
+		add_child(mmi)
+		_crop_nodes[id] = mmi
+
+func _hash01(a: int, b: int, salt: int = 0) -> float:
+	var n: int = (a * 374761393 + b * 668265263 + salt * 1442695041 + base_seed * 1274126177) & 0x7fffffff
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	n = (n ^ (n >> 16)) & 0x7fffffff
+	return float(n & 0xffffff) / 16777216.0
+
+func _rebuild_instances(center: Vector2) -> void:
+	if field == null or quality == "off":
+		return
+	var t0 := Time.get_ticks_msec()
+	var radius := float(QUALITY_RADIUS.get(quality, 104.0))
+	var spacing := float(QUALITY_SPACING.get(quality, 2.35))
+	var dens_scale := float(QUALITY_DENSITY.get(quality, 0.86))
+	var bins: Dictionary = {}
+	var total := 0
+	var radius_cells := int(ceil(radius / spacing)) + 1
+	var gx0 := int(floor(center.x / spacing)) - radius_cells
+	var gz0 := int(floor(center.y / spacing)) - radius_cells
+	var r2 := radius * radius
+	for gz in range(gz0, gz0 + radius_cells * 2 + 1):
+		for gx in range(gx0, gx0 + radius_cells * 2 + 1):
+			var bx := float(gx) * spacing
+			var bz := float(gz) * spacing
+			# 先用首采样点判断格子是否落在近景圆内，省掉圆外的分类。
+			var jx0 := (_hash01(gx, gz, 11) - 0.5) * spacing * 0.80
+			var jz0 := (_hash01(gx, gz, 23) - 0.5) * spacing * 0.80
+			var dxc := bx + jx0 - center.x
+			var dzc := bz + jz0 - center.y
+			if dxc * dxc + dzc * dzc > r2:
+				continue
+			var cls0 := classify_at(bx + jx0, bz + jz0)
+			var oi0 := int(cls0[0])
+			if oi0 < 0 or float(cls0[1]) < 1.8:
+				continue
+			if mask_at(bx + jx0, bz + jz0) < 0.66:
+				continue
+			var crop0: Dictionary = Catalog.CROPS[int((fields[oi0] as Dictionary)["crop_idx"])]
+			var prob := clampf(pow(spacing / maxf(float(crop0.get("spacing", 1.8)), 0.5), 2.0) * dens_scale, 0.0, 3.0)
+			var copies := mini(int(ceil(prob)), 3)
+			for cpy in copies:
+				var is_extra := cpy >= int(floor(prob))
+				if is_extra and _hash01(gx, gz, 31 + cpy) > (prob - floor(prob)):
+					continue
+				var px := bx + (_hash01(gx, gz, 47 + cpy * 7) - 0.5) * spacing * 0.86
+				var pz := bz + (_hash01(gx, gz, 59 + cpy * 7) - 0.5) * spacing * 0.86
+				var dx := px - center.x
+				var dz := pz - center.y
+				if dx * dx + dz * dz > r2:
+					continue
+				var cls := cls0 if cpy == 0 else classify_at(px, pz)
+				var oi := int(cls[0])
+				if oi < 0 or float(cls[1]) < 1.75:
+					continue
+				var stage := _field_stage(oi)
+				if stage <= 0.02:
+					continue
+				if mask_at(px, pz) < 0.68:
+					continue
+				var fd: Dictionary = fields[oi]
+				var ci := int(fd["crop_idx"])
+				var crop: Dictionary = Catalog.CROPS[ci]
+				var cid := String(crop["id"])
+				var grow := 0.48 + 0.52 * stage
+				var rv := _hash01(gx * 3 + cpy, gz * 5 + cpy, 71)
+				var s := grow * (0.86 + 0.28 * rv)
+				var yaw := _hash01(gx + cpy * 13, gz - cpy * 17, 83) * TAU
+				if bool(crop.get("row", false)):
+					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * 0.42
+				var py := field.mesh_height_at(px, pz) + 0.025
+				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s), Vector3(px, py, pz))
+				if not bins.has(cid):
+					bins[cid] = []
+				(bins[cid] as Array).append(xf)
+				total += 1
+	var kinds := 0
+	for ci in Catalog.CROPS.size():
+		var crop: Dictionary = Catalog.CROPS[ci]
+		var cid := String(crop["id"])
+		var mmi: MultiMeshInstance3D = _crop_nodes.get(cid, null)
+		if mmi == null:
+			continue
+		var arr: Array = bins.get(cid, [])
+		var mm := mmi.multimesh
+		mm.instance_count = arr.size()
+		for k in arr.size():
+			mm.set_instance_transform(k, arr[k])
+		mmi.visible = arr.size() > 0
+		if arr.size() > 0:
+			kinds += 1
+			mmi.custom_aabb = AABB(Vector3(center.x - radius - 3.0, -8.0, center.y - radius - 3.0), Vector3(radius * 2.0 + 6.0, 28.0, radius * 2.0 + 6.0))
+	_active_instances = total
+	_active_crop_kinds = kinds
+	_last_instance_ms = float(Time.get_ticks_msec() - t0)
+
+

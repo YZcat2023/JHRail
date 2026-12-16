@@ -20,7 +20,13 @@ var field: TerrainField
 var base_seed: int = 0
 var chunk_len := CHUNK_LEN
 var density := 1.0
+var tree_density_scale := 1.0
+var house_density_scale := 1.0
+var near_density_scale := 1.0
+var prop_weights: Dictionary = {}
 var catalog: Dictionary = {}
+## 非空时只生成带同名 regions 标签的景物；内置道具和无 regions 的旧插件始终启用。
+var active_region: String = ""
 var chunks: Array = []
 var manual_placements: Array = []
 var building_pads: Array = []
@@ -32,6 +38,7 @@ var last_active_instances: int = 0
 var catalog_fingerprint: String = ""
 var _builtin_ids: PackedStringArray = PackedStringArray()
 var _pending_catalog_rebuild := false
+var _litter_quad: QuadMesh
 
 ## 主程序可注入 (x, z, clearance) -> bool；返回 true 时不放置该景物（用于公路避让）。
 var road_clearance_query: Callable = Callable()
@@ -78,8 +85,28 @@ func unregister_prop(id: String) -> void:
 		catalog.erase(id)
 		_pending_catalog_rebuild = true
 
+func set_active_region(region: String) -> void:
+	active_region = region.strip_edges().to_lower()
+	_pending_catalog_rebuild = true
+
+func _prop_allowed_in_region(e: Dictionary) -> bool:
+	if active_region == "":
+		return true
+	var rv = e.get("regions", null)
+	if rv is Array:
+		return active_region in (rv as Array)
+	if rv is PackedStringArray:
+		return active_region in (rv as PackedStringArray)
+	if rv is String:
+		return String(rv) == active_region
+	return true
+
 func _clear_chunks() -> void:
 	for c in chunks:
+		var lm: ShaderMaterial = c.get("litter_mat", null)
+		if lm != null:
+			PropMeshFactory.unregister_season_material(lm)
+			PropMeshFactory.unregister_wind_material(lm)
 		var node: Node = c.get("root", null)
 		if node != null and is_instance_valid(node):
 			node.queue_free()
@@ -96,6 +123,10 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	rain_eaves.clear()
 	base_seed = p_seed
 	density = float(p_overrides.get("density", 1.0))
+	tree_density_scale = clampf(float(p_overrides.get("tree_density", 1.0)), 0.0, 2.5)
+	house_density_scale = clampf(float(p_overrides.get("house_density", 1.0)), 0.0, 2.5)
+	near_density_scale = clampf(float(p_overrides.get("near_density", 1.0)), 0.0, 2.5)
+	prop_weights = p_overrides.get("weights", {}) if p_overrides.get("weights", {}) is Dictionary else {}
 	manual_placements = p_overrides.get("manual", [])
 	_ensure_meshes()
 	catalog_fingerprint = _fingerprint()
@@ -128,6 +159,8 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 func _ensure_meshes() -> void:
 	for id in catalog.keys():
 		var e: Dictionary = catalog[id]
+		if not _prop_allowed_in_region(e):
+			continue
 		if not e.has("_mesh"):
 			var mesh = (e["builder"] as Callable).call()
 			if mesh == null:
@@ -138,6 +171,7 @@ func _ensure_meshes() -> void:
 			for surface in mesh.get_surface_count():
 				PropMeshFactory.attach_grime(mesh.surface_get_material(surface))
 				PropMeshFactory.attach_runoff(mesh.surface_get_material(surface))
+			PropMeshFactory.set_runoff_bounds(mesh)
 		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
 			var far_mesh = (e["builder_far"] as Callable).call()
 			if far_mesh != null:
@@ -150,6 +184,8 @@ func _fingerprint() -> String:
 	var s := ""
 	for id in ids:
 		var e: Dictionary = catalog[id]
+		if not _prop_allowed_in_region(e):
+			continue
 		s += "%s:%.2f:%s;%s:%s;" % [String(id), float(e["weight"]), String(e["category"]), str(e["scale"]), "1" if e.has("_mesh_far") else "0"]
 	return s.sha256_text()
 
@@ -157,7 +193,7 @@ func _ids_in_category(cat: String) -> Array:
 	var out: Array = []
 	for id in catalog.keys():
 		var e: Dictionary = catalog[id]
-		if String(e["category"]) == cat and e.has("_mesh"):
+		if String(e["category"]) == cat and e.has("_mesh") and _prop_allowed_in_region(e):
 			out.append(String(id))
 	out.sort()
 	return out
@@ -167,14 +203,17 @@ func _weighted_pick(rng: RandomNumberGenerator, ids: Array) -> String:
 		return ""
 	var total := 0.0
 	for id in ids:
-		total += float(catalog[id]["weight"])
+		total += maxf(float(catalog[id]["weight"]) * float(prop_weights.get(String(id), 1.0)), 0.0)
 	if total <= 0.0:
 		return ""
 	var r := rng.randf() * total
 	for id in ids:
-		r -= float(catalog[id]["weight"])
+		r -= maxf(float(catalog[id]["weight"]) * float(prop_weights.get(String(id), 1.0)), 0.0)
 		if r <= 0.0:
 			return String(id)
+	for i in range(ids.size() - 1, -1, -1):
+		if float(prop_weights.get(String(ids[i]), 1.0)) > 0.0:
+			return String(ids[i])
 	return String(ids[ids.size() - 1])
 
 func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
@@ -197,6 +236,8 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	var s0 := float(ci) * chunk_len
 	var item_map := {}
 	var houses: Array = []
+	var litter_xf: Array = []
+	var litter_custom: Array = []
 	# 1) 用户手动指定（优先，始终生成）
 	for m in manual_list:
 		var d: Dictionary = m
@@ -211,16 +252,20 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		var rot := float(d.get("rot", 0.0))
 		var xf := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc)), pos)
 		_add_item(item_map, t, xf, true)
+		if _is_deciduous(t):
+			_add_litter_around(litter_xf, litter_custom, rng, xf, field)
 		if String(catalog[t]["category"]) == "building":
 			houses.append(Vector2(pos.x, pos.z))
 	# 2) 建筑（低概率，随机位置，避开既有建筑）
 	var building_ids := _ids_in_category("building")
-	if not building_ids.is_empty() and rng.randf() < clampf(0.56 * density, 0.0, 0.9):
+	if not building_ids.is_empty() and house_density_scale > 0.01 and rng.randf() < clampf(0.56 * density * house_density_scale, 0.0, 0.95):
 		for b in (1 + (1 if rng.randf() < 0.25 else 0)):
 			var bs := s0 + rng.randf_range(10.0, chunk_len - 10.0)
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			var blat := side * rng.randf_range(20.0, 48.0)
 			var bp := track.point_at(bs, blat, 0.0)
+			if field != null and field.is_in_tunnel_sector(bp.x, bp.z, 12.0, 58.0):
+				continue
 			var bxz := Vector2(bp.x, bp.z)
 			var ok := true
 			for hxz in houses:
@@ -238,7 +283,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	# 3) 近轨随机杂草/灌木/碎石（高密度，随机抖动）
 	var near_ids := _ids_in_category("near")
 	if not near_ids.is_empty():
-		var n_near := int(round(chunk_len * 0.72 * density))
+		var n_near := int(round(chunk_len * 0.72 * density * near_density_scale))
 		for i in n_near:
 			var ts := s0 + rng.randf() * chunk_len
 			var tside := -1.0 if rng.randf() < 0.5 else 1.0
@@ -254,7 +299,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	# 4) 随机树丛：簇中心随机 + 簇内正态随机偏移 → 自然聚散
 	var tree_ids := _ids_in_category("tree")
 	if not tree_ids.is_empty():
-		var cluster_count := int(round(rng.randf_range(2.2, 5.2) * clampf(density, 0.2, 1.6)))
+		var cluster_count := int(round(rng.randf_range(2.2, 5.2) * clampf(density, 0.2, 1.6) * tree_density_scale))
 		for c in cluster_count:
 			var cs := s0 + rng.randf() * chunk_len
 			var cside := -1.0 if rng.randf() < 0.5 else 1.0
@@ -285,7 +330,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 						if (hxz as Vector2).distance_to(wxz) < 11.0:
 							blocked = true
 							break
-				if blocked or field.slope_at(wp.x, wp.z) > 0.62:
+				if blocked or field.slope_at(wp.x, wp.z) > 0.62 or field.is_cut_face(wp.x, wp.z):
 					continue
 				wp.y = field.height_at(wp.x, wp.z) - 0.08
 				var tt := _weighted_pick(rng, tree_ids)
@@ -293,9 +338,12 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 					continue
 				var sct := _rand_scale(rng, tt)
 				var tb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sct, sct, sct))
-				_add_item(item_map, tt, Transform3D(tb, wp))
+				var txf := Transform3D(tb, wp)
+				_add_item(item_map, tt, txf)
+				if _is_deciduous(tt):
+					_add_litter_around(litter_xf, litter_custom, rng, txf, field)
 		# 5) 稀疏孤树/孤石，补足随机性
-		var n_single := int(round(rng.randf_range(4.0, 11.0) * density))
+		var n_single := int(round(rng.randf_range(4.0, 11.0) * density * tree_density_scale))
 		for i in n_single:
 			var ss := s0 + rng.randf() * chunk_len
 			var sside := -1.0 if rng.randf() < 0.5 else 1.0
@@ -316,7 +364,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 					if (hxz as Vector2).distance_to(sxz) < 11.0:
 						blk = true
 						break
-			if blk or field.slope_at(sp.x, sp.z) > 0.66:
+			if blk or field.slope_at(sp.x, sp.z) > 0.66 or field.is_cut_face(sp.x, sp.z):
 				continue
 			sp.y = field.height_at(sp.x, sp.z) - 0.08
 			var st := _weighted_pick(rng, tree_ids)
@@ -324,7 +372,10 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				continue
 			var scs := _rand_scale(rng, st)
 			var sb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scs, scs, scs))
-			_add_item(item_map, st, Transform3D(sb, sp))
+			var sxf := Transform3D(sb, sp)
+			_add_item(item_map, st, sxf)
+			if _is_deciduous(st):
+				_add_litter_around(litter_xf, litter_custom, rng, sxf, field)
 	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。
 	var pad_margin := 0.8
 	var pad_blend := 7.0
@@ -355,6 +406,9 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "Chunk_%02d" % ci
 	add_child(root)
+	var litter_mat: ShaderMaterial = null
+	if not litter_xf.is_empty():
+		litter_mat = _build_litter_node(root, litter_xf, litter_custom)
 	var count := 0
 	var sig_parts := PackedStringArray()
 	var layout: Array = []
@@ -383,7 +437,8 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "MM_" + String(t)
 		mmi.multimesh = mm
-		mmi.set_instance_shader_parameter("grime_floor", mm.mesh.get_aabb().position.y)
+		var mesh_bb := mm.mesh.get_aabb()
+		mmi.set_instance_shader_parameter("grime_floor", mesh_bb.position.y)
 		if mm.mesh.has_meta("rain_eaves"):
 			var edges: PackedVector3Array = mm.mesh.get_meta("rain_eaves")
 			if edges.size() >= 2:
@@ -421,7 +476,66 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var o: Vector3 = (xf as Transform3D).origin
 			var sc = (xf as Transform3D).basis.get_scale().x
 			sig_parts.append("%s:%.2f,%.2f,%.2f,%.2f" % [String(t), o.x, o.y, o.z, sc])
-	return {"index": ci, "start_s": s0, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true}
+	return {"index": ci, "start_s": s0, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true, "litter_count": litter_xf.size(), "litter_mat": litter_mat}
+
+func _is_deciduous(id: String) -> bool:
+	if not catalog.has(id):
+		return false
+	var e: Dictionary = catalog[id]
+	return String(e.get("category", "")) == "tree" and bool(e.get("deciduous", false))
+
+func _ensure_litter_quad() -> QuadMesh:
+	if _litter_quad == null:
+		_litter_quad = QuadMesh.new()
+		_litter_quad.size = Vector2(0.30, 0.42)
+	return _litter_quad
+
+func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGenerator, tree_xf: Transform3D, p_field: TerrainField) -> void:
+	if p_field == null:
+		return
+	var ts := clampf(tree_xf.basis.get_scale().x, 0.55, 1.8)
+	var n := int(round(rng.randf_range(28.0, 42.0) * (0.80 + 0.22 * ts)))
+	var origin := tree_xf.origin
+	for _i in n:
+		var ang := rng.randf() * TAU
+		# 树冠半径内均匀散布，少量飘到冠缘外（r 用 sqrt 保持面积均匀）。
+		var r := sqrt(rng.randf()) * rng.randf_range(2.0, 5.3) * ts
+		var x := origin.x + cos(ang) * r
+		var z := origin.z + sin(ang) * r
+		var y := p_field.height_at(x, z) + 0.055 + rng.randf_range(0.0, 0.030)
+		var yaw := rng.randf() * TAU
+		var tilt := rng.randf_range(0.02, 0.20)
+		var roll := rng.randf_range(-0.45, 0.45)
+		var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI * 0.5 + tilt) * Basis(Vector3.UP, roll)
+		var sc := rng.randf_range(0.78, 1.28) * (0.88 + 0.13 * ts)
+		b = b.scaled(Vector3(sc, sc, sc))
+		out_xf.append(Transform3D(b, Vector3(x, y, z)))
+		out_custom.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMaterial:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = _ensure_litter_quad()
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+		mm.set_instance_custom_data(i, customs[i])
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://src/weather/leaf_litter.gdshader")
+	sm.render_priority = 0
+	PropMeshFactory.register_season_material(sm)
+	PropMeshFactory.register_wind_material(sm)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "LeafLitter"
+	mmi.multimesh = mm
+	mmi.material_override = sm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 320.0
+	mmi.visibility_range_end_margin = 36.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	root.add_child(mmi)
+	return sm
 
 func update_streaming(ref_s: float) -> void:
 	if track == null or chunks.is_empty():
@@ -444,9 +558,11 @@ func update_streaming(ref_s: float) -> void:
 
 func get_stats() -> Dictionary:
 	var per_type := {}
+	var leaf_litter_count := 0
 	for id in catalog.keys():
 		per_type[String(id)] = 0
 	for c in chunks:
+		leaf_litter_count += int(c.get("litter_count", 0))
 		var root: Node3D = c["root"]
 		for child in root.get_children():
 			if child is MultiMeshInstance3D:
@@ -456,6 +572,7 @@ func get_stats() -> Dictionary:
 					per_type[name.substr(3)] = int(per_type.get(name.substr(3), 0)) + mmi.multimesh.instance_count
 	return {
 		"seed": base_seed,
+		"active_region": active_region,
 		"chunks": chunks.size(),
 		"active_chunks": last_active_chunks,
 		"total_instances": total_instances,
@@ -463,6 +580,9 @@ func get_stats() -> Dictionary:
 		"signature": layout_signature,
 		"catalog": catalog.keys(),
 		"per_type": per_type,
+		"leaf_litter": leaf_litter_count,
 		"track_length": track.length if track != null else 0.0,
 	}
+
+
 

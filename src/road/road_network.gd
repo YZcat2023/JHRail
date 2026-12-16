@@ -15,6 +15,7 @@ const SCENERY_BASE_CLEARANCE := 4.2
 var nodes: Dictionary = {}
 var edges: Array = []
 var lanes: Array = []
+var underpasses: Array = []
 var _edge_by_id: Dictionary = {}
 var _lane_by_id: Dictionary = {}
 var _grid: Dictionary = {}
@@ -27,6 +28,7 @@ func clear() -> void:
 	nodes.clear()
 	edges.clear()
 	lanes.clear()
+	underpasses.clear()
 	_edge_by_id.clear()
 	_lane_by_id.clear()
 	_grid.clear()
@@ -71,14 +73,19 @@ func edge_by_id(id: String) -> Dictionary:
 func lane_by_id(id: String) -> Dictionary:
 	return lanes[int(_lane_by_id[id])]
 
-func build_demo() -> void:
-	## JHRail 1 km 地形上的默认公路网：外环 + 内环 + 8 条放射干道 + 12 条断头支路。
+func build_demo(track: TrackPath = null) -> void:
+	## JHRail 1 km 地形上的默认公路网：内环（位于铁路环线内侧）+ 外环 + 4 条与铁路正交的穿心干道
+	## + 12 条断头支路。穿心干道沿铁路法线方向笔直穿过铁路，交叉角严格为 90°。
 	clear()
-	const INNER_R := 270.0
+	const INNER_R := 120.0
 	const OUTER := 320.0
+	var inner_bounds: Array = []
+	var outer_bounds: Array = []
 	for i in 16:
 		var ang := -TAU * float(i) / 16.0
-		add_node("inner_%02d" % i, Vector2(cos(ang), sin(ang)) * INNER_R)
+		var p := Vector2(cos(ang), sin(ang)) * INNER_R
+		add_node("inner_%02d" % i, p)
+		inner_bounds.append({"id": "inner_%02d" % i, "pos": p})
 	var outer_names := ["E", "NE", "N", "NW", "W", "SW", "S", "SE"]
 	for j in 8:
 		var p := Vector2.ZERO
@@ -92,29 +99,50 @@ func build_demo() -> void:
 				5: p = Vector2(-OUTER, OUTER)
 				_: p = Vector2(OUTER, OUTER)
 		add_node("outer_%s" % outer_names[j], p)
-	# 内环：16 段沥青弧线，每段都过半径 270 m 的弧中点。
-	for i in 16:
-		var ni := i
-		var nj := (i + 1) % 16
-		var mid_ang := -TAU * (float(i) + 0.5) / 16.0
-		var mid := Vector2(cos(mid_ang), sin(mid_ang)) * INNER_R
-		add_edge("ring_%02d" % i, "inner_%02d" % ni, "inner_%02d" % nj, [mid], "asphalt", 7.0, 11.5, "内环公路")
-	# 外环：8 段沥青干线，略向外鼓，避免死板直线。
-	for j in 8:
-		var nj := (j + 1) % 8
-		var a := node_pos("outer_%s" % outer_names[j])
-		var b := node_pos("outer_%s" % outer_names[nj])
-		var mid := (a + b) * 0.5
-		var out := mid.normalized()
-		add_edge("outer_%02d" % j, "outer_%s" % outer_names[j], "outer_%s" % outer_names[nj], [mid + out * 4.2], "asphalt", 7.6, 14.0, "外环干线")
-	# 8 条放射干道：内环偶数节点 -> 外环节点；对角方向通向外环四角。
-	for j in 8:
-		var a := node_pos("inner_%02d" % (j * 2))
-		var b := node_pos("outer_%s" % outer_names[j])
-		var mid := (a + b) * 0.5
-		var d := (b - a).normalized()
-		var side := Vector2(-d.y, d.x)
-		add_edge("spoke_%s" % outer_names[j], "inner_%02d" % (j * 2), "outer_%s" % outer_names[j], [mid + side * 2.2], "asphalt", 7.2, 12.0, "放射公路")
+		outer_bounds.append({"id": "outer_%s" % outer_names[j], "pos": p})
+	# 正交穿心干道：沿铁路法线穿过铁路，两端分别在内环、外环上新增路口节点。
+	var connectors: Array = []
+	if track != null and track.length > 1.0:
+		connectors = _plan_perpendicular_crossings(track, INNER_R, OUTER)
+		for ci in connectors.size():
+			var c: Dictionary = connectors[ci]
+			var in_id := "xing_in_%d" % ci
+			var out_id := "xing_out_%d" % ci
+			c["in_id"] = in_id
+			c["out_id"] = out_id
+			add_node(in_id, c["in_pos"] as Vector2)
+			add_node(out_id, c["out_pos"] as Vector2)
+			inner_bounds.append({"id": in_id, "pos": c["in_pos"]})
+			outer_bounds.append({"id": out_id, "pos": c["out_pos"]})
+	# 内环：按极角排序后逐段连成沥青弧线。
+	inner_bounds.sort_custom(_sort_bounds_by_angle)
+	for k in inner_bounds.size():
+		var a: Dictionary = inner_bounds[k]
+		var b: Dictionary = inner_bounds[(k + 1) % inner_bounds.size()]
+		var pa: Vector2 = a["pos"]
+		var pb: Vector2 = b["pos"]
+		var mid := (pa.normalized() + pb.normalized()).normalized() * INNER_R
+		add_edge("ring_%02d" % k, String(a["id"]), String(b["id"]), [mid], "asphalt", 7.0, 11.5, "内环公路")
+	# 外环：按极角排序后逐段连成沥青干线，中段略向外鼓。
+	outer_bounds.sort_custom(_sort_bounds_by_angle)
+	for k in outer_bounds.size():
+		var a: Dictionary = outer_bounds[k]
+		var b: Dictionary = outer_bounds[(k + 1) % outer_bounds.size()]
+		var pa: Vector2 = a["pos"]
+		var pb: Vector2 = b["pos"]
+		var mid := (pa + pb) * 0.5
+		var ang_gap := acos(clampf(pa.normalized().dot(pb.normalized()), -1.0, 1.0))
+		var bulge := 4.2 * sin(ang_gap) / sin(PI * 0.25)
+		add_edge("outer_%02d" % k, String(a["id"]), String(b["id"]), [mid + mid.normalized() * bulge], "asphalt", 7.6, 14.0, "外环干线")
+	# 4 条正交穿心干道：内环路口 → 铁路法线交叉点 → 外环路口，控制点共线保证严格直线。
+	for idx in connectors.size():
+		var c: Dictionary = connectors[idx]
+		var pin: Vector2 = c["in_pos"]
+		var pout: Vector2 = c["out_pos"]
+		var p: Vector2 = c["point"]
+		add_edge("arterial_%02d" % idx, String(c["in_id"]), String(c["out_id"]), [
+			pin.lerp(pout, 0.33), p, pin.lerp(pout, 0.66),
+		], "asphalt", 7.2, 12.0, "穿心干道")
 	# 四个正向出口：伸出世界边缘，均以断头路结束。
 	for j in [0, 2, 4, 6]:
 		var a := node_pos("outer_%s" % outer_names[j])
@@ -123,14 +151,14 @@ func build_demo() -> void:
 		var end_id := "exit_end_%s" % outer_names[j]
 		add_node(end_id, end_p)
 		add_edge("exit_%s" % outer_names[j], "outer_%s" % outer_names[j], end_id, [a + out * 68.0 + Vector2(-out.y, out.x) * 1.8], "asphalt", 6.4, 12.5, "环外出口")
-	# 四个外环角部的碎石支路：折回内侧，不接内环，形成断头路。
+	# 四个外环角部的碎石支路：折回内侧，形成断头路。
 	for j in [1, 3, 5, 7]:
 		var a := node_pos("outer_%s" % outer_names[j])
 		var end_p := a * 0.78
 		var end_id := "corner_end_%s" % outer_names[j]
 		add_node(end_id, end_p)
 		add_edge("corner_spur_%s" % outer_names[j], "outer_%s" % outer_names[j], end_id, [(a + end_p) * 0.5 + Vector2(-a.y, a.x).normalized() * 4.5], "gravel", 4.4, 8.5, "田埂碎石路")
-	# 四条内环碎石支路：向外伸入田间，末端无连接。
+	# 四条内环碎石支路：向外伸入田间，末端无连接（仍位于铁路环线内侧）。
 	for i in [1, 5, 9, 13]:
 		var a := node_pos("inner_%02d" % i)
 		var out := a.normalized()
@@ -139,14 +167,96 @@ func build_demo() -> void:
 		add_node(end_id, end_p)
 		add_edge("field_spur_%02d" % i, "inner_%02d" % i, end_id, [a + out * 27.0 + Vector2(-out.y, out.x) * 2.5], "gravel", 4.2, 8.0, "田间碎石路")
 
-func finalize(field: TerrainField) -> void:
+static func _sort_bounds_by_angle(a: Dictionary, b: Dictionary) -> bool:
+	var pa: Vector2 = a["pos"]
+	var pb: Vector2 = b["pos"]
+	return atan2(pa.y, pa.x) < atan2(pb.y, pb.x)
+
+func _plan_perpendicular_crossings(track: TrackPath, inner_r: float, outer_r: float) -> Array:
+	## 在铁路环线上均匀选 4 个交叉站位；每个站位取铁路法线（与铁路切线成 90°），
+	## 并与内环/外环圆求交，得到沿法线方向的直线穿心干道。站位的选择兼顾两端坡道长度。
+	var out: Array = []
+	var fracs := [0.125, 0.375, 0.625, 0.875]
+	var total := track.length
+	for k in fracs.size():
+		var target: float = float(fracs[k]) * total
+		var span := 0.06 * total
+		var steps := 60
+		var best_score := -1e9
+		var best: Dictionary = {}
+		for si in steps + 1:
+			var s := fposmod(target - span + 2.0 * span * float(si) / float(steps), total)
+			var st := _crossing_line_at(track, s, inner_r, outer_r)
+			if st.is_empty():
+				continue
+			var score := minf(float(st["t_in"]), float(st["t_out"]))
+			# 期望两端坡道都尽量长：下限封顶后优先保证较短一侧。
+			score = minf(score, 92.0) + 0.02 * float(st["t_in"])
+			if score > best_score:
+				best_score = score
+				best = st
+		if not best.is_empty():
+			out.append(best)
+	return out
+
+func _crossing_line_at(track: TrackPath, s: float, inner_r: float, outer_r: float) -> Dictionary:
+	var p3 := track.curve.sample_baked(fposmod(s, track.length), true)
+	var p0 := track.curve.sample_baked(fposmod(s - 2.0, track.length), true)
+	var p1 := track.curve.sample_baked(fposmod(s + 2.0, track.length), true)
+	var p := Vector2(p3.x, p3.z)
+	var t2 := Vector2(p1.x - p0.x, p1.z - p0.z)
+	if t2.length_squared() < 1e-8:
+		return {}
+	t2 = t2.normalized()
+	var n := Vector2(t2.y, -t2.x)
+	if n.dot(p) < 0.0:
+		n = -n
+	var pn := p.dot(n)
+	var r2 := p.length_squared()
+	# 交叉点在圆外/内：向内沿 -n 先到达内环近侧交点，向外沿 +n 到达外环交点。
+	var disc_in := inner_r * inner_r - (r2 - pn * pn)
+	var disc_out := pn * pn + outer_r * outer_r - r2
+	if disc_in <= 0.0 or disc_out <= 0.0:
+		return {}
+	var t_in := pn - sqrt(disc_in)
+	var t_out := -pn + sqrt(disc_out)
+	if t_in < 20.0 or t_out < 20.0:
+		return {}
+	return {"track_s": s, "point": p, "normal": n, "in_pos": p - n * t_in, "out_pos": p + n * t_out, "t_in": t_in, "t_out": t_out}
+
+func finalize(field: TerrainField, track: TrackPath = null) -> void:
 	_field = field
 	lanes.clear()
 	_lane_by_id.clear()
 	_grid.clear()
+	underpasses.clear()
+	# 第一阶段：平面线形与水平弧长。
 	for ei in edges.size():
 		var edge: Dictionary = edges[ei]
 		var c2 := _catmull_rom(edge["control"] as Array, SAMPLE_STEP)
+		var n := c2.size()
+		var cum2 := PackedFloat32Array()
+		cum2.resize(n)
+		var acc2 := 0.0
+		for i in n:
+			if i > 0:
+				acc2 += c2[i].distance_to(c2[i - 1])
+			cum2[i] = acc2
+		edge["center2d"] = c2
+		edge["cum2d"] = cum2
+		edge["length2d"] = acc2
+	# 第二阶段：识别与铁路的平面交叉并登记路堑剖面（必须在采样高程前完成）。
+	var ptrack: TrackPath = track
+	if ptrack == null and field != null:
+		ptrack = field.track
+	if ptrack != null and ptrack.length > 0.5:
+		underpasses = RoadUnderpass.build_underpasses(edges, ptrack)
+	if field != null:
+		field.set_road_carves(underpasses)
+	# 第三阶段：按（可能已被路堑切削的）地表采样三维中心线。
+	for ei in edges.size():
+		var edge: Dictionary = edges[ei]
+		var c2: PackedVector2Array = edge["center2d"] as PackedVector2Array
 		var n := c2.size()
 		var c3 := PackedVector3Array()
 		var cum := PackedFloat32Array()
@@ -159,7 +269,6 @@ func finalize(field: TerrainField) -> void:
 			cum[i] = acc
 			var y: float = field.height_at(c2[i].x, c2[i].y) + ROAD_LIFT
 			c3[i] = Vector3(c2[i].x, y, c2[i].y)
-		edge["center2d"] = c2
 		edge["center"] = c3
 		edge["cum"] = cum
 		edge["length"] = acc
@@ -279,7 +388,21 @@ func distance_to_center(x: float, z: float) -> float:
 func blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	if not _built:
 		return false
-	return distance_to_center(x, z) < SCENERY_BASE_CLEARANCE + clearance
+	if distance_to_center(x, z) < SCENERY_BASE_CLEARANCE + clearance:
+		return true
+	for c in underpasses:
+		if RoadUnderpass.in_trench_envelope(c, x, z, clearance + 1.0):
+			return true
+	return false
+
+func underpass_structure_at(x: float, z: float, margin: float = 0.0) -> bool:
+	for c in underpasses:
+		if RoadUnderpass.in_structure_zone(c, x, z, margin):
+			return true
+	return false
+
+func underpass_count() -> int:
+	return underpasses.size()
 
 func _rebuild_grass_mask() -> void:
 	_mask_size = MASK_SIZE
@@ -399,7 +522,8 @@ func get_stats() -> Dictionary:
 			asphalt_m += float(e["length"])
 	return {
 		"nodes": nodes.size(), "edges": edges.size(), "lanes": lanes.size(),
-		"dead_ends": dead_end_count(), "asphalt_m": asphalt_m, "gravel_m": gravel_m,
+		"dead_ends": dead_end_count(), "underpasses": underpasses.size(),
+		"asphalt_m": asphalt_m, "gravel_m": gravel_m,
 		"total_m": asphalt_m + gravel_m,
 	}
 

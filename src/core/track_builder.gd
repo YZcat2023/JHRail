@@ -10,7 +10,9 @@ const SLEEPER_TOP := -0.17
 const RAIL_HALF_GAUGE := 0.7175
 const MAST_SPACING := 45.0
 
-static func build(track: TrackPath) -> Dictionary:
+static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
+	var sleeper_spacing := clampf(float(options.get("sleeper_spacing", 0.6)), 0.45, 1.0)
+	var mast_spacing := clampf(float(options.get("mast_spacing", MAST_SPACING)), 25.0, 90.0)
 	var root := Node3D.new()
 	root.name = "Track"
 	var mats := {}
@@ -28,7 +30,11 @@ static func build(track: TrackPath) -> Dictionary:
 	var wire_mat := _simple_mat(Color(0.10, 0.10, 0.11), 0.6, 0.45)
 	wire_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["wire"] = wire_mat
-	for surface in [rail_rust, rail_shiny, mast_mat]:
+	var fence_mat := _simple_mat(Color(0.60, 0.59, 0.56), 0.0, 0.92)
+	mats["fence"] = fence_mat
+	var fence_rail_mat := _simple_mat(Color(0.33, 0.34, 0.35), 0.55, 0.58)
+	mats["fence_rail"] = fence_rail_mat
+	for surface in [rail_rust, rail_shiny, mast_mat, fence_mat, fence_rail_mat]:
 		PropMeshFactory.attach_runoff(surface)
 
 	# --- 道砟：梯形断面沿连续中心线扫掠 ---
@@ -60,7 +66,7 @@ static func build(track: TrackPath) -> Dictionary:
 		root.add_child(body)
 
 	# --- 轨枕：沿弧长连续排布 + 微小随机抖动 ---
-	var spacing := 0.6
+	var spacing := sleeper_spacing
 	var count := int(track.length / spacing)
 	var sleeper_box := BoxMesh.new()
 	sleeper_box.size = Vector3(2.6, 0.2, 0.26)
@@ -81,14 +87,122 @@ static func build(track: TrackPath) -> Dictionary:
 	sleepers.material_override = sleeper_mat
 	root.add_child(sleepers)
 
-	# --- 接触网：支柱与腕臂（沿连续曲线布置）---
-	var mast_count := preload("res://src/core/catenary.gd").new().build(root, track, MAST_SPACING, mast_mat, wire_mat, [Vector2(0.0, track.length)])
+	# --- 线路附属：接触网 / 围栏（按允许弧长区段成段布置；缺省为接触网铺满整环、围栏关闭）---
+	var accessories: Dictionary = options.get("accessories", {}) if options.get("accessories", {}) is Dictionary else {}
+	var cat_spans: Array = [Vector2(0.0, track.length)]
+	if accessories.has("catenary"):
+		cat_spans = []
+		var cat_cfg = accessories["catenary"]
+		if cat_cfg is Dictionary and bool(cat_cfg.get("enabled", false)):
+			var raw_cat = cat_cfg.get("spans", [])
+			if raw_cat is Array:
+				cat_spans = raw_cat
+	var fence_spans: Array = []
+	if accessories.has("fence"):
+		var fence_cfg = accessories["fence"]
+		if fence_cfg is Dictionary and bool(fence_cfg.get("enabled", false)):
+			var raw_fence = fence_cfg.get("spans", [])
+			if raw_fence is Array:
+				fence_spans = raw_fence
+	# 隧道区间内不立接触网支柱/围栏，洞内由隧道生成器铺设刚性接触网。
+	var tunnel_blocked := _normalize_tunnel_blocks(options.get("tunnel_spans", []), track.length)
+	if not tunnel_blocked.is_empty():
+		cat_spans = _subtract_spans(cat_spans, tunnel_blocked, track.length)
+		fence_spans = _subtract_spans(fence_spans, tunnel_blocked, track.length)
+	var mast_count := 0
+	if not cat_spans.is_empty():
+		mast_count = preload("res://src/core/catenary.gd").new().build(root, track, mast_spacing, mast_mat, wire_mat, cat_spans)
+	var fence_posts := 0
+	if not fence_spans.is_empty():
+		fence_posts = preload("res://src/core/fence.gd").new().build(root, track, fence_spans, fence_mat, fence_rail_mat)
 
 	return {
 		"root": root,
 		"materials": mats,
-		"stats": {"sleepers": count, "masts": mast_count},
+		"stats": {
+			"sleepers": count, "masts": mast_count, "fence_posts": fence_posts,
+			"sleeper_spacing": sleeper_spacing, "mast_spacing": mast_spacing,
+		},
 	}
+
+static func _normalize_tunnel_blocks(raw: Variant, length: float) -> Array:
+	var out: Array = []
+	if not (raw is Array) or length <= 0.0:
+		return out
+	for item in (raw as Array):
+		var a := 0.0
+		var b := 0.0
+		if item is Vector2:
+			a = (item as Vector2).x
+			b = (item as Vector2).y
+		elif item is Dictionary:
+			a = float((item as Dictionary).get("s0", 0.0))
+			b = float((item as Dictionary).get("s1", 0.0))
+		else:
+			continue
+		a = clampf(a, 0.0, length)
+		b = minf(b, a + length)
+		# 两端各外扩 1.8 m：接触网支柱落在洞门墙前而不是正贴洞口。
+		b = minf(b + 1.8, a + length)
+		a = maxf(a - 1.8, 0.0)
+		if b - a <= 0.2:
+			continue
+		if b <= length:
+			out.append(Vector2(a, b))
+		else:
+			if length - a > 0.2:
+				out.append(Vector2(a, length))
+			if b - length > 0.2:
+				out.append(Vector2(0.0, b - length))
+	out.sort_custom(func(p, q): return p.x < q.x)
+	return out
+
+static func _subtract_spans(spans: Array, blocked: Array, length: float) -> Array:
+	if blocked.is_empty():
+		return spans
+	var raw_segs: Array = []
+	for raw in spans:
+		var a := 0.0
+		var b := 0.0
+		if raw is Vector2:
+			a = clampf((raw as Vector2).x, 0.0, length)
+			b = clampf((raw as Vector2).y, a, a + length)
+		elif raw is Array and (raw as Array).size() >= 2:
+			a = clampf(float((raw as Array)[0]), 0.0, length)
+			b = clampf(float((raw as Array)[1]), a, a + length)
+		else:
+			continue
+		if b - a <= 0.2:
+			continue
+		if b <= length:
+			raw_segs.append(Vector2(a, b))
+		else:
+			if length - a > 0.2:
+				raw_segs.append(Vector2(a, length))
+			if b - length > 0.2:
+				raw_segs.append(Vector2(0.0, b - length))
+	var out: Array = []
+	for seg in raw_segs:
+		var pieces: Array = [seg]
+		for blk in blocked:
+			var next: Array = []
+			for pc in pieces:
+				var p: Vector2 = pc
+				var q: Vector2 = blk
+				if q.y <= p.x or q.x >= p.y:
+					next.append(p)
+					continue
+				if q.x > p.x + 0.05:
+					next.append(Vector2(p.x, minf(q.x, p.y)))
+				if q.y < p.y - 0.05:
+					next.append(Vector2(maxf(q.y, p.x), p.y))
+			pieces = next
+		for pc in pieces:
+			var v: Vector2 = pc
+			if v.y - v.x > 0.5:
+				out.append(v)
+	out.sort_custom(func(p, q): return p.x < q.x)
+	return out
 
 static func _simple_mat(albedo: Color, metallic: float, roughness: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()

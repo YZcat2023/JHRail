@@ -155,9 +155,11 @@ func _total_brake_n() -> float:
 			total += clampf(cylinder_ratio() if vh is PoweredVehicle else brake, 0.0, 1.0) * vh.brake_force_n
 	return total
 
-func update(dt: float) -> void:
+func update(dt: float, limit_kmh: float = INF) -> void:
 	if dt <= 0.0:
 		return
+	if speed_kmh() >= limit_kmh:
+		throttle = 0.0
 	var mu := adhesion_coefficient()
 	last_mu = mu
 	var f_cmd := _commanded_traction_n()
@@ -181,6 +183,9 @@ func update(dt: float) -> void:
 	v += accel * dt
 	if v < 0.0:
 		v = 0.0
+	if v > limit_kmh / 3.6:
+		v = limit_kmh / 3.6
+		throttle = 0.0
 	var ds := v * dt
 	s += ds * travel_sign
 	odometer += ds

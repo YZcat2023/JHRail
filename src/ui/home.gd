@@ -1,0 +1,1228 @@
+class_name JHRailHome
+extends CanvasLayer
+## 毛玻璃首页：独立于旧 HUD 的 CanvasLayer，只负责首页与首页里的线路/车辆/插件/联机/设置子页。
+## - 左侧四个圆角磨砂玻璃方块：线路 / 车辆 / 插件管理 / 联机，点击时播放三维透视摆动；
+## - 右上角齿轮打开设置；背景是当前加载环线与最近使用的编组（例如 SS1）；
+## - 所有卡片、按钮、开关与车辆页控件都使用圆角灰色毛玻璃底面。
+
+const PAGE_META := {
+	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度与随机种子。"},
+	"vehicles": {"title": "车辆", "subtitle": "查看本务机车与编组；车辆控制采用圆角灰色磨砂玻璃控件。"},
+	"plugins": {"title": "插件管理", "subtitle": "启停内容插件与界面修改器，改动立即生效并保存。"},
+	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
+	"settings": {"title": "设置", "subtitle": "机车操作快捷键、首页展示、触屏面板与快捷入口。"},
+}
+const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
+const ROUTE_NOTES := {
+	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
+	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
+	"guangnan_2001": "舒缓的南方晨光线，适合晴天、阵雨与黄昏长时间巡航。",
+}
+const COL_TEXT := Color(0.975, 0.985, 1.0, 0.96)
+const COL_MUTED := Color(0.92, 0.95, 0.98, 0.86)
+const COL_FAINT := Color(0.87, 0.91, 0.95, 0.72)
+const COL_ACCENT := Color(0.79, 0.90, 1.0, 0.97)
+const COL_WARN := Color(1.0, 0.72, 0.64, 0.96)
+# 磨砂玻璃：表面本身接近全覆盖（alpha 高）才能用模糊后的屏幕替换背景；
+# 通透感与白度由 tint 的混合比例（tint.a）控制，而不是把背景重新露出来。
+const LOOK_TILE := {"tint": Color(1.0, 1.0, 1.0, 0.0), "alpha": 1.0, "blur": 0.0, "border": 0.95, "sheen": 0.50, "desat": 0.0, "bright": 1.0, "refraction": 30.0, "dispersion": 0.0, "zoom": 0.20, "clarity": 1.0}
+const LOOK_TILE_GEAR := {"tint": Color(1.0, 1.0, 1.0, 0.0), "alpha": 1.0, "blur": 0.0, "border": 0.95, "sheen": 0.48, "desat": 0.0, "bright": 1.0, "refraction": 10.0, "dispersion": 0.0, "zoom": 0.12, "clarity": 1.0}
+const LOOK_PANEL := {"tint": Color(0.03, 0.04, 0.06, 0.24), "alpha": 1.0, "blur": 8.0, "border": 0.60, "sheen": 0.30, "desat": 0.0, "bright": 1.0, "refraction": 22.0, "dispersion": 0.0, "zoom": 0.030, "clarity": 1.0}
+const LOOK_CARD := {"tint": Color(0.03, 0.04, 0.06, 0.18), "alpha": 1.0, "radius": 20.0, "blur": 6.0, "border": 0.50, "sheen": 0.24, "desat": 0.0, "bright": 1.0, "refraction": 12.0, "dispersion": 0.0, "zoom": 0.022, "clarity": 1.0}
+const LOOK_BLOCK := {"tint": Color(0.03, 0.04, 0.06, 0.16), "alpha": 1.0, "radius": 16.0, "blur": 6.0, "border": 0.45, "sheen": 0.20, "desat": 0.0, "bright": 1.0, "refraction": 9.0, "dispersion": 0.0, "zoom": 0.018, "clarity": 1.0}
+const LOOK_BTN := {"tint": Color(0.03, 0.04, 0.06, 0.20), "alpha": 1.0, "radius": 16.0, "blur": 6.0, "border": 0.58, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 9.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
+const LOOK_BTN_PRIMARY := {"tint": Color(0.05, 0.07, 0.10, 0.34), "alpha": 1.0, "radius": 17.0, "blur": 7.0, "border": 0.78, "sheen": 0.34, "desat": 0.0, "bright": 1.0, "refraction": 10.0, "dispersion": 0.0, "zoom": 0.022, "clarity": 1.0}
+const LOOK_SMALL := {"tint": Color(0.03, 0.04, 0.06, 0.16), "alpha": 1.0, "radius": 13.0, "blur": 5.0, "border": 0.45, "sheen": 0.20, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
+var main_ref = null
+var fonts: JHRailHomeWidgets.Fonts
+var root: Control
+var backdrop: ColorRect
+var backdrop_mat: ShaderMaterial
+var tiles: Dictionary = {}
+var gear_tile: JHRailHomeWidgets.HomeTile
+var page_panel: JHRailHomeWidgets.GlassPanel
+var page_host: VBoxContainer
+var tile_center: CenterContainer
+var tile_grid: GridContainer
+var home_dock: JHRailHomeWidgets.GlassPanel
+var dock_kicker: Label
+var dock_code: Label
+var dock_meta: Label
+var dock_route: Label
+var dock_enter: JHRailHomeWidgets.GlassButton
+var brand_sub: Label
+var page := ""
+var plugin_subtab := "content"
+var notice := ""
+var _is_open := false
+var _saved_hud_visible := true
+var _capture_action := ""
+var _shortcut_buttons: Dictionary = {}
+var _fallback_bindings: JHRailKeyBindings
+var _recent_short := "SS1"
+var _recent_code := "SS1-0809"
+var _recent_number := "559次"
+var _recent_route_name := "京沪·千禧试验线"
+
+func setup(p_main = null) -> void:
+	main_ref = p_main
+	layer = 30
+	fonts = JHRailHomeWidgets.Fonts.new()
+	_fallback_bindings = JHRailKeyBindings.new()
+	_capture_action = ""
+	_build_ui()
+	_refresh_display_state()
+	root.visible = false
+	_is_open = false
+	if not get_viewport().size_changed.is_connected(_on_viewport_size_changed):
+		get_viewport().size_changed.connect(_on_viewport_size_changed)
+	_on_viewport_size_changed()
+
+func is_open() -> bool:
+	return _is_open
+
+func current_page() -> String:
+	return page
+
+func open_home() -> void:
+	if _is_open:
+		refresh_state()
+		return
+	if main_ref != null:
+		if main_ref.hud != null:
+			main_ref.hud.set_overlay_visible(false)
+			main_ref.hud.set_weather_panel_visible(false)
+			_saved_hud_visible = main_ref.hud.root.visible if main_ref.hud.root != null else true
+			main_ref.hud.set_root_visible(false)
+	root.visible = true
+	_is_open = true
+	notice = ""
+	_refresh_display_state()
+	show_page("")
+	_apply_showcase_camera()
+
+func close_home() -> void:
+	if not _is_open:
+		return
+	_remember_consist()
+	_root_leave_showcase()
+	if main_ref != null and main_ref.hud != null:
+		main_ref.hud.set_root_visible(_saved_hud_visible)
+	root.visible = false
+	_is_open = false
+	show_page("")
+
+func enter_driving() -> void:
+	close_home()
+
+func refresh_state() -> void:
+	_refresh_display_state()
+	if _is_open and page != "":
+		_build_page()
+
+func show_page(page_id: String) -> void:
+	if page_id != "" and not PAGE_META.has(page_id):
+		return
+	page = page_id
+	_capture_action = ""
+	notice = ""
+	_update_nav_state()
+	if page == "":
+		page_panel.visible = false
+		home_dock.visible = true
+	else:
+		page_panel.visible = true
+		home_dock.visible = false
+		_build_page()
+
+func _input(event: InputEvent) -> void:
+	if not _is_open:
+		return
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if not ke.pressed or ke.echo:
+			return
+		if _capture_action != "":
+			_handle_shortcut_capture(ke)
+			get_viewport().set_input_as_handled()
+			return
+		if ke.keycode == KEY_ESCAPE and page != "":
+			show_page("")
+			get_viewport().set_input_as_handled()
+
+func _on_enter_home() -> void:
+	open_home()
+
+
+func _build_ui() -> void:
+	root = Control.new()
+	root.name = "HomeRoot"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	backdrop = ColorRect.new()
+	backdrop.name = "HomeBackdrop"
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop_mat = ShaderMaterial.new()
+	backdrop_mat.shader = load("res://src/ui/home_backdrop.gdshader")
+	backdrop.material = backdrop_mat
+	root.add_child(backdrop)
+
+	var margin := MarginContainer.new()
+	margin.name = "HomeMargin"
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 46)
+	margin.add_theme_constant_override("margin_right", 46)
+	margin.add_theme_constant_override("margin_top", 30)
+	margin.add_theme_constant_override("margin_bottom", 28)
+	root.add_child(margin)
+
+	var columns := HBoxContainer.new()
+	columns.name = "HomeColumns"
+	columns.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	columns.add_theme_constant_override("separation", 0)
+	margin.add_child(columns)
+
+	var left := VBoxContainer.new()
+	left.name = "HomeLeft"
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.0
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.add_theme_constant_override("separation", 0)
+	columns.add_child(left)
+
+	var brand := VBoxContainer.new()
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand.add_theme_constant_override("separation", 1)
+	left.add_child(brand)
+	var title := _make_label("JHRail", 38, COL_TEXT, true)
+	title.name = "BrandTitle"
+	brand.add_child(title)
+	brand_sub = _make_label("环线铁路模拟", 13, COL_MUTED)
+	brand_sub.name = "BrandSub"
+	brand.add_child(brand_sub)
+
+	tile_center = CenterContainer.new()
+	tile_center.name = "HomeTileCenter"
+	tile_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tile_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.add_child(tile_center)
+
+	tile_grid = GridContainer.new()
+	tile_grid.name = "HomeTiles"
+	tile_grid.columns = 2
+	tile_grid.add_theme_constant_override("h_separation", 22)
+	tile_grid.add_theme_constant_override("v_separation", 22)
+	tile_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tile_center.add_child(tile_grid)
+
+	var defs := [
+		{"id": "routes", "label": "线路", "icon": "route", "swing": -1.0},
+		{"id": "vehicles", "label": "车辆", "icon": "train", "swing": 1.0},
+		{"id": "plugins", "label": "插件管理", "icon": "folder", "swing": -1.0},
+		{"id": "network", "label": "联机", "icon": "network", "swing": 1.0},
+	]
+	for d in defs:
+		var tile := JHRailHomeWidgets.HomeTile.new(fonts)
+		tile.name = "Tile_" + String(d["id"])
+		tile.custom_minimum_size = Vector2(300.0, 300.0)
+		tile.configure(String(d["icon"]), String(d["label"]), float(d["swing"]), LOOK_TILE)
+		tile.activated.connect(_on_tile_activated.bind(String(d["id"])))
+		tile_grid.add_child(tile)
+		tiles[String(d["id"])] = tile
+
+	var foot := _make_label("千禧环线 · 本地运行", 11, COL_FAINT)
+	foot.name = "HomeFoot"
+	left.add_child(foot)
+
+	var right := Control.new()
+	right.name = "HomeRight"
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.size_flags_stretch_ratio = 1.0
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	columns.add_child(right)
+
+	gear_tile = JHRailHomeWidgets.HomeTile.new(fonts)
+	gear_tile.name = "Tile_settings"
+	gear_tile.circular = true
+	gear_tile.configure("gear", "", -1.0, LOOK_TILE_GEAR)
+	gear_tile.anchor_left = 1.0
+	gear_tile.anchor_top = 0.0
+	gear_tile.anchor_right = 1.0
+	gear_tile.anchor_bottom = 0.0
+	gear_tile.offset_left = -64.0
+	gear_tile.offset_top = 12.0
+	gear_tile.offset_right = 0.0
+	gear_tile.offset_bottom = 76.0
+	gear_tile.tooltip_text = "设置"
+	gear_tile.activated.connect(_on_gear_activated)
+	right.add_child(gear_tile)
+
+	page_panel = _make_card(LOOK_PANEL, 22.0, 20.0)
+	page_panel.name = "HomePagePanel"
+	page_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	page_panel.anchor_left = 0.0
+	page_panel.anchor_top = 0.0
+	page_panel.anchor_right = 1.0
+	page_panel.anchor_bottom = 1.0
+	page_panel.offset_left = 4.0
+	page_panel.offset_top = 86.0
+	page_panel.offset_right = -4.0
+	page_panel.offset_bottom = -14.0
+	page_panel.visible = false
+	right.add_child(page_panel)
+	page_host = VBoxContainer.new()
+	page_host.name = "PageHost"
+	page_host.add_theme_constant_override("separation", 12)
+	page_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page_panel.add_child(page_host)
+
+	home_dock = _make_card(LOOK_CARD, 22.0, 18.0)
+	home_dock.name = "HomeDock"
+	home_dock.anchor_left = 1.0
+	home_dock.anchor_top = 1.0
+	home_dock.anchor_right = 1.0
+	home_dock.anchor_bottom = 1.0
+	home_dock.offset_left = -398.0
+	home_dock.offset_top = -170.0
+	home_dock.offset_right = 0.0
+	home_dock.offset_bottom = 0.0
+	right.add_child(home_dock)
+	var dock_v := VBoxContainer.new()
+	dock_v.add_theme_constant_override("separation", 5)
+	home_dock.add_child(dock_v)
+	dock_kicker = _make_label("最近使用的编组", 12, COL_MUTED)
+	dock_v.add_child(dock_kicker)
+	var code_row := HBoxContainer.new()
+	code_row.add_theme_constant_override("separation", 10)
+	dock_v.add_child(code_row)
+	dock_code = _make_label("SS1-0809", 32, COL_TEXT, false, true)
+	dock_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	code_row.add_child(dock_code)
+	dock_enter = _make_glass_button("进入驾驶", "train", 126.0, 44.0, LOOK_BTN_PRIMARY, 14, 18, 12.0, true)
+	dock_enter.name = "HomeEnterDriving"
+	dock_enter.pressed.connect(_on_dock_enter_pressed)
+	code_row.add_child(dock_enter)
+	dock_meta = _make_label("559次 · 韶山1型电力机车", 13, COL_MUTED)
+	dock_v.add_child(dock_meta)
+	dock_route = _make_label("京沪·千禧试验线", 13, COL_TEXT)
+	dock_v.add_child(dock_route)
+
+func _on_viewport_size_changed() -> void:
+	if tile_grid == null or not is_instance_valid(tile_grid):
+		return
+	_layout_home_tiles.call_deferred()
+
+## 窗口放大/缩小时按左侧半屏重新计算 2x2 方块边长，方块内容与磨砂一起跟随。
+func _layout_home_tiles() -> void:
+	if tile_grid == null or not is_instance_valid(tile_grid) or root == null:
+		return
+	# 直接用视口尺寸推算左侧半屏可用区域，避免容器几何尚未刷新时读到旧尺寸。
+	var vp := root.size
+	if vp.x < 2.0 or vp.y < 2.0:
+		vp = get_viewport().get_visible_rect().size
+	var gap := float(tile_grid.get_theme_constant("h_separation"))
+	var left_w := (vp.x - 92.0) * 0.5
+	var left_h := vp.y - 142.0
+	var side := floorf(minf((left_w - 44.0 - gap) * 0.5, (left_h - 28.0 - gap) * 0.5))
+	side = clampf(side, 120.0, 720.0)
+	var blur_scale := clampf(side / 344.0, 0.7, 1.6)
+	for id in tiles.keys():
+		var t = tiles[id]
+		if t == null or not is_instance_valid(t):
+			continue
+		t.custom_minimum_size = Vector2(side, side)
+		if t.glass != null:
+			t.glass.set_blur(float(LOOK_TILE["blur"]) * blur_scale)
+			t.glass.set_refraction(float(LOOK_TILE["refraction"]) * blur_scale)
+
+const FONT_SCALE := 1.2
+
+func _make_label(text: String, font_size: int, color: Color, bold: bool = false, mono: bool = false, wrap: bool = false) -> Label:
+	font_size = int(round(float(font_size) * FONT_SCALE))
+	var l := Label.new()
+	l.text = text
+	var f: Font = fonts.ui
+	if mono:
+		f = fonts.mono
+	elif bold:
+		f = fonts.bold
+	l.add_theme_font_override("font", f)
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.05, 0.48))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_constant_override("shadow_outline_size", 2)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if wrap:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return l
+
+func _make_card(look: Dictionary, mx: float = 18.0, my: float = 14.0) -> JHRailHomeWidgets.GlassPanel:
+	var p := JHRailHomeWidgets.GlassPanel.new()
+	p.apply_look(look)
+	p.set_margins(mx, my)
+	return p
+
+func _make_strip(text: String, color: Color = COL_MUTED, font_size: int = 12) -> JHRailHomeWidgets.GlassPanel:
+	var p := _make_card(LOOK_BLOCK, 14.0, 9.0)
+	var l := _make_label(text, font_size, color, false, false, true)
+	p.add_child(l)
+	return p
+
+func _make_info_block(caption: String, value: String, note: String = "", min_w: float = 142.0) -> JHRailHomeWidgets.GlassPanel:
+	var p := _make_card(LOOK_BLOCK, 15.0, 11.0)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.custom_minimum_size = Vector2(min_w, 72.0)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	p.add_child(v)
+	v.add_child(_make_label(caption, 12, COL_MUTED))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	v.add_child(row)
+	row.add_child(_make_label(value, 21, COL_TEXT, false, true))
+	if note != "":
+		var nl := _make_label(note, 12, COL_MUTED)
+		nl.size_flags_vertical = Control.SIZE_SHRINK_END
+		row.add_child(nl)
+	return p
+
+func _make_chip(text: String, active: bool = false) -> JHRailHomeWidgets.GlassPanel:
+	var p := _make_card(LOOK_SMALL, 12.0, 6.0)
+	var l := _make_label(text, 12, COL_TEXT if active else COL_MUTED)
+	p.add_child(l)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return p
+
+func _make_glass_button(text: String, icon: String, w: float, h: float, look: Dictionary = LOOK_BTN, font_size: int = 14, rule_size: int = 18, pad: float = 12.0, primary: bool = false) -> JHRailHomeWidgets.GlassButton:
+	var b := JHRailHomeWidgets.GlassButton.new(fonts)
+	b.configure(text, icon, w, h, LOOK_BTN_PRIMARY if primary else look, font_size, rule_size, pad)
+	b.set_active(primary)
+	return b
+
+func _make_flow(h_sep: float = 10.0, v_sep: float = 8.0) -> HFlowContainer:
+	var f := HFlowContainer.new()
+	f.add_theme_constant_override("h_separation", int(h_sep))
+	f.add_theme_constant_override("v_separation", int(v_sep))
+	return f
+
+func _make_spacer(horizontal: bool = true) -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if horizontal:
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	return c
+
+
+func _make_scroll_body() -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = "PageScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page_host.add_child(scroll)
+	var body := VBoxContainer.new()
+	body.name = "PageBody"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	scroll.add_child(body)
+	return body
+
+func _build_page(preserve_scroll: bool = false) -> void:
+	var keep_scroll := 0
+	if preserve_scroll and page_host != null:
+		var old_scroll := page_host.find_child("PageScroll", true, false) as ScrollContainer
+		if old_scroll != null:
+			keep_scroll = old_scroll.scroll_vertical
+	_shortcut_buttons.clear()
+	for c in page_host.get_children():
+		page_host.remove_child(c)
+		c.queue_free()
+	var meta: Dictionary = PAGE_META.get(page, {})
+	page_host.add_child(_build_page_header(String(meta.get("title", "首页")), String(meta.get("subtitle", ""))))
+	if notice != "":
+		page_host.add_child(_make_strip(notice, COL_ACCENT, 12))
+	var body := _make_scroll_body()
+	match page:
+		"routes":
+			_build_routes_page(body)
+		"vehicles":
+			_build_vehicles_page(body)
+		"plugins":
+			_build_plugins_page(body)
+		"network":
+			_build_network_page(body)
+		"settings":
+			_build_settings_page(body)
+		_:
+			pass
+	if preserve_scroll and keep_scroll > 0:
+		var new_scroll := body.get_parent() as ScrollContainer
+		if new_scroll != null:
+			new_scroll.set_deferred("scroll_vertical", keep_scroll)
+
+func _build_page_header(title: String, subtitle: String) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.name = "PageHeader"
+	h.custom_minimum_size = Vector2(0.0, 66.0)
+	h.add_theme_constant_override("separation", 12)
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tv.add_theme_constant_override("separation", 2)
+	h.add_child(tv)
+	tv.add_child(_make_label(title, 30, COL_TEXT, true))
+	tv.add_child(_make_label(subtitle, 14, COL_MUTED, false, false, true))
+	var back := _make_glass_button("返回首页", "", 112.0, 42.0, LOOK_BTN, 13, 18, 12.0)
+	back.name = "PageBackHome"
+	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(_on_back_home_pressed)
+	h.add_child(back)
+	var enter := _make_glass_button("进入驾驶", "train", 126.0, 42.0, LOOK_BTN_PRIMARY, 13, 18, 11.0, true)
+	enter.name = "PageEnterDriving"
+	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	enter.pressed.connect(_on_dock_enter_pressed)
+	h.add_child(enter)
+	return h
+
+func _on_back_home_pressed() -> void:
+	show_page("")
+
+func _on_dock_enter_pressed() -> void:
+	enter_driving()
+
+func _on_tile_activated(tile_id: String) -> void:
+	show_page(tile_id)
+
+func _on_gear_activated() -> void:
+	show_page("settings")
+
+func _update_nav_state() -> void:
+	for id in tiles.keys():
+		var t = tiles[id]
+		if is_instance_valid(t):
+			t.set_active(page == String(id))
+	if gear_tile != null and is_instance_valid(gear_tile):
+		gear_tile.set_active(page == "settings")
+
+# ---------------- 首页背景与最近编组 ----------------
+
+func _refresh_display_state() -> void:
+	_collect_recent_consist()
+	if dock_code != null:
+		dock_code.text = _recent_code
+	if dock_meta != null:
+		dock_meta.text = "%s · %s" % [_recent_short, _recent_number]
+	if dock_route != null:
+		dock_route.text = "%s · 当前环线" % _recent_route_name
+	if brand_sub != null:
+		brand_sub.text = "环线铁路模拟 · %s" % _recent_route_name if _recent_route_name != "" else "环线铁路模拟"
+
+func _collect_recent_consist() -> void:
+	var actual_short := "SS1"
+	var actual_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
+	var actual_number := "559次"
+	var route_name := "京沪·千禧试验线"
+	if main_ref != null:
+		if main_ref.train_node != null:
+			var mi: Dictionary = main_ref.train_node.model_info
+			var mn := String(mi.get("model_name", "")).strip_edges()
+			if mn != "":
+				actual_short = mn
+				actual_code = String(JHCatalog.VEHICLE.get("code", mn)) if mn.to_upper().begins_with("SS1") else mn
+		if main_ref.train_sim != null:
+			var cls: Dictionary = main_ref.train_sim.classification()
+			actual_number = String(cls.get("train_number_label", "559次"))
+		if main_ref.current_route_id != "":
+			var preset := JHCatalog.route_by_id(String(main_ref.current_route_id))
+			if not preset.is_empty():
+				route_name = String(preset.get("name", route_name))
+	_recent_short = actual_short
+	_recent_code = actual_code
+	_recent_number = actual_number
+	_recent_route_name = route_name
+
+func _remember_consist() -> void:
+	_refresh_display_state()
+	JHRailPrefs.save_patch({
+		"recent_consist": _recent_short,
+		"recent_vehicle_code": _recent_code,
+		"recent_train_number": _recent_number,
+		"recent_route_id": String(main_ref.current_route_id) if main_ref != null else "",
+		"recent_route_name": _recent_route_name,
+	})
+
+func _apply_showcase_camera() -> void:
+	if main_ref == null or main_ref.cam_rig == null:
+		return
+	var rig = main_ref.cam_rig
+	rig.set_mode(CameraRig.Mode.ORBIT)
+	rig.cancel_hold()
+	rig.hover_target = -1
+	rig.orbit_target = 0
+	var train_len := 20.0
+	if main_ref.train_sim != null:
+		var cls: Dictionary = main_ref.train_sim.classification()
+		train_len = float(cls.get("train_length_m", 20.0))
+	rig.orbit_yaw = 2.36
+	rig.orbit_pitch = 0.19
+	rig.orbit_dist = clampf(train_len * 0.42 + 7.0, 27.0, 52.0)
+	# 左侧一半留给 2x2 玻璃方块：把展示主体平移到右半屏。
+	rig.cam.h_offset = -20.0
+	rig.cam.v_offset = 0.0
+	rig._snap()
+	# 直接切到展示机位时不经过主控的 _after_camera_mode_change，避免把“展示环绕”写进用户视角偏好。
+	main_ref._last_cam_mode = rig.mode
+	main_ref._cam_pointer_down = false
+	main_ref._cam_drag_moved = false
+	main_ref._last_hover_target = -2
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+
+func _root_leave_showcase() -> void:
+	if main_ref == null or main_ref.cam_rig == null:
+		return
+	var rig = main_ref.cam_rig
+	var prev_mode: int = int(rig.mode)
+	rig.cam.h_offset = 0.0
+	rig.cam.v_offset = 0.0
+	# 取消默认视角按钮后，离开首页统一回到默认的绕车自由旋转视角。
+	rig.set_mode(CameraRig.Mode.ORBIT)
+	if main_ref.has_method("_after_camera_mode_change"):
+		main_ref._after_camera_mode_change(prev_mode)
+
+
+# ---------------- 线路页 ----------------
+
+func _build_routes_page(body: VBoxContainer) -> void:
+	var info: Dictionary = main_ref._route_info() if main_ref != null and main_ref.has_method("_route_info") else {}
+	var summary := _make_card(LOOK_CARD, 20.0, 16.0)
+	body.add_child(summary)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 8)
+	summary.add_child(sv)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	sv.add_child(top)
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_theme_constant_override("separation", 2)
+	top.add_child(tv)
+	tv.add_child(_make_label("当前线路", 11, COL_MUTED))
+	tv.add_child(_make_label(String(info.get("name", "未加载")), 24, COL_TEXT, true))
+	tv.add_child(_make_label(String(info.get("tagline", "")), 13, COL_MUTED, false, false, true))
+	top.add_child(_make_chip("%s · %s" % [String(info.get("code", "--")), String(info.get("year", "--"))], true))
+	var edit_card := _make_card(LOOK_CARD, 18.0, 12.0)
+	body.add_child(edit_card)
+	var erow2 := HBoxContainer.new()
+	erow2.add_theme_constant_override("separation", 12)
+	edit_card.add_child(erow2)
+	var etv2 := VBoxContainer.new()
+	etv2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	erow2.add_child(etv2)
+	etv2.add_child(_make_label("线路与任务编辑", 17, COL_TEXT, true))
+	etv2.add_child(_make_label("顶部重磨砂书签 + 分类面板：铁路线形、地表类型、景物搜索、绿植、信号、水系、环境基线；任务侧含多列车、AI 列车、时刻表、独立环境、目标与评分。", 12, COL_MUTED, false, true))
+	var edit_btn := _make_glass_button("打开线路编辑", "route", 150.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
+	edit_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	edit_btn.pressed.connect(_on_open_route_editor)
+	erow2.add_child(edit_btn)
+	var task_btn := _make_glass_button("打开任务编辑", "mission", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	task_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	task_btn.pressed.connect(_on_open_task_editor)
+	erow2.add_child(task_btn)
+	var stats := _make_flow(10.0, 8.0)
+	sv.add_child(stats)
+	stats.add_child(_make_info_block("线路长度", "%.2f" % (float(info.get("length", 0.0)) / 1000.0), "km"))
+	stats.add_child(_make_info_block("最小曲线半径", "%.0f" % float(info.get("min_radius", 0.0)), "m"))
+	stats.add_child(_make_info_block("随机种子", str(int(info.get("seed", 0))), "", 168.0))
+	stats.add_child(_make_info_block("景物密度", "%.2f" % float(info.get("density", 1.0)), "×", 128.0))
+
+	var list_title := _make_label("环线列表", 14, COL_MUTED)
+	body.add_child(list_title)
+	for route in JHCatalog.ROUTES:
+		var r: Dictionary = route
+		var rid := String(r["id"])
+		var seed_value := int(r["seed"])
+		var is_current := main_ref != null and String(main_ref.current_route_id) == rid
+		var card := _make_card(LOOK_CARD, 18.0, 13.0)
+		body.add_child(card)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+		card.add_child(cv)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		cv.add_child(row)
+		var lv := VBoxContainer.new()
+		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.add_theme_constant_override("separation", 1)
+		row.add_child(lv)
+		lv.add_child(_make_label(String(r["name"]), 19, COL_TEXT, true))
+		lv.add_child(_make_label("%s · %s · 种子 %d" % [String(r["code"]), String(r["year"]), seed_value], 13, COL_MUTED))
+		var btn := _make_glass_button("正在运行" if is_current else "切换线路", "route", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		btn.set_active(is_current)
+		btn.disabled = is_current
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn.pressed.connect(_on_route_selected.bind(rid, seed_value))
+		row.add_child(btn)
+		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
+		cv.add_child(_make_label(String(ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+
+	var env_card := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(env_card)
+	var ev := VBoxContainer.new()
+	ev.add_theme_constant_override("separation", 7)
+	env_card.add_child(ev)
+	var erow := HBoxContainer.new()
+	erow.add_theme_constant_override("separation", 10)
+	ev.add_child(erow)
+	var etv := VBoxContainer.new()
+	etv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	erow.add_child(etv)
+	etv.add_child(_make_label("环线景物", 16, COL_TEXT, true))
+	etv.add_child(_make_label("景物种子 %d · 密度 %.2f×；调整只重建当前环线的景物。" % [int(info.get("scenery_seed", 0)), float(info.get("density", 1.0))], 12, COL_MUTED))
+	var minus := _make_glass_button("密度 −", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	minus.pressed.connect(_on_density_step.bind(-0.1))
+	erow.add_child(minus)
+	var plus := _make_glass_button("密度 +", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	plus.pressed.connect(_on_density_step.bind(0.1))
+	erow.add_child(plus)
+	var reseed := _make_glass_button("重掷种子", "", 108.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	reseed.pressed.connect(_on_reseed_scenery)
+	erow.add_child(reseed)
+
+func _on_route_selected(route_id: String, seed_value: int) -> void:
+	if main_ref == null:
+		return
+	notice = "正在切换线路……"
+	if main_ref.has_method("_apply_route_choice"):
+		main_ref._apply_route_choice(route_id, seed_value)
+	if main_ref.train_node != null:
+		main_ref.train_node.sync_to_track()
+	_apply_showcase_camera()
+	_collect_recent_consist()
+	notice = "已切换到 %s" % _recent_route_name
+	_update_nav_state()
+	_build_page()
+
+func _on_density_step(delta: float) -> void:
+	if main_ref == null:
+		return
+	var cur := 1.0
+	if main_ref.has_method("_route_info"):
+		cur = float(main_ref._route_info().get("density", 1.0))
+	var nxt := clampf(snappedf(cur + delta, 0.05), 0.4, 1.6)
+	if main_ref.has_method("_on_scenery_density_changed"):
+		main_ref._on_scenery_density_changed(nxt)
+	notice = "景物密度已调整为 %.2f×" % nxt
+	_build_page()
+
+func _on_reseed_scenery() -> void:
+	if main_ref == null:
+		return
+	if main_ref.has_method("_on_reseed_scenery_requested"):
+		main_ref._on_reseed_scenery_requested()
+	notice = "景物种子已重掷。"
+	_build_page()
+
+
+# ---------------- 车辆页 ----------------
+
+func _build_vehicles_page(body: VBoxContainer) -> void:
+	var veh: Dictionary = JHCatalog.VEHICLE
+	var mi: Dictionary = main_ref.train_node.model_info if main_ref != null and main_ref.train_node != null else {}
+	var model_code := String(veh.get("code", "SS1-0809"))
+	if main_ref != null and main_ref.train_node != null:
+		var mn := String(mi.get("model_name", "")).strip_edges()
+		if mn != "" and not mn.to_upper().begins_with("SS1"):
+			model_code = mn
+	var cls: Dictionary = main_ref.train_sim.classification() if main_ref != null and main_ref.train_sim != null else {}
+
+	var hero := _make_card(LOOK_CARD, 20.0, 15.0)
+	body.add_child(hero)
+	var task_card := _make_card(LOOK_CARD, 18.0, 12.0)
+	body.add_child(task_card)
+	var tc_row := HBoxContainer.new()
+	tc_row.add_theme_constant_override("separation", 12)
+	task_card.add_child(tc_row)
+	var tc_v := VBoxContainer.new()
+	tc_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tc_row.add_child(tc_v)
+	tc_v.add_child(_make_label("任务编辑", 17, COL_TEXT, true))
+	tc_v.add_child(_make_label("编辑玩家列车 + 最多 8 列 AI 列车、时刻表、季节/气温/天气/积雪（互相独立）、任务目标、失败条件与评分；与驾驶模式分开。", 12, COL_MUTED, false, true))
+	var veh_task_btn := _make_glass_button("打开任务编辑", "mission", 150.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
+	veh_task_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	veh_task_btn.pressed.connect(_on_open_task_editor)
+	tc_row.add_child(veh_task_btn)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 8)
+	hero.add_child(hv)
+	var htop := HBoxContainer.new()
+	htop.add_theme_constant_override("separation", 14)
+	hv.add_child(htop)
+	var hleft := VBoxContainer.new()
+	hleft.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hleft.add_theme_constant_override("separation", 2)
+	htop.add_child(hleft)
+	hleft.add_child(_make_label("本务机车", 11, COL_MUTED))
+	hleft.add_child(_make_label(model_code, 32, COL_TEXT, false, true))
+	hleft.add_child(_make_label(String(veh.get("name", "韶山1型电力机车")), 18, COL_TEXT, true))
+	hleft.add_child(_make_label(String(veh.get("summary", "")), 13, COL_MUTED, false, false, true))
+	var badges := VBoxContainer.new()
+	badges.add_theme_constant_override("separation", 6)
+	badges.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	htop.add_child(badges)
+	badges.add_child(_make_chip("GLB 车体" if bool(mi.get("loaded", false)) else "程序化车体", true))
+	badges.add_child(_make_chip("当前编组 · %s" % _recent_number, false))
+
+	var specs := _make_flow(10.0, 8.0)
+	hv.add_child(specs)
+	for s in veh.get("specs", []):
+		var sp: Dictionary = s
+		specs.add_child(_make_info_block(String(sp.get("label", "")), String(sp.get("value", "")), String(sp.get("unit", "")), 128.0))
+
+	var consist := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(consist)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 5)
+	consist.add_child(cv)
+	cv.add_child(_make_label("当前编组", 16, COL_TEXT, true))
+	cv.add_child(_make_label("%s · %s" % [String(cls.get("train_number_label", _recent_number)), String(veh.get("name", "韶山1型电力机车"))], 14, COL_TEXT))
+	if not cls.is_empty():
+		var line := "共 %d 辆 · 可动 %d · 拖车 %d · 总重 %.0f t · 长 %.1f m" % [int(cls.get("vehicle_count", 0)), int(cls.get("motored_count", 0)), int(cls.get("trailer_count", 0)), float(cls.get("total_mass_t", 0.0)), float(cls.get("train_length_m", 0.0))]
+		cv.add_child(_make_label(line, 12, COL_MUTED))
+
+	var ctrl := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(ctrl)
+	var ctl_v := VBoxContainer.new()
+	ctl_v.add_theme_constant_override("separation", 8)
+	ctrl.add_child(ctl_v)
+	ctl_v.add_child(_make_label("车辆控制", 16, COL_TEXT, true))
+	ctl_v.add_child(_make_label("以下控件与当前车辆状态同步，全部使用圆角灰色磨砂玻璃底面。", 13, COL_MUTED))
+	var ctl_row := _make_flow(10.0, 8.0)
+	ctl_v.add_child(ctl_row)
+	var touch_on := bool(main_ref.hud._touch_drive_enabled) if main_ref != null and main_ref.hud != null else true
+	var touch_btn := _make_glass_button("触屏驾驶面板：开" if touch_on else "触屏驾驶面板：关", "", 202.0, 46.0, LOOK_BTN, 13, 17, 12.0)
+	touch_btn.set_active(touch_on)
+	touch_btn.name = "TouchDriveButton"
+	touch_btn.pressed.connect(_on_touch_toggle_pressed)
+	ctl_row.add_child(touch_btn)
+	var horn_btn := _make_glass_button("鸣笛", "", 104.0, 46.0, LOOK_BTN, 13, 17, 12.0)
+	horn_btn.pressed.connect(_on_horn_pressed)
+	ctl_row.add_child(horn_btn)
+	var reset_btn := _make_glass_button("回段重置", "", 120.0, 46.0, LOOK_BTN, 13, 17, 12.0)
+	reset_btn.pressed.connect(_on_train_reset_pressed)
+	ctl_row.add_child(reset_btn)
+	ctl_row.add_child(_make_spacer(true))
+
+func _on_touch_toggle_pressed() -> void:
+	if main_ref == null or main_ref.hud == null:
+		return
+	var cur := bool(main_ref.hud._touch_drive_enabled)
+	main_ref.hud.set_touch_drive_enabled(not cur, true)
+	notice = "触屏驾驶面板已%s。" % ("开启" if not cur else "关闭")
+	_build_page()
+
+func _on_horn_pressed() -> void:
+	if main_ref != null and main_ref.has_method("_on_horn_requested"):
+		main_ref._on_horn_requested()
+	notice = "已鸣笛。"
+	_build_page()
+
+func _on_train_reset_pressed() -> void:
+	if main_ref != null and main_ref.has_method("_on_train_reset_requested"):
+		main_ref._on_train_reset_requested()
+		if main_ref.train_node != null:
+			main_ref.train_node.sync_to_track()
+		_apply_showcase_camera()
+	notice = "列车已回段重置：0 m · 0 km/h。"
+	_build_page()
+
+
+# ---------------- 插件管理页 ----------------
+
+func _build_plugins_page(body: VBoxContainer) -> void:
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 10)
+	body.add_child(tabs)
+	var tab_content := _make_glass_button("内容插件", "plug", 138.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	tab_content.set_active(plugin_subtab == "content")
+	tab_content.pressed.connect(_on_plugin_subtab.bind("content"))
+	tabs.add_child(tab_content)
+	var tab_mods := _make_glass_button("界面修改器", "gear", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	tab_mods.set_active(plugin_subtab == "mods")
+	tab_mods.pressed.connect(_on_plugin_subtab.bind("mods"))
+	tabs.add_child(tab_mods)
+	tabs.add_child(_make_spacer(true))
+
+	if plugin_subtab == "content":
+		_build_content_plugins(body)
+	else:
+		_build_gui_mods(body)
+
+func _build_content_plugins(body: VBoxContainer) -> void:
+	var mgr = main_ref.plugins if main_ref != null else null
+	var list: Array = mgr.get_plugin_list() if mgr != null else []
+	var valid_n: int = int(mgr.valid_count()) if mgr != null else 0
+	var enabled_n: int = int(mgr.enabled_count()) if mgr != null else 0
+	var strip := _make_card(LOOK_CARD, 16.0, 11.0)
+	body.add_child(strip)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 7)
+	strip.add_child(sv)
+	var sr := HBoxContainer.new()
+	sr.add_theme_constant_override("separation", 10)
+	sv.add_child(sr)
+	var sl := _make_label("已发现 %d 个内容插件 · 有效 %d · 已启用 %d" % [list.size(), valid_n, enabled_n], 13, COL_TEXT)
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sr.add_child(sl)
+	var rescan := _make_glass_button("重新扫描", "", 104.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	rescan.pressed.connect(_on_plugins_rescan)
+	sr.add_child(rescan)
+	sv.add_child(_make_label("启停即时生效并保存到 user://plugins.json；内容插件来自 res://plugins 与用户插件目录。", 12, COL_MUTED, false, false, true))
+	if list.is_empty():
+		body.add_child(_make_strip("plugins/ 目录下没有发现内容插件。", COL_MUTED, 13))
+	for rec in list:
+		var r: Dictionary = rec
+		body.add_child(_build_plugin_row(r, false))
+
+func _build_gui_mods(body: VBoxContainer) -> void:
+	var mgr = main_ref.gui_mods if main_ref != null else null
+	var list: Array = mgr.get_mod_list() if mgr != null else []
+	var valid_n: int = int(mgr.valid_count()) if mgr != null else 0
+	var enabled_n: int = int(mgr.enabled_count()) if mgr != null else 0
+	var strip := _make_card(LOOK_CARD, 16.0, 11.0)
+	body.add_child(strip)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 7)
+	strip.add_child(sv)
+	var sr := HBoxContainer.new()
+	sr.add_theme_constant_override("separation", 10)
+	sv.add_child(sr)
+	var sl := _make_label("已发现 %d 个界面修改器 · 有效 %d · 运行中 %d" % [list.size(), valid_n, enabled_n], 13, COL_TEXT)
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sr.add_child(sl)
+	var rescan := _make_glass_button("重新扫描", "", 104.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	rescan.pressed.connect(_on_plugins_rescan)
+	sr.add_child(rescan)
+	var open_dir := _make_glass_button("打开修改器目录", "", 142.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	open_dir.pressed.connect(_on_open_mods_dir)
+	sr.add_child(open_dir)
+	sv.add_child(_make_label("界面修改器来自 res://plugins/gui_mods 与 user://gui_mods；启用后按加载顺序附加到旧 HUD。", 12, COL_MUTED, false, false, true))
+	if list.is_empty():
+		body.add_child(_make_strip("尚未发现界面修改器。可在 user://gui_mods/<名称>/ 放入 plugin.json 与 mod.gd（extends JHRailGuiMod）。", COL_MUTED, 13))
+	for rec in list:
+		var r: Dictionary = rec
+		body.add_child(_build_plugin_row(r, true))
+
+func _build_plugin_row(r: Dictionary, is_mod: bool) -> JHRailHomeWidgets.GlassPanel:
+	var card := _make_card(LOOK_CARD, 17.0, 12.0)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	card.add_child(v)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	v.add_child(top)
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_theme_constant_override("separation", 1)
+	top.add_child(tv)
+	tv.add_child(_make_label("%s  v%s" % [String(r.get("name", r.get("id", "未命名"))), String(r.get("version", "0"))], 17, COL_TEXT, true))
+	var bits: Array = []
+	if String(r.get("author", "")) != "":
+		bits.append("作者 " + String(r.get("author", "")))
+	var deps: Array = r.get("dependencies", [])
+	if not deps.is_empty():
+		bits.append("依赖 " + ", ".join(PackedStringArray(deps)))
+	bits.append("id: " + String(r.get("id", "")))
+	tv.add_child(_make_label(" · ".join(PackedStringArray(bits)), 12, COL_MUTED))
+	var valid := bool(r.get("valid", true))
+	var enabled := bool(r.get("enabled", false))
+	var pid := String(r.get("id", ""))
+	var toggle_text := "已启用" if enabled else ("未启用" if valid else "不可用")
+	var toggle := _make_glass_button(toggle_text, "", 112.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	toggle.set_active(enabled)
+	toggle.disabled = not valid
+	toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if is_mod:
+		toggle.pressed.connect(_on_gui_mod_toggle.bind(pid, not enabled))
+	else:
+		toggle.pressed.connect(_on_content_plugin_toggle.bind(pid, not enabled))
+	top.add_child(toggle)
+	var desc := String(r.get("description", ""))
+	if desc != "":
+		v.add_child(_make_label(desc, 13, COL_MUTED, false, false, true))
+	var errors: Array = r.get("errors", [])
+	for err in errors:
+		v.add_child(_make_label("错误：" + String(err), 12, COL_WARN, false, false, true))
+	return card
+
+func _on_plugin_subtab(tab_id: String) -> void:
+	plugin_subtab = "mods" if tab_id == "mods" else "content"
+	notice = ""
+	_build_page()
+
+func _on_content_plugin_toggle(plugin_id: String, want: bool) -> void:
+	if main_ref == null or main_ref.plugins == null:
+		return
+	var ok: bool = bool(main_ref.plugins.set_enabled(plugin_id, want))
+	if ok:
+		notice = "内容插件 %s：%s" % [plugin_id, "已启用" if want else "已停用"]
+		if main_ref.hud != null:
+			main_ref.hud.refresh_plugins()
+	else:
+		notice = "内容插件切换失败：" + plugin_id
+	_build_page()
+
+func _on_gui_mod_toggle(mod_id: String, want: bool) -> void:
+	if main_ref == null or main_ref.gui_mods == null:
+		return
+	var ok: bool = bool(main_ref.gui_mods.set_enabled(mod_id, want))
+	if ok:
+		notice = "界面修改器 %s：%s" % [mod_id, "已启用" if want else "已停用"]
+		if main_ref.hud != null:
+			main_ref.hud.refresh_gui_mods()
+	else:
+		notice = "界面修改器切换失败：" + mod_id
+	_build_page()
+
+func _on_plugins_rescan() -> void:
+	if main_ref != null:
+		if main_ref.plugins != null:
+			main_ref.plugins.reload()
+		if main_ref.gui_mods != null:
+			main_ref.gui_mods.reload()
+		if main_ref.hud != null:
+			main_ref.hud.refresh_plugins()
+			main_ref.hud.refresh_gui_mods()
+	notice = "已重新扫描内容插件与界面修改器。"
+	_build_page()
+
+func _on_open_mods_dir() -> void:
+	if main_ref != null and main_ref.gui_mods != null:
+		main_ref.gui_mods.open_user_dir()
+		notice = "已打开用户修改器目录。"
+	else:
+		notice = "修改器管理器不可用。"
+	_build_page()
+
+
+# ---------------- 联机页 ----------------
+
+func _build_network_page(body: VBoxContainer) -> void:
+	var info: Dictionary = main_ref._route_info() if main_ref != null and main_ref.has_method("_route_info") else {}
+	var hero := _make_card(LOOK_CARD, 22.0, 18.0)
+	body.add_child(hero)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 8)
+	hero.add_child(hv)
+	hv.add_child(_make_label("当前状态 · 离线", 11, COL_MUTED))
+	hv.add_child(_make_label("联机功能尚未接入", 26, COL_TEXT, true))
+	hv.add_child(_make_label("当前构建只运行本地环线，没有连接大厅、房间或网络服务。这里的入口已保留，待联机服务接入后再提供建房、加入房间与在线编组。", 13, COL_MUTED, false, false, true))
+
+	var local_card := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(local_card)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 7)
+	local_card.add_child(lv)
+	lv.add_child(_make_label("现在可以使用的本地状态", 16, COL_TEXT, true))
+	var stats := _make_flow(10.0, 8.0)
+	lv.add_child(stats)
+	stats.add_child(_make_info_block("当前环线", String(info.get("code", "--")), String(info.get("year", "")), 150.0))
+	stats.add_child(_make_info_block("最近编组", _recent_short, _recent_number, 150.0))
+	stats.add_child(_make_info_block("线路长度", "%.2f" % (float(info.get("length", 0.0)) / 1000.0), "km", 150.0))
+	var buttons := _make_flow(10.0, 8.0)
+	lv.add_child(buttons)
+	var routes_btn := _make_glass_button("切换线路", "route", 134.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	routes_btn.pressed.connect(_on_tile_activated.bind("routes"))
+	buttons.add_child(routes_btn)
+	var back_btn := _make_glass_button("返回首页", "", 118.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	back_btn.pressed.connect(_on_back_home_pressed)
+	buttons.add_child(back_btn)
+
+# ---------------- 设置页 ----------------
+
+func _build_settings_page(body: VBoxContainer) -> void:
+	_build_shortcut_group(body, JHRailKeyBindings.GROUP_DRIVE)
+	_build_shortcut_group(body, JHRailKeyBindings.GROUP_UI)
+
+	var touch_card := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(touch_card)
+	var tr := HBoxContainer.new()
+	tr.add_theme_constant_override("separation", 12)
+	touch_card.add_child(tr)
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_theme_constant_override("separation", 2)
+	tr.add_child(tv)
+	tv.add_child(_make_label("触屏驾驶面板", 16, COL_TEXT, true))
+	tv.add_child(_make_label("进入驾驶后是否显示纵向触屏操纵面板；状态会保存。", 13, COL_MUTED))
+	var touch_on := bool(main_ref.hud._touch_drive_enabled) if main_ref != null and main_ref.hud != null else true
+	var tb := _make_glass_button("已开启" if touch_on else "已关闭", "", 112.0, 42.0, LOOK_BTN, 13, 16, 10.0)
+	tb.name = "TouchDriveToggle"
+	tb.set_active(touch_on)
+	tb.pressed.connect(_on_touch_toggle_pressed)
+	tr.add_child(tb)
+
+	var quick := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(quick)
+	var qv := VBoxContainer.new()
+	qv.add_theme_constant_override("separation", 8)
+	quick.add_child(qv)
+	qv.add_child(_make_label("快捷入口", 16, COL_TEXT, true))
+	var qr := _make_flow(10.0, 8.0)
+	qv.add_child(qr)
+	var qr1 := _make_glass_button("线路", "route", 132.0, 44.0, LOOK_BTN, 13, 17, 10.0)
+	qr1.pressed.connect(_on_tile_activated.bind("routes"))
+	qr.add_child(qr1)
+	var qr2 := _make_glass_button("车辆", "train", 132.0, 44.0, LOOK_BTN, 13, 17, 10.0)
+	qr2.pressed.connect(_on_tile_activated.bind("vehicles"))
+	qr.add_child(qr2)
+	var qr3 := _make_glass_button("插件管理", "plug", 142.0, 44.0, LOOK_BTN, 13, 17, 10.0)
+	qr3.pressed.connect(_on_tile_activated.bind("plugins"))
+	qr.add_child(qr3)
+	qr.add_child(_make_spacer(true))
+
+	var appearance := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(appearance)
+	var av := VBoxContainer.new()
+	av.add_theme_constant_override("separation", 7)
+	appearance.add_child(av)
+	av.add_child(_make_label("首页与界面", 16, COL_TEXT, true))
+	av.add_child(_make_label("背景：当前加载环线的最近使用编组 · 环绕展示 %s" % _recent_code, 13, COL_TEXT))
+	av.add_child(_make_label("控件：圆角灰色磨砂玻璃 · 实时屏幕采样模糊与透视内容层", 13, COL_TEXT))
+	av.add_child(_make_label("旧驾驶台 HUD 的控件不受首页样式替换影响。", 13, COL_MUTED))
+
+	var tips := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(tips)
+	var tv2 := VBoxContainer.new()
+	tv2.add_theme_constant_override("separation", 6)
+	tips.add_child(tv2)
+	tv2.add_child(_make_label("操作提示", 16, COL_TEXT, true))
+	var b := _key_bindings()
+	tv2.add_child(_make_label("当前驾驶键位：%s 牵引 · %s 制动 · %s/%s 换向 · %s 紧急 · %s 喇叭。" % [b.key_name("throttle_up") + "/" + b.key_name("throttle_down"), b.key_name("brake_up") + "/" + b.key_name("brake_down"), b.key_name("direction_forward"), b.key_name("direction_reverse"), b.key_name("emergency"), b.key_name("horn")], 13, COL_TEXT, false, false, true))
+	tv2.add_child(_make_label("驾驶中：F8 返回毛玻璃首页；控制中心里可继续调线路、车辆、信号与插件。", 13, COL_MUTED, false, false, true))
+	tv2.add_child(_make_label("Esc：未改键时关闭当前子页并回到首页；改键等待中则取消本次修改。", 13, COL_MUTED, false, false, true))
+
+func _key_bindings() -> JHRailKeyBindings:
+	if main_ref != null and main_ref.key_bindings != null:
+		return main_ref.key_bindings
+	if _fallback_bindings == null:
+		_fallback_bindings = JHRailKeyBindings.new()
+	return _fallback_bindings
+
+func _build_shortcut_group(body: VBoxContainer, group_id: String) -> JHRailHomeWidgets.GlassPanel:
+	var b := _key_bindings()
+	var defs := b.actions_in_group(group_id)
+	var card := _make_card(LOOK_CARD, 18.0, 13.0)
+	card.name = "ShortcutCard_" + group_id
+	body.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	card.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	v.add_child(head)
+	var title_v := VBoxContainer.new()
+	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_v.add_theme_constant_override("separation", 1)
+	head.add_child(title_v)
+	var group_title := "机车操作快捷键" if group_id == JHRailKeyBindings.GROUP_DRIVE else "驾驶辅助快捷键"
+	title_v.add_child(_make_label(group_title, 16, COL_TEXT, true))
+	var hint := "点击右侧键位后按下新键，立即保存；重复按键会自动与原操作交换，Esc 取消。"
+	if group_id == JHRailKeyBindings.GROUP_UI:
+		hint = "界面辅助操作同样可以改键；修改后驾驶台底部提示与天气台按钮会同步更新。"
+	title_v.add_child(_make_label(hint, 12, COL_MUTED, false, false, true))
+	if group_id == JHRailKeyBindings.GROUP_DRIVE:
+		var reset_btn := _make_glass_button("恢复默认", "", 124.0, 46.0, LOOK_BTN, 13, 17, 10.0)
+		reset_btn.name = "ResetShortcuts"
+		reset_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		reset_btn.pressed.connect(_on_reset_shortcuts_pressed)
+		head.add_child(reset_btn)
+	var sep := ColorRect.new()
+	sep.color = Color(0.92, 0.96, 1.0, 0.14)
+	sep.custom_minimum_size = Vector2(0.0, 1.0)
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(sep)
+	for def in defs:
+		var d: Dictionary = def
+		var action_id := String(d["id"])
+		var row := HBoxContainer.new()
+		row.name = "ShortcutRow_" + action_id
+		row.custom_minimum_size = Vector2(0.0, 56.0)
+		row.add_theme_constant_override("separation", 14)
+		v.add_child(row)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		info.add_theme_constant_override("separation", 1)
+		row.add_child(info)
+		info.add_child(_make_label(String(d["label"]), 14, COL_TEXT, true))
+		info.add_child(_make_label(String(d["detail"]), 11, COL_MUTED, false, false, true))
+		var waiting := _capture_action == action_id
+		var key_text := "请按键…" if waiting else b.key_name(action_id)
+		var key_btn := _make_glass_button(key_text, "", 148.0, 50.0, LOOK_BTN_PRIMARY if waiting else LOOK_BTN, 15, 18, 10.0, waiting)
+		key_btn.name = "ShortcutKey_" + action_id
+		key_btn.label.add_theme_font_override("font", fonts.mono)
+		key_btn.label.add_theme_font_size_override("font_size", 20)
+		key_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		key_btn.pressed.connect(_on_shortcut_button_pressed.bind(action_id))
+		row.add_child(key_btn)
+		_shortcut_buttons[action_id] = key_btn
+		row.move_child(info, 0)
+	return card
+
+func _on_shortcut_button_pressed(action_id: String) -> void:
+	_capture_action = action_id
+	notice = "正在为「%s」录制新键；请直接按下新键，按 Esc 取消。" % _key_bindings().action_label(action_id)
+	_build_page(true)
+
+func _handle_shortcut_capture(ke: InputEventKey) -> void:
+	if ke.keycode == KEY_ESCAPE or ke.physical_keycode == KEY_ESCAPE:
+		_cancel_shortcut_capture()
+		return
+	var code := ke.keycode if ke.keycode != 0 else ke.physical_keycode
+	var b := _key_bindings()
+	var action_id := _capture_action
+	var result := b.set_key(action_id, code)
+	notice = String(result.get("message", "改键失败。"))
+	if bool(result.get("ok", false)):
+		_capture_action = ""
+		if main_ref != null and main_ref.hud != null:
+			main_ref.hud.show_toast(notice, "success")
+	_build_page(true)
+
+func _cancel_shortcut_capture() -> void:
+	_capture_action = ""
+	notice = "已取消改键，原快捷键未变。"
+	_build_page(true)
+
+func _on_reset_shortcuts_pressed() -> void:
+	_capture_action = ""
+	_key_bindings().reset_defaults()
+	notice = "已恢复全部默认快捷键。"
+	if main_ref != null and main_ref.hud != null:
+		main_ref.hud.show_toast(notice, "success")
+	_build_page(true)
+
+
+func _on_open_route_editor() -> void:
+	if main_ref != null and main_ref.has_method("open_route_editor"):
+		main_ref.open_route_editor("railway")
+
+func _on_open_task_editor() -> void:
+	if main_ref != null and main_ref.has_method("open_task_editor"):
+		main_ref.open_task_editor("fleet" if page == "vehicles" else "mission")
+

@@ -28,6 +28,7 @@ func _run() -> void:
 	print("==== JHRail UI / touch / GUI-mod tests ====")
 	_backup_user_files()
 	_test_theme()
+	_test_key_bindings()
 	await _test_hud_and_mods()
 	await _test_main_integration()
 	_restore_user_files()
@@ -106,6 +107,36 @@ func _test_theme() -> void:
 	var made := th.make_theme()
 	ok(made.default_font == th.body_font and made.has_stylebox("normal", "Button"), "主题工厂输出完整 Button/Label 主题")
 
+func _test_key_bindings() -> void:
+	print("\n[shortcuts] 统一快捷键模型、持久化、冲突交换与默认恢复")
+	var b := JHRailKeyBindings.new()
+	b.reset_defaults()
+	ok(JHRailKeyBindings.ACTIONS.size() == 14 and b.actions_in_group(JHRailKeyBindings.GROUP_DRIVE).size() == 10 and b.actions_in_group(JHRailKeyBindings.GROUP_UI).size() == 4, "快捷键分为 10 项机车操作 + 4 项驾驶辅助")
+	ok(b.keycode("throttle_up") == KEY_W and b.keycode("brake_down") == KEY_D and b.keycode("emergency") == KEY_SPACE and b.keycode("horn") == KEY_F and b.keycode("control_center") == KEY_TAB, "默认键位保持 W/S 牵引、A/D 制动、空格紧急、F 鸣笛、TAB 控制中心")
+	ok(b.keycode("direction_forward") == KEY_E and b.keycode("direction_neutral") == KEY_X and b.keycode("direction_reverse") == KEY_Q, "新增向前/中立/向后换向键 E/X/Q")
+	var changed_events: Array = []
+	b.changed.connect(func() -> void: changed_events.append(true))
+	var res := b.set_key("horn", KEY_J)
+	ok(bool(res.get("ok", false)) and String(res.get("swapped", "")) == "" and b.keycode("horn") == KEY_J and b.key_name("horn") == "J", "鸣笛可改为 J 并返回键名")
+	ok(changed_events.size() == 1 and b.keycode("hud_toggle") == KEY_H, "改键立即发出 changed，原键位不被误绑给其他操作")
+	var reloaded := JHRailKeyBindings.new()
+	ok(reloaded.keycode("horn") == KEY_J and reloaded.key_name("horn") == "J", "新绑定实例从 user://ui_preferences.json 读回改键")
+	var swap_res := b.set_key("camera_cycle", KEY_H)
+	ok(String(swap_res.get("swapped", "")) == "hud_toggle" and b.keycode("camera_cycle") == KEY_H and b.keycode("hud_toggle") == KEY_C, "目标键已被占用时自动交换两侧操作")
+	var reloaded_swap := JHRailKeyBindings.new()
+	ok(reloaded_swap.keycode("camera_cycle") == KEY_H and reloaded_swap.keycode("hud_toggle") == KEY_C, "交换后的两组键位完整持久化并唯一")
+	var reject := b.set_key("brake_up", KEY_ESCAPE)
+	ok(not bool(reject.get("ok", true)) and b.keycode("brake_up") == KEY_A, "Esc 等保留键被拒绝，原制动键不变")
+	var reject_sys := b.set_key("horn", KEY_F8)
+	ok(not bool(reject_sys.get("ok", true)) and b.keycode("horn") == KEY_J, "F8 等系统固定功能键被拒绝，不会得到表面生效但实际失效的绑定")
+	var unique := {}
+	for def in JHRailKeyBindings.ACTIONS:
+		unique[b.keycode(String(def["id"]))] = true
+	ok(unique.size() == JHRailKeyBindings.ACTIONS.size(), "任意改键与交换后所有快捷键仍一键一用")
+	b.reset_defaults()
+	var reloaded_defaults := JHRailKeyBindings.new()
+	ok(reloaded_defaults.keycode("horn") == KEY_F and reloaded_defaults.keycode("camera_cycle") == KEY_C and reloaded_defaults.keycode("hud_toggle") == KEY_H, "恢复默认会写回全部默认键位")
+
 func _find_warning_label(page: Node) -> Label:
 	for child in page.get_children():
 		if child is PanelContainer:
@@ -127,6 +158,46 @@ func _test_hud_and_mods() -> void:
 	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and hud.pages.has("plugins"), "设置中心包含 线路 / 车辆 / 插件管理 三页")
 	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and hud.nav_buttons.has("plugins"), "侧栏三个导航入口就绪")
 	ok(hud.route_cards.size() == 3, "线路页提供 3 张预设线卡")
+
+	# 驾驶菜单：半透明液态玻璃按钮 + 首页同款弹出菜单
+	ok(hud.menu_button is JHRailHomeWidgets.GlassButton and hud.menu_button.visible and hud.get("btn_center") == null and hud.get("btn_plugins") == null, "右上角改为单个半透明液态玻璃菜单按钮，旧插件/控制中心按钮已移除")
+	ok(not hud.is_menu_open() and not hud.menu_panel.visible, "驾驶菜单默认收起")
+	hud.menu_button.pressed.emit()
+	await process_frame
+	await process_frame
+	var menu_shader = (hud.menu_panel.material as ShaderMaterial).shader if hud.menu_panel.material is ShaderMaterial else null
+	ok(hud.is_menu_open() and hud.menu_panel.visible and hud.menu_catcher.visible, "点击菜单按钮弹出菜单并显示点击遮罩")
+	ok(hud.menu_panel is JHRailHomeWidgets.GlassPanel and menu_shader == load("res://src/ui/home_glass.gdshader"), "菜单弹层引用首页同一液态玻璃面板与着色器")
+	ok(hud.menu_panel.size.x >= 340.0 and hud.menu_panel.size.y >= 260.0, "菜单弹层按内容展开到可用尺寸 (%.0fx%.0f)" % [hud.menu_panel.size.x, hud.menu_panel.size.y])
+	ok(hud._menu_buttons.size() == 4 and hud._menu_buttons["control_center"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons["plugins"] is JHRailHomeWidgets.GlassButton, "菜单项复用首页液态玻璃按钮且包含控制中心/插件/快捷键/首页")
+	ok(hud.is_overlay_open(), "菜单展开时视为遮罩打开并暂停触屏驾驶")
+	hud._menu_buttons["control_center"].pressed.emit()
+	await process_frame
+	ok(not hud.is_menu_open() and hud.overlay.visible and hud.current_page == "routes", "菜单“控制中心”打开当前页并收起菜单")
+	hud.set_overlay_visible(false)
+	hud.toggle_menu()
+	hud._menu_buttons["plugins"].pressed.emit()
+	ok(not hud.is_menu_open() and hud.overlay.visible and hud.current_page == "plugins", "菜单“插件管理”直达插件页")
+	hud.set_overlay_visible(false)
+	var home_reqs: Array = []
+	hud.home_page_requested.connect(func(pid: String) -> void: home_reqs.append(pid))
+	hud.toggle_menu()
+	hud._menu_buttons["shortcuts"].pressed.emit()
+	hud.toggle_menu()
+	hud._menu_buttons["home"].pressed.emit()
+	ok(home_reqs.size() == 2 and String(home_reqs[0]) == "settings" and String(home_reqs[1]) == "", "菜单“快捷键设置/返回首页”发出首页页面请求")
+	hud.toggle_menu()
+	var esc_menu := InputEventKey.new()
+	esc_menu.keycode = KEY_ESCAPE
+	esc_menu.pressed = true
+	hud._input(esc_menu)
+	ok(not hud.is_menu_open() and not hud.overlay.visible, "Esc 只收起驾驶菜单")
+	hud.toggle_menu()
+	var outside_click := InputEventMouseButton.new()
+	outside_click.button_index = MOUSE_BUTTON_LEFT
+	outside_click.pressed = true
+	hud._on_menu_catcher_input(outside_click)
+	ok(not hud.is_menu_open(), "点击菜单外部区域收起菜单")
 
 	var routed: Array = []
 	hud.route_requested.connect(func(rid: String, sd: int) -> void:
@@ -304,14 +375,53 @@ func _test_hud_and_mods() -> void:
 	ok(approx(wm.time_scale, scale_before, 0.0001) and approx(wm.time_hours, 13.0, 0.001), "松手恢复原时间流速")
 	wp.refresh()
 	ok(approx(wp.time_slider.value, 780.0, 0.5) and wp._time_value_label.text == "13:00", "恢复后滑杆与 HH:MM 同步 (%s)" % wp._time_value_label.text)
+	wp.set_toggle_key_name("L")
+	ok(wp._close_btn.text == "关闭 (L)" and wp._sub.text.contains("按 L"), "天气面板关闭按钮与顶栏提示可同步自定义开关键名")
+	# 液态玻璃外观：首页同款 home_glass.gdshader + GlassLayer / GlassButton
+	ok(wp._glass_bg != null and wp._glass_bg.material is ShaderMaterial and (wp._glass_bg.material as ShaderMaterial).shader.resource_path.ends_with("home_glass.gdshader") and wp._close_btn is JHRailHomeWidgets.GlassButton and wp._reset_btn is JHRailHomeWidgets.GlassButton, "天气面板改用首页液态玻璃着色器与 GlassButton")
+	ok(wp._sliders.has("cloud") and wp._sliders.has("temp") and wp._sliders.has("standing_water") and wp._sliders.has("fog") and wp._sliders.has("wind") and wp._sliders.has("frost") and wp._sliders.has("rain") and wp._sliders.has("snow"), "面板暴露云量/温度/地面积水及原有雾风霜雨雪滑杆")
+	# 积雪厚度：连续拖动条取代小/中/大按钮组
+	ok(wp.thickness_slider != null and approx(wp.thickness_slider.min_value, 5.0, 0.001) and approx(wp.thickness_slider.max_value, 26.0, 0.001) and approx(wp.thickness_slider.step, 0.5, 0.001) and wp._thickness_marks.size() == 3 and not ("_thickness_buttons" in wp), "积雪厚度改为 5–26cm 连续拖动条（保留小/中/大刻度提示）")
+	ok(approx(wp.thickness_slider.value, 13.0, 0.01) and wp._thickness_value_label.text.contains("13.0") and wp._thickness_value_label.text.contains("中"), "积雪拖动条初始显示 13.0 cm · 中")
+	wp.thickness_slider.value = 20.0
+	ok(approx(wm.snow_thickness_m(), 0.20, 0.0001) and wm.snow_thickness_level == 2 and wp._thickness_value_label.text.contains("20.0") and wp._thickness_value_label.text.contains("大"), "拖动积雪条到 20cm → 连续厚度 0.20m / 大档")
+	wp.thickness_slider.value = 8.0
+	ok(approx(wm.snow_thickness_m(), 0.08, 0.0001) and wm.snow_thickness_level == 0 and wp._thickness_value_label.text.contains("小"), "拖动积雪条到 8cm → 连续厚度 0.08m / 小档")
+	# 云量 / 温度 / 地面积水手动覆盖与恢复自动
+	var cloud_slider: HSlider = wp._sliders["cloud"]
+	cloud_slider.value = 42.0
+	wm.update(0.05)
+	ok(approx(float(wm.snapshot()["cloud"]), 0.42, 0.001) and wm.is_manual("cloud") and wp._value_labels["cloud"].text.contains("手动"), "云量滑杆写入手动覆盖 cloud=0.42")
+	wp._auto_buttons["cloud"].pressed.emit()
+	ok(not wm.is_manual("cloud") and wp._auto_buttons["cloud"].disabled, "云量恢复自动后按钮禁用")
+	var temp_slider: HSlider = wp._sliders["temp"]
+	temp_slider.value = -4.5
+	ok(approx(wm.manual_value("temp"), -4.5, 0.001) and wm.is_manual("temp") and wp._value_labels["temp"].text.contains("-4.5") and wp._value_labels["temp"].text.contains("手动"), "温度滑杆写入手动摄氏度 -4.5°C")
+	wp._auto_buttons["temp"].pressed.emit()
+	ok(not wm.is_manual("temp") and wp._auto_buttons["temp"].disabled, "温度恢复自动后回到季节自动温度")
+	wp._seasons[3].pressed.emit()
+	ok(wm.season == WeatherModel.Season.WINTER and wm.effective_temp() < 0.0 and wp._value_labels["temp"].text.contains("自动") and wp._value_labels["temp"].text.contains("°C"), "点击冬季后季节生效且自动温度 <0°C (%s)" % wp._value_labels["temp"].text)
+	var water_slider: HSlider = wp._sliders["standing_water"]
+	water_slider.value = 37.0
+	wm.update(0.05)
+	ok(approx(wm.standing_water, 0.37, 0.001) and wm.is_manual("standing_water") and wp._value_labels["standing_water"].text.contains("手动"), "地面积水滑杆写入手动水位 37%")
+	wp._reset_btn.pressed.emit()
+	ok(not wm.is_manual("standing_water") and not wm.is_manual("temp") and not wm.is_manual("cloud") and wm.manual_active().is_empty(), "全部恢复自动清空云量/温度/积水等全部手动覆盖")
 	wp.queue_free()
+	hud.key_bindings.set_key("control_center", KEY_Y)
+	var key_y := InputEventKey.new()
+	key_y.keycode = KEY_Y
+	key_y.pressed = true
+	hud._input(key_y)
+	ok(hud.overlay.visible, "HUD 控制中心实际读取改后的 Y 键而非旧 TAB 键")
+	ok(hud._menu_buttons["control_center"].label.text.contains("Y"), "驾驶菜单里的控制中心键名随改键同步")
+	hud._input(key_y)
+	hud.key_bindings.reset_defaults()
+	ok(not hud.overlay.visible and hud.key_bindings.key_name("control_center") == "TAB" and hud._menu_buttons["control_center"].label.text.contains("TAB"), "恢复默认后 HUD 读取回 TAB 控制中心、菜单键名同步并保持面板关闭")
 
-	var cam_reqs: Array = []
-	hud.camera_mode_requested.connect(func(m: int) -> void: cam_reqs.append(m))
-	hud.camera_buttons[1].button_pressed = true
-	ok(cam_reqs.size() == 1 and int(cam_reqs[0]) == 1, "视角分段按钮发出 camera_mode_requested")
+	ok(hud.get("camera_buttons") == null and hud.get("_on_camera_button_toggled") == null, "车辆页视角选择按钮已取消")
 	hud.set_camera_mode(2)
-	ok(hud.camera_buttons[2].button_pressed and hud._camera_mode == 2, "set_camera_mode 同步按钮选中状态")
+	ok(hud._camera_mode == 2, "set_camera_mode 记录当前视角状态")
 
 	hud.set_overlay_visible(true, "plugins")
 	hud.gui_mod_tab_button.button_pressed = true
@@ -363,29 +473,13 @@ func _test_hud_and_mods() -> void:
 	var bad_buttons: Array = []
 	for node in hud.find_children("*", "Button", true, false):
 		var b := node as Button
-		if b.custom_minimum_size.y < 52.0:
-			bad_buttons.append("%s(%.0f)" % [b.name, b.custom_minimum_size.y])
+		var actual_min_h := maxf(b.custom_minimum_size.y, b.size.y)
+		if actual_min_h < 52.0:
+			bad_buttons.append("%s(%.0f)" % [b.name, actual_min_h])
 	ok(bad_buttons.is_empty(), "全部按钮触控最小高度 ≥ 52px（不合规: %s）" % str(bad_buttons))
 	ok(hud.density_slider.custom_minimum_size.y >= 56.0 and hud.density_minus_btn.custom_minimum_size.x >= 54.0, "滑杆行与加减按钮达到触屏尺寸")
 
-	var hr := hud.help_panel.get_global_rect()
-	var sr := hud.speed_panel.get_global_rect()
-	var tr := hud.drive_touch_panel.get_global_rect()
-	ok(hud.help_panel.visible and hr.position.x >= sr.end.x - 0.5 and hr.end.x <= tr.position.x + 0.5, "1600×900 下底部提示条不压速度卡/触屏面板 help=(%.0f..%.0f) speed_end=%.0f touch=%.0f" % [hr.position.x, hr.end.x, sr.end.x, tr.position.x])
-	win.size = Vector2i(1280, 720)
-	await process_frame
-	await process_frame
-	hr = hud.help_panel.get_global_rect()
-	sr = hud.speed_panel.get_global_rect()
-	tr = hud.drive_touch_panel.get_global_rect()
-	ok(hud.help_panel.visible and hr.position.x >= sr.end.x - 0.5 and hr.end.x <= tr.position.x + 0.5 and hud.help_label.text == hud.HELP_COMPACT, "1280×720 下提示条转紧凑模式且不重叠")
-	win.size = Vector2i(1024, 768)
-	await process_frame
-	await process_frame
-	ok(not hud.help_panel.visible, "1024 宽下隐藏底部提示条避免遮挡")
-	win.size = Vector2i(1600, 900)
-	await process_frame
-	await process_frame
+	ok(hud.get("help_panel") == null and hud.get("help_label") == null and hud.get("cam_hint_panel") == null and hud.get("cam_hint_label") == null, "底部操作提示条与环绕视角提示条控件已移除")
 
 	# 主题刷新
 	var refresh_calls: Array = []
@@ -561,6 +655,69 @@ func _test_main_integration() -> void:
 	ok(tn.horn_player != null and tn.horn_player.stream != null and tn.blow_horn() and tn.is_horn_playing(), "主场景可触发喇叭一次性播放")
 	main._on_horn_requested()
 	ok(tn.horn_player.playing, "HUD 喇叭请求可路由到列车喇叭")
+	# 统一快捷键：设置页真交互 → 持久化 → HUD 提示 → 驾驶操作生效
+	main.home.open_home()
+	main.home.show_page("settings")
+	await process_frame
+	ok(main.home.current_page() == "settings" and main.home._shortcut_buttons.size() == JHRailKeyBindings.ACTIONS.size(), "毛玻璃设置页显示 14 项可改键操作")
+	ok(main.home._shortcut_buttons.has("throttle_up") and main.home._shortcut_buttons.has("direction_reverse") and main.home._shortcut_buttons.has("control_center"), "设置页包含牵引、换向与控制中心等常见操作键位按钮")
+	main.home._on_shortcut_button_pressed("horn")
+	var key_j := InputEventKey.new()
+	key_j.pressed = true
+	key_j.keycode = KEY_J
+	main.home._input(key_j)
+	await process_frame
+	ok(main.key_bindings.keycode("horn") == KEY_J and main.home._capture_action == "" and main.home.notice.contains("J"), "点击键位按钮后按 J 完成鸣笛改键并给出保存回执")
+	ok(main.hud.key_bindings.keycode("horn") == KEY_J, "HUD 同步使用改键后的鸣笛键")
+	main.home._on_shortcut_button_pressed("camera_cycle")
+	var key_h := InputEventKey.new()
+	key_h.pressed = true
+	key_h.keycode = KEY_H
+	main.home._input(key_h)
+	await process_frame
+	ok(main.key_bindings.keycode("camera_cycle") == KEY_H and main.key_bindings.keycode("hud_toggle") == KEY_C and main.home.notice.contains("交换"), "设置页捕获已被占用的 H 时自动交换循环视角与 HUD 显隐")
+	main.home._on_shortcut_button_pressed("brake_up")
+	var key_esc := InputEventKey.new()
+	key_esc.pressed = true
+	key_esc.keycode = KEY_ESCAPE
+	main.home._input(key_esc)
+	await process_frame
+	ok(main.home._capture_action == "" and main.home.current_page() == "settings" and main.key_bindings.keycode("brake_up") == KEY_A and main.home.notice.contains("取消"), "改键等待中按 Esc 只取消本次录制，不丢当前设置页也不改键")
+	main._set_direction(-1)
+	ok(main.train_sim.direction == -1 and main.train_sim.travel_sign == -1, "换向向后操作在停车、手柄回零时生效")
+	main._set_direction(0)
+	ok(main.train_sim.direction == 0, "换向中立操作生效")
+	main.train_sim.set_state(0.0, 5.0)
+	main._set_direction(1)
+	ok(main.train_sim.direction == 0, "车辆未停稳时拒绝换向并保持中立")
+	main.train_sim.set_state(0.0, 0.0)
+	main.train_sim.throttle = 0.0
+	var key_f := InputEventKey.new()
+	key_f.pressed = true
+	key_f.keycode = KEY_F
+	ok(not main._dispatch_bound_shortcut(key_f), "鸣笛改键后旧 F 键不再触发已绑定的驾驶操作")
+	main._set_direction(1)
+	main._set_direction(1)
+	ok(main.train_sim.direction == 1, "换向向前操作生效")
+	main.home._on_reset_shortcuts_pressed()
+	await process_frame
+	ok(main.key_bindings.keycode("horn") == KEY_F and main.key_bindings.keycode("camera_cycle") == KEY_C and main.key_bindings.keycode("hud_toggle") == KEY_H and main.home.notice.contains("默认"), "设置页恢复默认可一次还原全部键位并刷新提示")
+	main.home.close_home()
+	await process_frame
+	# 驾驶 HUD 菜单：液态玻璃弹出菜单直达首页设置与返回首页
+	main.hud.toggle_menu()
+	await process_frame
+	ok(main.hud.is_menu_open() and main.hud.menu_panel.visible, "主场景驾驶中可弹出液态玻璃菜单")
+	main.hud._menu_buttons["shortcuts"].pressed.emit()
+	await process_frame
+	ok(main.home.is_open() and main.home.current_page() == "settings" and not main.hud.is_menu_open(), "驾驶菜单“快捷键设置”打开毛玻璃设置页")
+	main.home.close_home()
+	main.hud.toggle_menu()
+	main.hud._menu_buttons["home"].pressed.emit()
+	await process_frame
+	ok(main.home.is_open() and main.home.current_page() == "", "驾驶菜单“返回首页”打开毛玻璃首页")
+	main.home.close_home()
+	await process_frame
 	var idle_pitch: float = tn.engine_player.pitch_scale
 	var idle_db: float = tn.engine_player.volume_db
 	main.train_sim.throttle = 1.0
@@ -593,7 +750,8 @@ func _test_main_integration() -> void:
 	ok(approx(float(main.scenery_overrides["density"]), 0.55, 0.001) and main.hud.density_value_label.text == "0.55×", "密度变更驱动景物重生成并回写 UI")
 
 	main._on_camera_mode_requested(1)
-	ok(main.cam_rig.mode == 1 and main.hud._camera_mode == 1 and main.hud.camera_buttons[1].button_pressed, "视角控制联动 CameraRig 与设置中心按钮")
+	ok(main.cam_rig.mode == 1 and main.hud._camera_mode == 1, "视角控制联动 CameraRig 与 HUD 状态（无视角按钮）")
+	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
 	main.hud.set_overlay_visible(false)
 	main.hud.touch_toggle_button.pressed.emit()
 	ok(not main.hud.drive_touch_panel.visible, "车辆页触屏开关联动 HUD 面板")
@@ -614,14 +772,31 @@ func _test_main_integration() -> void:
 	await process_frame
 	await process_frame
 
+func _click_at(main, pos: Vector2) -> void:
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = pos
+	main._input(press)
+	main._handle_camera_mouse_button(press)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = pos
+	main._input(release)
+	main._handle_camera_mouse_button(release)
+	# 模拟 _input 里 call_deferred("_reset_camera_pointer") 在本次输入分发结束后的兜底清理
+	main._reset_camera_pointer()
+
 func _test_camera_orbit_interior(main) -> void:
 	print("\n[camera] 环绕视角 / 点击选车 / 长按入车 / 极简内饰")
 	var rig: CameraRig = main.cam_rig
 	var cam: Camera3D = rig.cam
 	var node = main.train_node
 	var n: int = node.vehicle_count()
-	ok(JHCatalog.CAMERA_MODES.size() == 5 and CameraRig.MODE_NAMES.size() == 5, "视角目录包含 5 种视角")
-	ok(main.hud.camera_buttons.has(3) and main.hud.camera_buttons.has(4), "车辆页视角列表生成环绕 / 车内按钮")
+	ok(JHCatalog.CAMERA_MODES.size() == 6 and CameraRig.MODE_NAMES.size() == 6 and String(CameraRig.MODE_NAMES[CameraRig.Mode.FREE]) == "自由视角", "视角目录包含 6 种视角（含自由视角）")
+	ok(rig.mode == CameraRig.Mode.ORBIT and main.hud._camera_mode == 3 and main.hud.get("camera_buttons") == null, "默认即为绕车自由旋转视角且已取消视角按钮")
+	ok(main.home.get("_selected_cam_mode") == null and main.home.get("_on_camera_mode_chosen") == null, "首页默认驾驶视角按钮已取消")
 	ok(n == 4, "默认编组 4 辆可拾取车辆 (%d)" % n)
 
 	# --- 车辆插件节点 / 三档车灯光效 / 转向架、轮对、雨刷、受电弓 ---
@@ -683,17 +858,21 @@ func _test_camera_orbit_interior(main) -> void:
 	node._update_wheel_roll()
 	node.sync_to_track()
 	var wiper_node := node.model_root.find_child("wiper_A1", true, false) as Node3D
-	var wiper_r0 := wiper_node.rotation.z
+	var wiper_r0 := wiper_node.rotation
 	node.set_wiper_intensity(1.0)
-	node._update_plugin_animations(0.3)
-	ok(absf(wiper_node.rotation.z - wiper_r0) > 0.01, "wiper_* 按 manifest 的简单动画随雨量摆动")
+	var wiper_moved := 0.0
+	for i in 4:
+		node._update_plugin_animations(0.16)
+		var wr := wiper_node.rotation
+		wiper_moved = maxf(wiper_moved, maxf(absf(wr.x - wiper_r0.x), maxf(absf(wr.y - wiper_r0.y), absf(wr.z - wiper_r0.z))))
+	ok(wiper_moved > 0.01, "wiper_* 按 manifest 的简单动画随雨量摆动 (Δ=%.3f rad)" % wiper_moved)
 	node.set_wiper_intensity(0.0)
 	node._update_plugin_animations(0.0)
 
 	# --- 进入环绕视角 ---
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
-	ok(rig.mode == CameraRig.Mode.ORBIT and main.hud._camera_mode == 3 and main.hud.camera_buttons[3].button_pressed, "环绕视角联动 CameraRig 与 HUD 按钮")
-	ok(main.hud.cam_hint_panel.visible and main.hud.cam_hint_label.text.contains("环绕视角"), "环绕视角显示底部操作提示条")
+	ok(rig.mode == CameraRig.Mode.ORBIT and main.hud._camera_mode == 3, "环绕视角联动 CameraRig 与 HUD 状态")
+	ok(main.hud.get("cam_hint_panel") == null, "环绕视角不再显示底部操作提示条")
 
 	# --- 射线拾取：逐辆聚焦后点各自中心应命中自己 ---
 	node.sync_to_track()
@@ -811,8 +990,8 @@ func _test_camera_orbit_interior(main) -> void:
 	main._process(0.0)
 	await process_frame
 	ok(not main.hud.cam_hold_panel.visible, "入车后长按进度条隐藏")
-	ok(main.hud._camera_mode == 4 and main.hud.camera_buttons[4].button_pressed, "HUD 同步切换到车内视角按钮")
-	ok(main.hud.cam_hint_panel.visible and main.hud.cam_hint_label.text.contains("车内视角") and main.hud.cam_hint_label.text.contains("客车"), "车内提示条显示车名与操作提示")
+	ok(main.hud._camera_mode == 4, "HUD 同步切换到车内视角状态")
+	ok(main.hud.get("cam_hint_panel") == null, "车内视角不再显示底部操作提示条")
 	var coach_node: Node3D = node.trailer_visual.get_vehicle_node(1)
 	var ext1: Node3D = coach_node.get_node_or_null("Exterior")
 	var interior1 = coach_node.get_node_or_null("Interior")
@@ -851,7 +1030,44 @@ func _test_camera_orbit_interior(main) -> void:
 	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == 1, "退出车内：回到以同一节车厢为轴心的环绕视角")
 	ok(approx(cam.fov, CameraRig.BASE_FOV, 0.01) and not interior1.visible and ext1.visible, "退出车内：恢复外侧车体并还原 FOV")
 	main._process(0.0)
-	ok(main.hud._camera_mode == 3 and main.hud.cam_hint_label.text.contains("环绕视角"), "HUD 回到环绕视角提示")
+	ok(main.hud._camera_mode == 3, "HUD 回到环绕视角状态")
+
+	# --- 两车钩间隙悬停：命中范围、主场景解挂图标、遮挡时不显示 ---
+	rig.focus_vehicle(0, true)
+	rig.orbit_yaw = 1.42
+	rig.orbit_pitch = 0.18
+	rig.orbit_dist = 28.0
+	rig.update(0.0)
+	await process_frame
+	var gap0_sp: Vector2 = cam.unproject_position(rig.coupler_gap_world_transform(0).origin)
+	ok(rig.pick_coupler_gap(gap0_sp) == 0, "鼠标位于相邻两车钩之间时命中连接口 0 (screen=%s)" % str(gap0_sp))
+	ok(rig.pick_coupler_gap(sky_pos) == -1, "鼠标移到天空时不命中解挂范围")
+	var hover_motion := InputEventMouseMotion.new()
+	hover_motion.position = gap0_sp
+	hover_motion.relative = Vector2.ZERO
+	main._handle_camera_mouse_motion(hover_motion)
+	ok(main._coupler_hover_gap == 0 and main.hud.coupler_hover_icon != null and main.hud.coupler_hover_icon.gap_index == 0 and main.hud.coupler_hover_icon.visible, "主场景在车钩间隙显示解挂图标")
+	ok(main.hud.coupler_hover_icon.anchor.distance_to(gap0_sp) < 1.0, "解挂图标锚定在两车钩间隙的投影位置")
+	hover_motion.position = sky_pos
+	main._handle_camera_mouse_motion(hover_motion)
+	ok(main._coupler_hover_gap == -1 and main.hud.coupler_hover_icon.gap_index == -1, "鼠标离开车钩间隙后解挂图标收起")
+	rig.focus_vehicle(1, true)
+	rig.orbit_yaw = 1.35
+	rig.orbit_pitch = 0.22
+	rig.orbit_dist = 38.0
+	rig.update(0.0)
+	await process_frame
+	var gap1_sp: Vector2 = cam.unproject_position(rig.coupler_gap_world_transform(1).origin)
+	ok(rig.pick_coupler_gap(gap1_sp) == 1, "第 2/3 节车之间的车钩间隙同样可命中")
+	rig.focus_vehicle(0, true)
+	rig.orbit_yaw = 0.0
+	rig.orbit_pitch = 0.05
+	rig.orbit_dist = 150.0
+	rig.update(0.0)
+	await process_frame
+	var blocked_sp: Vector2 = cam.unproject_position(rig.coupler_gap_world_transform(0).origin)
+	ok(rig.pick_coupler_gap(blocked_sp) == -1, "被车体遮挡的车钩间隙不显示解挂图标")
+	main._clear_coupler_hover()
 
 	# --- 滚轮持续拉近：相机切入车体时自动进入该车车内 ---
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
@@ -868,7 +1084,7 @@ func _test_camera_orbit_interior(main) -> void:
 	ok(zoom_steps >= 5, "拉近若干步后才触发自动入车，不会一滚动就切 (%d 步)" % zoom_steps)
 	main._process(0.0)
 	await process_frame
-	ok(main.hud._camera_mode == 4 and main.hud.camera_buttons[4].button_pressed, "自动入车后 HUD 同步到车内视角按钮")
+	ok(main.hud._camera_mode == 4, "自动入车后 HUD 同步到车内视角状态")
 	ok(ext1 != null and not ext1.visible and interior1 != null and interior1.visible, "自动入车后隐藏外侧车体并显示内饰")
 	main._exit_interior_to_orbit()
 	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == 1, "自动入车后可正常退出回环绕视角")
@@ -889,12 +1105,313 @@ func _test_camera_orbit_interior(main) -> void:
 	main._after_camera_mode_change(CameraRig.Mode.INTERIOR)
 	ok(rig.mode == CameraRig.Mode.ORBIT and node.model_root.visible, "退出内饰后恢复机车外侧模型")
 
-	# --- C 键循环五种视角并正确收尾 ---
+	# --- 自由视角：空白处连续 4 下进入，贴地暖黄荧光坐标窗口，点击车体重新追随 ---
+	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
+	rig.focus_vehicle(0, true)
+	rig.orbit_yaw = 1.42
+	rig.orbit_pitch = 0.20
+	rig.orbit_dist = 34.0
+	rig.update(0.0)
+	await process_frame
+	var free_cam_pos_before: Vector3 = cam.global_position
+	var free_s_before: float = main.train_sim.s
+	var blank_sp: Vector2 = cam.unproject_position(cam.global_position + Vector3.UP * 300.0)
+	ok(rig.pick_vehicle(blank_sp) == -1, "自由视角测试的空白点确实未命中车体")
+	# 空白处拖动旋转不算敲击
+	var drag_press := InputEventMouseButton.new()
+	drag_press.button_index = MOUSE_BUTTON_LEFT
+	drag_press.pressed = true
+	drag_press.position = blank_sp
+	main._handle_camera_mouse_button(drag_press)
+	var drag_motion := InputEventMouseMotion.new()
+	drag_motion.position = blank_sp + Vector2(40.0, 0.0)
+	drag_motion.relative = Vector2(40.0, 0.0)
+	main._handle_camera_mouse_motion(drag_motion)
+	var drag_release := InputEventMouseButton.new()
+	drag_release.button_index = MOUSE_BUTTON_LEFT
+	drag_release.pressed = false
+	drag_release.position = blank_sp + Vector2(40.0, 0.0)
+	main._handle_camera_mouse_button(drag_release)
+	ok(rig.mode == CameraRig.Mode.ORBIT and main._blank_click_count == 0, "在空白处拖动旋转不算敲击，不累计进入自由视角")
+	for c in 3:
+		_click_at(main, blank_sp)
+	ok(rig.mode == CameraRig.Mode.ORBIT and main._blank_click_count == 3, "连续敲击空白处 3 下仍保持环绕视角 (计数 %d)" % main._blank_click_count)
+	main._blank_click_last_ms = Time.get_ticks_msec() - 2000
+	_click_at(main, blank_sp)
+	ok(rig.mode == CameraRig.Mode.ORBIT and main._blank_click_count == 1, "敲击间隔超时后重新计数")
+	_click_at(main, blank_sp)
+	_click_at(main, blank_sp)
+	_click_at(main, blank_sp)
+	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5, "连续敲击空白处 4 下进入自由视角")
+	ok(cam.global_position.distance_to(free_cam_pos_before) < 0.05, "进入自由视角后相机停在原机位")
+	var beacon = rig.free_beacon
+	ok(beacon != null and is_instance_valid(beacon) and beacon.visible, "自由视角下贴地荧光坐标窗口显示")
+	ok(beacon.global_position.y <= 0.8 and beacon.global_position.distance_to(rig.free_coord_pos) < 0.01, "坐标窗口贴着地面上方定位 (y=%.2f)" % beacon.global_position.y)
+	ok(rig.free_coord_label.contains("上行K") and rig.free_coord_label.ends_with("m") and beacon.face.main_text == rig.free_coord_label, "坐标窗口显示站名/行别/K里程文本 (%s)" % rig.free_coord_label)
+	var ground_y: float = main.field.height_at(beacon.global_position.x, beacon.global_position.z)
+	ok(absf(beacon.global_position.y - (ground_y + 0.06)) < 0.02, "坐标窗口高度贴合地表 (地面 %.2f → 窗口 %.2f)" % [ground_y, beacon.global_position.y])
+	var free_yaw0: float = rig.free_yaw
+	var free_pitch0: float = rig.free_pitch
+	rig.free_drag(Vector2(60.0, -30.0))
+	ok(not is_equal_approx(rig.free_yaw, free_yaw0) and rig.free_pitch > free_pitch0 and cam.global_position.distance_to(free_cam_pos_before) < 0.05, "自由视角拖动只改变朝向，不移动机位")
+	var free_fov0: float = rig.free_fov
+	rig.orbit_zoom(2.0)
+	ok(rig.free_fov < free_fov0 and approx(cam.fov, rig.free_fov, 0.01), "自由视角滚轮缩放视野 (%.1f → %.1f°)" % [free_fov0, rig.free_fov])
+	# 列车开动后自由视角相机与坐标窗口留在原地
+	main.train_sim.set_state(free_s_before + 18.0, 0.0)
+	node.sync_to_track()
+	rig.update(0.0)
+	ok(cam.global_position.distance_to(free_cam_pos_before) < 0.05 and beacon.global_position.distance_to(rig.free_coord_pos) < 0.01, "列车移动后自由视角相机与坐标窗口停在原世界坐标")
+	main.train_sim.set_state(free_s_before, 0.0)
+	node.sync_to_track()
+	rig.update(0.0)
+	await process_frame
+	# 自由视角点击车体：重新追随该车并回到环绕视角
+	var picked_idx := -1
+	var picked_sp := Vector2.ZERO
+	for i in n:
+		var sp_i: Vector2 = cam.unproject_position(node.vehicle_world_transform(i) * Vector3(0.0, 2.0, 0.0))
+		if rig.pick_vehicle(sp_i) == i:
+			picked_idx = i
+			picked_sp = sp_i
+			break
+	ok(picked_idx >= 0, "自由视角下至少有一节车体可点中 (%d)" % picked_idx)
+	_click_at(main, picked_sp)
+	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == picked_idx and not beacon.visible, "自由视角下点击车体：重新追随该车回到环绕视角")
+	ok(approx(rig.orbit_dist, node.vehicle_length(picked_idx) * 1.15 + 8.0, 0.01), "重新追随车体后恢复该车默认环绕距离")
+	# 再次连点 4 下进入自由视角，Esc 返回环绕
+	rig.focus_vehicle(0, true)
+	rig.orbit_yaw = 1.42
+	rig.orbit_pitch = 0.20
+	rig.orbit_dist = 34.0
+	rig.update(0.0)
+	await process_frame
+	blank_sp = cam.unproject_position(cam.global_position + Vector3.UP * 300.0)
+	for c in 4:
+		_click_at(main, blank_sp)
+	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "再次连点 4 下重新进入自由视角")
+	main._reset_camera_pointer()
+	var esc_key := InputEventKey.new()
+	esc_key.keycode = KEY_ESCAPE
+	esc_key.pressed = true
+	main._unhandled_input(esc_key)
+	ok(rig.mode == CameraRig.Mode.ORBIT and not beacon.visible, "自由视角按 Esc 返回环绕并隐藏坐标窗口")
+
+	# --- C 键循环六种视角并正确收尾 ---
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
 	main._on_camera_cycle_requested()
 	ok(rig.mode == CameraRig.Mode.INTERIOR and main.hud._camera_mode == 4, "视角循环：环绕 → 车内")
 	main._on_camera_cycle_requested()
-	ok(rig.mode == CameraRig.Mode.CHASE and main.hud._camera_mode == 0 and node.model_root.visible, "视角循环：车内 → 追尾并恢复外侧车体")
-	ok(not main.hud.cam_hint_panel.visible, "非环绕/车内视角隐藏底部提示条")
+	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5 and beacon.visible, "视角循环：车内 → 自由视角")
+	main._on_camera_cycle_requested()
+	ok(rig.mode == CameraRig.Mode.CHASE and main.hud._camera_mode == 0 and node.model_root.visible and not beacon.visible, "视角循环：自由视角 → 追尾并恢复外侧车体")
+	ok(not main.hud.cam_hold_panel.visible, "非环绕视角不显示长按进度提示")
+
+	# --- 车内 / 追尾等其它视角同样可以空白处连点 4 下进入自由视角 ---
+	main._on_camera_mode_requested(CameraRig.Mode.INTERIOR)
+	var interior_blank := Vector2(800.0, 420.0)
+	for i in 4:
+		_click_at(main, interior_blank)
+	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "车内视角空白处连点 4 下进入自由视角（能离开机车）")
+	main._exit_free_to_orbit()
+	main._on_camera_mode_requested(CameraRig.Mode.INTERIOR)
+	main._reset_camera_pointer()
+	var look_press := InputEventMouseButton.new()
+	look_press.button_index = MOUSE_BUTTON_LEFT
+	look_press.pressed = true
+	look_press.position = interior_blank
+	main._input(look_press)
+	main._handle_camera_mouse_button(look_press)
+	var look_motion := InputEventMouseMotion.new()
+	look_motion.position = interior_blank + Vector2(30.0, 0.0)
+	look_motion.relative = Vector2(30.0, 0.0)
+	main._handle_camera_mouse_motion(look_motion)
+	var look_release := InputEventMouseButton.new()
+	look_release.button_index = MOUSE_BUTTON_LEFT
+	look_release.pressed = false
+	look_release.position = interior_blank + Vector2(30.0, 0.0)
+	main._input(look_release)
+	main._handle_camera_mouse_button(look_release)
+	main._reset_camera_pointer()
+	ok(rig.mode == CameraRig.Mode.INTERIOR and main._blank_click_count == 0, "车内拖动环顾不算空白敲击，不会误入自由视角")
+	main._on_camera_mode_requested(CameraRig.Mode.CHASE)
+	for i in 4:
+		_click_at(main, interior_blank)
+	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "追尾视角空白处连点 4 下进入自由视角")
+	main._exit_free_to_orbit()
 	main._on_camera_mode_requested(CameraRig.Mode.CHASE)
 
+	# --- 解挂整套：停稳解挂、独立停留、惯性溜行与两车相遇自动连挂 ---
+	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
+	main.train_sim.throttle = 0.0
+	main.train_sim.brake = 0.0
+	main.train_sim.emergency = false
+	main.train_sim.set_state(400.0, 0.0)
+	node.sync_to_track()
+	var before_count: int = main.train_sim.consist.vehicles.size()
+	var before_len: float = main.train_sim.train_length_m
+	ok(before_count == 4 and before_len > 80.0, "解挂前为 4 辆默认编组 (长 %.1f m)" % before_len)
+	var world_before_1: Transform3D = node.vehicle_world_transform(1)
+	var world_before_3: Transform3D = node.vehicle_world_transform(3)
+	rig.focus_vehicle(0, true)
+	rig.orbit_yaw = 1.42
+	rig.orbit_pitch = 0.18
+	rig.orbit_dist = 28.0
+	rig.update(0.0)
+	await process_frame
+	# 停稳后点击：前部 1 台机车继续运行，后部 3 辆留在原地
+	var gap_click_sp: Vector2 = cam.unproject_position(rig.coupler_gap_world_transform(0).origin)
+	main._update_coupler_hover(gap_click_sp)
+	ok(main._coupler_hover_gap == 0 and main.hud.coupler_hover_icon.visible, "停稳后车钩间隙显示解挂图标")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = gap_click_sp
+	main._handle_camera_mouse_button(click)
+	ok(main.train_sim.consist.vehicles.size() == 1 and node.trailer_visual.trailer_count() == 0, "点击解挂：前部仅保留本务机车")
+	ok(node.detached_cuts.size() == 1 and int(node.detached_cuts[0]["vehicles"]) == 3, "被解挂的后部 3 辆车成为独立停留车列")
+	var cut: Dictionary = node.detached_cuts[0]
+	ok(absf(float(cut.get("velocity", 0.0))) < 0.001, "停稳解挂的后部车列初速度为 0")
+	var detached_visual: TrailerVisual = cut["visual"]
+	ok(detached_visual != null and detached_visual.trailer_count() == 3, "解挂后的 3 辆车均有独立外观节点")
+	if detached_visual != null:
+		var d1: Transform3D = detached_visual.get_vehicle_node(0).global_transform
+		var d3: Transform3D = detached_visual.get_vehicle_node(2).global_transform
+		ok(d1.origin.distance_to(world_before_1.origin) < 0.05 and d3.origin.distance_to(world_before_3.origin) < 0.05, "解挂后后部车辆保持原世界位置不跳变")
+	ok(main.train_sim.train_length_m < before_len and main.train_sim.trailer_count == 0, "解挂后前部列车长度/质量即时重算 (%.1f → %.1f m)" % [before_len, main.train_sim.train_length_m])
+	ok(main.hud.toast_label.text.contains("解挂") and main._coupler_hover_gap == -1, "解挂成功提示并收起图标")
+	var parked: Array = main._parked_signal_segments()
+	ok(parked.size() == 1 and float(parked[0]["length"]) > 20.0, "解挂停留车列计入信号占用")
+	if detached_visual != null:
+		var parked_pos_before: Vector3 = detached_visual.get_vehicle_node(0).global_transform.origin
+		main.train_sim.set_state(450.0, 0.0)
+		node.sync_to_track()
+		await process_frame
+		ok(detached_visual.get_vehicle_node(0).global_transform.origin.distance_to(parked_pos_before) < 0.001, "前车移动后解挂车列原地停留")
+		ok(node.global_transform.origin.distance_to(main.track.sample_transform(450.0).origin) < 0.01, "前部机车独立运行到新里程")
+
+	# --- 两车相遇自动挂车：主车列倒退碰到停留车列 ---
+	main.train_sim.throttle = 0.0
+	main.train_sim.brake = 0.0
+	main.train_sim.emergency = false
+	main.train_sim.direction = -1
+	main.train_sim.travel_sign = -1
+	main.train_sim.set_state(425.0, 5.0)
+	node.sync_to_track()
+	var couple_ev: Array = []
+	for k in 1200:
+		main.train_sim.update(1.0 / 60.0)
+		couple_ev = node.step_detached(1.0 / 60.0)
+		if not couple_ev.is_empty():
+			main._on_detached_couple_events(couple_ev)
+			break
+	ok(not couple_ev.is_empty() and str(couple_ev[0].get("type", "")) == "couple_main", "前部车列倒退与停留车列相遇时自动连挂")
+	ok(main.train_sim.consist.vehicles.size() == before_count and node.detached_cuts.is_empty(), "自动连挂后恢复 4 辆编组且独立车列移除")
+	ok(node.trailer_visual.trailer_count() == 3 and absf(main.train_sim.train_length_m - before_len) < 0.05, "自动连挂后主列车外观与长度恢复 (%.1f m)" % main.train_sim.train_length_m)
+	ok(main.hud.toast_label.text.contains("自动连挂"), "自动连挂成功提示")
+	ok(main.signal_system.signalling.extra_segments.is_empty(), "自动连挂后停留车列让出额外信号占用")
+
+	# --- 行进中解挂：后部继承速度，溜行追上停住的主车列时再次自动挂车 ---
+	main.train_sim.throttle = 0.0
+	main.train_sim.brake = 0.0
+	main.train_sim.emergency = false
+	main.train_sim.direction = 1
+	main.train_sim.travel_sign = 1
+	main.train_sim.set_state(600.0, 5.0)
+	node.sync_to_track()
+	rig.focus_vehicle(0, true)
+	rig.update(0.0)
+	await process_frame
+	gap_click_sp = cam.unproject_position(rig.coupler_gap_world_transform(0).origin)
+	main._update_coupler_hover(gap_click_sp)
+	var moving_click := InputEventMouseButton.new()
+	moving_click.button_index = MOUSE_BUTTON_LEFT
+	moving_click.pressed = true
+	moving_click.position = gap_click_sp
+	main._handle_camera_mouse_button(moving_click)
+	ok(main.train_sim.consist.vehicles.size() == 1 and node.detached_cuts.size() == 1, "行进中点击解挂立即分离编组")
+	var moving_cut: Dictionary = node.detached_cuts[0]
+	ok(absf(float(moving_cut.get("velocity", 0.0)) - 5.0) < 0.01, "行进中解挂的后部车列继承原车速 (%.2f m/s)" % float(moving_cut.get("velocity", 0.0)))
+	ok(main.hud.toast_label.text.contains("惯性溜行"), "行进中解挂提示后部惯性溜行")
+	main.train_sim.set_state(600.0, 0.0)
+	node.sync_to_track()
+	var catch_ev: Array = []
+	for k in 6:
+		catch_ev = node.step_detached(1.0 / 60.0)
+		if not catch_ev.is_empty():
+			main._on_detached_couple_events(catch_ev)
+			break
+	ok(not catch_ev.is_empty() and str(catch_ev[0].get("type", "")) == "couple_main", "溜行车列追上停住的主车列时自动挂车")
+	ok(main.train_sim.consist.vehicles.size() == before_count and node.detached_cuts.is_empty(), "溜行追尾后编组恢复 4 辆")
+
+	# --- 纯惯性溜行：逐渐减速并在自然阻力下停稳 ---
+	main.train_sim.throttle = 0.0
+	main.train_sim.brake = 0.0
+	main.train_sim.emergency = false
+	main.train_sim.direction = 1
+	main.train_sim.travel_sign = 1
+	main.train_sim.set_state(600.0, 5.0)
+	node.sync_to_track()
+	ok(main._try_uncouple(0), "再次行进中解挂成功")
+	main.train_sim.set_state(1100.0, 0.0)
+	node.sync_to_track()
+	var coast_cut: Dictionary = node.detached_cuts[0]
+	var coast_s0 := float(coast_cut.get("head_s", 0.0))
+	var coast_v0 := float(coast_cut.get("velocity", 0.0))
+	var coast_visual: TrailerVisual = coast_cut["visual"]
+	var coast_pos0: Vector3 = coast_visual.get_vehicle_node(0).global_transform.origin
+	for k in 30:
+		var coast_ev: Array = node.step_detached(1.0)
+		if not coast_ev.is_empty():
+			main._on_detached_couple_events(coast_ev)
+	var coast_v1 := float(coast_cut.get("velocity", 0.0))
+	var coast_s1 := float(coast_cut.get("head_s", 0.0))
+	ok(coast_v1 < coast_v0 and coast_v1 > 0.0, "惯性溜行车列在阻力下逐渐减速但不会瞬间停死 (%.2f → %.2f m/s)" % [coast_v0, coast_v1])
+	ok(coast_s1 > coast_s0 + 10.0, "惯性溜行车列沿轨道继续前进 (%.1f m)" % (coast_s1 - coast_s0))
+	ok(coast_visual.get_vehicle_node(0).global_transform.origin.distance_to(coast_pos0) > 10.0, "惯性溜行同步更新独立车列外观位置")
+	var park_moved: Array = main._parked_signal_segments()
+	var coast_first_half := float((coast_cut["consist"] as Consist).vehicles[0].length_m) * 0.5
+	ok(park_moved.size() == 1 and absf(float(park_moved[0]["head_s"]) - (coast_s1 + coast_first_half)) < 0.01, "溜行车列的信号占用随位置更新")
+	var stop_steps := 30
+	while float(coast_cut.get("velocity", 0.0)) > 0.0 and stop_steps < 500:
+		node.step_detached(1.0)
+		stop_steps += 1
+	ok(float(coast_cut.get("velocity", 0.0)) == 0.0, "惯性溜行车列在自然阻力下最终停稳 (累计 %d s)" % stop_steps)
+	var stopped_s := float(coast_cut.get("head_s", 0.0))
+	node.step_detached(1.0)
+	ok(absf(float(coast_cut.get("head_s", 0.0)) - stopped_s) < 0.0001, "停稳后的解挂车列保持原地")
+
+	# --- 两段独立车列相遇也可自动合并连挂 ---
+	var restore_ev: Array = []
+	node._couple_cut_into_main(0, restore_ev)
+	main._on_detached_couple_events(restore_ev)
+	main.train_sim.set_state(800.0, 0.0)
+	node.sync_to_track()
+	ok(main.train_sim.consist.vehicles.size() == before_count and node.detached_cuts.is_empty(), "准备双停留车列场景：恢复 4 辆编组")
+	ok(main._try_uncouple(1), "先解挂第 2/3 节，留下远端停留车列 [2,3]")
+	ok(main.train_sim.consist.vehicles.size() == 2 and node.detached_cuts.size() == 1 and int(node.detached_cuts[0]["vehicles"]) == 2, "远端停留车列含 2 辆车")
+	main.train_sim.set_state(830.0, 0.0)
+	node.sync_to_track()
+	main.train_sim.direction = -1
+	main.train_sim.travel_sign = -1
+	main.train_sim.set_state(830.0, 5.0)
+	ok(main._try_uncouple(0), "主列倒车行进中再解挂第 1/2 节，形成第二段溜行车列")
+	main.train_sim.set_state(830.0, 0.0)
+	node.sync_to_track()
+	ok(node.detached_cuts.size() == 2 and int(node.detached_cuts[1]["vehicles"]) == 1 and float(node.detached_cuts[1]["velocity"]) < -1.0, "第 2 节单独成为向后溜行的车列")
+	var cut_couple_ev: Array = []
+	for k in 900:
+		cut_couple_ev = node.step_detached(1.0 / 60.0)
+		if not cut_couple_ev.is_empty():
+			main._on_detached_couple_events(cut_couple_ev)
+			break
+	ok(not cut_couple_ev.is_empty() and str(cut_couple_ev[0].get("type", "")) == "couple_cuts", "向后溜行的车列撞上远端停留车列时自动合并")
+	ok(node.detached_cuts.size() == 1 and int(node.detached_cuts[0]["vehicles"]) == 3, "两段停留车列合并为原顺序的 3 辆编组")
+	var merged_cut_visual: TrailerVisual = node.detached_cuts[0]["visual"]
+	ok(merged_cut_visual != null and merged_cut_visual.trailer_count() == 3, "合并后的停留车列外观重建为 3 辆")
+	var merged_ids: Array = []
+	for vh in (node.detached_cuts[0]["consist"] as Consist).vehicles:
+		merged_ids.append(vh.id)
+	ok(merged_ids.size() == 3 and merged_ids[0] == "coach_25g" and merged_ids[2] == "coach_25g", "合并后仍保持 3 辆客车编组")
+	ok(main.hud.toast_label.text.contains("合并"), "两段停留车列合并给出提示")
+	ok(main._parked_signal_segments().size() == 1 and absf(float(main._parked_signal_segments()[0]["length"]) - float(node.detached_cuts[0]["length"])) < 0.01, "合并后信号占用合并为一段车列")

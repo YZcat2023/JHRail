@@ -4,13 +4,17 @@ extends Node3D
 
 var track: TrackPath
 var consist: Consist
+var include_first := false
 var _items: Array = []
 const LOCO_LENGTH := 21.5
 const COUPLER_GAP := 1.35
 
-func setup(p_track: TrackPath, p_consist: Consist) -> void:
+## include_first=false：第一辆车交由 TrainNode 的机车模型显示（主列车）；
+## include_first=true：整段编组全部由本节点绘制（解挂后独立留在轨道上的车列）。
+func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false) -> void:
 	track = p_track
 	consist = p_consist
+	include_first = p_include_first
 	for c in get_children():
 		c.queue_free()
 	_items.clear()
@@ -18,7 +22,7 @@ func setup(p_track: TrackPath, p_consist: Consist) -> void:
 		return
 	var offsets := consist.placement_offsets()
 	for i in consist.vehicles.size():
-		if i == 0:
+		if i == 0 and not include_first:
 			# 第一辆车（主可动车辆）由 TrainNode 的 GLB / 回退模型显示。
 			continue
 		var v: VehicleSpec = consist.vehicles[i]
@@ -26,6 +30,20 @@ func setup(p_track: TrackPath, p_consist: Consist) -> void:
 		add_child(node)
 		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null})
 	sync_to_track(0.0)
+
+## 主列车解挂后截短到前缀编组：保留仍在运行的车辆节点，释放被解挂的后部节点。
+func retain_prefix(new_consist: Consist) -> void:
+	consist = new_consist
+	var keep := new_consist.vehicles.size()
+	var kept: Array = []
+	for it in _items:
+		if int(it.get("index", -1)) < keep:
+			kept.append(it)
+		else:
+			var node := it.get("node", null) as Node3D
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+	_items = kept
 
 func trailer_count() -> int:
 	return _items.size()

@@ -14,7 +14,8 @@ const COLS := 251
 const ROWS := 251
 const CELL_SIZE := 4.0
 const FLAT_RADIUS := 9.0            # 轨心整平半径（覆盖道砟基底 + 4 m 网格插值误差）
-const BLEND_WIDTH := 22.0           # 走廊整平 → 自然起伏的平滑过渡宽度
+const BLEND_WIDTH := 22.0           # 路堤（填方）整平 → 自然起伏的平滑过渡宽度
+const CUT_RUN_PER_RISE := 3.0       # 路堑（挖方）工程切坡坡率 1:3：自整平带外缘按 1 m 高 / 3 m 水平切出坡面
 const CORR_N := 501                 # 2 m 轨道距离/整平权重栅格
 const CORR_STEP := 2.0
 const STAMP_RADIUS := FLAT_RADIUS + BLEND_WIDTH + 1.0
@@ -29,22 +30,64 @@ const RELIEF_LAYERS := [
 ]
 
 const TRACK_HEIGHT := TrackPath.BASE_Y + TRACK_OFFSET_Y
+## 隧道：自然山体高出轨顶达到触发高差并持续一定长度时，自动在山体中生成隧道。
+const TUNNEL_TRIGGER_DEFAULT := 7.5   # 轨顶以上自然地面高度（米）
+const TUNNEL_MIN_LENGTH := 20.0       # 短于此长度的孤立高点不建隧道
+const TUNNEL_MERGE_GAP := 16.0        # 两段高地之间的小凹口合并为同一座隧道
+const TUNNEL_PORTAL_SLOPE := 16.0     # 洞口两侧山体由整平过渡回自然坡面的纵向长度
+const TUNNEL_FOOT_HALF := 4.5         # 隧道净空投影半宽（含衬砌余量）
+const TUNNEL_WALL_HALF := 7.6         # 洞门墙半宽（与 TunnelGenerator.WALL_HALF 对应）
+const TUNNEL_PORTAL_COVER_Y := 8.45   # 洞口处山体覆盖高度（世界 y，略高于洞门压顶）
+const TUNNEL_HILL_RAMP := 22.0        # 洞内山体从洞口覆盖高度抬升回自然高度所需纵向距离
+const TUNNEL_COVER_LATERAL := 60.0    # 判定是否位于隧道上方的横向范围
+
+## 可编辑地表类型：只影响外观色调/贴图与说明，不写进水系数据，不被雪厚反向改写。
+const SURFACE_TYPES := [
+	{"id": "meadow", "name": "草地", "texture": "meadow", "color": [0.86, 0.93, 0.78], "hint": "温带草甸与疏林地表"},
+	{"id": "saline", "name": "盐碱地", "texture": "saline", "color": [0.83, 0.86, 0.83], "hint": "灰白盐霜结皮，低洼处泛白"},
+	{"id": "alpine", "name": "高山", "texture": "rock", "color": [0.70, 0.72, 0.75], "hint": "裸岩、碎石坡与岩屑"},
+	{"id": "bare", "name": "裸土", "texture": "bare", "color": [0.82, 0.70, 0.55], "hint": "干燥黄土与裸露耕地"},
+	{"id": "wetland", "name": "湿地", "texture": "wetland", "color": [0.60, 0.70, 0.58], "hint": "潮润草泽，深色湿土"},
+	{"id": "desert", "name": "荒漠", "texture": "desert", "color": [0.95, 0.83, 0.60], "hint": "沙砾戈壁与起伏沙丘"},
+	{"id": "tundra", "name": "苔原", "texture": "tundra", "color": [0.76, 0.80, 0.74], "hint": "冷凉苔藓与地衣斑块"},
+	{"id": "snowfield", "name": "雪原", "texture": "snow", "color": [0.94, 0.97, 1.00], "hint": "常年积雪与冰壳"},
+]
+
+static func surface_spec(id: String) -> Dictionary:
+	for sp in SURFACE_TYPES:
+		if String(sp["id"]) == id:
+			return sp
+	return SURFACE_TYPES[0]
+
+static func surface_name(id: String) -> String:
+	return String(surface_spec(id)["name"])
 
 var track: TrackPath
 var seed_value := 0
 var cols := COLS
 var rows := ROWS
+var surface_type := "meadow"
+var relief_strength := 1.0
+var relief_scale := 1.0
+var leveling_width := BLEND_WIDTH
+var tunnel_trigger_m := TUNNEL_TRIGGER_DEFAULT
+## 自动检测出的隧道区间：{s0, s1, length}；s1 允许超过 track.length 表示跨环缝。
+var tunnel_spans: Array = []
 var version := 0
 var _color_noise: FastNoiseLite
 var _detail_noise: FastNoiseLite
 var _layers: Array = []
 var _track_pts: PackedVector3Array = PackedVector3Array()
 var _track_dist: PackedFloat32Array = PackedFloat32Array()
+var _track_s: PackedFloat32Array = PackedFloat32Array()
 var _corr_w: PackedFloat32Array = PackedFloat32Array()
+var _tunnel_cover: PackedFloat32Array = PackedFloat32Array()
 var _pads: Array = []
+var _road_carves: Array = []
 var _baked_version := -1
 var _grid_h := PackedFloat32Array()
 var _grid_n := PackedVector3Array()
+var _grid_roof: PackedByteArray = PackedByteArray()
 
 func build(p_track: TrackPath, p_seed: int) -> void:
 	track = p_track
@@ -58,8 +101,10 @@ func build(p_track: TrackPath, p_seed: int) -> void:
 	_detail_noise.frequency = 0.05
 	_detail_noise.fractal_octaves = 3
 	_build_layers()
+	_detect_tunnel_spans()
 	_build_track_grid()
 	_pads.clear()
+	_road_carves.clear()
 	version += 1
 	_baked_version = -1
 
@@ -71,21 +116,96 @@ func _build_layers() -> void:
 		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 		n.fractal_type = FastNoiseLite.FRACTAL_NONE
 		n.seed = seed_value + 101 + i * 173
-		n.frequency = float(spec[0])
-		_layers.append([n, float(spec[1])])
+		n.frequency = maxf(float(spec[0]) * relief_scale, 0.0005)
+		_layers.append([n, float(spec[1]) * relief_strength])
+
+func _detect_tunnel_spans() -> void:
+	tunnel_spans.clear()
+	if track == null or track.length <= 1.0 or _layers.is_empty():
+		return
+	var step := 2.0
+	var n := maxi(8, int(ceil(track.length / step)))
+	var cover := PackedFloat32Array()
+	cover.resize(n)
+	for i in n:
+		var s := track.length * float(i) / float(n)
+		# 取净空投影内整条横断面的最低自然高度：只要洞身任意一处山体不够厚，就不在这里修隧道。
+		var min_nat := 1e9
+		for lat in [-4.0, -2.5, -1.0, 0.0, 1.0, 2.5, 4.0]:
+			var q := track.point_at(s, lat, 0.0)
+			min_nat = minf(min_nat, natural_height_at(q.x, q.z))
+		cover[i] = min_nat - TrackPath.BASE_Y
+	# 线性扫描出连续高地区段，再合并小凹口（凹口内山体仍须保持足够覆盖厚度）。
+	var runs: Array = []
+	var i := 0
+	while i < n:
+		if cover[i] < tunnel_trigger_m:
+			i += 1
+			continue
+		var j := i
+		while j < n and cover[j] >= tunnel_trigger_m:
+			j += 1
+		runs.append([i, j])
+		i = j
+	if runs.is_empty():
+		return
+	var merged: Array = []
+	for run in runs:
+		if merged.is_empty():
+			merged.append(run)
+			continue
+		var prev: Array = merged[merged.size() - 1]
+		var prev_end := int(prev[1])
+		var run_start := int(run[0])
+		var gap_ok := float(run_start - prev_end) * (track.length / float(n)) <= TUNNEL_MERGE_GAP
+		if gap_ok:
+			for k in range(prev_end, run_start):
+				if cover[k] < tunnel_trigger_m - 0.5:
+					gap_ok = false
+					break
+		if gap_ok:
+			prev[1] = run[1]
+		else:
+			merged.append(run)
+	for k in merged.size():
+		var rr: Array = merged[k]
+		merged[k] = [track.length * float(rr[0]) / float(n), track.length * float(rr[1]) / float(n)]
+	# 跨环缝合并首尾两段。
+	if merged.size() >= 2 and float(merged[0][0]) <= 0.01 and float(merged[merged.size() - 1][1]) >= track.length - 0.01:
+		var first: Array = merged.pop_front()
+		var last: Array = merged[merged.size() - 1]
+		last[1] = track.length + float(first[1])
+	var out: Array = []
+	for r in merged:
+		var s0 := float(r[0])
+		var s1 := float(r[1])
+		var slen := s1 - s0
+		if slen < TUNNEL_MIN_LENGTH:
+			continue
+		out.append({"s0": s0, "s1": s1, "length": slen})
+	out.sort_custom(func(a, b): return float(a["s0"]) < float(b["s0"]))
+	tunnel_spans = out
 
 func _build_track_grid() -> void:
+	# 距离栅格要同时覆盖填方平滑带与最高起伏下的路堑切坡坡长，避免坡脚/坡顶距离被截断。
+	var stamp_radius := FLAT_RADIUS + maxf(leveling_width, CUT_RUN_PER_RISE * 14.0) + 1.0
 	var n := maxi(8, int(ceil(track.length / 3.0)))
 	_track_pts.resize(n)
+	var sample_s := PackedFloat32Array()
+	sample_s.resize(n)
 	for i in n:
-		_track_pts[i] = track.sample_transform(track.length * float(i) / float(n)).origin
+		sample_s[i] = track.length * float(i) / float(n)
+		_track_pts[i] = track.sample_transform(sample_s[i]).origin
 	_track_dist.resize(CORR_N * CORR_N)
-	_track_dist.fill(STAMP_RADIUS)
-	for p in _track_pts:
-		var ix0 := clampi(int(floor((p.x - STAMP_RADIUS + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var ix1 := clampi(int(ceil((p.x + STAMP_RADIUS + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var iz0 := clampi(int(floor((p.z - STAMP_RADIUS + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var iz1 := clampi(int(ceil((p.z + STAMP_RADIUS + HALF) / CORR_STEP)), 0, CORR_N - 1)
+	_track_dist.fill(stamp_radius)
+	_track_s.resize(CORR_N * CORR_N)
+	_track_s.fill(-1.0)
+	for k in n:
+		var p := _track_pts[k]
+		var ix0 := clampi(int(floor((p.x - stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
+		var ix1 := clampi(int(ceil((p.x + stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
+		var iz0 := clampi(int(floor((p.z - stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
+		var iz1 := clampi(int(ceil((p.z + stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
 		for iz in range(iz0, iz1 + 1):
 			var gz := -HALF + float(iz) * CORR_STEP
 			var dz := gz - p.z
@@ -94,15 +214,127 @@ func _build_track_grid() -> void:
 				var gx := -HALF + float(ix) * CORR_STEP
 				var dx := gx - p.x
 				var d2 := dx * dx + dz * dz
-				if d2 >= STAMP_RADIUS * STAMP_RADIUS:
+				if d2 >= stamp_radius * stamp_radius:
 					continue
 				var idx := row + ix
 				var old_d := _track_dist[idx]
 				if d2 < old_d * old_d:
 					_track_dist[idx] = sqrt(d2)
+					_track_s[idx] = sample_s[k]
 	_corr_w.resize(CORR_N * CORR_N)
-	for i in CORR_N * CORR_N:
-		_corr_w[i] = 1.0 - smoothstep(FLAT_RADIUS, FLAT_RADIUS + BLEND_WIDTH, _track_dist[i])
+	_tunnel_cover.resize(CORR_N * CORR_N)
+	_tunnel_cover.fill(0.0)
+	for iz in CORR_N:
+		var row := iz * CORR_N
+		for ix in CORR_N:
+			var idx := row + ix
+			var base_w := 1.0 - smoothstep(FLAT_RADIUS, FLAT_RADIUS + leveling_width, _track_dist[idx])
+			_corr_w[idx] = base_w
+			if not tunnel_spans.is_empty() and base_w > 0.0:
+				var s := _track_s[idx]
+				if s >= 0.0 and _tunnel_in_span(s, 0.0):
+					var gx := -HALF + float(ix) * CORR_STEP
+					var gz := -HALF + float(iz) * CORR_STEP
+					if _track_dist[idx] <= TUNNEL_COVER_LATERAL:
+						_tunnel_cover[idx] = 1.0
+
+func _nearest_track_s(x: float, z: float) -> float:
+	if _track_s.is_empty():
+		return -1.0
+	var fx := clampf((x + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
+	var fz := clampf((z + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
+	var ix := clampi(int(round(fx)), 0, CORR_N - 1)
+	var iz := clampi(int(round(fz)), 0, CORR_N - 1)
+	return _track_s[iz * CORR_N + ix]
+
+func _tunnel_in_span(s: float, margin: float) -> bool:
+	if tunnel_spans.is_empty() or track == null or s < 0.0:
+		return false
+	for sp in tunnel_spans:
+		var sl := float(sp["length"])
+		var ds := fposmod(s - float(sp["s0"]), track.length)
+		if margin < 0.0:
+			if ds <= sl:
+				return true
+		elif ds <= sl + margin or ds >= track.length - margin:
+			return true
+	return false
+
+## 0=正常路堑/整平；1=完全恢复自然山体（隧道上方/内部）。
+func _tunnel_factor_point(x: float, z: float, d: float = -1.0, hn: float = NAN) -> float:
+	if tunnel_spans.is_empty() or track == null:
+		return 0.0
+	var dist := distance_to_track(x, z) if d < 0.0 else d
+	var s_in := _nearest_track_s(x, z)
+	if s_in < 0.0:
+		return 0.0
+	var nat := natural_height_at(x, z) if is_nan(hn) else hn
+	var inside_any := false
+	var inside_edge := 0.0
+	var outside_any := false
+	var signed_out := -1e9
+	for sp in tunnel_spans:
+		var sl := float(sp["length"])
+		var ds := fposmod(s_in - float(sp["s0"]), track.length)
+		if ds <= sl:
+			var e := minf(ds, sl - ds)
+			if not inside_any or e > inside_edge:
+				inside_edge = e
+			inside_any = true
+		else:
+			var gap := minf(ds - sl, track.length - ds)
+			if not outside_any or gap < -signed_out:
+				outside_any = true
+				signed_out = -gap
+	# 洞口覆盖高度与自然山体高度的比例：保证洞口上方山体不高于洞门压顶太多，再向洞内抬回自然高度。
+	var cap_ratio := 1.0
+	if nat > 0.5:
+		cap_ratio = clampf(minf(nat, TUNNEL_PORTAL_COVER_Y) / nat, 0.0, 1.0)
+	var lat := smoothstep(TUNNEL_WALL_HALF, TUNNEL_WALL_HALF + 6.0, dist)
+	if inside_any:
+		var ramp := smoothstep(0.0, TUNNEL_HILL_RAMP, inside_edge)
+		var t_inside := lerpf(cap_ratio, 1.0, ramp)
+		if dist <= TUNNEL_WALL_HALF:
+			return t_inside
+		return t_inside * lerpf(1.0, lat, 1.0 - ramp)
+	if dist <= TUNNEL_WALL_HALF or dist > TUNNEL_COVER_LATERAL:
+		return 0.0
+	# 洞门墙外侧：山体自洞门外 16 m 起沿轨道方向平滑抬升，并横向从墙边展开，自然包住洞门两翼。
+	var sm := smoothstep(-TUNNEL_PORTAL_SLOPE, 0.0, signed_out)
+	return cap_ratio * sm * lat
+
+## 是否位于某座隧道区间（可带纵向余量）。
+func is_in_tunnel_sector(x: float, z: float, margin_s: float = 0.0, max_lat: float = TUNNEL_COVER_LATERAL) -> bool:
+	if tunnel_spans.is_empty() or track == null:
+		return false
+	var d := distance_to_track(x, z)
+	if d > max_lat:
+		return false
+	var s := _nearest_track_s(x, z)
+	if s < 0.0:
+		return false
+	for sp in tunnel_spans:
+		var sl := float(sp["length"])
+		var ds := fposmod(s - float(sp["s0"]), track.length)
+		if ds <= sl:
+			return true
+		var fwd := ds - sl
+		var back := track.length - ds
+		if minf(fwd, back) <= margin_s:
+			return true
+	return false
+
+func tunnel_span_index_at(s: float) -> int:
+	if track == null:
+		return -1
+	var ss := fposmod(s, track.length)
+	for i in tunnel_spans.size():
+		var sp: Dictionary = tunnel_spans[i]
+		var sl := float(sp["length"])
+		var ds := fposmod(ss - float(sp["s0"]), track.length)
+		if ds <= sl:
+			return i
+	return -1
 
 func _bilinear(arr: PackedFloat32Array, x: float, z: float) -> float:
 	var fx := clampf((x + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
@@ -125,12 +357,31 @@ func natural_height_at(x: float, z: float) -> float:
 		h += (layer[0] as FastNoiseLite).get_noise_2d(x, z) * float(layer[1])
 	return h
 
+## 轨道走廊约束：
+## - 整平半径内保持轨面基底标高；
+## - 自然地面高于轨面时（山体挖方）按 1:CUT_RUN_PER_RISE 形成工程切坡，直到与自然坡面相交；
+## - 自然地面低于轨面时（填方）沿用原平滑过渡带。
+func _corridor_height(hn: float, x: float, z: float) -> float:
+	var d := distance_to_track(x, z)
+	var base_h := hn
+	if d <= FLAT_RADIUS:
+		base_h = TRACK_HEIGHT
+	elif hn > TRACK_HEIGHT:
+		var face := TRACK_HEIGHT + (d - FLAT_RADIUS) / CUT_RUN_PER_RISE
+		base_h = minf(hn, face)
+	else:
+		var w := _bilinear(_corr_w, x, z)
+		if w > 0.0:
+			base_h = lerpf(hn, TRACK_HEIGHT, w)
+	if not tunnel_spans.is_empty():
+		var tf := _tunnel_factor_point(x, z, d, hn)
+		if tf > 0.0:
+			return lerpf(base_h, hn, tf)
+	return base_h
+
 ## 轨道走廊 + 建筑地基约束后的最终地表高度。
 func height_at(x: float, z: float) -> float:
-	var h := natural_height_at(x, z)
-	var w := _bilinear(_corr_w, x, z)
-	if w > 0.0:
-		h = lerpf(h, TRACK_HEIGHT, w)
+	var h := _corridor_height(natural_height_at(x, z), x, z)
 	for pad in _pads:
 		var dx := x - float(pad["x"])
 		var dz := z - float(pad["z"])
@@ -141,15 +392,103 @@ func height_at(x: float, z: float) -> float:
 			continue
 		var k := 1.0 - smoothstep(r, rr, sqrt(d2))
 		h = lerpf(h, float(pad["y"]), k)
+	if not _road_carves.is_empty():
+		h = _apply_road_carves(h, x, z)
 	return h
+
+# ---------------------------------------------------------------- 公路下穿路堑约束
+## 登记铁路框架桥下穿的路堑剖面（由 RoadNetwork.finalize 在完成平面线形后调用）。
+func set_road_carves(carves: Array) -> void:
+	_road_carves.clear()
+	for c in carves:
+		if c is Dictionary:
+			_road_carves.append(c)
+	version += 1
+	_baked_version = -1
+
+func clear_road_carves() -> void:
+	if _road_carves.is_empty():
+		return
+	_road_carves.clear()
+	version += 1
+	_baked_version = -1
+
+func road_carves_count() -> int:
+	return _road_carves.size()
+
+func _apply_road_carves(h: float, x: float, z: float) -> float:
+	# 以未切削前的地表高度为基准做相对切削：坡道末端自然接回原地形（而不是硬切到 0 标高）。
+	var base := h
+	for c in _road_carves:
+		var p: Vector2 = c["point"]
+		var d: Vector2 = c["dir"]
+		var r: Vector2 = c["right"]
+		var dx := x - p.x
+		var dz := z - p.y
+		var s := dx * d.x + dz * d.y
+		var abs_s := absf(s)
+		var flat_s := float(c["flat_s"])
+		var ramp_len := float(c["ramp_len"])
+		if abs_s >= flat_s + ramp_len:
+			continue
+		var prof := RoadUnderpass.profile_at(c, abs_s)
+		if prof <= 0.0:
+			continue
+		var dep := float(c["depth"]) * prof
+		var u := absf(dx * r.x + dz * r.y)
+		var target := 0.0
+		if abs_s <= float(c["half_len"]) + RoadUnderpass.BRIDGE_ZONE_EXTRA:
+			# 桥体范围（向外多留一个 4 m 地形格对角线）：地形只能挖到桥体投影内，
+			# 桥台外侧保持原地表（由桥台/翼墙挡土）。
+			if u > float(c["flat_outer"]):
+				continue
+			target = base - dep
+		elif u <= float(c["flat_inner"]):
+			target = base - dep
+		else:
+			target = base - dep + (u - float(c["flat_inner"])) * float(c["cut_slope"])
+		if target < h:
+			h = target
+	return h
+
+## 该点是否位于某处下穿路堑的切削区内（供地表着色区分生土坡面）。
+func road_cut_factor(x: float, z: float) -> float:
+	var best := 0.0
+	for c in _road_carves:
+		var lc := RoadUnderpass.local_coords(c, x, z)
+		var abs_s := absf(lc.x)
+		if abs_s > float(c["flat_s"]) + float(c["ramp_len"]):
+			continue
+		var prof := RoadUnderpass.profile_at(c, abs_s)
+		if prof <= 0.01:
+			continue
+		var u := absf(lc.y)
+		var in_bridge := abs_s <= float(c["half_len"]) + RoadUnderpass.BRIDGE_ZONE_EXTRA
+		if in_bridge:
+			if u <= float(c["flat_outer"]):
+				continue
+			best = maxf(best, 0.0)
+		elif u > float(c["flat_inner"]):
+			var reach := float(c["flat_inner"]) + float(c["depth"]) / maxf(float(c["cut_slope"]), 0.05)
+			best = maxf(best, prof * clampf(1.0 - (u - float(c["flat_inner"])) / maxf(reach - float(c["flat_inner"]), 0.1), 0.0, 1.0))
+	return best
 
 ## 不含建筑地基时的轨道走廊高度（供景物按落点计算）。
 func corridor_height_at(x: float, z: float) -> float:
-	var h := natural_height_at(x, z)
-	var w := _bilinear(_corr_w, x, z)
-	if w > 0.0:
-		h = lerpf(h, TRACK_HEIGHT, w)
-	return h
+	return _corridor_height(natural_height_at(x, z), x, z)
+
+## 该点是否位于轨道挖方形成的工程切坡面上（自然地面高于轨面且被切坡削低）。
+func is_cut_face(x: float, z: float) -> bool:
+	var d := distance_to_track(x, z)
+	if d <= FLAT_RADIUS:
+		return false
+	var hn := natural_height_at(x, z)
+	if hn <= TRACK_HEIGHT + 0.02:
+		return false
+	if not tunnel_spans.is_empty() and _tunnel_factor_point(x, z, d, hn) > 0.5:
+		return false
+	var face := TRACK_HEIGHT + (d - FLAT_RADIUS) / CUT_RUN_PER_RISE
+	return face < hn - 0.002
 
 func _slope_vec(x: float, z: float) -> Vector2:
 	var e := 1.0
@@ -197,17 +536,59 @@ func set_pads(pads: Array) -> void:
 func pads_count() -> int:
 	return _pads.size()
 
+# ---------------------------------------------------------------- 可编辑地形参数
+## 由线路编辑器的「地表」面板调用：起伏强度/尺度/整平带/地表类型；默认值与历史行为一致。
+func apply_terrain_params(params: Dictionary) -> void:
+	var geom_changed := false
+	if params.has("surface_type"):
+		surface_type = String(surface_spec(String(params["surface_type"]))["id"])
+	if params.has("relief_strength"):
+		var rs := clampf(float(params["relief_strength"]), 0.0, 10.0)
+		if not is_equal_approx(rs, relief_strength):
+			relief_strength = rs
+			geom_changed = true
+	if params.has("relief_scale"):
+		var sc := clampf(float(params["relief_scale"]), 0.35, 2.5)
+		if not is_equal_approx(sc, relief_scale):
+			relief_scale = sc
+			geom_changed = true
+	if params.has("leveling_width"):
+		var lw := clampf(float(params["leveling_width"]), 6.0, 80.0)
+		if not is_equal_approx(lw, leveling_width):
+			leveling_width = lw
+			geom_changed = true
+	if params.has("tunnel_trigger_m"):
+		var tt := clampf(float(params["tunnel_trigger_m"]), 7.5, 14.0)
+		if not is_equal_approx(tt, tunnel_trigger_m):
+			tunnel_trigger_m = tt
+			geom_changed = true
+	if geom_changed and track != null:
+		_build_layers()
+		_detect_tunnel_spans()
+		_build_track_grid()
+	version += 1
+	_baked_version = -1
+
 # ---------------------------------------------------------------- 烘焙缓存
 func ensure_baked() -> void:
 	if _baked_version == version and _grid_h.size() == COLS * ROWS:
 		return
 	_grid_h.resize(COLS * ROWS)
 	_grid_n.resize(COLS * ROWS)
+	_grid_roof.resize(COLS * ROWS)
+	_grid_roof.fill(0)
 	for iz in ROWS:
 		var z := -HALF + float(iz) * CELL_SIZE
 		var row := iz * COLS
 		for ix in COLS:
-			_grid_h[row + ix] = height_at(-HALF + float(ix) * CELL_SIZE, z)
+			var x := -HALF + float(ix) * CELL_SIZE
+			_grid_h[row + ix] = height_at(x, z)
+			if not tunnel_spans.is_empty():
+				var d := distance_to_track(x, z)
+				if d <= TUNNEL_WALL_HALF - 0.4:
+					var s := _nearest_track_s(x, z)
+					if s >= 0.0 and _tunnel_in_span(s, -1.0):
+						_grid_roof[row + ix] = 1
 	for iz in ROWS:
 		var iz0 := maxi(iz - 1, 0)
 		var iz1 := mini(iz + 1, ROWS - 1)
@@ -227,6 +608,42 @@ func grid_height(ix: int, iz: int) -> float:
 func grid_normal(ix: int, iz: int) -> Vector3:
 	return _grid_n[clampi(iz, 0, ROWS - 1) * COLS + clampi(ix, 0, COLS - 1)]
 
+func grid_roof(ix: int, iz: int) -> bool:
+	ensure_baked()
+	return _grid_roof[clampi(iz, 0, ROWS - 1) * COLS + clampi(ix, 0, COLS - 1)] != 0
+
+## 地形网格在隧道洞口处需要断开的单元：位于净空投影内、同时跨过“低路堑/高山体”边界。
+func should_skip_terrain_cell(ix: int, iz: int) -> bool:
+	if tunnel_spans.is_empty():
+		return false
+	ensure_baked()
+	var r00 := grid_roof(ix, iz)
+	var r10 := grid_roof(ix + 1, iz)
+	var r01 := grid_roof(ix, iz + 1)
+	var r11 := grid_roof(ix + 1, iz + 1)
+	var n_roof := int(r00) + int(r10) + int(r01) + int(r11)
+	if n_roof == 0 or n_roof == 4:
+		return false
+	var cx := -HALF + (float(ix) + 0.5) * CELL_SIZE
+	var cz := -HALF + (float(iz) + 0.5) * CELL_SIZE
+	if distance_to_track(cx, cz) > TUNNEL_WALL_HALF - 0.1:
+		return false
+	# 只在洞口附近断开：洞身深处的横向过渡已平滑，不需要整段挖槽。
+	var s_cell := _nearest_track_s(cx, cz)
+	if s_cell < 0.0 or track == null:
+		return false
+	for sp in tunnel_spans:
+		var sl := float(sp["length"])
+		var ds := fposmod(s_cell - float(sp["s0"]), track.length)
+		var edge := 0.0
+		if ds <= sl:
+			edge = minf(ds, sl - ds)
+		else:
+			edge = -minf(ds - sl, track.length - ds)
+		if absf(edge) <= CELL_SIZE * 0.9:
+			return true
+	return false
+
 func grid_heights() -> PackedFloat32Array:
 	ensure_baked()
 	return _grid_h
@@ -234,6 +651,33 @@ func grid_heights() -> PackedFloat32Array:
 func grid_normals() -> PackedVector3Array:
 	ensure_baked()
 	return _grid_n
+
+## 渲染地形网格（4 m 栅格双线性）在该点的实际高度：护坡贴地、草层避让都按渲染面取值。
+func mesh_height_at(x: float, z: float) -> float:
+	ensure_baked()
+	var fx := clampf((x + HALF) / CELL_SIZE, 0.0, float(COLS - 1))
+	var fz := clampf((z + HALF) / CELL_SIZE, 0.0, float(ROWS - 1))
+	var ix := mini(int(floor(fx)), COLS - 2)
+	var iz := mini(int(floor(fz)), ROWS - 2)
+	var tx := fx - float(ix)
+	var tz := fz - float(iz)
+	var i00 := iz * COLS + ix
+	return lerpf(lerpf(_grid_h[i00], _grid_h[i00 + 1], tx), lerpf(_grid_h[i00 + COLS], _grid_h[i00 + COLS + 1], tx), tz)
+
+## 渲染地形网格在该点的插值法线。
+func mesh_normal_at(x: float, z: float) -> Vector3:
+	ensure_baked()
+	var fx := clampf((x + HALF) / CELL_SIZE, 0.0, float(COLS - 1))
+	var fz := clampf((z + HALF) / CELL_SIZE, 0.0, float(ROWS - 1))
+	var ix := mini(int(floor(fx)), COLS - 2)
+	var iz := mini(int(floor(fz)), ROWS - 2)
+	var tx := fx - float(ix)
+	var tz := fz - float(iz)
+	var i00 := iz * COLS + ix
+	var n0 := _grid_n[i00].lerp(_grid_n[i00 + 1], tx)
+	var n1 := _grid_n[i00 + COLS].lerp(_grid_n[i00 + COLS + 1], tx)
+	var n := n0.lerp(n1, tz)
+	return n.normalized() if n.length_squared() > 1e-8 else Vector3.UP
 
 func height_range() -> Vector2:
 	ensure_baked()
@@ -246,21 +690,62 @@ func height_range() -> Vector2:
 
 func ground_color(x: float, z: float, season: int = 1) -> Color:
 	# 写实林地贴图自带绿苔/枯枝/土壤色：顶点色乘上去，只做宏观冷暖明暗与近轨土色过渡。
-	# 秋季转枯黄底调、冬季转冷灰枯草，避免地表贴图还是春夏的绿。
+	# 草地类型沿用历史季节配色；其余具体地表类型有各自色板，季节只做轻微冷暖偏移。
 	var n1 := _color_noise.get_noise_2d(x, z)
 	var n2 := _detail_noise.get_noise_2d(x, z)
 	var t := clampf(n1 * 0.5 + 0.5, 0.0, 1.0)
 	var d2 := clampf(n2 * 0.5 + 0.5, 0.0, 1.0)
 	var c := Color(0.82, 0.94, 0.80).lerp(Color(1.0, 1.0, 0.92), t)
-	c = c.lerp(Color(0.90, 0.98, 0.86), d2 * 0.35)
-	if season == 2:
-		c = Color(1.00, 0.86, 0.62).lerp(Color(1.14, 1.00, 0.78), t)
-		c = c.lerp(Color(1.06, 0.90, 0.66), d2 * 0.35)
-	elif season == 3:
-		c = Color(0.88, 0.86, 0.80).lerp(Color(1.04, 1.01, 0.94), t)
-		c = c.lerp(Color(0.95, 0.93, 0.88), d2 * 0.35)
+	if surface_type == "meadow":
+		c = c.lerp(Color(0.90, 0.98, 0.86), d2 * 0.35)
+		if season == 2:
+			c = Color(1.00, 0.86, 0.62).lerp(Color(1.14, 1.00, 0.78), t)
+			c = c.lerp(Color(1.06, 0.90, 0.66), d2 * 0.35)
+		elif season == 3:
+			c = Color(0.88, 0.86, 0.80).lerp(Color(1.04, 1.01, 0.94), t)
+			c = c.lerp(Color(0.95, 0.93, 0.88), d2 * 0.35)
+	else:
+		var spec: Dictionary = surface_spec(surface_type)
+		var arr: Array = spec["color"]
+		var base := Color(float(arr[0]), float(arr[1]), float(arr[2]))
+		c = base.darkened(0.18).lerp(base.lightened(0.14), t)
+		c = c.lerp(base.lightened(0.08), d2 * 0.30)
+		match surface_type:
+			"saline":
+				c = c.lerp(Color(0.96, 0.97, 0.95), smoothstep(0.42, 0.78, d2) * 0.72)
+				c = c.lerp(Color(0.55, 0.58, 0.54), (1.0 - smoothstep(0.20, 0.48, t)) * 0.32)
+			"alpine":
+				c = c.lerp(Color(0.46, 0.48, 0.52), smoothstep(0.55, 0.90, t) * 0.55)
+				c = c.lerp(Color(0.86, 0.88, 0.90), smoothstep(0.75, 0.95, d2) * 0.25)
+			"desert":
+				var dune := 0.5 + 0.5 * sin(x * 0.020 + z * 0.012 + n1 * 2.0)
+				c = c.lerp(Color(0.82, 0.68, 0.45), dune * 0.30)
+			"wetland":
+				c = c.lerp(Color(0.38, 0.48, 0.40), smoothstep(0.45, 0.80, 1.0 - t) * 0.45)
+			"snowfield":
+				c = c.lerp(Color(0.98, 0.99, 1.0), d2 * 0.35)
+			"tundra":
+				c = c.lerp(Color(0.66, 0.62, 0.54), smoothstep(0.35, 0.75, d2) * 0.40)
+			"bare":
+				c = c.lerp(Color(0.62, 0.52, 0.40), smoothstep(0.40, 0.80, d2) * 0.35)
+		if season == 2:
+			c = c.lerp(Color(1.0, 0.88, 0.70), 0.10)
+		elif season == 3:
+			c = c.lerp(Color(0.86, 0.90, 0.95), 0.12)
 	var d := distance_to_track(x, z)
-	if d < 18.0:
+	var tunnel_cover := (not _tunnel_cover.is_empty()) and _bilinear(_tunnel_cover, x, z) > 0.5
+	var cut_face := (not tunnel_cover) and is_cut_face(x, z)
+	if tunnel_cover:
+		return c
+	if d < 18.0 and not cut_face:
 		var k := clampf(1.0 - (d - 5.2) / 12.8, 0.0, 1.0)
 		c = c.lerp(Color(0.84, 0.72, 0.56), k * 0.9)
+	elif cut_face and surface_type == "meadow":
+		# 切坡护坡内是植草格：压掉近轨土色，保持并略提草皮的青绿。
+		if season == 2:
+			c = c.lerp(Color(0.86, 0.78, 0.50), 0.28)
+		elif season == 3:
+			c = c.lerp(Color(0.80, 0.80, 0.74), 0.22)
+		else:
+			c = c.lerp(Color(0.66, 0.86, 0.52), 0.34)
 	return c

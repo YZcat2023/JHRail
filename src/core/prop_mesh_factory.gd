@@ -12,6 +12,7 @@ static var _snow_coat_mats: Array[ShaderMaterial] = []
 ## 仅近景增加细流；干燥时从材质链摘下，避免额外绘制。
 const RUNOFF_RANGE := Vector2(12.0, 20.0)
 static var _runoff: ShaderMaterial
+## tail_instance_id -> [weakref(tail), 本网格专属 runoff 材质]（rm 必须强引用：摘链时若只靠 next_pass，rm 会被释放后无法再挂回）
 static var _runoff_tails: Dictionary = {}
 static var _flowing := false
 ## 车辆雨水层：统一用列车局部坐标，避免各零件 UV/局部轴产生拉伸和接缝。
@@ -20,6 +21,7 @@ static var _vehicle_frame_origin := Vector3.ZERO
 static var _vehicle_frame_x := Vector3.RIGHT
 static var _vehicle_frame_y := Vector3.UP
 static var _vehicle_frame_z := Vector3.BACK
+static var _vehicle_speed_signed := 0.0
 
 static func _set_vehicle_frame_on(sm: ShaderMaterial) -> void:
 	if sm == null or not is_instance_valid(sm):
@@ -28,9 +30,10 @@ static func _set_vehicle_frame_on(sm: ShaderMaterial) -> void:
 	sm.set_shader_parameter("vehicle_right", _vehicle_frame_x)
 	sm.set_shader_parameter("vehicle_up", _vehicle_frame_y)
 	sm.set_shader_parameter("vehicle_fwd", _vehicle_frame_z)
+	sm.set_shader_parameter("vehicle_speed_signed", _vehicle_speed_signed)
 
 ## TrainNode.sync_to_track() 每帧同步车体原点与正交基；所有车体雨水层共享同一坐标系。
-static func set_vehicle_frame(origin: Vector3, basis: Basis) -> void:
+static func set_vehicle_frame(origin: Vector3, basis: Basis, speed_signed: float = 0.0) -> void:
 	var bx := basis.x
 	var by := basis.y
 	var bz := basis.z
@@ -38,12 +41,13 @@ static func set_vehicle_frame(origin: Vector3, basis: Basis) -> void:
 	by = by.normalized() if by.length_squared() > 1e-8 else Vector3.UP
 	bz = bz.normalized() if bz.length_squared() > 1e-8 else Vector3.BACK
 	if origin.is_equal_approx(_vehicle_frame_origin) and bx.is_equal_approx(_vehicle_frame_x) \
-			and by.is_equal_approx(_vehicle_frame_y) and bz.is_equal_approx(_vehicle_frame_z):
+			and by.is_equal_approx(_vehicle_frame_y) and bz.is_equal_approx(_vehicle_frame_z) and is_equal_approx(speed_signed, _vehicle_speed_signed):
 		return
 	_vehicle_frame_origin = origin
 	_vehicle_frame_x = bx
 	_vehicle_frame_y = by
 	_vehicle_frame_z = bz
+	_vehicle_speed_signed = speed_signed
 	for sm in _vehicle_bead_mats:
 		if sm != null and is_instance_valid(sm):
 			_set_vehicle_frame_on(sm)
@@ -57,43 +61,67 @@ static func is_vehicle_paint_material(mat: Material) -> bool:
 	var nm := String(mat.resource_name)
 	return nm.begins_with("0809 外蒙皮") or nm.begins_with("象牙白 · 飘带")
 
-## 共用一个近景层，保留原来的雪层/积水链；不覆盖发光、透明和植物着色器。
+## 近景细流：每个材质链一份 runoff 材质，用普通 uniform 传边界。
+## （同一网格的 next_pass 链里还有带实例 uniform 的旧化层，实例 uniform 只会喂给链中第一个材质，后续材质读到 0。）
+static func _new_runoff_mat() -> ShaderMaterial:
+	var rm := ShaderMaterial.new()
+	rm.shader = preload("res://src/weather/runoff.gdshader")
+	rm.render_priority = 2
+	rm.set_shader_parameter("near_range", RUNOFF_RANGE)
+	rm.set_shader_parameter("flow", 0.0)
+	rm.set_shader_parameter("clock_s", 0.0)
+	return rm
+
+static func _is_shader_path(m: Material, suffix: String) -> bool:
+	if not m is ShaderMaterial:
+		return false
+	var sh := (m as ShaderMaterial).shader
+	return sh != null and sh.resource_path.ends_with(suffix)
+
 static func attach_runoff(base: Material) -> void:
 	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
 		return
-	if _runoff == null:
-		_runoff = ShaderMaterial.new()
-		_runoff.shader = preload("res://src/weather/runoff.gdshader")
-		_runoff.render_priority = 2
-		_runoff.set_shader_parameter("near_range", RUNOFF_RANGE)
 	var tail := base
 	while tail.next_pass != null:
 		tail = tail.next_pass
-		if tail == _runoff:
+		if _is_shader_path(tail, "runoff.gdshader"):
 			return
-	_runoff_tails[tail.get_instance_id()] = weakref(tail)
-	if _flowing:
-		tail.next_pass = _runoff
+	var rm := _new_runoff_mat()
+	_runoff_tails[tail.get_instance_id()] = [weakref(tail), rm]
+	tail.next_pass = rm
+
+## 给网格表面材质链里的 runoff 层写入当前网格局部 Y 边界。
+static func set_runoff_bounds(mesh: Mesh) -> void:
+	if mesh == null:
+		return
+	var bb := mesh.get_aabb()
+	for s in mesh.get_surface_count():
+		var m: Material = mesh.surface_get_material(s)
+		while m != null:
+			if _is_shader_path(m, "runoff.gdshader"):
+				(m as ShaderMaterial).set_shader_parameter("runoff_y_bounds", Vector2(bb.position.y, bb.end.y))
+			m = m.next_pass
 
 static func update_runoff(amount: float, seconds: float) -> void:
-	if _runoff == null:
+	if _runoff_tails.is_empty():
 		return
 	var active := amount > 0.001
-	if active != _flowing:
-		_flowing = active
-		for id in _runoff_tails.keys():
-			var tail := _runoff_tails[id].get_ref() as Material
-			if tail == null:
-				_runoff_tails.erase(id)
-			elif active and tail.next_pass == null:
-				tail.next_pass = _runoff
-			elif not active and tail.next_pass == _runoff:
-				tail.next_pass = null
-		if not active:
-			_runoff.set_shader_parameter("flow", 0.0)
-	if active:
-		_runoff.set_shader_parameter("flow", amount)
-		_runoff.set_shader_parameter("clock_s", seconds)
+	_flowing = active
+	for id in _runoff_tails.keys():
+		var e: Array = _runoff_tails[id]
+		var tail := e[0].get_ref() as Material
+		var rm := e[1] as ShaderMaterial
+		if tail == null or rm == null:
+			_runoff_tails.erase(id)
+			continue
+		if active:
+			if tail.next_pass == null:
+				tail.next_pass = rm
+		elif tail.next_pass == rm:
+			tail.next_pass = null
+		rm.set_shader_parameter("flow", amount if active else 0.0)
+		if active:
+			rm.set_shader_parameter("clock_s", seconds)
 
 ## 湿膜与小水洼位于雪层之后、近景细流之前。
 static var _surface_wet_mats: Array[ShaderMaterial] = []
@@ -125,6 +153,44 @@ static func register_snow_material(sm: ShaderMaterial) -> void:
 
 static func unregister_snow_material(sm: ShaderMaterial) -> void:
 	_snow_coat_mats.erase(sm)
+
+## 季节材质（落叶树叶片 + 树下落叶层）：秋 2 显示枯黄/落叶，冬 3 让落叶树全部落叶。
+static var _season_mats: Array[ShaderMaterial] = []
+const SEASON_SPRING := 0
+const SEASON_SUMMER := 1
+const SEASON_AUTUMN := 2
+const SEASON_WINTER := 3
+static var _season := SEASON_SUMMER
+static var _season_bound := false
+
+static func register_season_material(sm: ShaderMaterial) -> void:
+	if sm == null or _season_mats.has(sm):
+		return
+	_season_mats.append(sm)
+	_apply_season(sm, _season)
+
+static func unregister_season_material(sm: ShaderMaterial) -> void:
+	_season_mats.erase(sm)
+
+static func set_season(season: int) -> void:
+	var s := clampi(season, SEASON_SPRING, SEASON_WINTER)
+	if _season_bound and s == _season:
+		return
+	_season = s
+	_season_bound = true
+	var alive: Array[ShaderMaterial] = []
+	for sm in _season_mats:
+		if sm != null:
+			_apply_season(sm, s)
+			alive.append(sm)
+	_season_mats = alive
+
+static func _apply_season(sm: ShaderMaterial, season: int) -> void:
+	sm.set_shader_parameter("season_autumn", 1.0 if season == SEASON_AUTUMN else 0.0)
+	sm.set_shader_parameter("season_winter", 1.0 if season == SEASON_WINTER else 0.0)
+
+static func current_season() -> int:
+	return _season
 
 ## 叶片风场材质（第三方 Cosmo Tree Gen leaves.gdshader 的 wind_* uniform）。
 static var _wind_mats: Array[ShaderMaterial] = []
@@ -180,8 +246,11 @@ static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2
 	coat.set_shader_parameter("grime_strength", 0.62 if vehicle else 0.42)
 	coat.next_pass = base.next_pass
 	base.next_pass = coat
-	if _runoff_tails.erase(base.get_instance_id()):
-		_runoff_tails[coat.get_instance_id()] = weakref(coat)
+	if _runoff_tails.has(base.get_instance_id()):
+		var re: Array = _runoff_tails[base.get_instance_id()]
+		_runoff_tails.erase(base.get_instance_id())
+		re[0] = weakref(coat)
+		_runoff_tails[coat.get_instance_id()] = re
 
 static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
 	if mat == null or mat.has_meta("jhrail_snow_coat"):
@@ -202,9 +271,12 @@ static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 	mat.set_meta("jhrail_snow_coat", true)
 	_snow_coat_mats.append(sm)
 	_attach_surface_wet_after(sm)
-	if vehicle_beads and is_vehicle_paint_material(mat):
+	var paint_beads := vehicle_beads and is_vehicle_paint_material(mat)
+	if paint_beads:
 		_attach_vehicle_beads_after(sm)
-	attach_runoff(mat)
+	# 车漆由专用 vehicle_rain_beads 全权负责；全局 runoff 只挂非车漆，避免两层流水叠加截断。
+	if not paint_beads:
+		attach_runoff(mat)
 
 static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
 	if sm == null or sm.next_pass != null:
@@ -317,6 +389,42 @@ static func _collect_ledges(node: Node, parent_frame: Transform3D, boxes: Array[
 	for child in node.get_children():
 		_collect_ledges(child, frame, boxes)
 
+## 找到指定 next_pass 着色器；若它来自别的网格，就复制一份作为本网格专属材质并登记更新。
+static func _claim_pass_for_mesh(mi: MeshInstance3D, surface: int, suffix: String) -> ShaderMaterial:
+	var base := mi.get_active_material(surface)
+	if base == null:
+		return null
+	var owner_id := mi.get_instance_id()
+	var prev: Material = null
+	var m: Material = base
+	while m != null:
+		if _is_shader_path(m, suffix):
+			var sm := m as ShaderMaterial
+			if sm.has_meta("jhrail_pass_owner") and int(sm.get_meta("jhrail_pass_owner")) != owner_id:
+				var dup := sm.duplicate() as ShaderMaterial
+				dup.set_meta("jhrail_pass_owner", owner_id)
+				if prev != null:
+					prev.next_pass = dup
+				else:
+					mi.set_surface_override_material(surface, dup)
+				if suffix == "runoff.gdshader":
+					# 更新对应 tail 记录的材质引用
+					for id in _runoff_tails.keys():
+						var e: Array = _runoff_tails[id]
+						var t := e[0].get_ref() as Material
+						if t != null and e[1] == sm:
+							e[1] = dup
+				elif suffix == "vehicle_rain_beads.gdshader":
+					_surface_wet_mats.append(dup)
+					_vehicle_bead_mats.append(dup)
+					_set_vehicle_frame_on(dup)
+				return dup
+			sm.set_meta("jhrail_pass_owner", owner_id)
+			return sm
+		prev = m
+		m = m.next_pass
+	return null
+
 ## 给任意节点子树里的不透明 MeshInstance3D 材质挂 snow_coat next_pass；
 ## vehicle_beads=true 时仅给车漆材质追加雨水层（不改 GLB / 程序化网格及其 UV）。
 static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, rest: Transform3D = Transform3D.IDENTITY, ledges: Texture2D = null) -> void:
@@ -336,9 +444,11 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 					if own.has_meta("jhrail_snow_coat"):
 						own.next_pass = null
 					mi.set_surface_override_material(s, _wet_surface(own))
-					if vehicle_beads and is_vehicle_paint_material(own):
+					var solid_paint := vehicle_beads and is_vehicle_paint_material(own)
+					if solid_paint:
 						_attach_vehicle_beads_after(own)
-					attach_runoff(own)
+					if not solid_paint:
+						attach_runoff(own)
 		elif mi.material_override != null:
 			_attach_snow_coat(_wet_surface(mi.material_override), vehicle_beads)
 		elif mi.mesh != null:
@@ -348,6 +458,19 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 			for surface in mi.mesh.get_surface_count():
 				var base := mi.get_active_material(surface)
 				attach_grime(base, vehicle_beads, ledges)
+			# 全局近景流水用当前网格局部 Y 边界；车体专用雨水用换算到车体坐标的 Y 边界。
+			# 这些值写在按网格专属的普通 uniform 上，不依赖 next_pass 链里的实例 uniform。
+			var mesh_box := mi.mesh.get_aabb()
+			for surface in mi.mesh.get_surface_count():
+				var runoff_mat := _claim_pass_for_mesh(mi, surface, "runoff.gdshader")
+				if runoff_mat != null:
+					runoff_mat.set_shader_parameter("runoff_y_bounds", Vector2(mesh_box.position.y, mesh_box.end.y))
+				if vehicle_beads:
+					var bead_mat := _claim_pass_for_mesh(mi, surface, "vehicle_rain_beads.gdshader")
+					if bead_mat != null:
+						var flow_frame := rest * mi.transform
+						var flow_box := flow_frame * mesh_box
+						bead_mat.set_shader_parameter("flow_bounds", Vector4(flow_box.position.y, flow_box.end.y, 0.0, 0.0))
 			# Freeze the part-to-car transform once, including import scale and orientation.
 			var frame := (rest * mi.transform) if vehicle_beads else Transform3D.IDENTITY
 			var rows := frame.basis.transposed()

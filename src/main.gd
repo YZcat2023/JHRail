@@ -16,15 +16,20 @@ var time_scale_override := -1.0
 var consist_preset := "passenger"
 var snow_thickness_cli := -1
 var grass_preset := "medium"
+var farmland_quality := "medium"
 var traffic_count := 34
 
 var track: TrackPath
 var field: TerrainField
 var grass: GrassField
+var farmland: FarmlandField
 var terrain: Terrain
+var slope_protection: SlopeProtection
 var road_system: RoadSystem
+var birds: BirdSystem
 var snow_field
 var track_nodes: Dictionary
+var tunnels: Node3D = null
 var scenery: SceneryGenerator
 var train_sim: TrainSim
 var train_node: TrainNode
@@ -34,10 +39,19 @@ var weather_model: WeatherModel
 var plugins: PluginManager
 var plugin_api: PluginAPI
 var gui_mods: JHRailGuiModManager
+var key_bindings: JHRailKeyBindings
 var hud: JHRailHUD
+var home: JHRailHome
+var route_editor: JHRailRouteEditor
+var task_editor: JHRailTaskEditor
+var current_route_doc: JHRailRouteDoc
+var current_task_doc: JHRailTaskDoc
+var _editor_built_sleeper := -1.0
+var _editor_built_mast := -1.0
 var cam_rig: CameraRig
 var current_scenery_seed := 0
 var current_route_id := "jinghu_2000"
+var flora_region := ""
 var scenery_overrides: Dictionary = {}
 var _prefs: Dictionary = {}
 
@@ -52,6 +66,14 @@ var _cam_press_pos := Vector2.ZERO
 var _cam_drag_moved := false
 var _last_hover_target := -2
 var _last_cam_mode := 0
+var _mouse_screen_pos := Vector2.ZERO
+var _coupler_hover_gap := -1
+var _cam_press_on_blank := false
+var _blank_release_pending := false
+var _blank_click_count := 0
+var _blank_click_last_ms := 0
+const BLANK_CLICKS_FOR_FREE := 4
+const BLANK_CLICK_INTERVAL_MS := 800
 
 func _ready() -> void:
 	_parse_args()
@@ -71,6 +93,7 @@ func _ready() -> void:
 		return
 	_setup_plugins()
 	_build_ui()
+	_mouse_screen_pos = get_viewport().get_mouse_position()
 	_last_cam_mode = cam_rig.mode
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND)
@@ -78,7 +101,7 @@ func _ready() -> void:
 		_capture_running = true
 		_run_capture.call_deferred()
 	else:
-		print("[JHRail] 就绪。TAB 控制中心（线路/车辆/插件管理），触屏七键可驾驶，P 直达插件管理，W/S 牵引，A/D 制动，空格 紧急制动，F 喇叭，C 视角，F12 截图。")
+		print("[JHRail] 就绪。毛玻璃首页已打开；进入驾驶后 F8 返回首页，%s/%s 牵引，%s/%s 制动，%s/%s/%s 换向，%s 紧急制动，%s 喇叭，%s 视角，%s 控制中心，F12 截图。" % [key_bindings.key_name("throttle_up"), key_bindings.key_name("throttle_down"), key_bindings.key_name("brake_up"), key_bindings.key_name("brake_down"), key_bindings.key_name("direction_forward"), key_bindings.key_name("direction_neutral"), key_bindings.key_name("direction_reverse"), key_bindings.key_name("emergency"), key_bindings.key_name("horn"), key_bindings.key_name("camera_cycle"), key_bindings.key_name("control_center")])
 
 func _parse_args() -> void:
 	var all: Array = []
@@ -118,6 +141,9 @@ func _parse_args() -> void:
 		traffic_count = 0
 	if not GrassField.QUALITIES.has(grass_preset):
 		grass_preset = GrassField.DEFAULT_QUALITY
+	farmland_quality = String(args.get("farmland", "medium")).to_lower()
+	if not FarmlandField.QUALITIES.has(farmland_quality):
+		farmland_quality = "medium"
 
 func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
@@ -130,15 +156,20 @@ func _build_world() -> void:
 	print("[world] 程序化线形: 长 %.1f m, 最小曲线半径 %.1f m, 最大超高 %.2f°, 采样 %d 点" % [track.length, track.min_radius, rad_to_deg(track.max_cant), int(ceil(track.length / TrackPath.SAMPLE_STEP))])
 	field = TerrainField.new()
 	field.build(track, terrain_seed)
+	# 先建路网：识别铁路—公路交叉并把下穿路堑剖面登记进高度场，再烘焙地形网格。
+	_build_roads()
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
 	terrain.build(field)
-	_build_roads()
+	slope_protection = SlopeProtection.new()
+	slope_protection.name = "SlopeProtection"
+	add_child(slope_protection)
 	var hr := field.height_range()
 	print("[world] 地形: %d 三角形, 栅格 %dx%d, 自然起伏 %.2f..%.2f m, 距开始 %.2fs" % [terrain.triangle_count, field.cols, field.rows, hr.x, hr.y, float(Time.get_ticks_msec() - t0) / 1000.0])
-	track_nodes = TrackBuilder.build(track)
+	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
 	add_child(track_nodes["root"])
+	_rebuild_tunnels()
 	grass = GrassField.new()
 	grass.name = "GrassField"
 	add_child(grass)
@@ -146,6 +177,12 @@ func _build_world() -> void:
 	grass.setup(field, track, grass_preset)
 	var gs := grass.get_stats()
 	print("[grass] 第三方 OpenGrass 预设 %s | 质量 %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f | 草高 %.2f m / 宽 %.3f m | 高度图 %.2f..%.2f m | 纹理 %.0f ms" % [String(gs["preset"]), String(gs["quality"]), float(gs["radius"]), float(gs["density"]), float(gs["density_scale"]), float(gs["blade_height"]), float(gs["blade_width"]), float(gs["height_min"]), float(gs["height_min"]) + float(gs["height_scale"]), float(gs["tex_ms"])])
+	farmland = FarmlandField.new()
+	farmland.name = "Farmland"
+	add_child(farmland)
+	farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
+	var fs := farmland.get_stats()
+	print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
 	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
 	snow_field.name = "SnowAccumulation"
 	add_child(snow_field)
@@ -189,9 +226,18 @@ func _build_world() -> void:
 	add_child(cam_rig)
 	cam_rig.setup(train_node, track)
 
+	birds = BirdSystem.new()
+	birds.name = "Birds"
+	add_child(birds)
+	birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
+
+func _bird_seed() -> int:
+	return int(hash("jhrail-birds-%d" % track_seed) & 0x7fffffff) + 1
+
 func _setup_plugins() -> void:
 	plugin_api = PluginAPI.new()
 	plugin_api.scenery = scenery
+	plugin_api.grass = grass
 	plugin_api.weather_model = weather_model
 	plugin_api.train_sim = train_sim
 	plugins = PluginManager.new()
@@ -201,7 +247,43 @@ func _setup_plugins() -> void:
 	plugins.scan_and_activate()
 	plugins.changed.connect(_on_plugins_changed)
 	_load_scenery_config()
+	_apply_flora_region(_resolve_flora_region())
 	_generate_scenery(_choose_scenery_seed())
+
+func _resolve_flora_region() -> String:
+	var explicit := String(args.get("flora-region", "")).strip_edges().to_lower()
+	if explicit != "":
+		return explicit
+	if current_route_id == "chengyu_1999":
+		return "southwest"
+	if current_route_id == "guangnan_2001":
+		return "south_china"
+	return "north_china"
+
+func _regional_flora_instance():
+	if plugins == null:
+		return null
+	var rec: Dictionary = plugins.plugins.get("regional_flora", {})
+	if not bool(rec.get("enabled", false)):
+		return null
+	var inst = rec.get("instance")
+	if inst != null and is_instance_valid(inst):
+		return inst
+	return null
+
+func _apply_flora_region(region: String) -> void:
+	var rid := region.strip_edges().to_lower()
+	var inst = _regional_flora_instance()
+	if inst != null and inst.has_method("set_region") and bool(inst.call("set_region", rid)):
+		flora_region = rid
+		return
+	flora_region = ""
+	if scenery != null and is_instance_valid(scenery):
+		scenery.set_active_region("")
+	if grass != null and is_instance_valid(grass):
+		grass.set_regional_mix("", [])
+	if rid != "":
+		print("[flora] regional_flora 未启用，保持全局植被")
 
 func _load_scenery_config() -> void:
 	scenery_overrides = {"density": 1.0, "manual": []}
@@ -239,22 +321,45 @@ func _build_roads() -> void:
 	road_system.setup(field, traffic_count, traffic_seed)
 
 func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
-	return road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance)
+	if road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance):
+		return true
+	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
-func _road_grass_mask(x: float, z: float) -> float:
+func _road_mask_only(x: float, z: float) -> float:
 	if road_system == null or not is_instance_valid(road_system):
 		return 1.0
 	return road_system.grass_mask_at(x, z)
+
+func _road_grass_mask(x: float, z: float) -> float:
+	var m := _road_mask_only(x, z)
+	if farmland != null and is_instance_valid(farmland):
+		m *= farmland.grass_mask_at(x, z)
+	return m
+
+func _refresh_slope_protection() -> void:
+	if slope_protection == null or not is_instance_valid(slope_protection):
+		return
+	slope_protection.setup(track, field)
+	var st := slope_protection.get_stats()
+	if int(st["triangles"]) > 0:
+		print("[slope] 拱形骨架植草护坡：%d 跨 / %d 段 / %d 三角形 / 切坡长 %.0f m" % [int(st["bays"]), int(st["runs"]), int(st["triangles"]), float(st["cut_length"])])
 
 func _generate_scenery(seed: int) -> void:
 	current_scenery_seed = seed
 	var t0 := Time.get_ticks_msec()
 	scenery.generate(track, field, seed, scenery_overrides)
+	if birds != null and is_instance_valid(birds):
+		birds.bind_scenery(scenery)
 	weather.impacts.building_eaves = scenery.rain_eaves
 	# 建筑落点确定后登记地基约束并重铺地形；积雪/雨滴地面采样同步到新高度场。
 	field.set_pads(scenery.building_pads)
 	if terrain != null and is_instance_valid(terrain):
 		terrain.rebuild(field)
+	_refresh_slope_protection()
+	if farmland != null and is_instance_valid(farmland):
+		farmland.refresh_pads(scenery.building_pads)
+		var fs := farmland.get_stats()
+		print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
 	if grass != null:
 		grass.refresh_terrain(field, scenery.building_pads)
 	if snow_field != null:
@@ -270,22 +375,24 @@ func _on_plugins_changed() -> void:
 	# 插件目录变化后按同一景物种子重生成（新注册的景物类型进入随机目录）
 	if track == null or field == null:
 		return
+	_apply_flora_region(_resolve_flora_region())
 	_generate_scenery(current_scenery_seed)
 	if hud != null:
 		hud.refresh_plugins()
 
 func _build_ui() -> void:
+	key_bindings = JHRailKeyBindings.new()
 	hud = JHRailHUD.new()
 	hud.name = "HUD"
 	add_child(hud)
 	hud.driver_sim = train_sim
-	hud.setup(plugins)
 	hud.lamp_changed.connect(train_node.switch_lamp)
+	hud.setup(plugins)
+	hud.attach_key_bindings(key_bindings)
 	hud.attach_weather_model(weather_model)
 	hud.route_requested.connect(_on_route_requested)
 	hud.scenery_density_changed.connect(_on_scenery_density_changed)
 	hud.reseed_scenery_requested.connect(_on_reseed_scenery_requested)
-	hud.camera_mode_requested.connect(_on_camera_mode_requested)
 	hud.camera_cycle_requested.connect(_on_camera_cycle_requested)
 	hud.train_reset_requested.connect(_on_train_reset_requested)
 	hud.horn_requested.connect(_on_horn_requested)
@@ -293,6 +400,7 @@ func _build_ui() -> void:
 	hud.signal_lamp_fault_toggled.connect(_on_signal_lamp_fault_toggled)
 	hud.signal_quick_test_requested.connect(_on_signal_quick_test_requested)
 	hud.signal_trip_ack_requested.connect(_ack_signal_trip_requested)
+	hud.home_page_requested.connect(_on_home_page_requested)
 	gui_mods = JHRailGuiModManager.new()
 	gui_mods.name = "GuiModManager"
 	add_child(gui_mods)
@@ -304,24 +412,47 @@ func _build_ui() -> void:
 		for mid in gui_mods.load_order:
 			if bool(gui_mods.mods[mid]["enabled"]):
 				gui_mods.set_enabled(String(mid), false)
-	if not capture_mode and _prefs.has("camera_mode"):
-		cam_rig.set_mode(int(_prefs["camera_mode"]))
+	# 默认即为绕车自由旋转视角；不再从旧偏好恢复视角模式。
 	hud.set_route_info(_route_info())
 	var st := scenery.get_stats()
 	hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
 	hud.set_camera_mode(cam_rig.mode)
 	hud.set_camera_focus(cam_rig.get_focus_info())
 	hud.update_hud(_hud_data())
+	_setup_home()
+	_setup_editors()
+
+func _on_home_page_requested(page_id: String) -> void:
+	if home == null:
+		return
+	_clear_coupler_hover()
+	home.open_home()
+	if page_id != "":
+		home.show_page(page_id)
+
+func _setup_home() -> void:
+	# 毛玻璃首页独立挂在旧 HUD 之外；旧 --capture 流程与 headless 测试默认不显示首页。
+	home = JHRailHome.new()
+	home.name = "Home"
+	add_child(home)
+	home.setup(self)
+	if capture_mode or DisplayServer.get_name() == "headless":
+		home.close_home()
+	else:
+		home.open_home()
 
 func _route_info() -> Dictionary:
 	var preset := JHCatalog.route_by_id(current_route_id)
+	var doc := current_route_doc if current_route_doc != null and String(current_route_doc.route_id) == current_route_id else null
 	var stats: Dictionary = track_nodes.get("stats", {}) if track_nodes != null else {}
 	return {
 		"route_id": current_route_id,
-		"code": String(preset.get("code", "USER")),
-		"name": String(preset.get("name", "自定义环线")),
-		"year": String(preset.get("year", "——")),
-		"tagline": String(preset.get("tagline", "命令行指定种子的程序化环线")),
+		"code": String(doc.code) if doc != null else String(preset.get("code", "USER")),
+		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义环线")),
+		"year": String(doc.year) if doc != null else String(preset.get("year", "——")),
+		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "命令行指定种子的程序化环线")),
+		"accent": String(doc.accent) if doc != null else String(preset.get("accent", "vermilion")),
+		"surface_type": String(doc.ground.get("surface_type", "meadow")) if doc != null else (String(field.surface_type) if field != null else "meadow"),
 		"seed": track_seed,
 		"length": track.length,
 		"min_radius": track.min_radius,
@@ -340,6 +471,9 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if track == null or field == null:
 		return
 	current_route_id = route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
+	current_route_doc = null
+	if current_task_doc != null:
+		current_task_doc.route_id = current_route_id
 	track_seed = seed_value
 	terrain_seed = seed_value + 17
 	var t0 := Time.get_ticks_msec()
@@ -351,27 +485,36 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	track.generate(track_seed)
 	field = TerrainField.new()
 	field.build(track, terrain_seed)
+	_build_roads()
+	if farmland != null:
+		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
 	terrain.build(field, track)
-	track_nodes = TrackBuilder.build(track)
+	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
 	add_child(track_nodes["root"])
-	_build_roads()
+	_rebuild_tunnels()
 	if grass != null:
 		grass.road_mask_query = Callable(self, "_road_grass_mask")
 		grass.setup(field, track, grass_preset)
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
+	train_node.clear_detached_cuts()
 	train_node.set_track(track)
 	if signal_system != null:
 		signal_system.reset_for_track(track)
+		signal_system.set_parked_segments([])
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	weather.attach_world(track, train_node, field)
+	if birds != null and is_instance_valid(birds):
+		birds.set_capture_ui_hidden(capture_mode)
+		birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
 	cam_rig.track = track
 	cam_rig.set_mode(cam_rig.mode)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	_apply_flora_region(_resolve_flora_region())
 	var sc_seed := int(hash("jhrail-route-scenery-%d" % seed_value) & 0x7fffffff)
 	_generate_scenery(sc_seed)
 	JHRailPrefs.save_patch({"route_id": current_route_id})
@@ -414,33 +557,93 @@ func _on_reseed_scenery_requested() -> void:
 		hud.show_toast("景物种子已重掷：%d" % new_seed, "success")
 
 func _on_camera_mode_requested(mode: int) -> void:
+	if mode == CameraRig.Mode.FREE and cam_rig.mode != CameraRig.Mode.FREE:
+		_enter_free_view()
+		return
 	var prev := cam_rig.mode
 	cam_rig.set_mode(mode)
 	_after_camera_mode_change(prev)
 
 func _on_camera_cycle_requested() -> void:
 	var prev := cam_rig.mode
+	if cam_rig.mode == CameraRig.Mode.INTERIOR:
+		_enter_free_view()
+		return
 	cam_rig.cycle_mode()
 	_after_camera_mode_change(prev)
+
+## 自由视角坐标：取当前环绕目标车体所在里程，计算最近站名 + 行别 + K 里程，并给出贴地坐标点。
+func _free_coord_target() -> Dictionary:
+	if track == null or train_sim == null:
+		return {"label": "上行K0+000m", "pos": Vector3.ZERO}
+	var n := train_node.vehicle_count() if train_node != null else 0
+	var idx := clampi(cam_rig.orbit_target, 0, maxi(n - 1, 0))
+	var s := fposmod(train_sim.s, track.length)
+	if n > 0:
+		var offsets: Array = train_sim.placement_offsets()
+		if idx < offsets.size():
+			s = fposmod(train_sim.s - float(offsets[idx]) * float(train_sim.travel_sign), track.length)
+	var dir_label := "上行" if train_sim.travel_sign >= 0 else "下行"
+	var label := JHCatalog.coordinate_label(current_route_id, track.length, s, dir_label)
+	var p := track.point_at(s, 8.0, 0.0)
+	var gy := 0.0
+	if field != null:
+		gy = field.height_at(p.x, p.z)
+	return {"label": label, "pos": Vector3(p.x, gy + 0.06, p.z), "s": s}
+
+func _enter_free_view() -> void:
+	if cam_rig == null or cam_rig.mode == CameraRig.Mode.FREE:
+		return
+	var prev := cam_rig.mode
+	var coord := _free_coord_target()
+	if not cam_rig.enter_free(String(coord["label"]), coord["pos"] as Vector3):
+		return
+	_after_camera_mode_change(prev)
+
+func _exit_free_to_orbit() -> void:
+	if cam_rig == null or cam_rig.mode != CameraRig.Mode.FREE:
+		return
+	var prev := cam_rig.mode
+	cam_rig.exit_free()
+	_after_camera_mode_change(prev)
+
+## 环绕视角下空白处有效敲击计数：连续 4 下（间隔不超过 0.8s）进入自由视角。
+func _register_blank_click() -> void:
+	var now := Time.get_ticks_msec()
+	if _blank_click_count <= 0 or now - _blank_click_last_ms > BLANK_CLICK_INTERVAL_MS:
+		_blank_click_count = 1
+	else:
+		_blank_click_count += 1
+	_blank_click_last_ms = now
+	if _blank_click_count >= BLANK_CLICKS_FOR_FREE:
+		_blank_click_count = 0
+		_enter_free_view()
 
 ## 视角切换后统一收口：重置输入/光标状态、同步 HUD 与偏好、打印日志。
 func _after_camera_mode_change(prev_mode: int) -> void:
 	_last_cam_mode = cam_rig.mode
 	_cam_pointer_down = false
 	_cam_drag_moved = false
+	_cam_press_on_blank = false
+	_blank_release_pending = false
+	_blank_click_count = 0
 	_last_hover_target = -2
 	cam_rig.hover_target = -1
+	_clear_coupler_hover()
 	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if cam_rig.mode == CameraRig.Mode.ORBIT else Input.CURSOR_ARROW)
 	if hud != null:
 		hud.set_camera_mode(cam_rig.mode)
 		hud.set_camera_focus(cam_rig.get_focus_info())
 		if cam_rig.mode == CameraRig.Mode.INTERIOR and prev_mode != CameraRig.Mode.INTERIOR:
 			hud.show_toast("已进入 %s 车内 · 拖动环顾，右键 / Esc 返回环绕" % String(cam_rig.get_focus_info()["target_name"]), "success")
+		elif cam_rig.mode == CameraRig.Mode.FREE and prev_mode != CameraRig.Mode.FREE:
+			hud.show_toast("自由视角 · %s · 点击车体重新跟随" % cam_rig.free_coord_label, "info")
+		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.FREE:
+			hud.show_toast("已重新跟随：%s" % String(cam_rig.get_focus_info()["target_name"]), "success")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.INTERIOR:
 			hud.show_toast("已返回环绕视角：%s" % String(cam_rig.get_focus_info()["target_name"]), "info")
 	if capture_mode:
 		return
-	JHRailPrefs.save_patch({"camera_mode": cam_rig.mode})
 	if cam_rig.mode != prev_mode:
 		print("[ui] 视角 → ", CameraRig.MODE_NAMES[cam_rig.mode])
 
@@ -449,8 +652,13 @@ func _on_horn_requested() -> void:
 		train_node.blow_horn()
 
 func _on_train_reset_requested() -> void:
+	if train_node != null:
+		train_node.clear_detached_cuts()
+	if weather != null and weather.impacts != null:
+		weather.impacts.refresh_vehicles()
 	train_sim.reset()
 	if signal_system != null:
+		signal_system.set_parked_segments([])
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	cam_rig.set_mode(cam_rig.mode)
 	if hud != null:
@@ -485,6 +693,12 @@ func _on_signal_quick_test_requested(kind: String) -> void:
 			msg = "信号试验：前方 %s 已设为黄灯" % String(next_info.get("signal_id", "T?"))
 		elif kind == "red":
 			msg = "信号试验：前方 %s 已设为红灯 · 越过将自动停车" % String(next_info.get("signal_id", "T?"))
+		elif kind == "red_yellow":
+			msg = "红黄灯引导 · 限速 25 km/h"
+		elif kind == "green_yellow":
+			msg = "绿黄灯预告 · 前方两区空闲"
+		elif kind == "white":
+			msg = "信号试验：前方 %s 白灯调车显示" % String(next_info.get("signal_id", "T?"))
 		hud.show_toast(msg, "info")
 		hud.update_hud(_hud_data())
 	print("[signal] 快捷试验 = %s" % kind)
@@ -519,7 +733,7 @@ func _hud_data() -> Dictionary:
 		"speed_kmh": train_sim.speed_kmh(), "throttle": train_sim.throttle, "brake": train_sim.brake, "emergency": train_sim.emergency,
 		"te_kn": train_sim.last_te / 1000.0, "mu": train_sim.last_mu, "slipping": train_sim.slipping, "power_kw": train_sim.power_kw(),
 		"weather": String(snap["name"]), "hour": "%02d:%02d" % [hh, mm], "cloud": float(snap["cloud"]) * 100.0,
-		"temp": 20.0 + float(snap["temp"]), "wetness": float(snap["wetness"]) * 100.0, "snow_cover": float(snap["snow_cover"]) * 100.0,
+		"temp": float(snap["temp"]), "wetness": float(snap["wetness"]) * 100.0, "snow_cover": float(snap["snow_cover"]) * 100.0,
 		"wind": float(snap["wind"]) * 100.0, "frost": float(snap["frost"]) * 100.0,
 		"manual_weather": ", ".join(PackedStringArray(weather_model.manual_active())),
 		"seed": current_scenery_seed, "total_instances": int(st["total_instances"]), "active_instances": int(st["active_instances"]),
@@ -546,6 +760,7 @@ func _process(delta: float) -> void:
 	_sim_accum += dt
 	var step := 1.0 / 60.0
 	var guard := 0
+	var couple_events: Array = []
 	while _sim_accum >= step and guard < 8:
 		train_sim.wetness = weather_model.wetness
 		train_sim.snow = weather_model.snow_cover
@@ -554,8 +769,13 @@ func _process(delta: float) -> void:
 			train_sim.throttle = 0.0
 			train_sim.emergency = true
 		var prev_head := train_sim.s
-		train_sim.update(step)
+		var guided := signal_system != null and signal_system.guide_limit_active(prev_head)
+		train_sim.update(step, BlockSignalling.GUIDE_KMH if guided else INF)
+		var detached_events: Array = train_node.step_detached(step)
+		if not detached_events.is_empty():
+			couple_events.append_array(detached_events)
 		if signal_system != null:
+			signal_system.set_parked_segments(_parked_signal_segments())
 			signal_system.on_train_step(prev_head, train_sim.s, train_sim.train_length_m, train_sim.speed_kmh())
 			if signal_system.is_trip_active():
 				train_sim.throttle = 0.0
@@ -564,6 +784,8 @@ func _process(delta: float) -> void:
 		guard += 1
 	if guard >= 8:
 		_sim_accum = 0.0
+	if not couple_events.is_empty():
+		_on_detached_couple_events(couple_events)
 	train_node.sync_to_track()
 	weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
@@ -575,19 +797,31 @@ func _process(delta: float) -> void:
 	var wind_dir := weather_model.wind_vector()
 	if grass != null:
 		grass.set_wind(wind01, wind_dir)
+	if farmland != null:
+		farmland.set_wind(wind01, wind_dir)
+		if cam_rig != null and cam_rig.cam != null:
+			farmland.update_streaming(cam_rig.cam.global_position)
 	PropMeshFactory.set_wind(wind01, wind_dir)
 	if not _capture_running:
 		if cam_rig.mode != _last_cam_mode:
 			_after_camera_mode_change(_last_cam_mode)
 		if hud != null:
-			if hud.is_overlay_open():
+			if (home != null and home.is_open()) or hud.is_overlay_open() or _editor_open():
 				_cam_pointer_down = false
 				if _last_hover_target != -2:
 					_last_hover_target = -2
 					cam_rig.hover_target = -1
-					Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+				_clear_coupler_hover()
+				Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+			else:
+				_update_coupler_hover(_mouse_screen_pos)
 			hud.set_camera_focus(cam_rig.get_focus_info())
 	weather.update_view(cam_rig.cam, cam_rig.mode)
+	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:
+		birds.set_capture_ui_hidden(capture_mode or _capture_running or (home != null and home.is_open()) or (hud != null and hud.is_overlay_open()) or _editor_open() or not _hud_visible)
+		if birds.season != int(weather_model.season):
+			birds.set_season(int(weather_model.season))
+		birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours)
 	if snow_field != null and cam_rig.cam != null:
 		snow_field.update_snow(dt, cam_rig.cam.global_position, weather_model.snow_cover, weather_model.wind_vector(), weather_model.snow_thickness_m())
 	scenery.update_streaming(train_sim.s)
@@ -596,40 +830,81 @@ func _process(delta: float) -> void:
 		hud.update_hud(_hud_data())
 
 func _handle_continuous_input(dt: float) -> void:
+	if home != null and home.is_open():
+		return
+	if birds != null and is_instance_valid(birds) and birds.is_guide_open():
+		return
+	if _editor_open():
+		return
 	if hud != null and hud.is_overlay_open():
 		return
 	if hud != null:
 		hud.apply_touch_driving(dt, train_sim)
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if key_bindings.is_pressed("throttle_up"):
 		train_sim.throttle = clampf(train_sim.throttle + dt * 0.55, 0.0, 1.0)
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if key_bindings.is_pressed("throttle_down"):
 		train_sim.throttle = clampf(train_sim.throttle - dt * 0.75, 0.0, 1.0)
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	if key_bindings.is_pressed("brake_up"):
 		train_sim.brake = clampf(train_sim.brake + dt * 0.85, 0.0, 1.0)
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if key_bindings.is_pressed("brake_down"):
 		train_sim.brake = clampf(train_sim.brake - dt * 1.0, 0.0, 1.0)
-	train_sim.emergency = Input.is_key_pressed(KEY_SPACE) or (hud != null and hud.is_touch_emergency_held())
+	train_sim.emergency = key_bindings.is_pressed("emergency") or (hud != null and hud.is_touch_emergency_held())
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
-			_reset_camera_pointer()
+		_mouse_screen_pos = mb.position
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if not mb.pressed:
+				# _input 早于 _unhandled_input：这里仍要同步清掉拖动状态（抬起事件可能被 HUD 吞掉），
+				# 但先记下这次“未拖动的空白单击”，供随后 _unhandled_input 的抬起分支登记连击。
+				var mode := cam_rig.mode if cam_rig != null else -1
+				if mode == CameraRig.Mode.ORBIT:
+					_blank_release_pending = _cam_pointer_down and _cam_press_on_blank and not _cam_drag_moved
+				else:
+					_blank_release_pending = mode != CameraRig.Mode.FREE and _cam_pointer_down and not _cam_drag_moved
+				_reset_camera_pointer()
+			else:
+				_blank_release_pending = false
+	elif event is InputEventMouseMotion:
+		_mouse_screen_pos = (event as InputEventMouseMotion).position
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_camera_pointer()
+		_clear_coupler_hover()
 
 func _reset_camera_pointer() -> void:
 	_cam_pointer_down = false
 	_cam_drag_moved = false
+	_cam_press_on_blank = false
 	if cam_rig != null:
 		cam_rig.cancel_hold()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if capture_mode:
+		return
+	if _editor_open():
+		if event is InputEventKey:
+			var editor_key := event as InputEventKey
+			if editor_key.pressed and not editor_key.echo and editor_key.keycode == KEY_ESCAPE:
+				if task_editor != null and task_editor.is_open():
+					task_editor.close_editor()
+				elif route_editor != null and route_editor.is_open():
+					route_editor.close_editor()
+				get_viewport().set_input_as_handled()
+		return
+	if home != null and event is InputEventKey:
+		var home_key := event as InputEventKey
+		if home_key.pressed and not home_key.echo and home_key.keycode == KEY_F8:
+			home.open_home()
+			get_viewport().set_input_as_handled()
+			return
+	if home != null and home.is_open():
+		return
+	if birds != null and is_instance_valid(birds) and birds.is_guide_open():
 		return
 	if hud != null and hud.is_overlay_open():
 		return
@@ -643,23 +918,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ke := event as InputEventKey
 		if not ke.pressed or ke.echo:
 			return
+		if _dispatch_bound_shortcut(ke):
+			get_viewport().set_input_as_handled()
+			return
+		if ke.keycode == KEY_B and birds != null and is_instance_valid(birds):
+			birds.toggle_guide()
+			get_viewport().set_input_as_handled()
+			return
 		match ke.keycode:
 			KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5:
 				_set_grass_preset(GrassField.QUALITIES[ke.keycode - KEY_F1])
-			KEY_H:
-				_hud_visible = not _hud_visible
-				hud.set_root_visible(_hud_visible)
-			KEY_F:
-				train_node.blow_horn()
-			KEY_R:
-				_ack_signal_trip()
-			KEY_C:
-				var prev_c := cam_rig.mode
-				cam_rig.cycle_mode()
-				_after_camera_mode_change(prev_c)
 			KEY_ESCAPE:
 				if cam_rig.mode == CameraRig.Mode.INTERIOR:
 					_exit_interior_to_orbit()
+					get_viewport().set_input_as_handled()
+				elif cam_rig.mode == CameraRig.Mode.FREE:
+					_exit_free_to_orbit()
 					get_viewport().set_input_as_handled()
 				elif cam_rig.mode == CameraRig.Mode.ORBIT:
 					_on_camera_mode_requested(CameraRig.Mode.CHASE)
@@ -686,32 +960,235 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_7: weather_model.force(WeatherModel.Type.SNOW, false, true)
 			KEY_8: weather_model.force(WeatherModel.Type.FOG, false, true)
 
+func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
+	if key_bindings == null:
+		return false
+	if key_bindings.matches_event(ke, "hud_toggle"):
+		_hud_visible = not _hud_visible
+		hud.set_root_visible(_hud_visible)
+	elif key_bindings.matches_event(ke, "horn"):
+		train_node.blow_horn()
+	elif key_bindings.matches_event(ke, "signal_ack"):
+		_ack_signal_trip()
+	elif key_bindings.matches_event(ke, "camera_cycle"):
+		_on_camera_cycle_requested()
+	elif key_bindings.matches_event(ke, "direction_forward"):
+		_set_direction(1)
+	elif key_bindings.matches_event(ke, "direction_neutral"):
+		_set_direction(0)
+	elif key_bindings.matches_event(ke, "direction_reverse"):
+		_set_direction(-1)
+	else:
+		return false
+	return true
+
+func _set_direction(value: int) -> void:
+	if train_sim == null:
+		return
+	var dir_names := {-1: "向后", 0: "中立", 1: "向前"}
+	if not train_sim.select_direction(clampi(value, -1, 1)):
+		if hud != null:
+			hud.show_toast("请先停稳并将速度手柄回零后换向", "warning")
+		return
+	var dir_label := String(dir_names.get(train_sim.direction, "中立"))
+	if hud != null:
+		hud.show_toast("换向 → " + dir_label, "success")
+	print("[ui] 换向 → ", dir_label)
+
+func _clear_coupler_hover() -> void:
+	_coupler_hover_gap = -1
+	if cam_rig != null:
+		cam_rig.hover_coupler_gap = -1
+	if hud != null:
+		hud.clear_coupler_hover()
+
+func _refresh_cursor_shape(orbit_hit: int = -999) -> void:
+	var hit := cam_rig.hover_target if orbit_hit == -999 and cam_rig != null else orbit_hit
+	var pointing := _coupler_hover_gap >= 0
+	if not pointing and cam_rig != null and (cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.FREE) and hit >= 0:
+		pointing = true
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if pointing else Input.CURSOR_ARROW)
+
+func _update_coupler_hover(screen_pos: Vector2) -> int:
+	if capture_mode or cam_rig == null or hud == null or cam_rig.mode == CameraRig.Mode.INTERIOR or cam_rig.mode == CameraRig.Mode.FREE or (home != null and home.is_open()) or hud.is_overlay_open():
+		_clear_coupler_hover()
+		return -1
+	var gap := cam_rig.pick_coupler_gap(screen_pos)
+	if gap >= 0:
+		_coupler_hover_gap = gap
+		hud.set_coupler_hover(gap, cam_rig.coupler_gap_screen_pos(gap, screen_pos))
+	else:
+		_coupler_hover_gap = -1
+		hud.clear_coupler_hover()
+	_refresh_cursor_shape()
+	return gap
+
+func _parked_signal_segments() -> Array:
+	var out: Array = []
+	if train_node == null:
+		return out
+	for item in train_node.detached_cuts:
+		var cut: Dictionary = item
+		var first_len := 0.0
+		var con := cut.get("consist", null) as Consist
+		if con != null and not con.vehicles.is_empty():
+			first_len = float(con.vehicles[0].length_m)
+		out.append({
+			"head_s": float(cut.get("head_s", 0.0)) + first_len * 0.5,
+			"length": float(cut.get("length", 0.0)),
+		})
+	return out
+
+func _try_uncouple(gap_index: int) -> bool:
+	if train_sim == null or train_node == null:
+		return false
+	if gap_index < 0 or gap_index >= train_sim.consist.vehicles.size() - 1:
+		return false
+	var gap: int = gap_index
+	var was_moving := train_sim.speed_kmh() > 0.5
+	var res: Dictionary = train_node.uncouple_at(gap)
+	if not bool(res.get("ok", false)):
+		if hud != null:
+			hud.show_toast("解挂失败：" + String(res.get("reason", "无法解挂")), "warning")
+		return false
+	_clear_coupler_hover()
+	_last_hover_target = -2
+	cam_rig.hover_target = -1
+	if weather != null and weather.impacts != null:
+		weather.impacts.refresh_vehicles()
+	var prev_mode: int = cam_rig.mode
+	cam_rig.handle_consist_changed()
+	if cam_rig.mode != prev_mode:
+		_after_camera_mode_change(prev_mode)
+	elif hud != null:
+		hud.set_camera_focus(cam_rig.get_focus_info())
+	if signal_system != null:
+		signal_system.set_parked_segments(_parked_signal_segments())
+		signal_system.refresh_occupancy(train_sim.s, train_sim.train_length_m)
+	if hud != null:
+		var cut_a := gap + 1
+		var tail_desc := "惯性溜行" if was_moving else "留在原地"
+		hud.show_toast("已解挂：第 %d 节与第 %d 节分离，后部 %d 节%s" % [cut_a, cut_a + 1, int(res.get("detached_vehicles", 0)), tail_desc], "success")
+		hud.update_hud(_hud_data())
+	print("[train] 解挂: 连接口 %d | 前部 %d 辆继续运行, 后部 %d 辆%s (head_s=%.1f, v_tail=%.1f km/h, 长 %.1f m)" % [gap, int(res.get("front_vehicles", 0)), int(res.get("detached_vehicles", 0)), ("惯性溜行" if was_moving else "留在原地"), train_sim.s, absf(float(res.get("tail_velocity_mps", 0.0))) * 3.6, train_sim.train_length_m])
+	return true
+
+## 解挂车列溜行中重新接触主车列或彼此接触：自动连挂后的 UI/信号/相机/天气收口。
+func _on_detached_couple_events(events: Array) -> void:
+	if events.is_empty():
+		return
+	var main_added := 0
+	var main_total := train_sim.consist.vehicles.size()
+	var cut_pairs := 0
+	for ev in events:
+		if not (ev is Dictionary):
+			continue
+		var d: Dictionary = ev
+		var kind := str(d.get("type", ""))
+		if kind == "couple_main":
+			main_added += int(d.get("vehicles", 0))
+			main_total = int(d.get("total_vehicles", main_total))
+			print("[train] 自动连挂: 后部 %d 辆车接回主车列 | 当前共 %d 辆, %.1f km/h" % [int(d.get("vehicles", 0)), main_total, float(d.get("speed_kmh", 0.0))])
+		elif kind == "couple_cuts":
+			cut_pairs += 1
+			print("[train] 自动连挂: 两段停留车列合并为 %d 辆, %.1f km/h" % [int(d.get("total_vehicles", 0)), float(d.get("speed_kmh", 0.0))])
+	if weather != null and weather.impacts != null:
+		weather.impacts.refresh_vehicles()
+	if main_added > 0:
+		_clear_coupler_hover()
+		_last_hover_target = -2
+		cam_rig.hover_target = -1
+		cam_rig.handle_consist_changed()
+	if signal_system != null:
+		signal_system.set_parked_segments(_parked_signal_segments())
+		signal_system.refresh_occupancy(train_sim.s, train_sim.train_length_m)
+	if hud != null:
+		if main_added > 0:
+			hud.show_toast("自动连挂：后部 %d 节已接回，当前共 %d 节（%.1f km/h）" % [main_added, main_total, train_sim.speed_kmh()], "success")
+		elif cut_pairs > 0:
+			hud.show_toast("自动连挂：两段停留车列已合并", "success")
+		hud.update_hud(_hud_data())
+
 func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
+	_mouse_screen_pos = mb.position
+	if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and cam_rig.mode != CameraRig.Mode.INTERIOR and cam_rig.mode != CameraRig.Mode.FREE and not capture_mode:
+		if (home == null or not home.is_open()) and (hud == null or not hud.is_overlay_open()):
+			var gap := _update_coupler_hover(mb.position)
+			if gap >= 0:
+				if _try_uncouple(gap):
+					_update_coupler_hover(mb.position)
+				return
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				_blank_release_pending = false
 				_cam_pointer_down = true
 				_cam_press_pos = mb.position
 				_cam_drag_moved = false
 				var hit := cam_rig.pick_vehicle(mb.position)
+				_cam_press_on_blank = hit < 0
 				if hit >= 0:
+					_blank_click_count = 0
 					cam_rig.focus_vehicle(hit, hit != cam_rig.orbit_target)
 					cam_rig.begin_hold(hit)
 				else:
 					cam_rig.cancel_hold()
 			else:
+				var was_blank_click := (_blank_release_pending or (_cam_pointer_down and _cam_press_on_blank and not _cam_drag_moved)) and cam_rig.pick_vehicle(mb.position) < 0
+				_blank_release_pending = false
 				_cam_pointer_down = false
 				_cam_drag_moved = false
+				_cam_press_on_blank = false
 				cam_rig.cancel_hold()
+				if was_blank_click:
+					_register_blank_click()
+					if cam_rig.mode == CameraRig.Mode.FREE:
+						return
+			_update_coupler_hover(mb.position)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_rig.orbit_zoom(1.0)
+			_update_coupler_hover(mb.position)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_rig.orbit_zoom(-1.0)
+			_update_coupler_hover(mb.position)
+	elif cam_rig.mode == CameraRig.Mode.FREE:
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				var fhit := cam_rig.pick_vehicle(mb.position)
+				if fhit >= 0:
+					var prev_free := cam_rig.mode
+					if cam_rig.focus_from_free(fhit):
+						_after_camera_mode_change(prev_free)
+					return
+				_cam_pointer_down = true
+				_cam_press_pos = mb.position
+				_cam_drag_moved = false
+			else:
+				_cam_pointer_down = false
+				_cam_drag_moved = false
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			_exit_free_to_orbit()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_rig.orbit_zoom(-1.0)
+		_clear_coupler_hover()
 	elif cam_rig.mode == CameraRig.Mode.INTERIOR:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			_cam_pointer_down = mb.pressed
-			_cam_press_pos = mb.position
-			_cam_drag_moved = false
+			if mb.pressed:
+				_blank_release_pending = false
+				_cam_pointer_down = true
+				_cam_press_pos = mb.position
+				_cam_drag_moved = false
+			else:
+				var was_blank_click := _blank_release_pending or (_cam_pointer_down and not _cam_drag_moved)
+				_blank_release_pending = false
+				_cam_pointer_down = false
+				_cam_drag_moved = false
+				if was_blank_click:
+					_register_blank_click()
+					if cam_rig.mode == CameraRig.Mode.FREE:
+						return
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 			_exit_interior_to_orbit()
 			get_viewport().set_input_as_handled()
@@ -719,8 +1196,27 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_rig.orbit_zoom(-1.0)
+		_clear_coupler_hover()
+	else:
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_blank_release_pending = false
+				_cam_pointer_down = true
+				_cam_press_pos = mb.position
+				_cam_drag_moved = false
+			else:
+				var was_blank_click := _blank_release_pending or (_cam_pointer_down and not _cam_drag_moved)
+				_blank_release_pending = false
+				_cam_pointer_down = false
+				_cam_drag_moved = false
+				if was_blank_click:
+					_register_blank_click()
+					if cam_rig.mode == CameraRig.Mode.FREE:
+						return
+		_update_coupler_hover(mb.position)
 
 func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
+	_mouse_screen_pos = mm.position
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		if _cam_pointer_down:
 			if not _cam_drag_moved and mm.position.distance_to(_cam_press_pos) > CameraRig.HOLD_MOVE_CANCEL_PX:
@@ -733,13 +1229,31 @@ func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
 			if hit != _last_hover_target:
 				_last_hover_target = hit
 				cam_rig.hover_target = hit
-				Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hit >= 0 else Input.CURSOR_ARROW)
+		_update_coupler_hover(mm.position)
 	elif cam_rig.mode == CameraRig.Mode.INTERIOR:
 		if _cam_pointer_down:
 			if mm.position.distance_to(_cam_press_pos) > 2.0:
 				_cam_drag_moved = true
 			if _cam_drag_moved:
 				cam_rig.interior_look(mm.relative)
+		_clear_coupler_hover()
+	elif cam_rig.mode == CameraRig.Mode.FREE:
+		if _cam_pointer_down:
+			if not _cam_drag_moved and mm.position.distance_to(_cam_press_pos) > 2.0:
+				_cam_drag_moved = true
+			if _cam_drag_moved:
+				cam_rig.free_drag(mm.relative)
+		else:
+			var fhover := cam_rig.pick_vehicle(mm.position)
+			if fhover != _last_hover_target:
+				_last_hover_target = fhover
+				cam_rig.hover_target = fhover
+				_refresh_cursor_shape(fhover)
+		_clear_coupler_hover()
+	else:
+		if _cam_pointer_down and mm.position.distance_to(_cam_press_pos) > 2.0:
+			_cam_drag_moved = true
+		_update_coupler_hover(mm.position)
 
 func _exit_interior_to_orbit() -> void:
 	if cam_rig.mode != CameraRig.Mode.INTERIOR:
@@ -784,6 +1298,9 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	if grass != null:
 		grass.set_season(int(weather_model.season))
 		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
+	if farmland != null:
+		farmland.set_season(int(weather_model.season))
+		farmland.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 
 func _save_screenshot_user() -> void:
 	await RenderingServer.frame_post_draw
@@ -802,6 +1319,7 @@ func _wait_frames(count: int) -> void:
 func _set_capture_shot_state(sd: Dictionary) -> void:
 	weather_model.force(int(sd["weather"]), true)
 	weather_model.clear_manual()
+	weather_model.set_season(int(sd.get("season", WeatherModel.Season.SUMMER)))
 	var ovr = sd.get("overrides", {})
 	if ovr is Dictionary:
 		for k in (ovr as Dictionary).keys():
@@ -858,6 +1376,11 @@ func _save_capture_png(shot_name: String) -> void:
 	print("[capture] %s -> %s" % [shot_name, ProjectSettings.globalize_path(out_path)])
 
 func _run_capture() -> void:
+	var cap_editor := String(args.get("capture-editor", ""))
+	if cap_editor != "":
+		await _run_editor_capture(cap_editor)
+		get_tree().quit()
+		return
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(capture_dir)):
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(capture_dir))
 	weather_model.auto_weather = false
@@ -893,6 +1416,8 @@ func _run_capture() -> void:
 		{"name": "26_train_diagram", "weather": WeatherModel.Type.CLEAR, "time": 15.4, "s": 420.0, "speed": 42.0, "throttle": 0.45, "brake": 0.0, "cam": 0, "overlay_open": true, "overlay_page": "diagram"},
 		{"name": "27_train_diagram_zoom", "weather": WeatherModel.Type.CLEAR, "time": 15.4, "s": 420.0, "speed": 42.0, "throttle": 0.45, "brake": 0.0, "cam": 0, "overlay_open": true, "overlay_page": "diagram", "diagram_zoom": 2.6, "diagram_focus": "active"},
 		{"name": "28_thunder_rain", "weather": WeatherModel.Type.THUNDER_RAIN, "time": 18.2, "s": 900.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0, "flash": true},
+		{"name": "29_autumn_litter", "weather": WeatherModel.Type.PARTLY_CLOUDY, "time": 15.0, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "season": WeatherModel.Season.AUTUMN, "overrides": {"wind": 0.55}},
+		{"name": "30_winter_bare", "weather": WeatherModel.Type.CLEAR, "time": 13.0, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "season": WeatherModel.Season.WINTER},
 	]
 	var only := String(args.get("capture-only", "")).strip_edges()
 	for shot in shots:
@@ -965,3 +1490,437 @@ func _capture_shot_matches(shot_name: String, filter: String) -> bool:
 
 
 
+
+
+# ================================================================ 线路编辑 / 任务编辑（独立于驾驶模式）
+func _setup_editors() -> void:
+	route_editor = JHRailRouteEditor.new()
+	route_editor.name = "RouteEditor"
+	add_child(route_editor)
+	route_editor.setup(self)
+	route_editor.closed.connect(_on_editor_closed)
+	task_editor = JHRailTaskEditor.new()
+	task_editor.name = "TaskEditor"
+	add_child(task_editor)
+	task_editor.setup(self)
+	task_editor.closed.connect(_on_editor_closed)
+
+func _editor_open() -> bool:
+	return (route_editor != null and route_editor.is_open()) or (task_editor != null and task_editor.is_open())
+
+func open_route_editor(tab_id: String = "") -> void:
+	if route_editor == null:
+		return
+	if task_editor != null and task_editor.is_open():
+		task_editor.close_editor()
+	_enter_editor_mode()
+	route_editor.open(tab_id)
+
+func open_task_editor(tab_id: String = "") -> void:
+	if task_editor == null:
+		return
+	if route_editor != null and route_editor.is_open():
+		route_editor.close_editor()
+	_enter_editor_mode()
+	task_editor.open(tab_id)
+
+func _enter_editor_mode() -> void:
+	_cam_pointer_down = false
+	_cam_drag_moved = false
+	_last_hover_target = -2
+	if cam_rig != null:
+		cam_rig.hover_target = -1
+	_clear_coupler_hover()
+	if home != null and home.is_open():
+		home.close_home()
+	if hud != null:
+		hud.set_overlay_visible(false)
+		hud.set_weather_panel_visible(false)
+		hud.set_root_visible(false)
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+
+func _on_editor_closed() -> void:
+	if _editor_open():
+		return
+	_reset_camera_pointer()
+	if capture_mode:
+		return
+	if home != null:
+		home.open_home()
+	elif hud != null:
+		hud.set_root_visible(_hud_visible)
+
+func get_or_create_route_doc() -> JHRailRouteDoc:
+	if current_route_doc != null and String(current_route_doc.route_id) == current_route_id:
+		return current_route_doc
+	var saved := JHRailRouteDoc.load_saved(current_route_id)
+	if saved != null:
+		current_route_doc = saved
+		return current_route_doc
+	var preset := JHCatalog.route_by_id(current_route_id)
+	if preset.is_empty():
+		preset = JHRailRouteDoc.default_catalog_route()
+	current_route_doc = JHRailRouteDoc.from_catalog(preset, track)
+	return current_route_doc
+
+func set_current_route_doc(doc: JHRailRouteDoc) -> void:
+	if doc == null:
+		return
+	current_route_doc = doc
+	if String(doc.route_id) != "":
+		current_route_id = String(doc.route_id)
+	JHRailPrefs.save_patch({"route_id": current_route_id})
+	if hud != null:
+		hud.set_route_info(_route_info())
+
+func get_or_create_task_doc() -> JHRailTaskDoc:
+	if current_task_doc != null:
+		if String(current_task_doc.route_id) != current_route_id:
+			current_task_doc.route_id = current_route_id
+		return current_task_doc
+	if JHRailTaskDoc.has_saved("morning_first"):
+		var saved := JHRailTaskDoc.load_saved("morning_first")
+		if saved != null:
+			current_task_doc = saved
+			if String(current_task_doc.route_id) != current_route_id:
+				current_task_doc.route_id = current_route_id
+			return current_task_doc
+	current_task_doc = JHRailTaskDoc.create_for_route(current_route_id, track.length)
+	return current_task_doc
+
+func set_current_task_doc(doc: JHRailTaskDoc) -> void:
+	if doc == null:
+		return
+	current_task_doc = doc
+
+func _apply_editor_scenery_overrides(doc: JHRailRouteDoc) -> void:
+	if doc == null:
+		return
+	scenery_overrides["density"] = clampf(float(doc.scenery.get("density", 1.0)), 0.4, 1.6)
+	scenery_overrides["tree_density"] = clampf(float(doc.scenery.get("tree_density", 1.0)), 0.0, 2.5)
+	scenery_overrides["house_density"] = clampf(float(doc.scenery.get("house_density", 1.0)), 0.0, 2.5)
+	scenery_overrides["near_density"] = clampf(float(doc.scenery.get("near_density", 1.0)), 0.0, 2.5)
+	var raw_w = doc.scenery.get("weights", {})
+	var w_in: Dictionary = raw_w if raw_w is Dictionary else {}
+	var w_out := {}
+	for k in w_in.keys():
+		w_out[String(k)] = clampf(float(w_in[k]), 0.0, 3.0)
+	scenery_overrides["weights"] = w_out
+
+func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
+	if doc == null:
+		return
+	current_route_doc = doc
+	if doc.route_id != "":
+		current_route_id = String(doc.route_id)
+	if rebuild_track:
+		_rebuild_world_from_route_doc(doc)
+	else:
+		_apply_editor_ground_and_spacing(doc)
+
+func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
+	var t0 := Time.get_ticks_msec()
+	if track_nodes.has("root") and is_instance_valid(track_nodes["root"]):
+		(track_nodes["root"] as Node).queue_free()
+	if terrain != null and is_instance_valid(terrain):
+		terrain.queue_free()
+	var new_track := TrackPath.new()
+	doc.build_track(new_track)
+	track = new_track
+	var new_field := TerrainField.new()
+	new_field.build(track, terrain_seed)
+	new_field.apply_terrain_params(doc.terrain_params())
+	field = new_field
+	_build_roads()
+	if farmland != null:
+		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
+	terrain = Terrain.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	terrain.season = clampi(int(doc.env.get("season", 1)), 0, 3)
+	terrain.build(field, track)
+	_rebuild_track_node(doc, track)
+	_rebuild_tunnels()
+	if grass != null:
+		grass.road_mask_query = Callable(self, "_road_grass_mask")
+		grass.setup(field, track, grass_preset)
+	if snow_field != null:
+		snow_field.reset_for_track(track, field)
+	if train_sim != null:
+		train_sim.reset()
+	if train_node != null:
+		train_node.clear_detached_cuts()
+		train_node.set_track(track)
+	if signal_system != null:
+		signal_system.reset_for_track(track)
+		signal_system.set_parked_segments([])
+		signal_system.set_layout(int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)))
+		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
+	if weather != null:
+		weather.attach_world(track, train_node, field)
+	if birds != null and is_instance_valid(birds):
+		birds.set_capture_ui_hidden(capture_mode)
+		birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
+	if cam_rig != null:
+		cam_rig.track = track
+		cam_rig.set_mode(cam_rig.mode)
+	_apply_flora_region(_resolve_flora_region())
+	_apply_editor_scenery_overrides(doc)
+	if scenery != null:
+		_generate_scenery(current_scenery_seed)
+	_apply_editor_env_values(int(doc.env.get("season", 1)), float(doc.env.get("temp_c", 0.0)), int(doc.env.get("weather", 0)), float(doc.env.get("snow_cm", 8.0)), float(doc.env.get("wind_pct", 20.0)), float(doc.env.get("time_flow_x", 1.0)), float(doc.env.get("time_hours", 6.5)))
+	if hud != null:
+		hud.set_route_info(_route_info())
+		if scenery != null:
+			var st := scenery.get_stats()
+			hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
+	JHRailPrefs.save_patch({"route_id": current_route_id})
+	print("[editor] 线路已重建：%s | 长 %.1f m | Rmin %.1f m | %d 控制点 | 地表 %s | 用时 %.0f ms" % [doc.name, track.length, track.min_radius, doc.control_points.size(), TerrainField.surface_name(String(doc.ground.get("surface_type", "meadow"))), float(Time.get_ticks_msec() - t0)])
+
+func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
+	if field == null or terrain == null:
+		return
+	var tunnel_sig_before := _tunnel_span_signature()
+	field.apply_terrain_params(doc.terrain_params())
+	var tunnel_changed := _tunnel_span_signature() != tunnel_sig_before
+	var spacing_changed := not is_equal_approx(_editor_built_sleeper, float(doc.sleeper_spacing_m)) or not is_equal_approx(_editor_built_mast, float(doc.mast_spacing_m))
+	if spacing_changed or tunnel_changed:
+		_rebuild_track_node(doc)
+	_rebuild_tunnels()
+	terrain.rebuild(field)
+	_refresh_slope_protection()
+	if grass != null:
+		grass.refresh_terrain(field, scenery.building_pads if scenery != null else [])
+	if snow_field != null:
+		snow_field.set_terrain(field)
+	if weather != null:
+		weather.set_terrain(field)
+	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if hud != null:
+		hud.set_route_info(_route_info())
+	if spacing_changed:
+		print("[editor] 轨道结构已重铺：轨枕 %.2f m / 支柱 %.0f m → %d 根轨枕 / %d 根支柱" % [float(doc.sleeper_spacing_m), float(doc.mast_spacing_m), int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"])])
+
+func _track_build_options(doc: JHRailRouteDoc, p_track: TrackPath) -> Dictionary:
+	var acc := {}
+	for spec in JHRailRouteDoc.ACCESSORY_SPECS:
+		var aid := String(spec["id"])
+		acc[aid] = {"enabled": doc.accessory_enabled(aid), "spans": doc.accessory_allowed_spans(p_track, aid)}
+	return {
+		"sleeper_spacing": float(doc.sleeper_spacing_m),
+		"mast_spacing": float(doc.mast_spacing_m),
+		"accessories": acc,
+		"tunnel_spans": field.tunnel_spans if field != null else [],
+	}
+
+func _tunnel_span_signature() -> String:
+	if field == null or field.tunnel_spans.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for sp in field.tunnel_spans:
+		parts.append("%.1f-%.1f" % [float(sp["s0"]), float(sp["s1"])])
+	return ",".join(parts)
+
+func _tunnel_plaque_text() -> String:
+	match current_route_id:
+		"chengyu_1999":
+			return "成渝隧道"
+		"guangnan_2001":
+			return "广南隧道"
+		_:
+			return "京沪隧道"
+
+func _rebuild_tunnels() -> void:
+	if tunnels != null and is_instance_valid(tunnels):
+		if tunnels.get_parent() != null:
+			tunnels.get_parent().remove_child(tunnels)
+		tunnels.queue_free()
+	tunnels = null
+	if track == null or field == null:
+		return
+	var res := TunnelGenerator.build(track, field, {"plaque_text": _tunnel_plaque_text()})
+	tunnels = res["root"] as Node3D
+	add_child(tunnels)
+	var stats: Dictionary = res.get("stats", {})
+	if int(stats.get("tunnels", 0)) > 0:
+		print("[tunnel] 自动生成 %d 座隧道 / %d 个洞门，总长 %.1f m，样式 %s" % [int(stats["tunnels"]), int(stats["portals"]), float(stats["total_length"]), str(stats["kinds"])])
+
+func _rebuild_track_node(doc: JHRailRouteDoc, p_track: TrackPath = null) -> void:
+	var use_track: TrackPath = p_track if p_track != null else track
+	if use_track == null:
+		return
+	if track_nodes.has("root") and is_instance_valid(track_nodes["root"]):
+		(track_nodes["root"] as Node).queue_free()
+	track_nodes = TrackBuilder.build(use_track, _track_build_options(doc, use_track))
+	add_child(track_nodes["root"])
+	_editor_built_sleeper = float(doc.sleeper_spacing_m)
+	_editor_built_mast = float(doc.mast_spacing_m)
+
+func apply_editor_accessories(doc: JHRailRouteDoc) -> void:
+	if doc == null or field == null or track == null:
+		return
+	current_route_doc = doc
+	_rebuild_track_node(doc)
+	if hud != null:
+		hud.set_route_info(_route_info())
+	var stats: Dictionary = track_nodes.get("stats", {})
+	print("[editor] 线路附属已重铺：接触网 %s（%d 支柱）· 围栏 %s（%d 立柱）" % [
+		"整段铺设" if doc.accessory_enabled("catenary") else "关闭", int(stats.get("masts", 0)),
+		"整段铺设" if doc.accessory_enabled("fence") else "关闭", int(stats.get("fence_posts", 0)),
+	])
+
+func apply_editor_ground_type(doc: JHRailRouteDoc) -> void:
+	if doc == null or field == null or terrain == null:
+		return
+	current_route_doc = doc
+	field.apply_terrain_params(doc.terrain_params())
+	terrain.rebuild(field)
+	_refresh_slope_protection()
+	if grass != null:
+		grass.refresh_terrain(field, scenery.building_pads if scenery != null else [])
+	if snow_field != null:
+		snow_field.set_terrain(field)
+	if weather != null:
+		weather.set_terrain(field)
+	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if hud != null:
+		hud.set_route_info(_route_info())
+	print("[editor] 地表类型 → %s (%s)" % [TerrainField.surface_name(String(doc.ground.get("surface_type", "meadow"))), String(doc.ground.get("surface_type", "meadow"))])
+
+func apply_editor_signal(doc: JHRailRouteDoc) -> void:
+	if doc == null or signal_system == null:
+		return
+	current_route_doc = doc
+	signal_system.set_layout(int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)))
+	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
+	if hud != null:
+		hud.set_route_info(_route_info())
+		hud.update_hud(_hud_data())
+	print("[editor] 信号布局：%d 区 / 偏移 %.0f%% → %d 架" % [int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)) * 100.0, signal_system.signal_entries.size()])
+
+func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
+	if doc == null or scenery == null:
+		return
+	current_route_doc = doc
+	_apply_editor_scenery_overrides(doc)
+	_generate_scenery(current_scenery_seed)
+	if hud != null:
+		var st := scenery.get_stats()
+		hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
+		hud.set_route_info(_route_info())
+	var w_now: Dictionary = scenery_overrides.get("weights", {}) if scenery_overrides.get("weights", {}) is Dictionary else {}
+	print("[editor] 景物/绿植已刷新：总密度 %.2f× · 乔木 %.2f× · 建筑 %.2f× · 权重覆盖 %d 项" % [float(scenery_overrides.get("density", 1.0)), float(scenery_overrides.get("tree_density", 1.0)), float(scenery_overrides.get("house_density", 1.0)), w_now.size()])
+
+func apply_editor_environment(env: Dictionary) -> void:
+	if env.is_empty():
+		return
+	_apply_editor_env_values(
+		int(env.get("season", 3)), float(env.get("temp_c", 0.0)), int(env.get("weather", 0)),
+		float(env.get("snow_cm", 8.0)), float(env.get("wind_pct", 20.0)),
+		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)))
+
+func apply_editor_task_environment(doc: JHRailTaskDoc) -> void:
+	if doc == null:
+		return
+	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0))
+
+func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float) -> void:
+	if weather_model == null:
+		return
+	var s := clampi(season_v, 0, 3)
+	var w := clampi(weather_v, 0, WeatherModel.TYPE_COUNT - 1)
+	var scm := clampf(snow_cm, 5.0, 26.0)
+	weather_model.set_time(time_hours)
+	weather_model.set_season(s)
+	weather_model.force(w, true, true)
+	weather_model.set_manual("temp", clampf(temp_c, WeatherModel.TEMP_MIN, WeatherModel.TEMP_MAX))
+	weather_model.set_manual("wind", clampf(wind_pct / 100.0, 0.0, 1.0))
+	weather_model.set_snow_thickness_m(scm / 100.0)
+	weather_model.set_snow_cover(clampf(scm / 26.0, 0.0, 1.0))
+	weather_model.time_scale = 0.012 * maxf(time_flow_x, 0.0)
+	if terrain != null:
+		terrain.set_season(s)
+	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+	if hud != null:
+		hud.set_route_info(_route_info())
+		hud.update_hud(_hud_data())
+	print("[editor] 环境预览：%s %s %.1f°C 积雪 %.0f cm 风 %.0f%%（积雪独立于天气）" % [WeatherModel.SEASON_NAMES[s], weather_model.type_name(), weather_model.effective_temp(), scm, clampf(wind_pct, 0.0, 100.0)])
+
+# ---------------------------------------------------------------- 编辑器捕获模式（仅 --capture-editor 时走）
+func _run_editor_capture(kind: String) -> void:
+	var edir := capture_dir
+	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(edir)):
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(edir))
+	weather_model.auto_weather = false
+	var warm_t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - warm_t0 < 1800:
+		await get_tree().process_frame
+	if home != null:
+		home.close_home()
+	if hud != null:
+		hud.set_root_visible(false)
+	if kind == "home-routes" or kind == "home-vehicles":
+		capture_mode = false
+		home.open_home()
+		home.show_page("routes" if kind == "home-routes" else "vehicles")
+		await _wait_frames(24)
+		await _save_capture_png("editor_" + kind)
+		capture_mode = true
+		return
+	var only := String(args.get("editor-tab", ""))
+	if kind == "task":
+		open_task_editor(only if only != "" else "mission")
+		var ttabs: Array = ["mission", "route", "fleet", "timetable", "environment", "objective", "rules"]
+		for tab in ttabs:
+			if only != "" and tab != only:
+				continue
+			task_editor._on_tab_pressed(String(tab))
+			if String(tab) == "environment":
+				task_editor.doc.set_season(3)
+				task_editor.doc.set_weather(WeatherModel.Type.CLEAR)
+				task_editor.doc.set_temperature(24.0)
+				task_editor.doc.set_snow_cm(18.0)
+				task_editor.doc.set_wind_pct(32.0)
+				task_editor._preview_task_env()
+				task_editor._rebuild_panel()
+			await _wait_frames(30)
+			await _save_capture_png("editor_task_%s" % String(tab))
+		return
+	open_route_editor(only if only != "" else "railway")
+	var rtabs: Array = ["railway", "ground", "scenery", "vegetation", "signal", "water", "environment"]
+	for tab in rtabs:
+		if only != "" and tab != only:
+			continue
+		route_editor._on_tab_pressed(String(tab))
+		if String(tab) == "scenery":
+			await _wait_frames(4)
+			route_editor._on_scenery_search_changed("松")
+			await _wait_frames(4)
+			await _save_capture_png("editor_route_scenery_search")
+			route_editor._on_scenery_search_changed("不存在的景物xyz")
+			await _wait_frames(4)
+			await _save_capture_png("editor_route_scenery_empty")
+			route_editor._on_scenery_clear_search()
+		elif String(tab) == "water":
+			await _wait_frames(12)
+			route_editor.water_tool = "dig"
+			route_editor._handle_water_click(Vector2(-14.0, 8.0))
+			await _wait_frames(4)
+			route_editor.water_tool = "lake"
+			route_editor._handle_water_click(Vector2(-14.0, 8.0))
+			await _wait_frames(6)
+			route_editor._on_water_tool("river")
+			route_editor._handle_water_click(Vector2(-46.0, 32.0))
+			route_editor._handle_water_click(Vector2(42.0, -28.0))
+			await _wait_frames(4)
+			route_editor._on_water_flow_changed(route_editor.water_active_river_id, 4.6)
+			route_editor.water_wind = 0.68
+			route_editor._rebuild_panel()
+			await _wait_frames(60)
+			await _save_capture_png("editor_route_water")
+			continue
+		elif String(tab) == "ground":
+			route_editor._on_ground_type_selected("saline")
+			await _wait_frames(4)
+		await _wait_frames(30)
+		await _save_capture_png("editor_route_%s" % String(tab))

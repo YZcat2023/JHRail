@@ -1,6 +1,6 @@
 class_name SignalSystem
 extends Node3D
-## 区间三显示自动闭塞 + 轨道电路 + 透镜式色灯信号机的三维实现。
+## 区间四显示自动闭塞 + 轨道电路 + 透镜式色灯信号机的三维实现。
 ## 负责与 TrackPath / TrainSim 对接、每帧占用刷新、灯位显示、断丝降级与冒进检测。
 ## 站内 6502 联锁（道岔、进路锁闭/解锁）不在本单线闭环内；详见 docs/铁路信号调研_1986.md。
 
@@ -29,6 +29,8 @@ var trip_active := false
 var trip_count := 0
 var last_trip: Dictionary = {}
 var last_event: Dictionary = {}
+var block_count_setting := BLOCK_COUNT
+var offset_ratio_setting := BlockSignalling.DEFAULT_OFFSET_RATIO
 
 func setup(p_track: TrackPath) -> void:
 	track = p_track
@@ -36,7 +38,7 @@ func setup(p_track: TrackPath) -> void:
 	trip_count = 0
 	last_trip = {}
 	last_event = {}
-	signalling.configure(track.length, BLOCK_COUNT)
+	signalling.configure(track.length, block_count_setting, offset_ratio_setting)
 	_build_signal_nodes()
 	_update_visuals(true)
 
@@ -47,6 +49,20 @@ func reset_for_track(p_track: TrackPath) -> void:
 	signal_entries.clear()
 	setup(p_track)
 
+## 线路编辑器「信号」面板：分区数量与首架偏移可直接编辑并重建站外信号机。
+func set_layout(p_block_count: int, p_offset_ratio: float) -> void:
+	block_count_setting = clampi(p_block_count, 3, 12)
+	offset_ratio_setting = clampf(p_offset_ratio, 0.0, 0.95)
+	if track == null:
+		return
+	if signals_root != null and is_instance_valid(signals_root):
+		signals_root.queue_free()
+	signals_root = null
+	signal_entries.clear()
+	signalling.configure(track.length, block_count_setting, offset_ratio_setting)
+	_build_signal_nodes()
+	_update_visuals(true)
+
 func reset_runtime(head_s: float = 0.0, train_length: float = 0.0) -> void:
 	signalling.clear_manual_occupancy()
 	signalling.clear_lamp_faults()
@@ -56,6 +72,13 @@ func reset_runtime(head_s: float = 0.0, train_length: float = 0.0) -> void:
 	last_event = {}
 	signalling.refresh(head_s, train_length)
 	_update_visuals(true)
+
+func set_parked_segments(items: Array) -> void:
+	signalling.set_extra_segments(items)
+
+func refresh_occupancy(head_s: float, train_length: float = 0.0) -> void:
+	signalling.refresh(head_s, train_length)
+	_update_visuals()
 
 func _simple_mat(albedo: Color, metallic: float = 0.35, roughness: float = 0.65) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -200,9 +223,14 @@ func _update_visuals(force: bool = false) -> void:
 		for lamp in 3:
 			var mat: StandardMaterial3D = mats[lamp]
 			var light: OmniLight3D = lights[lamp]
-			var active := asp == lamp
+			var white := asp == BlockSignalling.Aspect.WHITE and lamp == BlockSignalling.LAMP_YELLOW
+			var active := asp == lamp or white
+			if asp == BlockSignalling.Aspect.GREEN_YELLOW:
+				active = lamp != BlockSignalling.LAMP_RED
+			elif asp == BlockSignalling.Aspect.RED_YELLOW:
+				active = lamp != BlockSignalling.LAMP_GREEN
 			if active:
-				var glow: Color = ASPECT_GLOW[lamp]
+				var glow: Color = Color.WHITE if white else ASPECT_GLOW[lamp]
 				mat.albedo_color = glow.lerp(Color.WHITE, 0.18)
 				mat.emission_enabled = true
 				mat.emission = glow
@@ -249,7 +277,15 @@ func apply_quick_test(kind: String, head_s: float = 0.0, train_length: float = 0
 	signalling.clear_manual_occupancy()
 	signalling.clear_lamp_faults()
 	var cur := signalling.block_index_at(head_s)
-	if kind == "yellow":
+	var target := (cur + 1) % signalling.block_count
+	if kind == "green_yellow":
+		signalling.set_manual_occupied((cur + 3) % signalling.block_count, true)
+	elif kind == "red_yellow":
+		signalling.guide_index = target
+		signalling.set_manual_occupied(target, true)
+	elif kind == "white":
+		signalling.white_index = target
+	elif kind == "yellow":
 		# 本车在 Bcur，下一分区 Bcur+1 空闲、再下一分区 Bcur+2 占用 → 下一架信号黄灯。
 		signalling.set_manual_occupied((cur + 2) % signalling.block_count, true)
 	elif kind == "red":
@@ -257,6 +293,12 @@ func apply_quick_test(kind: String, head_s: float = 0.0, train_length: float = 0
 		signalling.set_manual_occupied((cur + 1) % signalling.block_count, true)
 	signalling.refresh(head_s, train_length)
 	_update_visuals(true)
+
+func guide_limit_active(head_s: float) -> bool:
+	var idx := signalling.guide_index
+	if idx < 0:
+		return false
+	return signalling.block_index_at(head_s) == idx or (signalling.next_signal_index(head_s) == idx and signalling.aspects[idx] == BlockSignalling.Aspect.RED_YELLOW)
 
 func is_trip_active() -> bool:
 	return trip_active
@@ -279,7 +321,7 @@ func on_train_step(prev_head: float, head_s: float, train_length: float, speed_k
 	var crossed := signalling.signal_crossed(prev_head, head_s)
 	if crossed >= 0:
 		var asp := signalling.aspects[crossed]
-		if signalling.is_stop_aspect(asp):
+		if signalling.is_stop_aspect(asp) or (asp == BlockSignalling.Aspect.RED_YELLOW and speed_kmh > BlockSignalling.GUIDE_KMH):
 			var detail := {
 				"signal_index": crossed,
 				"signal_id": "T%d" % (crossed + 1),

@@ -34,10 +34,15 @@ static func _edge_tangent_right(c3: PackedVector3Array, i: int) -> Array:
 	var n := c3.size()
 	var im := maxi(i - 1, 0)
 	var ip := mini(i + 1, n - 1)
-	var tan := c3[ip] - c3[im]
-	tan.y = 0.0
+	var t3 := c3[ip] - c3[im]
+	t3 = t3.normalized() if t3.length_squared() > 1e-8 else Vector3.FORWARD
+	var tan := Vector3(t3.x, 0.0, t3.z)
 	tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
-	return [tan, Vector3(-tan.z, 0.0, tan.x)]
+	var right := Vector3(-tan.z, 0.0, tan.x)
+	var normal := right.cross(t3).normalized()
+	if normal.y < 0.0:
+		normal = -normal
+	return [tan, right, normal]
 
 static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, mark_st: SurfaceTool, counts: Dictionary) -> void:
 	var e: Dictionary = net.edges[ei]
@@ -57,10 +62,11 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 	for i in n:
 		var tr := _edge_tangent_right(c3, i)
 		var right: Vector3 = tr[1]
+		var normal: Vector3 = tr[2]
 		var p := c3[i]
 		for f in cols:
 			var q := p + right * (float(f) * halfw)
-			road_st.set_normal(Vector3.UP)
+			road_st.set_normal(normal)
 			road_st.set_uv(Vector2((float(f) * halfw + halfw) / tile, cum[i] / tile))
 			road_st.add_vertex(q)
 	for i in n - 1:
@@ -80,13 +86,14 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 		for i in n:
 			var tr := _edge_tangent_right(c3, i)
 			var right: Vector3 = tr[1]
+			var normal: Vector3 = tr[2]
 			var p := c3[i]
 			# 列方向始终沿 +right 递增：左侧从外沿到内沿，右侧从内沿到外沿。
 			var lats: Array = [-halfw - sh_w, -halfw] if side < 0.0 else [halfw, halfw + sh_w]
 			var drops: Array = [-0.075, -0.018] if side < 0.0 else [-0.018, -0.075]
 			for k in 2:
 				var q := p + right * float(lats[k]) + Vector3(0.0, float(drops[k]), 0.0)
-				gravel_st.set_normal(Vector3.UP)
+				gravel_st.set_normal(normal)
 				gravel_st.set_uv(Vector2((float(lats[k]) + halfw + sh_w) / tile_g, cum[i] / tile_g))
 				gravel_st.add_vertex(q)
 		for i in n - 1:
@@ -113,13 +120,17 @@ static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, 
 		var s := lerpf(a, b, float(i) / float(segs))
 		var cs := net.sample_edge_center(ei, s)
 		var pos: Vector3 = cs["pos"]
-		var tan: Vector3 = cs["tangent"]
-		tan.y = 0.0
+		var t3: Vector3 = cs["tangent"]
+		t3 = t3.normalized() if t3.length_squared() > 1e-8 else Vector3.FORWARD
+		var tan := Vector3(t3.x, 0.0, t3.z)
 		tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
 		var right := Vector3(-tan.z, 0.0, tan.x)
+		var normal := right.cross(t3).normalized()
+		if normal.y < 0.0:
+			normal = -normal
 		var center := pos + right * lateral + Vector3(0.0, MARK_LIFT, 0.0)
 		for side in [-1.0, 1.0]:
-			st.set_normal(Vector3.UP)
+			st.set_normal(normal)
 			st.set_color(color)
 			st.set_uv(Vector2(0.0 if side < 0.0 else 1.0, s))
 			st.add_vertex(center + right * (side * half_w))
@@ -202,6 +213,8 @@ static func build_roadside_posts(net: RoadNetwork) -> Node3D:
 			var right := Vector3(-tan.z, 0.0, tan.x)
 			for side in [-1.0, 1.0]:
 				var p: Vector3 = pos + right * float(side) * (float(e["half_width"]) + 1.28)
+				if net.underpass_structure_at(p.x, p.z, 0.9):
+					continue
 				p.y = pos.y - ROAD_LIFT + 0.01
 				var b := Basis.looking_at(tan, Vector3.UP)
 				xfs.append(Transform3D(b, p))

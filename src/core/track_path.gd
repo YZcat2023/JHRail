@@ -17,6 +17,8 @@ var max_radius: float = 0.0
 var max_cant: float = 0.0
 # One radius in metres per ~4 m sample interval, indexed from the loop origin.
 var ballast_radius := PackedFloat32Array()
+# Arc length (m) of each editable control point, in control-point order.
+var control_s := PackedFloat32Array()
 var _n: int = 0
 var _curv: PackedFloat32Array = PackedFloat32Array()
 var _cant: PackedFloat32Array = PackedFloat32Array()
@@ -48,6 +50,37 @@ func generate(p_seed: int) -> void:
 		curve.add_point(control_points[i], -tangent, tangent)
 	length = curve.get_baked_length()
 	_build_samples()
+
+## 由用户编辑的闭合控制点多边形重建线形：Catmull-Rom 切线，无随机项。
+func from_control_points(points: Array, y: float = BASE_Y) -> void:
+	seed_value = 0
+	curve = Curve3D.new()
+	curve.closed = true
+	curve.bake_interval = 1.0
+	control_points = PackedVector3Array()
+	for raw in points:
+		var v := Vector2.ZERO
+		if raw is Vector3:
+			v = Vector2(raw.x, raw.z)
+		elif raw is Vector2:
+			v = raw
+		control_points.append(Vector3(v.x, y, v.y))
+	var n_ctrl := control_points.size()
+	if n_ctrl < 3:
+		return
+	for i in n_ctrl:
+		var prev := control_points[(i - 1 + n_ctrl) % n_ctrl]
+		var nxt := control_points[(i + 1) % n_ctrl]
+		var tangent := (nxt - prev) / 6.0
+		curve.add_point(control_points[i], -tangent, tangent)
+	length = curve.get_baked_length()
+	_build_samples()
+
+func control_points_xz() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for p in control_points:
+		out.append(Vector2(p.x, p.z))
+	return out
 
 func _build_samples() -> void:
 	_n = maxi(8, int(ceil(length / SAMPLE_STEP)))
@@ -98,6 +131,39 @@ func _build_samples() -> void:
 	max_cant = 0.0
 	for c in _cant:
 		max_cant = maxf(max_cant, absf(c))
+	_map_control_points()
+
+## 把每个控制点吸附到最近的曲线弧长，供「按控制点圈定区间」使用。
+func _map_control_points() -> void:
+	control_s.clear()
+	if _n <= 0 or control_points.is_empty() or length <= 0.0:
+		return
+	control_s.resize(control_points.size())
+	for k in control_points.size():
+		var cp := control_points[k]
+		var cx := cp.x
+		var cz := cp.z
+		var best_i := 0
+		var best_d := INF
+		for i in _n:
+			var sp := _samples[i]
+			var d := (sp.x - cx) * (sp.x - cx) + (sp.z - cz) * (sp.z - cz)
+			if d < best_d:
+				best_d = d
+				best_i = i
+		var base_s := length * float(best_i) / float(_n)
+		var refine_s := base_s
+		for step_i in range(-16, 17):
+			var s := fposmod(base_s + float(step_i) * 0.25, length)
+			var p := curve.sample_baked(s, true)
+			var d2 := (p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz)
+			if d2 < best_d:
+				best_d = d2
+				refine_s = s
+		control_s[k] = refine_s
+
+func control_point_offsets() -> PackedFloat32Array:
+	return control_s
 
 func sample_transform(s: float) -> Transform3D:
 	var u := fposmod(s, length)
