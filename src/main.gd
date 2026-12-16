@@ -872,7 +872,7 @@ func _handle_continuous_input(dt: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN):
 			move_axis -= 1.0
 		if absf(move_axis) > 0.001:
-			cam_rig.free_move_forward(move_axis * 14.0 * dt)
+			cam_rig.free_move_height(move_axis * 10.0 * dt)
 	if key_bindings.is_pressed("throttle_up"):
 		train_sim.throttle = clampf(train_sim.throttle + dt * 0.55, 0.0, 1.0)
 	if key_bindings.is_pressed("throttle_down"):
@@ -1203,9 +1203,8 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				_cam_pointer_down = false
 				_cam_drag_moved = false
 				if was_blank_click:
-					var moved_to := cam_rig.free_click_move(mb.position)
-					if not is_nan(moved_to.x):
-						_sync_free_coord_to_camera(true)
+					# 开始平滑飞行到落点；坐标窗口在 _process 里随飞行过程跟随刷新
+					cam_rig.free_click_move(mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 			_exit_free_to_orbit()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:

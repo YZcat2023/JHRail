@@ -50,6 +50,13 @@ var free_yaw := 0.0
 var free_pitch := 0.0
 var free_fov := BASE_FOV
 var free_agl := 6.0
+# 自由视角点击地面后的平滑飞行 + 移动抖动
+var free_glide_active := false
+var free_glide_from := Vector3.ZERO
+var free_glide_to := Vector3.ZERO
+var free_glide_t := 0.0
+var free_glide_dur := 0.0
+var free_shake_clock := 0.0
 ## 地面高度采样回调：(x, z) -> y；由主场景注入地形高度，自由视角贴地移动用。
 var ground_height := Callable()
 var free_beacon: Node3D
@@ -151,6 +158,8 @@ func _enter_free_state(label: String, ground_pos: Vector3) -> void:
 	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
 	free_agl = clampf(free_pos.y - _free_ground_y(free_pos.x, free_pos.z), 1.6, 120.0)
 	mode = Mode.FREE
+	free_glide_active = false
+	free_shake_clock = 0.0
 	cancel_hold()
 	hover_target = -1
 	hover_coupler_gap = -1
@@ -178,7 +187,30 @@ func _apply_free_pose() -> void:
 		return
 	cam.fov = free_fov
 	var dir := _free_look_dir()
-	_apply_look(free_pos, free_pos + dir)
+	var pos := free_pos
+	var look := free_pos + dir
+	if free_glide_active:
+		# 飞行途中带手扶式运动抖动：两端归零，中段最明显
+		var env := sin(clampf(free_glide_t, 0.0, 1.0) * PI)
+		if env > 0.0001:
+			var right := Vector3(cos(free_yaw), 0.0, -sin(free_yaw))
+			var t := free_shake_clock
+			var jitter := right * (sin(t * 73.0) * 0.055) + Vector3.UP * (sin(t * 57.0 + 1.1) * 0.07)
+			pos += jitter * env
+			look += right * (sin(t * 67.0 + 0.4) * 0.22 * env) + Vector3.UP * (sin(t * 49.0 + 2.0) * 0.16 * env)
+	_apply_look(pos, look)
+
+## 推进点击空白地面后的平滑机位飞行（ease-in-out）与抖动时钟。
+func _advance_free_glide(dt: float) -> void:
+	if not free_glide_active:
+		return
+	free_shake_clock += dt
+	free_glide_t = minf(1.0, free_glide_t + dt / maxf(free_glide_dur, 0.01))
+	var k := free_glide_t * free_glide_t * (3.0 - 2.0 * free_glide_t)
+	free_pos = free_glide_from.lerp(free_glide_to, k)
+	if free_glide_t >= 1.0:
+		free_pos = free_glide_to
+		free_glide_active = false
 
 func free_drag(delta: Vector2) -> void:
 	if mode != Mode.FREE:
@@ -199,15 +231,16 @@ func _free_ground_y(x: float, z: float) -> float:
 		return float(ground_height.call(x, z))
 	return 0.0
 
-## 自由视角前进/后退（沿水平视线方向，即相机本地 Z 轴）；保持相对地面的高度。
-func free_move_forward(amount: float) -> void:
+## 自由视角升降（上下键）：只改高度（z/高度），水平位置不动；保持不等式离地 1.2~160 m。
+func free_move_height(amount: float) -> void:
 	if mode != Mode.FREE:
 		return
 	if absf(amount) < 0.00001:
 		return
-	var dir := Vector3(-sin(free_yaw), 0.0, -cos(free_yaw))
-	free_pos += dir * amount
-	free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
+	free_glide_active = false
+	var gy := _free_ground_y(free_pos.x, free_pos.z)
+	free_pos.y = clampf(free_pos.y + amount, gy + 1.2, gy + 160.0)
+	free_agl = free_pos.y - gy
 	_apply_free_pose()
 
 ## 自由视角点击空白地面：沿屏幕射线找到地面交点，把机位移到该点上方（保持相对地面高度与朝向）。
@@ -242,8 +275,16 @@ func free_click_move(screen_pos: Vector2) -> Vector3:
 		t += 1.5
 	if is_nan(hit.x):
 		return nan_pos
-	free_pos = Vector3(hit.x, hit.y + free_agl, hit.z)
-	_apply_free_pose()
+	var dest := Vector3(hit.x, hit.y + free_agl, hit.z)
+	var dist := free_pos.distance_to(dest)
+	if dist < 0.05:
+		return hit
+	free_glide_from = free_pos
+	free_glide_to = dest
+	free_glide_t = 0.0
+	free_glide_dur = clampf(dist / 22.0, 0.45, 2.4)
+	free_glide_active = true
+	free_shake_clock = 0.0
 	return hit
 
 ## 把坐标窗口挪到指定地面点（+0.06 m 贴地），可选同时改文字。
@@ -294,6 +335,7 @@ func focus_from_free(idx: int) -> bool:
 		return false
 	orbit_target = idx
 	mode = Mode.ORBIT
+	free_glide_active = false
 	_hide_free_beacon()
 	cancel_hold()
 	hover_target = -1
@@ -307,6 +349,7 @@ func exit_free() -> void:
 	if mode != Mode.FREE:
 		return
 	mode = Mode.ORBIT
+	free_glide_active = false
 	_hide_free_beacon()
 	cancel_hold()
 	hover_target = -1
@@ -702,6 +745,7 @@ func update(dt: float) -> void:
 	if cam == null or train_node == null or track == null:
 		return
 	if mode == Mode.FREE:
+		_advance_free_glide(dt)
 		_apply_free_pose()
 		if free_beacon != null and is_instance_valid(free_beacon) and free_beacon.visible:
 			free_beacon.face_camera(cam.global_position)
@@ -752,7 +796,7 @@ func get_focus_info() -> Dictionary:
 	var hint := ""
 	if mode == Mode.FREE:
 		vname = "自由视角"
-		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮缩放 · ↑/↓ 前后移动 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕" % free_coord_label
+		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮缩放 · ↑/↓ 升降高度 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕" % free_coord_label
 	elif mode == Mode.ORBIT:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:

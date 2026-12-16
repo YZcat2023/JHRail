@@ -1198,15 +1198,19 @@ func _test_camera_orbit_interior(main) -> void:
 	var body_sp: Vector2 = cam.unproject_position(tf0 * Vector3(0.0, 2.0, 0.0))
 	ok(rig.pick_vehicle_strict(body_sp) == picked_idx, "自由视角收紧拾取：点准车体中部仍能选中该车")
 
-	# --- 自由视角：上下键沿相机水平前向(Z)前后移动，保持离地高度 ---
+	# --- 自由视角：上下键只调整高度（离地高低），水平位置不动 ---
 	var fwd_xz := Vector3(-sin(rig.free_yaw), 0.0, -cos(rig.free_yaw))
 	var pos_before_move: Vector3 = rig.free_pos
 	var agl0: float = rig.free_agl
-	rig.free_move_forward(8.0)
-	ok(Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(pos_before_move.x, pos_before_move.z) + Vector2(fwd_xz.x, fwd_xz.z) * 8.0) < 0.2, "自由视角前进 8 m：沿视线水平前方移动")
-	var gy_move: float = main.field.height_at(rig.free_pos.x, rig.free_pos.z)
-	ok(absf((rig.free_pos.y - gy_move) - agl0) < 0.05, "自由视角前后移动保持相对地面高度不变 (AGL %.2f)" % agl0)
-	rig.free_move_forward(-8.0)
+	rig.free_move_height(4.0)
+	ok(absf(rig.free_pos.y - (pos_before_move.y + 4.0)) < 0.01 and Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(pos_before_move.x, pos_before_move.z)) < 0.0001, "自由视角 ↑ 升高 4 m：只改高度，水平位置不动")
+	ok(absf((rig.free_agl - agl0) - 4.0) < 0.01, "自由视角升高后离地高度同步增加 (AGL %.2f → %.2f)" % [agl0, rig.free_agl])
+	rig.free_move_height(-4.0)
+	ok(absf(rig.free_pos.y - pos_before_move.y) < 0.01 and absf(rig.free_agl - agl0) < 0.01, "自由视角 ↓ 降回原高度")
+	rig.free_move_height(-9999.0)
+	ok(rig.free_pos.y - main.field.height_at(rig.free_pos.x, rig.free_pos.z) >= 1.19 and absf(rig.free_agl - 1.2) < 0.05, "自由视角降低有下限：贴地不低于 1.2 m")
+	rig.free_move_height(agl0 - 1.2)
+	ok(absf(rig.free_pos.y - pos_before_move.y) < 0.05, "自由视角升回原高度")
 
 	# --- 自由视角：点击空白地面，机位移动到落点上方 ---
 	rig.free_drag(Vector2(0.0, 40.0))
@@ -1215,11 +1219,22 @@ func _test_camera_orbit_interior(main) -> void:
 	var ground_sp: Vector2 = cam.unproject_position(g_guess)
 	ok(ground_sp.x > 0.0 and ground_sp.x < 1600.0 and ground_sp.y > 0.0 and ground_sp.y < 900.0, "自由视角测试地面点落在屏幕内 (%s)" % str(ground_sp))
 	var fov_before_ground: float = rig.free_fov
+	var glide_start: Vector3 = rig.free_pos
 	_click_at(main, ground_sp)
 	ok(rig.mode == CameraRig.Mode.FREE, "自由视角点击空白地面不会退出自由视角")
+	ok(rig.free_glide_active and rig.free_pos.distance_to(glide_start) < 0.01, "点击空白地面不瞬移：开始时仍在原地并启动平滑飞行")
+	# 飞行中途：位置在起点与落点之间，且相机带运动抖动（相机位置偏离基准机位）
+	rig.update((rig.free_glide_dur) * 0.5)
+	var glide_mid: Vector3 = rig.free_pos
+	ok(glide_mid.distance_to(glide_start) > 0.5 and glide_mid.distance_to(rig.free_glide_to) > 0.5, "点击地面移动为渐进动画：中途机位在起终点之间")
+	ok(cam.global_position.distance_to(rig.free_pos) > 0.01, "点击地面飞行途中相机有运动抖动 (偏移 %.3f m)" % cam.global_position.distance_to(rig.free_pos))
+	rig.update(rig.free_glide_dur + 0.2)
+	ok(not rig.free_glide_active and rig.free_pos.distance_to(rig.free_glide_to) < 0.01, "平滑飞行结束到达落点上方")
 	ok(Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(g_guess.x, g_guess.z)) < 6.0, "自由视角点击空白地面：机位移到落点上方 (偏差 %.2f m)" % Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(g_guess.x, g_guess.z)))
+	ok(cam.global_position.distance_to(rig.free_pos) < 0.01, "飞行结束后抖动归零，相机稳定停在落点")
 	var gy_click: float = main.field.height_at(rig.free_pos.x, rig.free_pos.z)
 	ok(absf((rig.free_pos.y - gy_click) - rig.free_agl) < 0.05, "点击地面移动后仍保持相对地面高度")
+	main._sync_free_coord_to_camera()
 	ok(beacon.visible and Vector2(beacon.global_position.x, beacon.global_position.z).distance_to(Vector2(rig.free_pos.x, rig.free_pos.z)) < 0.01, "点击地面移动后贴地坐标窗口跟到新机位脚下")
 	ok(absf(rig.free_fov - fov_before_ground) < 0.01, "点击地面移动不改变缩放倍率")
 	main._reset_camera_pointer()
