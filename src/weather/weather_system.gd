@@ -10,7 +10,8 @@ var model: WeatherModel
 var env: Environment
 var sky_mat: PhysicalSkyMaterial
 var sky_dusk_mat: ProceduralSkyMaterial
-var _sky_uses_procedural := false
+var sky_twilight_mat: ShaderMaterial
+var _sky_mode := -1
 var world_env: WorldEnvironment
 var sun: DirectionalLight3D
 ## 第三方体积云：SunshineClouds3（MIT，addons/SunshineClouds3，Godot 4.8 Forward+ 合成器效果）。
@@ -113,6 +114,8 @@ func _build() -> void:
 	sky_dusk_mat.ground_curve = 0.08
 	sky_dusk_mat.sun_angle_max = 2.0
 	sky_dusk_mat.sun_curve = 0.18
+	sky_twilight_mat = ShaderMaterial.new()
+	sky_twilight_mat.shader = preload("res://src/weather/twilight_sky.gdshader")
 	env.sky.sky_material = sky_mat
 	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -251,25 +254,60 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 		return
 	# 云量：晴(cloud=0.04)→几乎无云；多云(0.34)→散云；阴(0.86)→接近满云盖；雨雪→满云盖
 	# （层 cloud_coverage=1，所以这里就是有效覆盖率：阴 0.86≈0.84，雨雪≈0.96~1.0）
+	# 低太阳时保留第三方云合成器来叠体积云，但关掉它自带的大气层：
+	# 晨昏区间那层大气会把场景天空整个覆盖成近纯黑，关掉后云下面露出的就是 JHRail 自己的晨昏天空。
+	var twilight_clouds := (day > 0.0 and day < 0.74) or (day <= 0.0 and low > 0.0)
+	var night_sky := day <= 0.0 and low <= 0.0
+	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5 or night_sky
+	# 晨昏光线斜掠：云顶受光面积变小，但天空仍有大片暖色。适当减少云量，别让低角度重叠的云把整片霞光盖死；
+	# 云高/云量在接近白天阈值前淡回原值，避免和白天大气模式交接时跳变。
+	var tw_amb_k := 0.0
+	var fade_night_k := 1.0
+	if twilight_clouds:
+		tw_amb_k = 1.0 - smoothstep(0.55, 0.74, day)
+		if day <= 0.0:
+			# 日落后渐入夜：晨昏补光随太阳沉入地平线以下淡出，避免云比天空亮到入夜才突然变暗。
+			fade_night_k = smoothstep(0.0, 0.35, low)
+	var tw_light_k := tw_amb_k * fade_night_k
 	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
+	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压死霞光的灰幕；
+	# 晨昏期间压低云量系数，白天再随大气重新接回（在白天阈值两侧连续，不跳云量）。
+	var cov_scale := 0.55
+	if not twilight_clouds and day > 0.0:
+		cov_scale = lerpf(0.55, 1.0, smoothstep(0.74, 0.92, day))
+	cov *= cov_scale
 	# 密度：云量越高越厚；雨雪再加厚压暗（全局 density 会乘到每层 density 上）
 	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
 	clouds3.coverage = cov
 	clouds3.density = dens
-	# 阴/雨/雪天不用第三方体积云合成器接管天空：它的布鲁内特大气会把整个天空染成深蓝。
-	# 直接摘掉合成器，让 JHRail 自己的程序化灰白雨幕天空（env.sky）与原光照完整生效。
-	# 浓雾天也用程序化灰白天空并摘掉第三方云合成器（ProceduralSky 下它会失去云层表现，只剩一片蓝）。
-	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5
 	var want_comp := null if use_gray_sky else _clouds3_comp
 	if world_env != null and world_env.compositor != want_comp:
 		world_env.compositor = want_comp
+	if clouds3.atmosphere_enabled == twilight_clouds:
+		clouds3.atmosphere_enabled = not twilight_clouds
 	# 云色：直接决定云的受光色（不再乘昼夜，亮度交给下面的灯光归一化统一控制）
+	var warm_t := 0.0
+	if twilight_clouds:
+		warm_t = clampf(1.0 - smoothstep(0.15, 0.58, day), 0.0, 1.0) * fade_night_k
 	var tint := Color(1.0, 1.0, 1.0)
 	tint = tint.lerp(Color(0.86, 0.89, 0.93), overcast_k * 0.85)
 	tint = tint.lerp(Color(0.62, 0.66, 0.72), precip_k * 0.75)
 	tint = tint.lerp(Color(1.0, 0.72, 0.50), low * 0.55 * (1.0 - precip_k * 0.7))
+	if twilight_clouds:
+		# 晨昏云：太阳越低越偏三文鱼粉/金橙，避免只靠白灰云顶或黑云底撑画面。
+		tint = tint.lerp(Color(1.0, 0.60, 0.44), warm_t * 0.85)
 	tint = tint.lerp(Color(0.88, 0.93, 1.0), flash * 0.85)
 	clouds3.cloud_tint = tint
+	# 晨昏关闭第三方大气后，云的天空/地面环境光来自固定比例；按霞光颜色补足环境光，
+	# 否则体积云只剩低角度直射，背光云体近黑。白天/夜间回到插件默认环境光参数。
+	var after_k := (1.0 - smoothstep(0.0, 0.18, day)) * clampf(low, 0.0, 1.0)
+	var amb_sky := Color(0.50, 0.50, 0.85).lerp(Color(0.95, 0.52, 0.62), warm_t)
+	var amb_ground := Color(1.0, 0.38, 0.18).lerp(Color(1.0, 0.28, 0.08), warm_t)
+	var def_amb := Color(1.0, 0.3889, 0.2614)
+	clouds3.ambient_color = def_amb.lerp(amb_sky, tw_light_k)
+	clouds3.ground_color = def_amb.lerp(amb_ground, tw_light_k)
+	clouds3.ambient_energy = lerpf(1.0, 3.0 + 2.2 * after_k, tw_light_k)
+	clouds3.ambient_ground_strength = lerpf(0.92, 1.0 + 0.10 * after_k, tw_light_k)
 	# 阴雨雪时 JHRail 把太阳直射压得很低（sun 0.17~0.42），但体积云还需要足够光才能看出体积与层次：
 	# 按“目标云受光强度 / 当前太阳有效能量”反推 CloudDirectionalLightSettings.energy_multiplier。
 	if _clouds3_light != null:
@@ -589,8 +627,13 @@ func _apply() -> void:
 	var night_hor := Color(0.025, 0.035, 0.07)
 	var top := night_top.lerp(day_top, day)
 	var hor := night_hor.lerp(day_hor, day)
-	top = top.lerp(dusk_top, low * 0.75)
-	hor = hor.lerp(dusk_hor, low * 0.85)
+	# 低太阳高度（含日出后、日落前）保留暖色晨昏层，不让朝霞只在太阳越过地平线后才出现。
+	var day_twilight := 0.0
+	if sin_elev > 0.0:
+		day_twilight = 1.0 - smoothstep(0.05, 0.58, sin_elev)
+	var warm_weight := maxf(low, day_twilight * 0.95)
+	top = top.lerp(dusk_top, clampf(warm_weight, 0.0, 1.0) * 0.72)
+	hor = hor.lerp(dusk_hor, clampf(warm_weight, 0.0, 1.0) * 0.86)
 	var ov_k := clampf((cloud - 0.15) / 0.85, 0.0, 1.0)
 	var overcast_k := smoothstep(0.25, 0.92, cloud)
 	var precip_k := clampf(maxf(rain, snow), 0.0, 1.0)
@@ -614,12 +657,18 @@ func _apply() -> void:
 	hor *= dim
 	var fog_col := hor.lerp(Color(0.75, 0.78, 0.82), 0.35 * day)
 
-	# 白天阴/雨天不再用 PhysicalSky 的蓝天散射，直接切到程序化灰白雨幕天空。
+	# 天空三态：高太阳用 PhysicalSky；低太阳用可调晨昏天空（含日出后/日落前的暖色层）；
+	# 夜间和阴雨雾天用程序化灰天/夜空。
 	var overcast_day_sky := day > 0.02 and (overcast_k > 0.55 or precip_k > 0.06 or fog_k > 0.5)
-	var use_procedural := sin_elev <= 0.0 or overcast_day_sky
-	if use_procedural != _sky_uses_procedural:
-		_sky_uses_procedural = use_procedural
-		env.sky.sky_material = sky_dusk_mat if use_procedural else sky_mat
+	var gray_sky := overcast_day_sky or gray_k > 0.45
+	var sky_mode := 2
+	if not gray_sky and day >= 0.74:
+		sky_mode = 0
+	elif not gray_sky and sin_elev > -0.25:
+		sky_mode = 1
+	if sky_mode != _sky_mode:
+		_sky_mode = sky_mode
+		env.sky.sky_material = sky_twilight_mat if sky_mode == 1 else (sky_mat if sky_mode == 0 else sky_dusk_mat)
 
 	# 浑浊度：晴天通透(1.2) → 多云(3.2) → 阴雨雪(8~12)；清晨/黄昏略增霾感
 	var turb := lerpf(1.4, 2.8, smoothstep(0.05, 0.40, cloud))
@@ -658,6 +707,22 @@ func _apply() -> void:
 	# 地平线下半区与雾色一致；阴云夜（如傍晚雷暴）略托亮到深灰蓝，避免树后出现一条纯黑带
 	var dusk_ground_hor := fog_col.lerp(Color(0.19, 0.21, 0.25), overcast_k * (1.0 - day) * 0.65)
 	sky_dusk_mat.ground_horizon_color = dusk_ground_hor
+	# 接近白天阈值前，把晨昏渐变收束到与白天大气天空相近的蓝青色，避免 07:45 前后天空突然从粉紫跳到深蓝。
+	if sky_mode == 1:
+		var hi_k := smoothstep(0.48, 0.74, day)
+		top = top.lerp(Color(0.05, 0.25, 0.41), hi_k)
+		hor = hor.lerp(Color(0.38, 0.46, 0.46), hi_k)
+	sky_twilight_mat.set_shader_parameter("zenith_color", top)
+	sky_twilight_mat.set_shader_parameter("horizon_color", hor)
+	sky_twilight_mat.set_shader_parameter("ground_horizon_color", dusk_ground_hor)
+	sky_twilight_mat.set_shader_parameter("ground_bottom_color", Color(0.03, 0.03, 0.035))
+	sky_twilight_mat.set_shader_parameter("sun_direction", sun_dir)
+	sky_twilight_mat.set_shader_parameter("sun_glow_color", Color(1.0, 0.56, 0.22).lerp(Color(1.0, 0.40, 0.12), 1.0 - day))
+	sky_twilight_mat.set_shader_parameter("anti_glow_color", Color(0.82, 0.33, 0.40).lerp(Color(0.66, 0.32, 0.52), 1.0 - day))
+	sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
+	sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
+	sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
+	sky_twilight_mat.set_shader_parameter("energy_multiplier", 1.0 + flash * 2.4)
 	env.background_energy_multiplier = 1.0 + flash * 2.4
 
 	# --- 太阳 / 夜间月光 / 闪电 ---
