@@ -52,7 +52,7 @@ func reset_catalog() -> void:
 	# 树 / 灌木 / 草全部来自第三方：树 = plugins/cosmo_trees（addons/cosmo_tree_gen），草 = OpenGrass。
 	# 这里只保留非植物道具。
 	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
-	var styles := ["灰墙瓦房", "夯土老屋", "木廊楼", "半敞砖棚", "水泥挑廊楼", "瓷砖两层楼", "瓷砖平房", "红砖阳台楼"]
+	var styles := ["灰墙瓦房", "夯土老屋", "木廊楼", "半敞砖棚", "水泥挑廊楼", "瓷砖两层楼", "瓷砖平房", "红砖阳台楼", "红砖全墙房", "瓷砖全墙楼"]
 	for kind in styles.size():
 		var id := "house" if kind == 0 else "house_%d" % kind
 		_register_builtin(id, PropMeshFactory.house_mesh.bind(kind), 1.0, "building", Vector2(0.93, 1.05), true)

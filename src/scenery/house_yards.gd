@@ -13,7 +13,7 @@ func populate(chunks: Array, pads: Array, field: TerrainField, world_seed: int) 
 		locations[Vector2(pad.x, pad.z)] = pad
 	for chunk in chunks:
 		for item in chunk.layout:
-			if item.type not in ["house", "house_1", "house_2", "house_3", "house_4", "house_5", "house_6", "house_7"]:
+			if item.type not in ["house", "house_1", "house_2", "house_3", "house_4", "house_5", "house_6", "house_7", "house_8", "house_9"]:
 				continue
 			var xf: Transform3D = item.transform
 			if xf.basis.get_scale().abs().length_squared() > 3.31 or xf.origin.y > field.height_at(xf.origin.x, xf.origin.z) + 0.1:

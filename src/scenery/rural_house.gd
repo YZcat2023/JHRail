@@ -2,9 +2,9 @@ extends RefCounted
 
 # Reference order: rendered cottage, earth, timber gallery, shed, concrete,
 # two-storey tiled, tiled bungalow, red brick. Dimensions in metres.
-const WIDTHS := [8.2,9.6,9.4,6.8,9.2,8.8,9.0,8.4]
-const DEPTHS := [5.6,5.3,5.8,4.5,5.6,6.0,5.7,5.8]
-const RISES := [1.15,1.55,1.35,1.05,0.,0.,0.,1.55]
+const WIDTHS := [8.2,9.6,9.4,6.8,9.2,8.8,9.0,8.4,8.6,9.0]
+const DEPTHS := [5.6,5.3,5.8,4.5,5.6,6.0,5.7,5.8,5.5,5.8]
+const RISES := [1.15,1.55,1.35,1.05,0.,0.,0.,1.55,1.4,1.35]
 const FINISH := preload("res://src/scenery/rural_surface.gdshader")
 var groups := {}
 var style: int
@@ -148,10 +148,10 @@ func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMe
 	style = kind
 	var w := width if width>0 else float(WIDTHS[kind])
 	var z := (depth if depth>0 else float(DEPTHS[kind]))/2
-	var floors := 2 if kind in [2,4,5,7] else 1
+	var floors := 2 if kind in [2,4,5,7,9] else 1
 	var top := .4+floors*3.1
-	wood = texture(3,'514139' if kind!=7 else '435748')
-	trim = texture(3,['665045','463325','513731','483324','76392e','65493e','873f40','465b47'][kind])
+	wood = texture(3,'514139' if kind not in [7,8,9] else ('435748' if kind==7 else '4b3c33'))
+	trim = texture(3,['665045','463325','513731','483324','76392e','65493e','873f40','465b47','4a3930','4f4038'][kind])
 	cement = texture(5,'a49e91')
 	brick = texture(1,'ae6844')
 	wall = texture(0,'b6afa0')
@@ -159,6 +159,8 @@ func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMe
 	if kind==2: wall=texture(0,'d0b591')
 	if kind in [3,7]: wall=brick
 	if kind==5: wall=texture(0,'a39e91')
+	if kind==8: wall=brick
+	if kind==9: wall=texture(2,'d8cbb4')
 	glass=PropMeshFactory.mat(Color('394b56'),.2,.23)
 	box(cement,0,.2,0,w+.13,.4,z*2+.12)
 	box(wall,0,(top+.4)/2,-z+.12,w,top-.4,.24)
