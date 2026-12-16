@@ -549,19 +549,28 @@ func _rebuild_instances(center: Vector2) -> void:
 			if mask_at(bx + jx0, bz + jz0) < 0.66:
 				continue
 			var crop0: Dictionary = Catalog.CROPS[int((fields[oi0] as Dictionary)["crop_idx"])]
-			var prob := clampf(pow(spacing / maxf(float(crop0.get("spacing", 1.8)), 0.5), 2.0) * dens_scale, 0.0, 3.0)
-			var copies := mini(int(ceil(prob)), 3)
+			var spacing0 := maxf(float(crop0.get("spacing", 1.8)), 0.25)
+			var max_copies := maxi(int(crop0.get("max_copies", 3)), 1)
+			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale, 0.0, float(max_copies))
+			var dense := max_copies > 3
+			if dense:
+				# 密植作物（水稻）：近景全密度，远处按距离降到稀疏，兼顾写实与帧率。
+				var dc := sqrt(dxc * dxc + dzc * dzc) / radius
+				prob *= lerpf(1.0, float(crop0.get("far_density", 0.2)), smoothstep(0.28, 0.76, dc))
+			var copies := int(ceil(prob))
+			var spread := spacing * (0.98 if dense else 0.86)
+			var reuse_owner := dense and float(cls0[1]) > spacing * 3.0
 			for cpy in copies:
 				var is_extra := cpy >= int(floor(prob))
 				if is_extra and _hash01(gx, gz, 31 + cpy) > (prob - floor(prob)):
 					continue
-				var px := bx + (_hash01(gx, gz, 47 + cpy * 7) - 0.5) * spacing * 0.86
-				var pz := bz + (_hash01(gx, gz, 59 + cpy * 7) - 0.5) * spacing * 0.86
+				var px := bx + (_hash01(gx, gz, 47 + cpy * 7) - 0.5) * spread
+				var pz := bz + (_hash01(gx, gz, 59 + cpy * 7) - 0.5) * spread
 				var dx := px - center.x
 				var dz := pz - center.y
 				if dx * dx + dz * dz > r2:
 					continue
-				var cls := cls0 if cpy == 0 else classify_at(px, pz)
+				var cls := cls0 if (cpy == 0 or reuse_owner) else classify_at(px, pz)
 				var oi := int(cls[0])
 				if oi < 0 or float(cls[1]) < 1.75:
 					continue

@@ -107,10 +107,10 @@ void fragment() {
 	dry_soil = mix(dry_soil, vec3(0.48, 0.39, 0.22), stubble * (1.0 - paddy));
 
 	// 水田：泥面 + 浅水反射。
-	vec3 mud = dry_soil * vec3(0.56, 0.62, 0.58);
-	float water_l = smoothstep(0.22, 0.72, wave + (mid - 0.5) * 0.25);
-	vec3 water_col = mix(vec3(0.075, 0.105, 0.085), vec3(0.18, 0.24, 0.20), mid);
-	vec3 paddy_col = mix(mud, water_col, water_l * 0.72);
+	vec3 mud = dry_soil * vec3(0.42, 0.50, 0.40);
+	float water_l = smoothstep(0.30, 0.84, wave + (mid - 0.5) * 0.32);
+	vec3 water_col = mix(vec3(0.045, 0.072, 0.055), vec3(0.095, 0.145, 0.110), mid);
+	vec3 paddy_col = mix(mud, water_col, 0.34 + water_l * 0.34);
 
 	vec3 col = mix(dry_soil, paddy_col, paddy);
 
@@ -130,7 +130,7 @@ void fragment() {
 	col = mix(col, vec3(0.68, 0.74, 0.82), clamp(frost, 0.0, 1.0) * 0.18);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.94, 0.67, w), 0.22, paddy * water_l * 0.90);
-	SPECULAR = mix(mix(0.22, 0.38, w), 0.62, paddy * water_l);
+	ROUGHNESS = mix(mix(0.94, 0.67, w), 0.36, paddy * water_l * 0.82);
+	SPECULAR = mix(mix(0.22, 0.38, w), 0.38, paddy * water_l);
 	ALPHA = clamp(mask, 0.0, 1.0);
 }

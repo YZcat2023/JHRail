@@ -59,22 +59,29 @@ static func _cereal(b: B, crop: Dictionary, g: Dictionary) -> void:
 			b.sphere(top + dir * 0.07 + Vector3(0, 0.09, 0), float(g.get("plume", 0.2)) * 0.32, fc, 2, Vector3(0.85, 1.7, 0.85), 4, 6)
 
 static func _rice(b: B, crop: Dictionary, g: Dictionary) -> void:
+	## 一蔸稻丛：多分蘖细长叶片从蔸心向四周披垂 + 穗顶弯垂的金色稻穗。
 	var rng := _rng(crop)
 	var h := float(crop.get("height", 0.96))
 	var gc: Color = Catalog.color3(crop.get("leaf"))
+	var gc2: Color = gc.darkened(0.12)
 	var fc: Color = Catalog.color3(crop.get("fruit_color"))
-	var blades := int(g.get("blades", 10))
+	var blades := int(g.get("blades", 26))
 	for i in blades:
-		var yaw := rng.randf() * TAU
+		var yaw := TAU * float(i) / float(maxi(blades, 1)) + rng.randf_range(-0.32, 0.32)
 		var dir := Vector3(cos(yaw), 0.0, sin(yaw))
-		var base := Vector3(rng.randf_range(-0.07, 0.07), 0.0, rng.randf_range(-0.07, 0.07))
-		b.blade(base, dir, h * rng.randf_range(0.68, 1.0), rng.randf_range(0.034, 0.048), rng.randf_range(0.62, 0.92), gc, 0, 5)
-	var panicles := int(g.get("panicles", 5))
+		var rad := rng.randf_range(0.012, 0.115)
+		var base := dir * rad + Vector3(rng.randf_range(-0.02, 0.02), 0.0, rng.randf_range(-0.02, 0.02))
+		var lean := rng.randf_range(0.24, 0.72) * (0.62 + 0.65 * rad / 0.115)
+		var bh := h * rng.randf_range(0.72, 1.16)
+		var bw := rng.randf_range(0.011, 0.017)
+		b.blade(base, dir, bh, bw, lean, gc if (i % 3) != 0 else gc2, 0, 4)
+	var panicles := int(g.get("panicles", 10))
 	for i in panicles:
-		var yaw := TAU * (float(i) / float(maxi(panicles, 1))) + rng.randf_range(-0.35, 0.35)
+		var yaw := TAU * float(i) / float(maxi(panicles, 1)) + rng.randf_range(-0.28, 0.28)
 		var dir := Vector3(cos(yaw), 0.0, sin(yaw))
-		var top := Vector3(rng.randf_range(-0.05, 0.05), h * rng.randf_range(0.76, 0.92), rng.randf_range(-0.05, 0.05))
-		b.panicle(top, dir, 0.36 + rng.randf_range(-0.05, 0.07), fc, 13)
+		var rad := rng.randf_range(0.015, 0.085)
+		var base := dir * rad + Vector3(0.0, h * rng.randf_range(0.58, 0.80), 0.0)
+		b.droop_head(base, yaw, rng.randf_range(0.17, 0.25), rng.randf_range(0.030, 0.040), fc, 2, 4, rng.randf_range(0.72, 1.02))
 
 static func _rapeseed(b: B, crop: Dictionary, g: Dictionary) -> void:
 	var rng := _rng(crop)
@@ -490,6 +497,26 @@ class B extends RefCounted:
 			_grid(rows, nrms, color, part, ts)
 		if awn > 0.0:
 			blade(base + d * length * 0.34 + Vector3(0, length * 0.78, 0), d, awn, maxf(width * 0.10, 0.006), 0.18, color.lightened(0.12), part, 2)
+
+	## 下垂穗头：两片交叉窄面，先上扬后弯垂，低面数表现水稻/谷子穗。
+	func droop_head(base: Vector3, yaw: float, length: float, width: float, color: Color, part: int = 2, segs: int = 4, droop: float = 0.9) -> void:
+		var d := Vector3(cos(yaw), 0, sin(yaw))
+		var side := Vector3(-d.z, 0, d.x)
+		for plane in 2:
+			var sdir := side if plane == 0 else d
+			var rows: Array = []
+			var nrms: Array = []
+			var ts: Array = []
+			for i in segs + 1:
+				var t := float(i) / float(segs)
+				var center := base + d * (length * (0.30 * t + 0.58 * t * t * droop)) + Vector3(0, length * (0.64 * t - 0.88 * t * t * droop), 0)
+				var prof := 0.26 + 0.74 * sin(PI * clampf(t * 0.94 + 0.05, 0.0, 1.0))
+				var halfw := maxf(width * 0.5 * prof, 0.004)
+				rows.append([center - sdir * halfw, center + sdir * halfw])
+				var nn := (Vector3.UP * 0.62 + side * (0.55 if plane == 0 else -0.55) + d * 0.22).normalized()
+				nrms.append([nn, nn])
+				ts.append(t)
+			_grid(rows, nrms, color, part, ts)
 
 	func panicle(top: Vector3, dir: Vector3, length: float, color: Color, grains: int = 12) -> void:
 		var d := Vector3(dir.x, 0, dir.z).normalized()

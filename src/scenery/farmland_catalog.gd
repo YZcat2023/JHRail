@@ -8,9 +8,9 @@ extends RefCounted
 const SEASON_NAMES := ["春", "夏", "秋", "冬"]
 
 const CROPS := [
-	{"id": "rice", "name": "水稻", "group": "主粮", "archetype": "rice", "height": 0.96, "spacing": 1.75, "weight": 16, "row": true, "row_spacing": 0.55,
+	{"id": "rice", "name": "水稻", "group": "主粮", "archetype": "rice", "height": 0.96, "spacing": 0.42, "weight": 16, "row": true, "row_spacing": 0.55, "max_copies": 34, "far_density": 0.16,
 		"leaf": [0.24, 0.46, 0.14], "mature": [0.68, 0.53, 0.18], "fruit_color": [0.86, 0.70, 0.31], "flower": [0.86, 0.82, 0.52], "soil": [0.24, 0.19, 0.12],
-		"stages": [0.44, 0.88, 1.0, 0.0], "bloom": [0.0, 0.0, 0.0, 0.0], "fruit": [0.12, 0.68, 1.0, 0.0], "ripe": [0.0, 0.22, 1.0, 0.0], "geom": {"blades": 10, "panicles": 5}},
+		"stages": [0.44, 0.88, 1.0, 0.0], "bloom": [0.0, 0.0, 0.0, 0.0], "fruit": [0.12, 0.68, 1.0, 0.0], "ripe": [0.0, 0.22, 1.0, 0.0], "geom": {"blades": 26, "panicles": 10}},
 	{"id": "winter_wheat", "name": "冬小麦", "group": "主粮", "archetype": "cereal", "height": 0.92, "spacing": 1.9, "weight": 15, "row": true, "row_spacing": 0.24,
 		"leaf": [0.27, 0.49, 0.16], "mature": [0.73, 0.58, 0.23], "fruit_color": [0.82, 0.67, 0.31], "flower": [0.75, 0.72, 0.42], "soil": [0.31, 0.22, 0.15],
 		"stages": [0.72, 1.0, 0.28, 0.22], "bloom": [0.35, 0.25, 0.0, 0.0], "fruit": [0.38, 1.0, 0.0, 0.0], "ripe": [0.0, 1.0, 0.0, 0.0], "winter_fallow": 0.18, "geom": {"blades": 12, "ears": 6, "blade_width": 0.032, "lean": 0.42}},
