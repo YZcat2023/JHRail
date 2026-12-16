@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://d2keogdhkn6m8"
 path.s3tc="res://.godot/imported/ballast.png-9902e9d045965199f439a35d92cc7aed.s3tc.ctex"
+path.etc2="res://.godot/imported/ballast.png-9902e9d045965199f439a35d92cc7aed.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/textures/terrain/ballast.png"
-dest_files=["res://.godot/imported/ballast.png-9902e9d045965199f439a35d92cc7aed.s3tc.ctex"]
+dest_files=["res://.godot/imported/ballast.png-9902e9d045965199f439a35d92cc7aed.s3tc.ctex", "res://.godot/imported/ballast.png-9902e9d045965199f439a35d92cc7aed.etc2.ctex"]
 
 [params]
 

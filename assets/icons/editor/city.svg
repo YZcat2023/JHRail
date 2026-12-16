@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <title>城市</title>
+  <path d="M3 20.5h18"/>
+  <path d="M5 20.5V9.2l4.2-2.6v13.9"/>
+  <path d="M9.2 20.5V4.2l5.4 2.6v13.7"/>
+  <path d="M14.6 20.5V11l4.4 2.4v7.1"/>
+  <path d="M6.6 12.4h1.2M6.6 15.4h1.2M11.4 8.2h1.4M11.4 11.6h1.4M11.4 15h1.4M16.4 14.6h1"/>
+</svg>

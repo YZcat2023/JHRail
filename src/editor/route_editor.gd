@@ -13,6 +13,7 @@ const TABS := [
 	{"id": "vegetation", "name": "绿植", "icon": "vegetation"},
 	{"id": "signal", "name": "信号", "icon": "signal"},
 	{"id": "water", "name": "水系", "icon": "water"},
+	{"id": "city", "name": "城市", "icon": "city"},
 	{"id": "environment", "name": "环境", "icon": "environment"},
 ]
 const TAB_SUBTITLES := {
@@ -22,6 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "自动闭塞分区数量与首架信号机偏移。",
 	"water": "挖坑 / 抬升 / 湖泊 / 河流起点终点；水位、浑浊度、流速与风浪实时联动。",
+	"city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
 	"environment": "线路默认环境基线：时刻、季节、气温、天气、积雪、风与时间流速。各项互相独立。",
 }
 const CATEGORY_NAMES := {
@@ -71,6 +73,11 @@ var _ground_dirty := false
 var _ground_last_ms := 0
 var _scenery_dirty := false
 var _scenery_last_ms := 0
+var _city_dirty := false
+var _city_last_ms := 0
+var city_canvas: JHRailCityAreaCanvas
+var _city_side_host: VBoxContainer
+var selected_city := -1
 var _train_preview_dirty := false
 var _train_preview_last := 0
 
@@ -366,6 +373,10 @@ func _process(delta: float) -> void:
 		_scenery_last_ms = Time.get_ticks_msec()
 		if main_ref != null and main_ref.has_method("apply_editor_scenery"):
 			main_ref.apply_editor_scenery(doc)
+	if _city_dirty and Time.get_ticks_msec() - _city_last_ms > 200:
+		_city_dirty = false
+		_city_last_ms = Time.get_ticks_msec()
+		_preview_city()
 	if active_tab == "water" and water_system != null and water_field != null:
 		if water_cam != null:
 			water_system.camera_world_pos = water_cam.global_position
@@ -387,6 +398,8 @@ func _rebuild_panel() -> void:
 		panel_content.remove_child(c)
 		c.queue_free()
 	plan = null
+	city_canvas = null
+	_city_side_host = null
 	stat_labels.clear()
 	point_label = null
 	_scenery_results_host = null
@@ -407,6 +420,7 @@ func _rebuild_panel() -> void:
 		"vegetation": _build_vegetation_panel(panel_content)
 		"signal": _build_signal_panel(panel_content)
 		"water": _build_water_panel(panel_content)
+		"city": _build_city_panel(panel_content)
 		"environment": _build_environment_panel(panel_content)
 	panel_scroll.set_deferred("scroll_vertical", 0)
 
@@ -1391,3 +1405,143 @@ func _preview_env() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_environment"):
 		main_ref.apply_editor_environment(doc.env)
 	_set_status("环境基线已应用：%s · %d°C · 积雪 %.0f cm" % [String(JHRailRouteDoc.SEASON_NAMES[clampi(int(doc.env.get("season", 0)), 0, 3)]), int(round(float(doc.env.get("temp_c", 0.0)))), float(doc.env.get("snow_cm", 0.0))])
+
+# ---------------------------------------------------------------- 8. 随机城市
+func _city_area_list() -> Array:
+	if doc == null:
+		return []
+	var raw = doc.city.get("areas", [])
+	if not (raw is Array):
+		raw = []
+		doc.city["areas"] = raw
+	return raw
+
+func _build_city_panel(parent: VBoxContainer) -> void:
+	var h := JHRailEditorKit.make_hbox(parent, 16, true)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var areas := _city_area_list()
+	selected_city = clampi(selected_city, -1, areas.size() - 1)
+	city_canvas = JHRailCityAreaCanvas.new()
+	city_canvas.fonts = fonts
+	city_canvas.custom_minimum_size = Vector2(600, 520)
+	city_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	city_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	city_canvas.set_data(areas, doc.control_points, selected_city)
+	city_canvas.selection_changed.connect(_on_city_select)
+	city_canvas.areas_changed.connect(_on_city_areas_changed)
+	h.add_child(city_canvas)
+	_city_side_host = JHRailEditorKit.make_vbox(h, 10)
+	_city_side_host.custom_minimum_size = Vector2(330, 0)
+	_city_side_host.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_fill_city_side()
+
+func _fill_city_side() -> void:
+	if _city_side_host == null or not is_instance_valid(_city_side_host):
+		return
+	for c in _city_side_host.get_children():
+		_city_side_host.remove_child(c)
+		c.queue_free()
+	var right := _city_side_host
+	var areas := _city_area_list()
+	var intro := _make_section(right, "只在框内生成", "按住左键在左侧平面图上拖出矩形，就只在这个矩形里随机生成 1990s–2000s 旧城商铺街或建筑工地：逐块压模方砖人行道（含破损/翘砖/缺砖）、临街商铺、运行时参数化随机招牌（虚构店名 + 000-xxxx 虚构号段）。不会越出矩形。")
+	intro.add_child(JHRailEditorKit.make_label(fonts, "矩形最小 18 m × 18 m；亮线是铁路线路，城市会自动避开铁路与公路。", 11, JHRailEditorKit.COL_FAINT, false, true))
+
+	var list_sec := _make_section(right, "已划定的城市区域（%d）" % areas.size(), "点「选中」或直接在画布上点矩形，可调整风格、密度或重掷外观。")
+	if areas.is_empty():
+		list_sec.add_child(JHRailEditorKit.make_label(fonts, "还没有区域：在左侧画布上拖一个矩形试试。", 12, JHRailEditorKit.COL_MUTED, false, true))
+	for i in areas.size():
+		var a: Dictionary = areas[i] as Dictionary
+		var row := JHRailEditorKit.make_hbox(list_sec, 8)
+		var w := float(a.get("x1", 0.0)) - float(a.get("x0", 0.0))
+		var d := float(a.get("z1", 0.0)) - float(a.get("z0", 0.0))
+		var st_name := String(CitySystem.AREA_STYLE_NAMES.get(String(a.get("style", "auto")), "自动"))
+		var lbl := JHRailEditorKit.make_label(fonts, "区域 %d · %.0f×%.0f m · %s" % [i + 1, w, d, st_name], 12, JHRailEditorKit.COL_TEXT, i == selected_city, false, true)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		var idx := i
+		var sel_btn := _make_pill(row, "已选中" if i == selected_city else "选中", i == selected_city, func(): _on_city_select(idx))
+		sel_btn.custom_minimum_size = Vector2(74, 28)
+
+	var sel_sec := _make_section(right, "选中区域设置", "风格决定这片街区是旧城商铺街还是整片建筑工地；密度控制店铺之间留空。")
+	if selected_city >= 0 and selected_city < areas.size():
+		var cur: Dictionary = areas[selected_city] as Dictionary
+		var style_opts: Array = []
+		for sid in CitySystem.AREA_STYLES:
+			style_opts.append({"id": String(sid), "name": String(CitySystem.AREA_STYLE_NAMES.get(String(sid), String(sid)))})
+		var row2 := JHRailEditorKit.make_hbox(sel_sec, 8)
+		row2.add_child(JHRailEditorKit.make_label(fonts, "区域风格", 12, JHRailEditorKit.COL_MUTED))
+		_make_dropdown(row2, style_opts, String(cur.get("style", "auto")), func(value: String): _on_city_style(value), 200)
+		_add_slider(sel_sec, "建筑密度", 0.4, 1.6, 0.05, float(cur.get("density", 1.0)), "%.2f ×", func(v: float): _on_city_density(v))
+		var btn_row := JHRailEditorKit.make_hbox(sel_sec, 8)
+		var reseed_btn := _make_pill(btn_row, "重掷外观", false, func(): _on_city_reseed())
+		reseed_btn.custom_minimum_size = Vector2(108, 30)
+		var del_btn := _make_pill(btn_row, "删除区域", false, func(): _on_city_delete())
+		del_btn.custom_minimum_size = Vector2(108, 30)
+	else:
+		sel_sec.add_child(JHRailEditorKit.make_label(fonts, "先在画布上点一个矩形，或拖出一个新矩形。", 12, JHRailEditorKit.COL_MUTED, false, true))
+
+	var act_sec := _make_section(right, "生成", "改完风格 / 密度 / 重掷后会自动重建；也可以手动立即生成。")
+	var apply_btn := _make_pill(act_sec, "立即生成 / 应用", true, func(): _preview_city())
+	apply_btn.custom_minimum_size = Vector2(150, 32)
+
+func _sync_city_to_doc() -> void:
+	if doc == null:
+		return
+	doc.set_city_areas(_city_area_list())
+	if city_canvas != null and is_instance_valid(city_canvas):
+		city_canvas.set_data(_city_area_list(), doc.control_points, selected_city)
+
+func _on_city_select(idx: int) -> void:
+	selected_city = clampi(idx, -1, _city_area_list().size() - 1)
+	if city_canvas != null and is_instance_valid(city_canvas):
+		city_canvas.select(selected_city)
+	_fill_city_side()
+
+func _on_city_areas_changed() -> void:
+	_sync_city_to_doc()
+	selected_city = clampi(selected_city, -1, _city_area_list().size() - 1)
+	if city_canvas != null and is_instance_valid(city_canvas):
+		city_canvas.set_data(_city_area_list(), doc.control_points, selected_city)
+	_fill_city_side()
+	_preview_city()
+
+func _on_city_style(style_id: String) -> void:
+	var areas := _city_area_list()
+	if selected_city < 0 or selected_city >= areas.size():
+		return
+	(areas[selected_city] as Dictionary)["style"] = style_id if CitySystem.AREA_STYLES.has(style_id) else "auto"
+	_sync_city_to_doc()
+	_fill_city_side()
+	_preview_city()
+
+func _on_city_density(v: float) -> void:
+	var areas := _city_area_list()
+	if selected_city < 0 or selected_city >= areas.size():
+		return
+	(areas[selected_city] as Dictionary)["density"] = clampf(v, 0.4, 1.6)
+	_city_dirty = true
+
+func _on_city_reseed() -> void:
+	var areas := _city_area_list()
+	if selected_city < 0 or selected_city >= areas.size():
+		return
+	var v := int(Time.get_ticks_usec() ^ (randi() & 0x7fffffff)) & 0x7fffffff
+	(areas[selected_city] as Dictionary)["variant"] = v if v != 0 else 1
+	_sync_city_to_doc()
+	_fill_city_side()
+	_preview_city()
+
+func _on_city_delete() -> void:
+	var areas := _city_area_list()
+	if selected_city < 0 or selected_city >= areas.size():
+		return
+	areas.remove_at(selected_city)
+	selected_city = clampi(selected_city, -1, areas.size() - 1)
+	_sync_city_to_doc()
+	_fill_city_side()
+	_preview_city()
+
+func _preview_city() -> void:
+	if main_ref != null and main_ref.has_method("apply_editor_city"):
+		main_ref.apply_editor_city(doc)
+	_set_status("随机城市已应用：%d 个区域（只在框内生成）" % _city_area_list().size())

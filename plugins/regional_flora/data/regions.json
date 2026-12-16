@@ -1,0 +1,4012 @@
+{
+  "schema_version": 1,
+  "survey_date": "2026-12-16",
+  "title": "中国四区铁路沿线代表植被参数化目录",
+  "methodology_note": "物种清单综合铁路路域植被/边坡恢复文献、GBIF 中国及目标区域省级出现记录、iNaturalist 分类与参考图核对。区域记录数用于适生分布佐证，不代表某条铁路逐公里实测；华北/华南/西南/东北各收录 16 种代表植被。木本由 Cosmo Tree Gen 参数化生成，草本由 OpenGrass 3 层群落参数呈现。 每种木本另附花期、花部尺寸、花色与先花后叶/风媒属性（据《中国植物志》/Flora of China 核对），并对引种、保护、有毒及分布存疑项加注。",
+  "regions": [
+    {
+      "name": "华北铁路沿线",
+      "provinces": [
+        "北京",
+        "天津",
+        "河北",
+        "山西",
+        "内蒙古中南部"
+      ],
+      "climate": "暖温带半湿润—半干旱季风气候，平原与山地交错",
+      "route_id": "jinghu_2000",
+      "route_label": "京沪 2000（华北—华东方向）",
+      "cli_alias": "north_china",
+      "evidence": [
+        {
+          "type": "铁路路域文献",
+          "title": "包满铁路沿线植被资源调查",
+          "source": "铁道劳动安全卫生与环保, 2009",
+          "note": "摘要记载沿线草地群落由针茅、黄沙蒿、羊草、糙隐草、冷蒿、苔草等组成；用于华北—内蒙古草原方向背景核对。"
+        },
+        {
+          "type": "分布核验",
+          "source": "GBIF occurrence/search（country=CN，stateProvince 分面）与 iNaturalist 分类页",
+          "note": "逐种核对北京/天津/河北/山西/内蒙古等省级出现记录；表中保留区域记录数与来源ID。"
+        },
+        {
+          "type": "适生参考",
+          "title": "Study on Revegetation and Plant Selection for Rock Slope in North China",
+          "source": "Subgrade Engineering, 2012",
+          "note": "华北铁路/公路岩质边坡植被恢复与植物选择原则背景。"
+        }
+      ],
+      "id": "north_china",
+      "species": [
+        {
+          "id": "maobaiyang",
+          "name_cn": "毛白杨",
+          "latin": "Populus × tomentosa",
+          "form": "tree",
+          "archetype": "broad_fastigiate",
+          "gbif": {
+            "key": 3040195,
+            "cn_occurrences": 455,
+            "region_occurrences": 91,
+            "region_provinces": {
+              "北京": 34,
+              "河北": 32,
+              "Beijing": 12,
+              "山西": 9,
+              "Hebei": 2,
+              "Tianjin": 1,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 1505266,
+            "common_name": "毛白杨",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/56866390/square.jpg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            8,
+            15
+          ],
+          "crown_ratio": 0.68,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.9,
+            1.0,
+            0.83
+          ],
+          "deciduous": true,
+          "weight": 2.8,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "柔荑花序长约10 cm；无花被",
+            "diameter_cm": 0.0,
+            "color": "黄绿/灰白",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒柔荑花序下垂，花不显眼"
+          }
+        },
+        {
+          "id": "hanliu",
+          "name_cn": "旱柳",
+          "latin": "Salix matsudana",
+          "form": "tree",
+          "archetype": "weeping",
+          "gbif": {
+            "key": 5372934,
+            "cn_occurrences": 1286,
+            "region_occurrences": 300,
+            "region_provinces": {
+              "河北": 129,
+              "山西": 63,
+              "北京": 58,
+              "内蒙古": 41,
+              "Beijing": 6,
+              "Beijing Shi": 2,
+              "Shanxi": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 58316,
+            "common_name": "垂柳",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/21231731/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            7,
+            12
+          ],
+          "crown_ratio": 1.08,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.98,
+            1.04,
+            0.82
+          ],
+          "deciduous": true,
+          "weight": 2.6,
+          "flower": {
+            "period": "4月",
+            "months": [
+              4
+            ],
+            "size": "柔荑花序长1.5–3 cm；无花瓣",
+            "diameter_cm": 0.0,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒柔荑花序，不显眼"
+          }
+        },
+        {
+          "id": "guohuai",
+          "name_cn": "国槐",
+          "latin": "Styphnolobium japonicum",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 2963569,
+            "cn_occurrences": 1357,
+            "region_occurrences": 159,
+            "region_provinces": {
+              "山西": 57,
+              "河北": 30,
+              "Beijing Municipality": 27,
+              "北京": 26,
+              "Hebei": 7,
+              "Beijing": 6,
+              "Shanxi": 4,
+              "内蒙古": 1,
+              "山西省": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 53945,
+            "common_name": "槐",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/21952068/square.jpg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            7,
+            12
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.86,
+            0.98,
+            0.79
+          ],
+          "deciduous": true,
+          "weight": 2.8,
+          "flower": {
+            "period": "7–8月",
+            "months": [
+              7,
+              8
+            ],
+            "size": "圆锥花序顶生，单花长约1.5 cm",
+            "diameter_cm": 1.5,
+            "color": "黄白/乳白",
+            "kind": "none",
+            "showy": true,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏花，非春季；花小但花序密集"
+          }
+        },
+        {
+          "id": "cihuai",
+          "name_cn": "刺槐",
+          "latin": "Robinia pseudoacacia",
+          "form": "tree",
+          "archetype": "broad_airy",
+          "gbif": {
+            "key": 5352251,
+            "cn_occurrences": 900,
+            "region_occurrences": 127,
+            "region_provinces": {
+              "Beijing": 68,
+              "北京": 15,
+              "山西": 12,
+              "河北": 10,
+              "Hebei": 7,
+              "Shanxi": 6,
+              "Tianjin": 6,
+              "内蒙古": 2,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 56088,
+            "common_name": "刺槐",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/37431398/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            7,
+            13
+          ],
+          "crown_ratio": 0.95,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.97,
+            1.04,
+            0.84
+          ],
+          "deciduous": true,
+          "weight": 2.4,
+          "flower": {
+            "period": "4–6月（盛花4–5月）",
+            "months": [
+              4,
+              5,
+              6
+            ],
+            "size": "下垂总状花序长10–20 cm；单花白色约2 cm",
+            "diameter_cm": 2.0,
+            "color": "白色",
+            "kind": "raceme",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": true,
+            "note": "成串下垂白花，芳香；华北常见引种栽培",
+            "inflorescence_cm": 15
+          },
+          "provenance": "原产北美；华北广泛栽培/归化"
+        },
+        {
+          "id": "cebai",
+          "name_cn": "侧柏",
+          "latin": "Platycladus orientalis",
+          "form": "tree",
+          "archetype": "conifer_scale",
+          "gbif": {
+            "key": 2684855,
+            "cn_occurrences": 2745,
+            "region_occurrences": 339,
+            "region_provinces": {
+              "山西": 119,
+              "Beijing": 107,
+              "河北": 52,
+              "北京": 35,
+              "Hebei": 9,
+              "内蒙古": 9,
+              "Shanxi": 6,
+              "Shanxi (山西)": 1,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 135659,
+            "common_name": "侧柏",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/114662945/square.jpeg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            4,
+            8
+          ],
+          "crown_ratio": 0.56,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.29,
+            0.42,
+            0.27
+          ],
+          "deciduous": false,
+          "weight": 2.2,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "球花极小约2–3 mm",
+            "diameter_cm": 0.2,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼"
+          }
+        },
+        {
+          "id": "zisuihuai",
+          "name_cn": "紫穗槐",
+          "latin": "Amorpha fruticosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 5357407,
+            "cn_occurrences": 881,
+            "region_occurrences": 185,
+            "region_provinces": {
+              "山西": 73,
+              "Beijing": 47,
+              "河北": 31,
+              "北京": 14,
+              "Hebei": 7,
+              "内蒙古": 7,
+              "Beijing Municipality": 2,
+              "Tianjin": 2,
+              "Shanxi": 1,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 57356,
+            "common_name": "紫穗槐",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/3976234/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.0,
+            2.2
+          ],
+          "crown_ratio": 0.9,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.88,
+            0.98,
+            0.86
+          ],
+          "deciduous": true,
+          "weight": 1.8,
+          "flower": {
+            "period": "5–6月（花果期可至10月）",
+            "months": [
+              5,
+              6
+            ],
+            "size": "穗状花序长7–15 cm；单花旗瓣6–7 mm",
+            "diameter_cm": 0.7,
+            "color": "蓝紫/深紫",
+            "kind": "spike",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "直立密穗，远看紫蓝色",
+            "inflorescence_cm": 11
+          },
+          "provenance": "原产北美；引种栽培（护坡、绿肥）"
+        },
+        {
+          "id": "jingtiao",
+          "name_cn": "荆条",
+          "latin": "Vitex negundo var. heterophylla",
+          "form": "shrub",
+          "archetype": "shrub_erect",
+          "gbif": {
+            "key": 3903978,
+            "cn_occurrences": 1068,
+            "region_occurrences": 511,
+            "region_provinces": {
+              "Beijing": 188,
+              "山西": 135,
+              "河北": 97,
+              "北京": 53,
+              "Hebei": 21,
+              "Shanxi": 6,
+              "天津": 5,
+              "Tianjin": 4,
+              "Shanxi (山西)": 1,
+              "内蒙古": 1
+            },
+            "status": "SYNONYM"
+          },
+          "inat": {
+            "taxon_id": null,
+            "common_name": null,
+            "photo_url": null,
+            "photo_license": null
+          },
+          "height_m": [
+            1.0,
+            2.2
+          ],
+          "crown_ratio": 0.88,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.84,
+            0.97,
+            0.79
+          ],
+          "deciduous": true,
+          "weight": 1.7,
+          "flower": {
+            "period": "6–8月（南方可4–5月）",
+            "months": [
+              6,
+              7,
+              8
+            ],
+            "size": "圆锥花序长10–20（–27）cm；单花小，淡紫",
+            "diameter_cm": 0.6,
+            "color": "淡紫",
+            "kind": "none",
+            "showy": true,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏花，花序大但单花小；非春季"
+          }
+        },
+        {
+          "id": "suanzao",
+          "name_cn": "酸枣",
+          "latin": "Ziziphus jujuba var. spinosa",
+          "form": "shrub",
+          "archetype": "shrub_spiny",
+          "gbif": {
+            "key": 4928539,
+            "cn_occurrences": 685,
+            "region_occurrences": 312,
+            "region_provinces": {
+              "Beijing": 93,
+              "山西": 93,
+              "河北": 65,
+              "北京": 31,
+              "内蒙古": 18,
+              "Hebei": 7,
+              "Shanxi": 2,
+              "Beijing (北京|北京)": 1,
+              "Shanxi (山西)": 1,
+              "hebei": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": null,
+            "common_name": null,
+            "photo_url": null,
+            "photo_license": null
+          },
+          "height_m": [
+            1.0,
+            2.0
+          ],
+          "crown_ratio": 0.84,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.78,
+            0.91,
+            0.73
+          ],
+          "deciduous": true,
+          "weight": 1.5,
+          "flower": {
+            "period": "6–7月",
+            "months": [
+              6,
+              7
+            ],
+            "size": "花径约5 mm，黄绿色",
+            "diameter_cm": 0.5,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏花，花小不显眼"
+          }
+        },
+        {
+          "id": "chengliu",
+          "name_cn": "柽柳",
+          "latin": "Tamarix chinensis",
+          "form": "shrub",
+          "archetype": "shrub_feathery",
+          "gbif": {
+            "key": 2874696,
+            "cn_occurrences": 762,
+            "region_occurrences": 187,
+            "region_provinces": {
+              "河北": 59,
+              "山西": 50,
+              "北京": 41,
+              "内蒙古": 14,
+              "Beijing": 13,
+              "天津": 5,
+              "Hebei": 3,
+              "Shanxi": 1,
+              "Tianjin": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 1560974,
+            "common_name": null,
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/137518407/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.2,
+            3.0
+          ],
+          "crown_ratio": 0.82,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.82,
+            0.95,
+            0.83
+          ],
+          "deciduous": true,
+          "weight": 1.6,
+          "flower": {
+            "period": "4–5月，6–9月可二次开花",
+            "months": [
+              4,
+              5
+            ],
+            "size": "总状花序长3–6 cm；单花约2 mm",
+            "diameter_cm": 0.2,
+            "color": "粉红",
+            "kind": "spike",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "粉红花穗远看如粉雾",
+            "inflorescence_cm": 4.5
+          }
+        },
+        {
+          "id": "shaji",
+          "name_cn": "沙棘",
+          "latin": "Hippophae rhamnoides",
+          "form": "shrub",
+          "archetype": "shrub_spiny",
+          "gbif": {
+            "key": 3039285,
+            "cn_occurrences": 1894,
+            "region_occurrences": 339,
+            "region_provinces": {
+              "山西": 148,
+              "河北": 71,
+              "Beijing": 50,
+              "Hebei": 31,
+              "内蒙古": 25,
+              "Shanxi": 9,
+              "北京": 2,
+              "Inner Mongolia": 1,
+              "Inner Mongolia Autonomous Region": 1,
+              "Shanxi Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 163812,
+            "common_name": "沙棘",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/358631916/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.0,
+            2.5
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.92,
+            1.0,
+            0.91
+          ],
+          "deciduous": true,
+          "weight": 1.7,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "花径约3 mm，淡黄；雌雄异株风媒",
+            "diameter_cm": 0.3,
+            "color": "淡黄",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "花小不显眼；春季观果为秋后宿存橙黄果"
+          }
+        },
+        {
+          "id": "baiyangcao",
+          "name_cn": "白羊草",
+          "latin": "Bothriochloa ischaemum",
+          "form": "herb",
+          "archetype": "grass_plume",
+          "gbif": {
+            "key": 2704102,
+            "cn_occurrences": 1204,
+            "region_occurrences": 221,
+            "region_provinces": {
+              "山西": 84,
+              "河北": 76,
+              "北京": 32,
+              "内蒙古": 9,
+              "Hebei": 8,
+              "Beijing": 6,
+              "Shanxi": 3,
+              "Beijing Municipality": 2,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 75842,
+            "common_name": "白羊草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/53225840/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "plume"
+        },
+        {
+          "id": "bingcao",
+          "name_cn": "冰草",
+          "latin": "Agropyron cristatum",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 2705196,
+            "cn_occurrences": 1163,
+            "region_occurrences": 292,
+            "region_provinces": {
+              "内蒙古": 186,
+              "河北": 42,
+              "山西": 23,
+              "Shanxi": 11,
+              "内蒙古自治区": 9,
+              "Inner Mongolia": 8,
+              "Hebei": 5,
+              "北京": 3,
+              "Inner Mongolia Autonomous Region": 1,
+              "Road to livestock commune, 10km NE of Xilinhot, Inner Mongol ia": 1,
+              "Road to livestock commune, 22km NE of Xilinhot, Inner Mongol ia": 1,
+              "Road to livestock commune, 7km NE of Xilinhot, Inner Mongoli a": 1,
+              "Road to livestock commune, 90km NE of Xilinhot, Inner Mongol ia": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 75309,
+            "common_name": "冰草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/9151982/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "huangbeicao",
+          "name_cn": "黄背草",
+          "latin": "Themeda japonica",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 4126066,
+            "cn_occurrences": 716,
+            "region_occurrences": 89,
+            "region_provinces": {
+              "河北": 38,
+              "北京": 24,
+              "山西": 21,
+              "内蒙古": 2,
+              "Beijing": 1,
+              "Beijing (北京|北京)": 1,
+              "Hebei": 1,
+              "Shanxi": 1
+            },
+            "status": "SYNONYM"
+          },
+          "inat": {
+            "taxon_id": 208571,
+            "common_name": "阿拉伯黄背草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/171287912/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "yinchenhao",
+          "name_cn": "茵陈蒿",
+          "latin": "Artemisia capillaris",
+          "form": "herb",
+          "archetype": "herb_branching",
+          "gbif": {
+            "key": 3120722,
+            "cn_occurrences": 764,
+            "region_occurrences": 73,
+            "region_provinces": {
+              "河北": 29,
+              "北京": 13,
+              "山西": 12,
+              "Hebei": 6,
+              "Shanxi": 4,
+              "内蒙古": 4,
+              "Beijing": 2,
+              "Inner Mongolia Autonomous Region": 1,
+              "Shanxi (山西)": 1,
+              "Tianjin": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 452402,
+            "common_name": "茵陈蒿",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/173813987/square.jpeg",
+            "photo_license": "cc0"
+          },
+          "layer": "forb"
+        },
+        {
+          "id": "cheqian",
+          "name_cn": "车前",
+          "latin": "Plantago asiatica",
+          "form": "herb",
+          "archetype": "herb_rosette",
+          "gbif": {
+            "key": 9118978,
+            "cn_occurrences": 3307,
+            "region_occurrences": 230,
+            "region_provinces": {
+              "山西": 90,
+              "河北": 62,
+              "内蒙古": 48,
+              "北京": 16,
+              "Beijing": 7,
+              "内蒙古自治区": 3,
+              "Hebei": 1,
+              "Inner Mongolia Autonomous Region": 1,
+              "Shanxi": 1,
+              "天津": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 501675,
+            "common_name": "车前草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/59895393/square.jpeg",
+            "photo_license": "cc0"
+          },
+          "layer": "forb"
+        },
+        {
+          "id": "zihuamuxu",
+          "name_cn": "紫花苜蓿",
+          "latin": "Medicago sativa",
+          "form": "herb",
+          "archetype": "legume_low",
+          "gbif": {
+            "key": 9151957,
+            "cn_occurrences": 2780,
+            "region_occurrences": 444,
+            "region_provinces": {
+              "Beijing": 116,
+              "山西": 100,
+              "内蒙古": 87,
+              "河北": 61,
+              "Hebei": 33,
+              "北京": 29,
+              "Shanxi": 7,
+              "Tianjin": 4,
+              "天津": 3,
+              "Hebei Sheng": 2,
+              "Beijing Municipality": 1,
+              "Nei Mongol-Inner Mongolia": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 1093263,
+            "common_name": "苜蓿种团",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/137689977/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "forb"
+        }
+      ],
+      "grass_layers": [
+        {
+          "role": "matrix",
+          "label": "旱生禾草垫层",
+          "species": [
+            "bingcao",
+            "huangbeicao"
+          ],
+          "preset": "steppe",
+          "density": 95.0,
+          "blade_height": 0.52,
+          "blade_width": 0.014,
+          "clumping": 0.52,
+          "dryness": 0.36,
+          "root_color": [
+            0.16,
+            0.14,
+            0.06
+          ],
+          "tip_color": [
+            0.55,
+            0.62,
+            0.28
+          ],
+          "dry_color": [
+            0.78,
+            0.66,
+            0.34
+          ],
+          "seed_heads": 0.08,
+          "head_shape": 0,
+          "head_color": [
+            0.86,
+            0.76,
+            0.46
+          ],
+          "head_color_2": [
+            0.78,
+            0.65,
+            0.36
+          ],
+          "arch": 0.62,
+          "flexibility": 1.0,
+          "tile_size": 8.0
+        },
+        {
+          "role": "plume",
+          "label": "高草穗层",
+          "species": [
+            "baiyangcao"
+          ],
+          "preset": "feather_grass",
+          "density": 34.0,
+          "blade_height": 0.76,
+          "blade_width": 0.011,
+          "clumping": 0.72,
+          "dryness": 0.48,
+          "root_color": [
+            0.18,
+            0.16,
+            0.07
+          ],
+          "tip_color": [
+            0.6,
+            0.6,
+            0.34
+          ],
+          "dry_color": [
+            0.8,
+            0.72,
+            0.46
+          ],
+          "seed_heads": 0.26,
+          "head_shape": 1,
+          "head_color": [
+            0.9,
+            0.85,
+            0.68
+          ],
+          "head_color_2": [
+            0.8,
+            0.72,
+            0.5
+          ],
+          "arch": 0.82,
+          "flexibility": 1.1,
+          "tile_size": 10.0
+        },
+        {
+          "role": "forb",
+          "label": "杂类草花层",
+          "species": [
+            "yinchenhao",
+            "cheqian",
+            "zihuamuxu"
+          ],
+          "preset": "wildflowers",
+          "density": 14.0,
+          "blade_height": 0.3,
+          "blade_width": 0.02,
+          "clumping": 0.55,
+          "dryness": 0.18,
+          "root_color": [
+            0.07,
+            0.13,
+            0.04
+          ],
+          "tip_color": [
+            0.36,
+            0.52,
+            0.2
+          ],
+          "dry_color": [
+            0.62,
+            0.58,
+            0.3
+          ],
+          "seed_heads": 0.14,
+          "head_shape": 3,
+          "head_color": [
+            0.92,
+            0.82,
+            0.28
+          ],
+          "head_color_2": [
+            0.62,
+            0.32,
+            0.7
+          ],
+          "arch": 0.35,
+          "flexibility": 0.7,
+          "tile_size": 11.0
+        }
+      ],
+      "counts": {
+        "tree": 5,
+        "shrub": 5,
+        "herb": 6
+      },
+      "species_count": 16
+    },
+    {
+      "name": "华南铁路沿线",
+      "provinces": [
+        "广东",
+        "广西",
+        "海南"
+      ],
+      "climate": "南亚热带—热带季风气候，高温多雨、干湿季分明",
+      "route_id": "guangnan_2001",
+      "route_label": "粤海/南广方向（guangnan_2001）",
+      "cli_alias": "south_china",
+      "evidence": [
+        {
+          "type": "铁路路域文献",
+          "title": "铁路工程绿色通道建设发展现状、问题与建议——基于南广铁路建设实践",
+          "source": "2015",
+          "note": "华南铁路绿色通道与路域植被恢复背景（摘要层面）。"
+        },
+        {
+          "type": "铁路路域文献",
+          "title": "合(肥)—武(汉)铁路安徽段高速铁路景观生态绿化模式探讨",
+          "source": "2009",
+          "note": "铁路景观生态绿化模式背景参考。"
+        },
+        {
+          "type": "分布核验",
+          "source": "GBIF occurrence/search（广东/广西/海南省级分面）与 iNaturalist 分类页",
+          "note": "逐种核对区域出现记录；香樟在 GBIF 使用 Camphora officinarum 命名，华南记录较少，但为华南城市与路域常见栽培/野生种。"
+        }
+      ],
+      "id": "south_china",
+      "species": [
+        {
+          "id": "mumian",
+          "name_cn": "木棉",
+          "latin": "Bombax ceiba",
+          "form": "tree",
+          "archetype": "broad_pagoda",
+          "gbif": {
+            "key": 3152226,
+            "cn_occurrences": 326,
+            "region_occurrences": 89,
+            "region_provinces": {
+              "Guangdong": 27,
+              "海南": 22,
+              "Hainan": 21,
+              "广东": 10,
+              "广西": 7,
+              "Guangxi": 2
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 68313,
+            "common_name": "木棉",
+            "photo_url": "https://static.inaturalist.org/photos/544497494/square.jpg",
+            "photo_license": null
+          },
+          "height_m": [
+            8,
+            16
+          ],
+          "crown_ratio": 1.15,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.9,
+            1.0,
+            0.8
+          ],
+          "deciduous": true,
+          "weight": 2.8,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "花径约10 cm（可达10–15 cm）；花瓣长8–10 cm",
+            "diameter_cm": 12.0,
+            "color": "大红/橙红",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "单生枝顶，先花后叶，春季最醒目大花"
+          }
+        },
+        {
+          "id": "rongshu",
+          "name_cn": "榕树",
+          "latin": "Ficus microcarpa",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 7467639,
+            "cn_occurrences": 753,
+            "region_occurrences": 360,
+            "region_provinces": {
+              "Guangdong": 193,
+              "广西": 60,
+              "广东": 58,
+              "海南": 40,
+              "Hainan": 3,
+              "Guangxi": 2,
+              "Guangdong Sheng": 1,
+              "Guangxi Province": 1,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 1,
+              "Guangxi Zhuangzu Zizhiqu": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 54982,
+            "common_name": "细叶榕",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/59896114/square.jpeg",
+            "photo_license": "cc0"
+          },
+          "height_m": [
+            7,
+            13
+          ],
+          "crown_ratio": 1.32,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.68,
+            0.85,
+            0.69
+          ],
+          "deciduous": false,
+          "weight": 3.0,
+          "flower": {
+            "period": "5–6月",
+            "months": [
+              5,
+              6
+            ],
+            "size": "隐头花序；榕果径6–8 mm",
+            "diameter_cm": 0.7,
+            "color": "黄绿/粉红",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "隐头花序不显眼，观果为主"
+          }
+        },
+        {
+          "id": "xiangzhang",
+          "name_cn": "香樟",
+          "latin": "Camphora officinarum",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 7357147,
+            "cn_occurrences": 203,
+            "region_occurrences": 7,
+            "region_provinces": {
+              "Guangdong": 7
+            },
+            "status": "SYNONYM"
+          },
+          "inat": {
+            "taxon_id": 1591063,
+            "common_name": "樟",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/245245724/square.jpeg",
+            "photo_license": "cc-by-sa"
+          },
+          "height_m": [
+            7,
+            14
+          ],
+          "crown_ratio": 1.06,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.82,
+            0.98,
+            0.73
+          ],
+          "deciduous": false,
+          "weight": 2.8,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "圆锥花序长3.5–7 cm；单花长约3 mm",
+            "diameter_cm": 0.3,
+            "color": "黄绿/绿白",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": true,
+            "note": "花小不显眼，但芳香"
+          },
+          "caveat": "GBIF 华南记录仅 7 条；华南多为城市/路域栽培，天然分布以长江以南山地为主"
+        },
+        {
+          "id": "maweisong",
+          "name_cn": "马尾松",
+          "latin": "Pinus massoniana",
+          "form": "tree",
+          "archetype": "conifer_pine",
+          "gbif": {
+            "key": 5285215,
+            "cn_occurrences": 2503,
+            "region_occurrences": 290,
+            "region_provinces": {
+              "广东": 155,
+              "广西": 98,
+              "Guangdong": 25,
+              "Guangxi Zhuang": 4,
+              "Guangxi": 2,
+              "Guangxi (廣西省)": 2,
+              "Guangdong (廣東|广东)": 1,
+              "Guangxi Province": 1,
+              "Guangxi Zhuangzu Zizhiqu": 1,
+              "海南": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 135786,
+            "common_name": "马尾松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/257258530/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            12,
+            20
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.32,
+            0.47,
+            0.3
+          ],
+          "deciduous": false,
+          "weight": 2.7,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼"
+          }
+        },
+        {
+          "id": "mumahuang",
+          "name_cn": "木麻黄",
+          "latin": "Casuarina equisetifolia",
+          "form": "tree",
+          "archetype": "conifer_feathery",
+          "gbif": {
+            "key": 2891930,
+            "cn_occurrences": 227,
+            "region_occurrences": 62,
+            "region_provinces": {
+              "广东": 29,
+              "Guangdong": 10,
+              "Hainan": 5,
+              "广西": 5,
+              "Guangdong Province (廣東省)": 4,
+              "Guangxi": 4,
+              "海南": 4,
+              "Guangdong Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 62888,
+            "common_name": "木麻黄",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/16450498/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            8,
+            15
+          ],
+          "crown_ratio": 0.8,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.5,
+            0.63,
+            0.45
+          ],
+          "deciduous": false,
+          "weight": 2.3,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "雄花序棒状长1–4 cm；无花瓣",
+            "diameter_cm": 0.5,
+            "color": "黄褐/红褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒柔荑状花序，不显眼；观树形"
+          },
+          "provenance": "原产澳大利亚及太平洋岛屿；华南沿海栽培"
+        },
+        {
+          "id": "taiwanxiangsi",
+          "name_cn": "台湾相思",
+          "latin": "Acacia confusa",
+          "form": "tree",
+          "archetype": "broad_acacia",
+          "gbif": {
+            "key": 2978466,
+            "cn_occurrences": 476,
+            "region_occurrences": 170,
+            "region_provinces": {
+              "Guangdong": 59,
+              "广东": 50,
+              "广西": 39,
+              "Guangxi": 9,
+              "海南": 8,
+              "Hainan": 2,
+              "Guangxi Province": 1,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 1,
+              "Guangxi Zhuangzu Zizhiqu": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 47444,
+            "common_name": "台湾相思",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/422846695/square.jpeg",
+            "photo_license": "cc0"
+          },
+          "height_m": [
+            5.0,
+            12.0
+          ],
+          "crown_ratio": 1.02,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.72,
+            0.91,
+            0.72
+          ],
+          "deciduous": false,
+          "weight": 1.9,
+          "flower": {
+            "period": "3–10月（盛花4–5月）",
+            "months": [
+              4,
+              5
+            ],
+            "size": "头状花序球形，径约1 cm（0.7–1 cm）",
+            "diameter_cm": 1.0,
+            "color": "金黄",
+            "kind": "puff",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": true,
+            "note": "金黄色小球成簇，微香；常绿乔木"
+          },
+          "form_note": "《中国植物志》为常绿乔木（6–15 m）；园林/路域亦可修剪呈灌木状，本目录按乔木收录",
+          "provenance": "原产中国台湾、菲律宾；华南沿海常见栽培/逸生"
+        },
+        {
+          "id": "jiazhutao",
+          "name_cn": "夹竹桃",
+          "latin": "Nerium oleander",
+          "form": "shrub",
+          "archetype": "shrub_oleander",
+          "gbif": {
+            "key": 3169756,
+            "cn_occurrences": 578,
+            "region_occurrences": 102,
+            "region_provinces": {
+              "Guangdong": 62,
+              "广东": 14,
+              "Guangxi": 8,
+              "广西": 7,
+              "Hainan": 6,
+              "Guangdong(广东)": 3,
+              "Guangdong Prov.": 1,
+              "Guangxi(广西)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 47563,
+            "common_name": "夹竹桃",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/392455529/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.5,
+            3.5
+          ],
+          "crown_ratio": 0.8,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.67,
+            0.85,
+            0.69
+          ],
+          "deciduous": false,
+          "weight": 1.8,
+          "flower": {
+            "period": "几乎全年，夏秋最盛（春季亦开）",
+            "months": [
+              4,
+              5
+            ],
+            "size": "花径约3 cm；重瓣裂片2–3.5 cm",
+            "diameter_cm": 3.0,
+            "color": "粉红/红/白",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "聚伞花序顶生，花大而艳；全株有毒"
+          },
+          "provenance": "原产伊朗—印度一带；南方栽培",
+          "toxicity": "全株有毒（含强心苷），切勿误食或触碰汁液"
+        },
+        {
+          "id": "taojinniang",
+          "name_cn": "桃金娘",
+          "latin": "Rhodomyrtus tomentosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 3179997,
+            "cn_occurrences": 1021,
+            "region_occurrences": 608,
+            "region_provinces": {
+              "广东": 211,
+              "广西": 146,
+              "Guangdong": 120,
+              "海南": 79,
+              "Hainan": 26,
+              "Guangxi": 17,
+              "Hainan (海南)": 3,
+              "Guangdong Sheng": 2,
+              "Guangdong (廣東|广东)": 1,
+              "Guangdong (廣東省)": 1,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 1,
+              "Hainan Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 132698,
+            "common_name": "桃金娘",
+            "photo_url": "https://static.inaturalist.org/photos/76826234/square.jpg",
+            "photo_license": null
+          },
+          "height_m": [
+            0.8,
+            1.8
+          ],
+          "crown_ratio": 0.95,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.8,
+            0.97,
+            0.76
+          ],
+          "deciduous": false,
+          "weight": 1.7,
+          "flower": {
+            "period": "4–5月（华南可4–6月）",
+            "months": [
+              4,
+              5
+            ],
+            "size": "花径2–4 cm；花瓣长1.3–2 cm，5瓣",
+            "diameter_cm": 3.0,
+            "color": "玫瑰红/粉红",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "单生叶腋，春季显著花"
+          }
+        },
+        {
+          "id": "gangsong",
+          "name_cn": "岗松",
+          "latin": "Baeckea frutescens",
+          "form": "shrub",
+          "archetype": "shrub_feathery",
+          "gbif": {
+            "key": 3187799,
+            "cn_occurrences": 551,
+            "region_occurrences": 408,
+            "region_provinces": {
+              "广东": 198,
+              "广西": 101,
+              "Guangdong": 62,
+              "海南": 26,
+              "Guangdong Sheng": 6,
+              "Hainan": 6,
+              "Guangxi": 5,
+              "Guangxi (廣西壯族自治區|广西壮族自治区)": 2,
+              "Guangdong (廣東省)": 1,
+              "Hainan Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 427988,
+            "common_name": "岗松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/27059053/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            0.3,
+            1.5
+          ],
+          "crown_ratio": 0.85,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.84,
+            0.98,
+            0.82
+          ],
+          "deciduous": false,
+          "weight": 1.6,
+          "flower": {
+            "period": "5–8月（夏秋）",
+            "months": [
+              6,
+              7,
+              8
+            ],
+            "size": "花径仅2–3 mm，白色",
+            "diameter_cm": 0.25,
+            "color": "白色",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏秋小花，不显眼"
+          }
+        },
+        {
+          "id": "chesangzi",
+          "name_cn": "车桑子",
+          "latin": "Dodonaea viscosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 5421144,
+            "cn_occurrences": 790,
+            "region_occurrences": 161,
+            "region_provinces": {
+              "海南": 87,
+              "Hainan": 43,
+              "广东": 16,
+              "Guangdong": 6,
+              "广西": 4,
+              "Guangdong (廣東省)": 2,
+              "Guangdong Sheng": 1,
+              "Guangxi": 1,
+              "Hainan Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 122711,
+            "common_name": "车桑子",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/114508522/square.jpeg",
+            "photo_license": "cc-by-nc-sa"
+          },
+          "height_m": [
+            1.0,
+            2.5
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.95,
+            1.04,
+            0.83
+          ],
+          "deciduous": false,
+          "weight": 1.7,
+          "flower": {
+            "period": "秋末（9–11月）",
+            "months": [
+              10,
+              11
+            ],
+            "size": "花小约3 mm，无花瓣",
+            "diameter_cm": 0.3,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "春季所见为翅果（连翅宽1.8–2.5 cm），非花"
+          }
+        },
+        {
+          "id": "mang",
+          "name_cn": "芒",
+          "latin": "Miscanthus sinensis",
+          "form": "herb",
+          "archetype": "grass_plume",
+          "gbif": {
+            "key": 2706026,
+            "cn_occurrences": 1611,
+            "region_occurrences": 265,
+            "region_provinces": {
+              "广东": 89,
+              "广西": 61,
+              "Guangdong": 55,
+              "海南": 23,
+              "Guangxi": 7,
+              "Guangdong(广东)": 6,
+              "Hainan": 5,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 4,
+              "Guangdong Sheng": 3,
+              "Guangxi (廣西省)": 3,
+              "Guangxi(广西)": 3,
+              "Guangdong (廣東|广东)": 2,
+              "Guangdong (廣東省)": 1,
+              "Guangdong Province": 1,
+              "Guangxi Province": 1,
+              "Hainan(海南)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 165474,
+            "common_name": "芒",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/113871134/square.jpeg",
+            "photo_license": "cc0"
+          },
+          "layer": "plume"
+        },
+        {
+          "id": "leilu",
+          "name_cn": "类芦",
+          "latin": "Neyraudia reynaudiana",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 2705687,
+            "cn_occurrences": 933,
+            "region_occurrences": 270,
+            "region_provinces": {
+              "广东": 85,
+              "广西": 82,
+              "Guangdong": 46,
+              "海南": 27,
+              "Guangxi": 13,
+              "Hainan": 11,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 2,
+              "Hainan (海南)": 2,
+              "Guangdong Sheng": 1,
+              "Guangxi Zhuangzu Zizhiqu": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 165701,
+            "common_name": "类芦",
+            "photo_url": "https://static.inaturalist.org/photos/59035148/square.jpeg",
+            "photo_license": null
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "baimao",
+          "name_cn": "白茅",
+          "latin": "Imperata cylindrica",
+          "form": "herb",
+          "archetype": "grass_plume",
+          "gbif": {
+            "key": 8424006,
+            "cn_occurrences": 2118,
+            "region_occurrences": 361,
+            "region_provinces": {
+              "Guangdong": 101,
+              "广东": 93,
+              "广西": 76,
+              "海南": 41,
+              "Hainan": 34,
+              "Guangxi": 11,
+              "Guangdong Sheng": 2,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 1,
+              "Hainan (海南)": 1,
+              "Hainan Province": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 164056,
+            "common_name": "白茅",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/47625648/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "plume"
+        },
+        {
+          "id": "gouyagen",
+          "name_cn": "狗牙根",
+          "latin": "Cynodon dactylon",
+          "form": "herb",
+          "archetype": "grass_low",
+          "gbif": {
+            "key": 6109637,
+            "cn_occurrences": 955,
+            "region_occurrences": 126,
+            "region_provinces": {
+              "广西": 62,
+              "广东": 22,
+              "Guangdong": 20,
+              "海南": 12,
+              "Guangxi": 6,
+              "Hainan": 4
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 58371,
+            "common_name": "狗牙根",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/583408803/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "zhegucao",
+          "name_cn": "鹧鸪草",
+          "latin": "Eriachne pallescens",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 4136722,
+            "cn_occurrences": 131,
+            "region_occurrences": 63,
+            "region_provinces": {
+              "广东": 28,
+              "Guangdong": 18,
+              "海南": 6,
+              "广西": 4,
+              "Guangdong Sheng": 3,
+              "Guangxi": 2,
+              "Guangdong (廣東|广东)": 1,
+              "Guangxi Zhuang": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 369631,
+            "common_name": "鹧鸪草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/66217406/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "mangqi",
+          "name_cn": "芒萁",
+          "latin": "Dicranopteris pedata",
+          "form": "herb",
+          "archetype": "fern",
+          "gbif": {
+            "key": 5579308,
+            "cn_occurrences": 809,
+            "region_occurrences": 159,
+            "region_provinces": {
+              "Guangdong": 55,
+              "广东": 47,
+              "广西": 22,
+              "海南": 14,
+              "Hainan": 10,
+              "Guangxi Zhuang Autonomous Region (廣西壯族自治區)": 5,
+              "Guangxi": 4,
+              "Guangdong (廣東省)": 1,
+              "Guangdong Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 487143,
+            "common_name": "芒萁",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/493187625/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "understory"
+        }
+      ],
+      "grass_layers": [
+        {
+          "role": "matrix",
+          "label": "湿热常绿草垫层",
+          "species": [
+            "gouyagen",
+            "zhegucao",
+            "leilu"
+          ],
+          "preset": "meadow",
+          "density": 105.0,
+          "blade_height": 0.62,
+          "blade_width": 0.023,
+          "clumping": 0.4,
+          "dryness": 0.12,
+          "root_color": [
+            0.06,
+            0.14,
+            0.04
+          ],
+          "tip_color": [
+            0.3,
+            0.5,
+            0.17
+          ],
+          "dry_color": [
+            0.54,
+            0.62,
+            0.27
+          ],
+          "seed_heads": 0.07,
+          "head_shape": 0,
+          "head_color": [
+            0.72,
+            0.72,
+            0.42
+          ],
+          "head_color_2": [
+            0.58,
+            0.64,
+            0.32
+          ],
+          "arch": 0.48,
+          "flexibility": 0.95,
+          "tile_size": 8.0
+        },
+        {
+          "role": "plume",
+          "label": "高禾草穗层",
+          "species": [
+            "mang",
+            "baimao"
+          ],
+          "preset": "feather_grass",
+          "density": 36.0,
+          "blade_height": 0.96,
+          "blade_width": 0.012,
+          "clumping": 0.75,
+          "dryness": 0.38,
+          "root_color": [
+            0.12,
+            0.17,
+            0.06
+          ],
+          "tip_color": [
+            0.4,
+            0.56,
+            0.25
+          ],
+          "dry_color": [
+            0.82,
+            0.75,
+            0.5
+          ],
+          "seed_heads": 0.3,
+          "head_shape": 1,
+          "head_color": [
+            0.94,
+            0.9,
+            0.78
+          ],
+          "head_color_2": [
+            0.83,
+            0.79,
+            0.62
+          ],
+          "arch": 0.82,
+          "flexibility": 1.15,
+          "tile_size": 10.5
+        },
+        {
+          "role": "understory",
+          "label": "低矮蕨/草本层",
+          "species": [
+            "mangqi"
+          ],
+          "preset": "fescue_tussock",
+          "density": 16.0,
+          "blade_height": 0.34,
+          "blade_width": 0.013,
+          "clumping": 0.8,
+          "dryness": 0.18,
+          "root_color": [
+            0.08,
+            0.14,
+            0.07
+          ],
+          "tip_color": [
+            0.3,
+            0.48,
+            0.25
+          ],
+          "dry_color": [
+            0.58,
+            0.6,
+            0.36
+          ],
+          "seed_heads": 0.02,
+          "head_shape": 0,
+          "head_color": [
+            0.7,
+            0.68,
+            0.4
+          ],
+          "head_color_2": [
+            0.6,
+            0.6,
+            0.36
+          ],
+          "arch": 0.55,
+          "flexibility": 0.65,
+          "tile_size": 11.5
+        }
+      ],
+      "counts": {
+        "tree": 6,
+        "shrub": 4,
+        "herb": 6
+      },
+      "species_count": 16
+    },
+    {
+      "name": "西南铁路沿线",
+      "provinces": [
+        "四川",
+        "重庆",
+        "云南",
+        "贵州",
+        "西藏东部"
+      ],
+      "climate": "亚热带—高原山地气候，垂直地带性显著、干湿季明显",
+      "route_id": "chengyu_1999",
+      "route_label": "成渝 1999（西南方向）",
+      "cli_alias": "southwest",
+      "evidence": [
+        {
+          "type": "铁路路域文献",
+          "title": "拉林铁路沿线灌丛草地土壤理化性质及可蚀性K值研究",
+          "source": "高原农业, 2021, DOI 10.19707/j.cnki.jpa.2021.02.011",
+          "note": "拉林铁路沿线灌丛草地背景。"
+        },
+        {
+          "type": "铁路路域文献",
+          "title": "Plant species selection and adaptivity for vegetation restoration of alpine roadside slopes",
+          "source": "Chinese Journal of Applied Environmental Biology, 2016, DOI 10.3724/sp.j.1145.2016.01016",
+          "note": "青藏高原东部公路/铁路边坡恢复种：黑麦草、垂穗披碱草、紫苜蓿、草木犀；自然恢复灌木金露梅、黄花木。"
+        },
+        {
+          "type": "邻近山地路域参考",
+          "title": "波密县通麦-八盖公路沿线植物群落结构特征及其保护对策",
+          "source": "高原农业, 2019, DOI 10.19707/j.cnki.jpa.2019.03.002",
+          "note": "公路路域而非铁路；记载尼泊尔桤木、高山松、藏川杨、悬钩子、鸡骨柴、沿阶草、蛇莓等，用于西南山地物种补充。"
+        },
+        {
+          "type": "分布核验",
+          "source": "GBIF 四川/重庆/云南/贵州/西藏省级分面与 iNaturalist 分类页",
+          "note": "逐种核对区域出现记录。"
+        }
+      ],
+      "id": "southwest",
+      "species": [
+        {
+          "id": "yunnansong",
+          "name_cn": "云南松",
+          "latin": "Pinus yunnanensis",
+          "form": "tree",
+          "archetype": "conifer_pine",
+          "gbif": {
+            "key": 5285783,
+            "cn_occurrences": 1082,
+            "region_occurrences": 782,
+            "region_provinces": {
+              "四川": 276,
+              "云南": 269,
+              "Yunnan": 83,
+              "贵州": 79,
+              "西藏": 35,
+              "Sichuan": 17,
+              "Yunnan (雲南|云南)": 10,
+              "Yunnan Province": 4,
+              "Yunnan (雲南省)": 3,
+              "重庆": 3,
+              "Guizhou": 1,
+              "Yunnan, NW": 1,
+              "[Sichuan]": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 135658,
+            "common_name": "云南松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/64504373/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            12,
+            22
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.34,
+            0.49,
+            0.32
+          ],
+          "deciduous": false,
+          "weight": 2.8,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼"
+          }
+        },
+        {
+          "id": "gaoshansong",
+          "name_cn": "高山松",
+          "latin": "Pinus densata",
+          "form": "tree",
+          "archetype": "conifer_pine",
+          "gbif": {
+            "key": 5285192,
+            "cn_occurrences": 952,
+            "region_occurrences": 772,
+            "region_provinces": {
+              "四川": 497,
+              "西藏": 108,
+              "云南": 94,
+              "Sichuan": 40,
+              "Yunnan": 16,
+              "Xizang": 4,
+              "Yunnan Province": 3,
+              "Xizang (Tibet)": 2,
+              "Yunnan, W": 2,
+              "贵州": 2,
+              "重庆": 2,
+              "Guizhou": 1,
+              "Xizang (西藏自治區|西藏自治区)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 135810,
+            "common_name": "高山松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/10712023/square.jpg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            10,
+            18
+          ],
+          "crown_ratio": 0.9,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.36,
+            0.51,
+            0.34
+          ],
+          "deciduous": false,
+          "weight": 2.5,
+          "flower": {
+            "period": "5–6月",
+            "months": [
+              5,
+              6
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼"
+          }
+        },
+        {
+          "id": "zangchuanyang",
+          "name_cn": "藏川杨",
+          "latin": "Populus szechuanica var. tibetica",
+          "form": "tree",
+          "archetype": "broad_fastigiate",
+          "gbif": {
+            "key": 7266574,
+            "cn_occurrences": 279,
+            "region_occurrences": 189,
+            "region_provinces": {
+              "四川": 150,
+              "Sichuan": 10,
+              "云南": 10,
+              "西藏": 7,
+              "Yunnan": 6,
+              "Xizang": 5,
+              "重庆": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 790842,
+            "common_name": "川杨",
+            "photo_url": "https://static.inaturalist.org/photos/302725866/square.jpg",
+            "photo_license": null
+          },
+          "height_m": [
+            8,
+            15
+          ],
+          "crown_ratio": 0.7,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.9,
+            1.0,
+            0.83
+          ],
+          "deciduous": true,
+          "weight": 2.4,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "柔荑花序；无花被",
+            "diameter_cm": 0.0,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒柔荑花序，花不显眼"
+          },
+          "taxonomy_note": "藏川杨为川杨变种 Populus szechuanica var. tibetica；GBIF 记录按川杨复合群统计"
+        },
+        {
+          "id": "nipoerqimu",
+          "name_cn": "尼泊尔桤木",
+          "latin": "Alnus nepalensis",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 2876187,
+            "cn_occurrences": 1416,
+            "region_occurrences": 1212,
+            "region_provinces": {
+              "云南": 622,
+              "四川": 212,
+              "贵州": 174,
+              "Yunnan": 96,
+              "西藏": 67,
+              "Yunnan (雲南|云南)": 14,
+              "Guizhou": 9,
+              "Sichuan": 6,
+              "Xizang": 4,
+              "Sichuan (四川省)": 2,
+              "Yunnan, W": 2,
+              "Guizhou (貴州|贵州)": 1,
+              "Tibet Autonomous Region": 1,
+              "Xizang (Tibet)": 1,
+              "Yunnan (雲南省)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 158201,
+            "common_name": "尼泊尔桤木",
+            "photo_url": "https://static.inaturalist.org/photos/11613618/square.jpeg",
+            "photo_license": null
+          },
+          "height_m": [
+            7,
+            14
+          ],
+          "crown_ratio": 1.06,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.86,
+            0.99,
+            0.79
+          ],
+          "deciduous": true,
+          "weight": 2.5,
+          "flower": {
+            "period": "9–10月",
+            "months": [
+              9,
+              10
+            ],
+            "size": "柔荑花序，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "秋季开花，非春季；果序翌年成熟"
+          }
+        },
+        {
+          "id": "huanggeshu",
+          "name_cn": "黄葛树",
+          "latin": "Ficus virens",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 9512597,
+            "cn_occurrences": 828,
+            "region_occurrences": 408,
+            "region_provinces": {
+              "云南": 159,
+              "四川": 82,
+              "贵州": 68,
+              "Yunnan": 30,
+              "Sichuan": 26,
+              "重庆": 21,
+              "Sichuan (四川省)": 8,
+              "西藏": 5,
+              "Guizhou": 3,
+              "Yunnan (雲南|云南)": 2,
+              "Chongqing": 1,
+              "Chongqing (重慶市)": 1,
+              "Sichuan (四川)": 1,
+              "Yunnan Province": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 129546,
+            "common_name": "黄葛榕",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/247933272/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            8,
+            15
+          ],
+          "crown_ratio": 1.25,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.76,
+            0.93,
+            0.74
+          ],
+          "deciduous": true,
+          "weight": 2.7,
+          "flower": {
+            "period": "4–7月（变种黄葛树）",
+            "months": [
+              4,
+              5,
+              6
+            ],
+            "size": "隐头花序；榕果径7–12 mm",
+            "diameter_cm": 1.0,
+            "color": "黄绿/红褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "隐头花序不显眼，观果与树形"
+          }
+        },
+        {
+          "id": "chesangzi_sw",
+          "name_cn": "车桑子",
+          "latin": "Dodonaea viscosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 5421144,
+            "cn_occurrences": 790,
+            "region_occurrences": 411,
+            "region_provinces": {
+              "云南": 194,
+              "四川": 154,
+              "Yunnan": 50,
+              "Yunnan (雲南|云南)": 4,
+              "Sichuan (四川省)": 3,
+              "Guizhou": 2,
+              "贵州": 2,
+              "Sichuan": 1,
+              "重庆": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 122711,
+            "common_name": "车桑子",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/114508522/square.jpeg",
+            "photo_license": "cc-by-nc-sa"
+          },
+          "height_m": [
+            1.0,
+            2.5
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.95,
+            1.04,
+            0.83
+          ],
+          "deciduous": false,
+          "weight": 1.7,
+          "flower": {
+            "period": "秋末（9–11月）",
+            "months": [
+              10,
+              11
+            ],
+            "size": "花小约3 mm，无花瓣",
+            "diameter_cm": 0.3,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "春季所见为翅果（连翅宽1.8–2.5 cm），非花"
+          }
+        },
+        {
+          "id": "jinlumei",
+          "name_cn": "金露梅",
+          "latin": "Dasiphora fruticosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 5370380,
+            "cn_occurrences": 2872,
+            "region_occurrences": 1398,
+            "region_provinces": {
+              "四川": 603,
+              "西藏": 203,
+              "云南": 197,
+              "Sichuan": 185,
+              "Yunnan": 113,
+              "Xizang": 35,
+              "Xizang (Tibet)": 25,
+              "Yunnan, NW": 9,
+              "Yunnan, W": 7,
+              "Sichuan (四川)": 3,
+              "Sichuan Province": 3,
+              "Xizang-Tibet": 3,
+              "重庆": 3,
+              "Sichuan (四川省)": 2,
+              "Sichuan, W": 2,
+              "Yunnan Province": 2,
+              "Tibet": 1,
+              "Yunnan Sheng": 1,
+              "Yunnan, mid-W": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 76606,
+            "common_name": "金露梅",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/48197684/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            0.6,
+            1.4
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.92,
+            1.0,
+            0.9
+          ],
+          "deciduous": true,
+          "weight": 1.8,
+          "flower": {
+            "period": "6–9月",
+            "months": [
+              6,
+              7,
+              8,
+              9
+            ],
+            "size": "花径2.2–3 cm，5瓣",
+            "diameter_cm": 2.8,
+            "color": "黄色",
+            "kind": "none",
+            "showy": true,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏秋大花，非春季"
+          }
+        },
+        {
+          "id": "huanghuamu",
+          "name_cn": "尼泊尔黄花木",
+          "latin": "Piptanthus nepalensis",
+          "form": "shrub",
+          "archetype": "shrub_erect",
+          "gbif": {
+            "key": 7394139,
+            "cn_occurrences": 934,
+            "region_occurrences": 812,
+            "region_provinces": {
+              "四川": 324,
+              "云南": 157,
+              "西藏": 144,
+              "Yunnan": 103,
+              "Sichuan": 46,
+              "Xizang": 17,
+              "Yunnan, W": 7,
+              "Sichuan (四川省)": 6,
+              "Xizang (Tibet)": 4,
+              "Xizang-Tibet": 1,
+              "Yunnan (雲南省)": 1,
+              "Yunnan Sheng": 1,
+              "Yunnan, NW": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 404898,
+            "common_name": "尼泊尔黄花木",
+            "photo_url": "https://static.inaturalist.org/photos/32627380/square.jpeg",
+            "photo_license": null
+          },
+          "height_m": [
+            1.0,
+            2.2
+          ],
+          "crown_ratio": 0.82,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.94,
+            1.02,
+            0.83
+          ],
+          "deciduous": false,
+          "weight": 1.6,
+          "flower": {
+            "period": "4–6月",
+            "months": [
+              4,
+              5,
+              6
+            ],
+            "size": "单花长约3 cm，旗瓣1.8–2.5 cm；总状花序5–8 cm",
+            "diameter_cm": 3.0,
+            "color": "黄色",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "黄色总状花序，春季显著花"
+          },
+          "alias_cn": "黄花木（部分文献/调查报告用名）",
+          "taxonomy_note": "《中国植物志》Piptanthus nepalensis 正名尼泊尔黄花木；“黄花木”为 Piptanthus concolor 的中文名"
+        },
+        {
+          "id": "jiguchai",
+          "name_cn": "鸡骨柴",
+          "latin": "Elsholtzia fruticosa",
+          "form": "shrub",
+          "archetype": "shrub_erect",
+          "gbif": {
+            "key": 7308971,
+            "cn_occurrences": 1441,
+            "region_occurrences": 1076,
+            "region_provinces": {
+              "四川": 349,
+              "云南": 327,
+              "西藏": 148,
+              "Yunnan": 92,
+              "Sichuan": 83,
+              "贵州": 28,
+              "Xizang (Tibet)": 15,
+              "Xizang-Tibet": 11,
+              "Xizang": 10,
+              "Yunnan (雲南省)": 3,
+              "Guizhou": 2,
+              "重庆": 2,
+              "Sichuan Province": 1,
+              "Sichuan Sheng": 1,
+              "Sichuan, N": 1,
+              "Yunnan (雲南|云南)": 1,
+              "Yunnan, NW": 1,
+              "Yunnan, W": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 542565,
+            "common_name": "鸡骨柴",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/5061082/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            0.8,
+            2.0
+          ],
+          "crown_ratio": 0.84,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.86,
+            0.99,
+            0.81
+          ],
+          "deciduous": true,
+          "weight": 1.6,
+          "flower": {
+            "period": "7–9月",
+            "months": [
+              7,
+              8,
+              9
+            ],
+            "size": "穗状花序长6–10 cm；花小",
+            "diameter_cm": 0.4,
+            "color": "白色/淡黄",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏秋开花，非春季"
+          }
+        },
+        {
+          "id": "masang",
+          "name_cn": "马桑",
+          "latin": "Coriaria nepalensis",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 3701777,
+            "cn_occurrences": 1672,
+            "region_occurrences": 1150,
+            "region_provinces": {
+              "四川": 488,
+              "重庆": 219,
+              "云南": 187,
+              "贵州": 93,
+              "Yunnan": 70,
+              "Sichuan": 24,
+              "西藏": 24,
+              "Guizhou": 20,
+              "Yunnan (雲南|云南)": 8,
+              "Sichuan (四川省)": 5,
+              "Chongqing": 2,
+              "Sichuan Sheng": 2,
+              "Xizang": 2,
+              "Chongqing (重慶市)": 1,
+              "Guizhou (貴州省)": 1,
+              "Sichuan Province": 1,
+              "Xizang (Tibet)": 1,
+              "Xizang-Tibet": 1,
+              "Yunnan Province": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 868408,
+            "common_name": "马桑",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/531121614/square.jpg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            1.0,
+            2.5
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.82,
+            0.99,
+            0.79
+          ],
+          "deciduous": true,
+          "weight": 1.7,
+          "flower": {
+            "period": "2–5月",
+            "months": [
+              2,
+              3,
+              4,
+              5
+            ],
+            "size": "花瓣极小约0.3 mm；雄花序长1.5–2.5 cm",
+            "diameter_cm": 0.05,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "花极小不显眼；春季亮点为4–5月红色果实（径4–6 mm）"
+          },
+          "toxicity": "全株有毒（果实与种子尤甚），切勿误食"
+        },
+        {
+          "id": "chuisuipeijiancao",
+          "name_cn": "垂穗披碱草",
+          "latin": "Elymus nutans",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 4107655,
+            "cn_occurrences": 1871,
+            "region_occurrences": 866,
+            "region_provinces": {
+              "四川": 251,
+              "西藏": 231,
+              "Sichuan": 172,
+              "Tibet": 143,
+              "云南": 25,
+              "Xizang": 17,
+              "Yunnan": 3,
+              "10 km SE of Kangding, Sichuan Province": 2,
+              "10 km SE of Wagen, Sichuan Province": 2,
+              "12 km S-SE of Litang, Banko Township, Sichuan Province": 2,
+              "2 km SE of Horni Township, 45 km NE Litang, Sichuan Province": 2,
+              "32 km NE of Litang, Sichuan Province": 2,
+              "5 km SW of Wagen, Sichuan Province": 2,
+              "55 km E of Maqu, Sichuan Province": 2,
+              "68 km SE of Dafu, Sichuan Province": 2,
+              "Above Tai Zhu Ping, Mt. Omei, Sichuan": 2,
+              "Tianxiu co., Chuan-Tibet road, 28th Daoban": 2,
+              "Tibet / Xizang": 1,
+              "Xizang (Tibet)": 1,
+              "Xizang-Tibet": 1,
+              "Yunnan, NW": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 922284,
+            "common_name": "垂穗披碱草",
+            "photo_url": "https://static.inaturalist.org/photos/401115117/square.jpg",
+            "photo_license": null
+          },
+          "layer": "tall"
+        },
+        {
+          "id": "heimaiacao",
+          "name_cn": "黑麦草",
+          "latin": "Lolium perenne",
+          "form": "herb",
+          "archetype": "grass_low",
+          "gbif": {
+            "key": 2706241,
+            "cn_occurrences": 170,
+            "region_occurrences": 28,
+            "region_provinces": {
+              "Guizhou (貴州省)": 6,
+              "Sichuan": 5,
+              "Sichuan (四川省)": 5,
+              "Yunnan": 3,
+              "重庆": 3,
+              "西藏": 2,
+              "Chongqing (重慶市)": 1,
+              "Guizhou": 1,
+              "Guizhou Sheng": 1,
+              "云南": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 52801,
+            "common_name": "黑麦草",
+            "photo_url": "https://static.inaturalist.org/photos/3607783/square.jpg",
+            "photo_license": null
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "zihuamuxu",
+          "name_cn": "紫苜蓿",
+          "latin": "Medicago sativa",
+          "form": "herb",
+          "archetype": "legume_low",
+          "gbif": {
+            "key": 9151957,
+            "cn_occurrences": 2780,
+            "region_occurrences": 509,
+            "region_provinces": {
+              "四川": 306,
+              "Sichuan": 71,
+              "西藏": 41,
+              "云南": 36,
+              "Yunnan": 19,
+              "Xizang": 13,
+              "Guizhou": 9,
+              "Chongqing": 2,
+              "Sichuan (四川省)": 2,
+              "重庆": 2,
+              "12 km SE of Luhuo, Sichuan Province": 1,
+              "Chongqing (重慶市)": 1,
+              "Si Chuan": 1,
+              "Tibet": 1,
+              "Tibet Autonomous Region": 1,
+              "Xizang (Tibet)": 1,
+              "Xizang-Tibet": 1,
+              "贵州": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 1093263,
+            "common_name": "苜蓿种团",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/137689977/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "forb"
+        },
+        {
+          "id": "caomuxi",
+          "name_cn": "草木犀",
+          "latin": "Melilotus officinalis",
+          "form": "herb",
+          "archetype": "legume_low",
+          "gbif": {
+            "key": 8193111,
+            "cn_occurrences": 1099,
+            "region_occurrences": 254,
+            "region_provinces": {
+              "四川": 106,
+              "Sichuan": 45,
+              "重庆": 38,
+              "贵州": 23,
+              "云南": 12,
+              "Xizang": 9,
+              "西藏": 7,
+              "Yunnan": 4,
+              "Guizhou": 3,
+              "Sichuan (四川省)": 2,
+              "Xizang (Tibet)": 2,
+              "Si Chuan": 1,
+              "Xizang-Tibet": 1,
+              "Yunnan Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 57066,
+            "common_name": "黄香草木樨",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/79309141/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "tall"
+        },
+        {
+          "id": "yanjiecao",
+          "name_cn": "沿阶草",
+          "latin": "Ophiopogon bodinieri",
+          "form": "herb",
+          "archetype": "herb_rosette",
+          "gbif": {
+            "key": 2774229,
+            "cn_occurrences": 1575,
+            "region_occurrences": 1262,
+            "region_provinces": {
+              "四川": 510,
+              "云南": 291,
+              "重庆": 157,
+              "Yunnan": 104,
+              "西藏": 81,
+              "贵州": 36,
+              "Guizhou": 19,
+              "Sichuan": 18,
+              "Sichuan (四川省)": 15,
+              "Guizhou (貴州省)": 10,
+              "Chongqing (重慶市)": 5,
+              "Yunnan (雲南|云南)": 5,
+              "Yunnan, W": 4,
+              "Xizang": 2,
+              "Chongqing": 1,
+              "Sichuan, N": 1,
+              "Xizang (Tibet)": 1,
+              "Yunnan (雲南省)": 1,
+              "Yunnan, C": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 551180,
+            "common_name": "沿阶草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/686577638/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "shemei",
+          "name_cn": "蛇莓",
+          "latin": "Potentilla indica",
+          "form": "herb",
+          "archetype": "herb_creeping",
+          "gbif": {
+            "key": 5365717,
+            "cn_occurrences": 4260,
+            "region_occurrences": 1228,
+            "region_provinces": {
+              "四川": 467,
+              "云南": 245,
+              "重庆": 148,
+              "Yunnan": 90,
+              "贵州": 83,
+              "Sichuan": 67,
+              "西藏": 30,
+              "Guizhou": 26,
+              "Sichuan (四川省)": 23,
+              "Guizhou (貴州省)": 18,
+              "Chongqing": 16,
+              "Xizang": 5,
+              "Yunnan (雲南|云南)": 4,
+              "Chongqing (重慶市)": 2,
+              "Sichuan (四川)": 2,
+              "Guizhou Sheng": 1,
+              "Sichuan Sheng": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 243824,
+            "common_name": "蛇莓",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/8835174/square.jpg",
+            "photo_license": "cc-by-nc-sa"
+          },
+          "layer": "forb"
+        }
+      ],
+      "grass_layers": [
+        {
+          "role": "matrix",
+          "label": "高原草甸垫层",
+          "species": [
+            "heimaiacao",
+            "yanjiecao"
+          ],
+          "preset": "fescue_tussock",
+          "density": 95.0,
+          "blade_height": 0.48,
+          "blade_width": 0.011,
+          "clumping": 0.9,
+          "dryness": 0.22,
+          "root_color": [
+            0.08,
+            0.13,
+            0.07
+          ],
+          "tip_color": [
+            0.34,
+            0.48,
+            0.23
+          ],
+          "dry_color": [
+            0.66,
+            0.62,
+            0.4
+          ],
+          "seed_heads": 0.07,
+          "head_shape": 0,
+          "head_color": [
+            0.74,
+            0.68,
+            0.46
+          ],
+          "head_color_2": [
+            0.62,
+            0.58,
+            0.38
+          ],
+          "arch": 0.58,
+          "flexibility": 0.8,
+          "tile_size": 8.0
+        },
+        {
+          "role": "tall",
+          "label": "高草/穗层",
+          "species": [
+            "chuisuipeijiancao",
+            "caomuxi"
+          ],
+          "preset": "rye",
+          "density": 34.0,
+          "blade_height": 0.86,
+          "blade_width": 0.013,
+          "clumping": 0.5,
+          "dryness": 0.42,
+          "root_color": [
+            0.16,
+            0.14,
+            0.07
+          ],
+          "tip_color": [
+            0.48,
+            0.53,
+            0.27
+          ],
+          "dry_color": [
+            0.78,
+            0.67,
+            0.38
+          ],
+          "seed_heads": 0.36,
+          "head_shape": 2,
+          "head_color": [
+            0.88,
+            0.74,
+            0.38
+          ],
+          "head_color_2": [
+            0.78,
+            0.64,
+            0.32
+          ],
+          "arch": 0.22,
+          "flexibility": 0.9,
+          "tile_size": 10.0
+        },
+        {
+          "role": "forb",
+          "label": "豆科/杂类草花层",
+          "species": [
+            "zihuamuxu",
+            "shemei"
+          ],
+          "preset": "wildflowers",
+          "density": 15.0,
+          "blade_height": 0.28,
+          "blade_width": 0.02,
+          "clumping": 0.6,
+          "dryness": 0.15,
+          "root_color": [
+            0.07,
+            0.13,
+            0.05
+          ],
+          "tip_color": [
+            0.35,
+            0.51,
+            0.2
+          ],
+          "dry_color": [
+            0.6,
+            0.58,
+            0.3
+          ],
+          "seed_heads": 0.18,
+          "head_shape": 3,
+          "head_color": [
+            0.64,
+            0.34,
+            0.72
+          ],
+          "head_color_2": [
+            0.92,
+            0.78,
+            0.18
+          ],
+          "arch": 0.32,
+          "flexibility": 0.7,
+          "tile_size": 11.0
+        }
+      ],
+      "counts": {
+        "tree": 5,
+        "shrub": 5,
+        "herb": 6
+      },
+      "species_count": 16
+    },
+    {
+      "name": "东北铁路沿线",
+      "provinces": [
+        "辽宁",
+        "吉林",
+        "黑龙江",
+        "内蒙古东部"
+      ],
+      "climate": "中温带—寒温带季风气候，冬季严寒漫长，针阔混交林与温带草甸并存",
+      "route_id": "",
+      "route_label": "CLI 指定 --flora-region=northeast（无内置东北演示线路）",
+      "cli_alias": "northeast",
+      "evidence": [
+        {
+          "type": "分布核验",
+          "source": "GBIF 辽宁/吉林/黑龙江省级分面与 iNaturalist 分类页",
+          "note": "逐种核对东北三省出现记录；东北暂无内置演示线路，物种清单按东北温带针阔混交林、草甸与路域常见种构建，并保留各物种区域记录数。"
+        },
+        {
+          "type": "区域植被背景",
+          "title": "东北温带针阔混交林与草甸常见代表种",
+          "source": "区域植物志/路域适生资料汇总",
+          "note": "以红松、樟子松、兴安落叶松、白桦、水曲柳等为乔木骨架，胡枝子、榛、兴安杜鹃、沙棘为灌木层，羊草、拂子茅、大针茅、野古草、艾为草层。"
+        }
+      ],
+      "id": "northeast",
+      "species": [
+        {
+          "id": "zhangzisong",
+          "name_cn": "樟子松",
+          "latin": "Pinus sylvestris var. mongolica",
+          "form": "tree",
+          "archetype": "conifer_pine",
+          "gbif": {
+            "key": 5285638,
+            "cn_occurrences": 91,
+            "region_occurrences": 26,
+            "region_provinces": {
+              "黑龙江": 13,
+              "吉林": 8,
+              "辽宁": 3,
+              "Heilongjiang (黑龍江省)": 2
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": null,
+            "common_name": null,
+            "photo_url": null,
+            "photo_license": null
+          },
+          "height_m": [
+            10,
+            20
+          ],
+          "crown_ratio": 0.86,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.36,
+            0.51,
+            0.35
+          ],
+          "deciduous": false,
+          "weight": 2.7,
+          "flower": {
+            "period": "5–6月",
+            "months": [
+              5,
+              6
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼"
+          }
+        },
+        {
+          "id": "hongsong",
+          "name_cn": "红松",
+          "latin": "Pinus koraiensis",
+          "form": "tree",
+          "archetype": "conifer_pine_red",
+          "gbif": {
+            "key": 5284979,
+            "cn_occurrences": 156,
+            "region_occurrences": 86,
+            "region_provinces": {
+              "黑龙江省": 25,
+              "Jilin": 18,
+              "吉林": 12,
+              "辽宁省": 9,
+              "Heilongjiang": 6,
+              "黑龙江": 4,
+              "Jilin province": 3,
+              "辽宁": 3,
+              "Jilin Prov.": 2,
+              "Heilongjiang Prov.": 1,
+              "Heilongjiang Province (Manchuria)": 1,
+              "Liaoning Prov.": 1,
+              "吉林省": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 52392,
+            "common_name": "红松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/10746244/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            12,
+            24
+          ],
+          "crown_ratio": 0.96,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.3,
+            0.47,
+            0.32
+          ],
+          "deciduous": false,
+          "weight": 2.8,
+          "flower": {
+            "period": "6月",
+            "months": [
+              6
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "6月开花，风媒球花，不显眼"
+          },
+          "bark_tint": [
+            1.2,
+            0.88,
+            0.68
+          ]
+        },
+        {
+          "id": "xinganluoyesong",
+          "name_cn": "兴安落叶松",
+          "latin": "Larix gmelinii",
+          "form": "tree",
+          "archetype": "conifer_deciduous",
+          "gbif": {
+            "key": 2686170,
+            "cn_occurrences": 895,
+            "region_occurrences": 309,
+            "region_provinces": {
+              "吉林": 138,
+              "黑龙江省": 48,
+              "黑龙江": 45,
+              "吉林省": 31,
+              "辽宁省": 25,
+              "辽宁": 8,
+              "Heilongjiang": 5,
+              "Jilin": 4,
+              "Jilin Prov.": 2,
+              "Liaoning (遼寧省)": 2,
+              "Jilin (吉林省)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 135892,
+            "common_name": "落叶松",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/64600425/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            10,
+            20
+          ],
+          "crown_ratio": 0.9,
+          "leaf_tex": "needle",
+          "leaf_tint": [
+            0.44,
+            0.59,
+            0.35
+          ],
+          "deciduous": true,
+          "weight": 2.6,
+          "flower": {
+            "period": "5–6月",
+            "months": [
+              5,
+              6
+            ],
+            "size": "球花小，风媒",
+            "diameter_cm": 0.3,
+            "color": "黄褐",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "风媒球花，不显眼；落叶针叶树"
+          }
+        },
+        {
+          "id": "baihua",
+          "name_cn": "白桦",
+          "latin": "Betula platyphylla",
+          "form": "tree",
+          "archetype": "broad_airy",
+          "gbif": {
+            "key": 5331536,
+            "cn_occurrences": 2761,
+            "region_occurrences": 195,
+            "region_provinces": {
+              "吉林": 112,
+              "黑龙江": 50,
+              "辽宁": 14,
+              "黑龙江省": 8,
+              "Jilin": 7,
+              "Heilongjiang": 3,
+              "吉林省": 1
+            },
+            "status": "SYNONYM"
+          },
+          "inat": {
+            "taxon_id": 159230,
+            "common_name": "白桦",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/136407229/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            8,
+            16
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.98,
+            1.04,
+            0.85
+          ],
+          "deciduous": true,
+          "weight": 2.7,
+          "bark_tint": [
+            1.8,
+            1.77,
+            1.68
+          ],
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "柔荑花序，先叶或花叶同放",
+            "diameter_cm": 0.3,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒柔荑花序，不显眼"
+          }
+        },
+        {
+          "id": "shuiquiliu",
+          "name_cn": "水曲柳",
+          "latin": "Fraxinus mandshurica",
+          "form": "tree",
+          "archetype": "broad_spreading",
+          "gbif": {
+            "key": 6433032,
+            "cn_occurrences": 129,
+            "region_occurrences": 59,
+            "region_provinces": {
+              "Jilin": 17,
+              "Heilongjiang": 16,
+              "黑龙江省": 10,
+              "辽宁": 5,
+              "吉林": 4,
+              "辽宁省": 4,
+              "Heilongjiang (黑龍江省)": 2,
+              "黑龙江": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 361894,
+            "common_name": "水曲柳",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/8338878/square.jpg",
+            "photo_license": "cc-by"
+          },
+          "height_m": [
+            8,
+            15
+          ],
+          "crown_ratio": 0.96,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.82,
+            0.98,
+            0.77
+          ],
+          "deciduous": true,
+          "weight": 2.5,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "圆锥花序；无花瓣",
+            "diameter_cm": 0.3,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒花，不显眼"
+          }
+        },
+        {
+          "id": "daqiyang",
+          "name_cn": "大青杨",
+          "latin": "Populus ussuriensis",
+          "form": "tree",
+          "archetype": "broad_fastigiate",
+          "gbif": {
+            "key": 3805385,
+            "cn_occurrences": 102,
+            "region_occurrences": 85,
+            "region_provinces": {
+              "吉林": 42,
+              "辽宁": 29,
+              "黑龙江": 14
+            },
+            "status": "SYNONYM"
+          },
+          "inat": {
+            "taxon_id": 824442,
+            "common_name": "甜杨",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/88486765/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            9,
+            18
+          ],
+          "crown_ratio": 0.7,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.88,
+            1.0,
+            0.81
+          ],
+          "deciduous": true,
+          "weight": 2.6,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "柔荑花序；无花被",
+            "diameter_cm": 0.0,
+            "color": "黄绿",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒柔荑花序，不显眼"
+          }
+        },
+        {
+          "id": "huzhizi",
+          "name_cn": "胡枝子",
+          "latin": "Lespedeza bicolor",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 2955759,
+            "cn_occurrences": 2291,
+            "region_occurrences": 535,
+            "region_provinces": {
+              "辽宁": 151,
+              "黑龙江": 96,
+              "吉林": 92,
+              "黑龙江省": 56,
+              "Jilin": 45,
+              "辽宁省": 41,
+              "Heilongjiang": 34,
+              "吉林省": 8,
+              "Liaoning": 7,
+              "Heilongjiang Sheng": 2,
+              "Liaoning (遼寧省)": 2,
+              "Jilin (吉林省)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 129677,
+            "common_name": "胡枝子",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/71157895/square.jpg",
+            "photo_license": "cc-by-nc-nd"
+          },
+          "height_m": [
+            1.0,
+            2.2
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.86,
+            0.99,
+            0.79
+          ],
+          "deciduous": true,
+          "weight": 1.7,
+          "flower": {
+            "period": "7–9月",
+            "months": [
+              7,
+              8,
+              9
+            ],
+            "size": "花冠红紫色，长约1 cm",
+            "diameter_cm": 1.0,
+            "color": "红紫",
+            "kind": "none",
+            "showy": true,
+            "spring_bloom": false,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "夏秋开花，非春季"
+          }
+        },
+        {
+          "id": "pingzhen",
+          "name_cn": "平榛",
+          "latin": "Corylus heterophylla",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 2876072,
+            "cn_occurrences": 3234,
+            "region_occurrences": 377,
+            "region_provinces": {
+              "黑龙江省": 113,
+              "辽宁": 76,
+              "吉林": 44,
+              "黑龙江": 44,
+              "Heilongjiang": 28,
+              "Jilin": 26,
+              "辽宁省": 25,
+              "Liaoning": 12,
+              "吉林省": 4,
+              "Liaoning (遼寧省)": 3,
+              "Jilin (吉林省)": 1,
+              "River bank along the Yula River, Changbai county, Jilin province, China.": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 448040,
+            "common_name": "榛",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/542126398/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.2,
+            2.6
+          ],
+          "crown_ratio": 1.0,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.82,
+            0.97,
+            0.77
+          ],
+          "deciduous": true,
+          "weight": 1.8,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "雄柔荑花序长约4 cm下垂；雌花仅红色花柱外露",
+            "diameter_cm": 0.3,
+            "color": "黄褐/红",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "风媒花，不显眼"
+          }
+        },
+        {
+          "id": "shaji_ne",
+          "name_cn": "沙棘",
+          "latin": "Hippophae rhamnoides",
+          "form": "shrub",
+          "archetype": "shrub_spiny",
+          "gbif": {
+            "key": 3039285,
+            "cn_occurrences": 1894,
+            "region_occurrences": 24,
+            "region_provinces": {
+              "辽宁": 23,
+              "Heilongjiang": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 163812,
+            "common_name": "沙棘",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/358631916/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.0,
+            2.5
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.92,
+            1.0,
+            0.91
+          ],
+          "deciduous": true,
+          "weight": 1.2,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "花径约3 mm，淡黄；雌雄异株风媒",
+            "diameter_cm": 0.3,
+            "color": "淡黄",
+            "kind": "none",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "花小不显眼；东北多为栽培"
+          },
+          "provenance": "华北/西北为主要分布区；东北多为引种栽培（边缘区）",
+          "caveat": "GBIF 东北记录仅 24 条（华北 339 条），不宜作为东北原生代表种"
+        },
+        {
+          "id": "zisuihuai_ne",
+          "name_cn": "紫穗槐",
+          "latin": "Amorpha fruticosa",
+          "form": "shrub",
+          "archetype": "shrub_round",
+          "gbif": {
+            "key": 5357407,
+            "cn_occurrences": 881,
+            "region_occurrences": 100,
+            "region_provinces": {
+              "辽宁": 63,
+              "吉林": 14,
+              "辽宁省": 6,
+              "Liaoning": 5,
+              "黑龙江": 4,
+              "Jilin": 3,
+              "Heilongjiang": 2,
+              "Jilin Prov.": 1,
+              "Liaoning (遼寧省)": 1,
+              "Liaoning Prov.": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 57356,
+            "common_name": "紫穗槐",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/3976234/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            1.0,
+            2.2
+          ],
+          "crown_ratio": 0.9,
+          "leaf_tex": "fine",
+          "leaf_tint": [
+            0.88,
+            0.98,
+            0.86
+          ],
+          "deciduous": true,
+          "weight": 1.7,
+          "flower": {
+            "period": "5–6月（花果期可至10月）",
+            "months": [
+              5,
+              6
+            ],
+            "size": "穗状花序长7–15 cm；单花旗瓣6–7 mm",
+            "diameter_cm": 0.7,
+            "color": "蓝紫/深紫",
+            "kind": "spike",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "花叶同放",
+            "fragrant": false,
+            "note": "直立密穗，远看紫蓝色",
+            "inflorescence_cm": 11
+          },
+          "provenance": "原产北美；引种栽培（护坡、绿肥）"
+        },
+        {
+          "id": "xingandujuan",
+          "name_cn": "兴安杜鹃",
+          "latin": "Rhododendron dauricum",
+          "form": "shrub",
+          "archetype": "shrub_rhodo",
+          "gbif": {
+            "key": 7327670,
+            "cn_occurrences": 133,
+            "region_occurrences": 107,
+            "region_provinces": {
+              "黑龙江省": 32,
+              "吉林": 25,
+              "Jilin": 17,
+              "黑龙江": 15,
+              "Heilongjiang": 13,
+              "Liaoning": 2,
+              "吉林省": 2,
+              "辽宁": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 708691,
+            "common_name": "兴安杜鹃",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/182888444/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "height_m": [
+            0.6,
+            1.8
+          ],
+          "crown_ratio": 0.92,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.72,
+            0.89,
+            0.73
+          ],
+          "deciduous": false,
+          "weight": 1.8,
+          "flower": {
+            "period": "5–6月（4月下旬始花）",
+            "months": [
+              5,
+              6
+            ],
+            "size": "花冠宽漏斗状，长1.3–2.3 cm",
+            "diameter_cm": 1.8,
+            "color": "粉红/紫红",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "先花后叶，满枝粉红；国家二级保护野生植物"
+          },
+          "protection": "国家二级重点保护野生植物（《国家重点保护野生植物名录》，2021-09-07 施行）",
+          "caveat": "仅使用人工繁育苗，禁止采挖野生"
+        },
+        {
+          "id": "yangcao",
+          "name_cn": "羊草",
+          "latin": "Leymus chinensis",
+          "form": "herb",
+          "archetype": "grass_plume",
+          "gbif": {
+            "key": 4134259,
+            "cn_occurrences": 982,
+            "region_occurrences": 161,
+            "region_provinces": {
+              "辽宁": 53,
+              "黑龙江": 41,
+              "吉林": 30,
+              "Jilin": 20,
+              "Heilongjiang": 16,
+              "Liaoning (遼寧省)": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 779128,
+            "common_name": "羊草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/25049891/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "fuzimao",
+          "name_cn": "拂子茅",
+          "latin": "Calamagrostis epigejos",
+          "form": "herb",
+          "archetype": "grass_plume",
+          "gbif": {
+            "key": 6431455,
+            "cn_occurrences": 875,
+            "region_occurrences": 238,
+            "region_provinces": {
+              "黑龙江省": 143,
+              "吉林省": 43,
+              "黑龙江": 18,
+              "吉林": 11,
+              "辽宁": 11,
+              "Jilin": 6,
+              "Heilongjiang": 4,
+              "Liaoning": 1,
+              "辽宁省": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 204260,
+            "common_name": "拂子茅",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/226909331/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "plume"
+        },
+        {
+          "id": "dazhenmao",
+          "name_cn": "大针茅",
+          "latin": "Stipa grandis",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 2704481,
+            "cn_occurrences": 337,
+            "region_occurrences": 29,
+            "region_provinces": {
+              "黑龙江": 24,
+              "吉林": 3,
+              "辽宁": 2
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 1233353,
+            "common_name": "大针茅",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/137382987/square.jpeg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "plume"
+        },
+        {
+          "id": "yegucao",
+          "name_cn": "野古草",
+          "latin": "Arundinella hirta",
+          "form": "herb",
+          "archetype": "grass_tuft",
+          "gbif": {
+            "key": 4113099,
+            "cn_occurrences": 2332,
+            "region_occurrences": 308,
+            "region_provinces": {
+              "辽宁": 126,
+              "黑龙江": 88,
+              "吉林": 47,
+              "黑龙江省": 17,
+              "辽宁省": 10,
+              "Jilin": 7,
+              "Heilongjiang": 6,
+              "Liaoning": 5,
+              "Liaoning (遼寧省)": 1,
+              "吉林省": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 478521,
+            "common_name": "毛秆野古草",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/13387626/square.jpeg",
+            "photo_license": "cc-by-sa"
+          },
+          "layer": "matrix"
+        },
+        {
+          "id": "ai",
+          "name_cn": "艾",
+          "latin": "Artemisia argyi",
+          "form": "herb",
+          "archetype": "herb_branching",
+          "gbif": {
+            "key": 3120648,
+            "cn_occurrences": 1154,
+            "region_occurrences": 179,
+            "region_provinces": {
+              "黑龙江": 71,
+              "辽宁": 59,
+              "吉林": 38,
+              "黑龙江省": 5,
+              "辽宁省": 3,
+              "Heilongjiang": 2,
+              "Heilongjiang Prov.": 1
+            },
+            "status": "ACCEPTED"
+          },
+          "inat": {
+            "taxon_id": 538143,
+            "common_name": "艾",
+            "photo_url": "https://inaturalist-open-data.s3.amazonaws.com/photos/31524086/square.jpg",
+            "photo_license": "cc-by-nc"
+          },
+          "layer": "forb"
+        }
+      ],
+      "grass_layers": [
+        {
+          "role": "matrix",
+          "label": "温带草甸垫层",
+          "species": [
+            "yangcao",
+            "yegucao"
+          ],
+          "preset": "fescue_tussock",
+          "density": 96.0,
+          "blade_height": 0.56,
+          "blade_width": 0.011,
+          "clumping": 0.85,
+          "dryness": 0.34,
+          "root_color": [
+            0.12,
+            0.13,
+            0.07
+          ],
+          "tip_color": [
+            0.44,
+            0.55,
+            0.28
+          ],
+          "dry_color": [
+            0.74,
+            0.66,
+            0.4
+          ],
+          "seed_heads": 0.06,
+          "head_shape": 0,
+          "head_color": [
+            0.78,
+            0.7,
+            0.44
+          ],
+          "head_color_2": [
+            0.68,
+            0.62,
+            0.38
+          ],
+          "arch": 0.62,
+          "flexibility": 0.85,
+          "tile_size": 8.0
+        },
+        {
+          "role": "plume",
+          "label": "高草穗层",
+          "species": [
+            "fuzimao",
+            "dazhenmao"
+          ],
+          "preset": "feather_grass",
+          "density": 36.0,
+          "blade_height": 0.88,
+          "blade_width": 0.011,
+          "clumping": 0.72,
+          "dryness": 0.46,
+          "root_color": [
+            0.17,
+            0.15,
+            0.08
+          ],
+          "tip_color": [
+            0.56,
+            0.58,
+            0.32
+          ],
+          "dry_color": [
+            0.82,
+            0.72,
+            0.46
+          ],
+          "seed_heads": 0.26,
+          "head_shape": 1,
+          "head_color": [
+            0.92,
+            0.88,
+            0.76
+          ],
+          "head_color_2": [
+            0.83,
+            0.78,
+            0.63
+          ],
+          "arch": 0.84,
+          "flexibility": 1.1,
+          "tile_size": 10.0
+        },
+        {
+          "role": "forb",
+          "label": "杂类草层",
+          "species": [
+            "ai"
+          ],
+          "preset": "wildflowers",
+          "density": 13.0,
+          "blade_height": 0.42,
+          "blade_width": 0.022,
+          "clumping": 0.5,
+          "dryness": 0.22,
+          "root_color": [
+            0.08,
+            0.13,
+            0.05
+          ],
+          "tip_color": [
+            0.38,
+            0.5,
+            0.22
+          ],
+          "dry_color": [
+            0.62,
+            0.58,
+            0.32
+          ],
+          "seed_heads": 0.1,
+          "head_shape": 3,
+          "head_color": [
+            0.88,
+            0.84,
+            0.46
+          ],
+          "head_color_2": [
+            0.78,
+            0.72,
+            0.42
+          ],
+          "arch": 0.35,
+          "flexibility": 0.7,
+          "tile_size": 11.0
+        }
+      ],
+      "counts": {
+        "tree": 6,
+        "shrub": 5,
+        "herb": 5
+      },
+      "species_count": 16
+    }
+  ],
+  "catalog_summary": {
+    "region_count": 4,
+    "cards_total": 64,
+    "woody_cards": 41,
+    "woody_unique_species": 38,
+    "woody_duplicates": [
+      {
+        "name_cn": "紫穗槐",
+        "latin": "Amorpha fruticosa",
+        "ids": [
+          "zisuihuai",
+          "zisuihuai_ne"
+        ],
+        "regions": [
+          "north_china",
+          "northeast"
+        ]
+      },
+      {
+        "name_cn": "沙棘",
+        "latin": "Hippophae rhamnoides",
+        "ids": [
+          "shaji",
+          "shaji_ne"
+        ],
+        "regions": [
+          "north_china",
+          "northeast"
+        ]
+      },
+      {
+        "name_cn": "车桑子",
+        "latin": "Dodonaea viscosa",
+        "ids": [
+          "chesangzi",
+          "chesangzi_sw"
+        ],
+        "regions": [
+          "south_china",
+          "southwest"
+        ]
+      }
+    ],
+    "herb_cards": 23,
+    "herb_unique_species": 22,
+    "woody_forms": {
+      "tree": 22,
+      "shrub": 19
+    }
+  }
+}

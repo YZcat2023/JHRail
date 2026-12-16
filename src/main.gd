@@ -26,6 +26,7 @@ var farmland: FarmlandField
 var terrain: Terrain
 var slope_protection: SlopeProtection
 var road_system: RoadSystem
+var city_system: CitySystem
 var birds: BirdSystem
 var snow_field
 var track_nodes: Dictionary
@@ -159,6 +160,8 @@ func _build_world() -> void:
 	field.build(track, terrain_seed)
 	# 先建路网：识别铁路—公路交叉并把下穿路堑剖面登记进高度场，再烘焙地形网格。
 	_build_roads()
+	# 随机城市：只按当前线路已保存文档里用户划定的矩形区域生成；未划区域时为空。
+	_prepare_city_from_saved_route()
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
@@ -325,12 +328,17 @@ func _build_roads() -> void:
 func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	if road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance):
 		return true
+	if city_system != null and is_instance_valid(city_system) and city_system.blocks_scenery(x, z, clearance):
+		return true
 	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
 func _road_mask_only(x: float, z: float) -> float:
-	if road_system == null or not is_instance_valid(road_system):
-		return 1.0
-	return road_system.grass_mask_at(x, z)
+	var m := 1.0
+	if road_system != null and is_instance_valid(road_system):
+		m = road_system.grass_mask_at(x, z)
+	if city_system != null and is_instance_valid(city_system):
+		m *= city_system.grass_mask_at(x, z)
+	return m
 
 func _road_grass_mask(x: float, z: float) -> float:
 	var m := _road_mask_only(x, z)
@@ -353,17 +361,18 @@ func _generate_scenery(seed: int) -> void:
 	if birds != null and is_instance_valid(birds):
 		birds.bind_scenery(scenery)
 	weather.impacts.building_eaves = scenery.rain_eaves
-	# 建筑落点确定后登记地基约束并重铺地形；积雪/雨滴地面采样同步到新高度场。
-	field.set_pads(scenery.building_pads)
+	# 建筑落点确定后登记地基约束（城市整平垫层 + 景物建筑地基）并重铺地形；积雪/雨滴地面采样同步到新高度场。
+	var all_pads := _all_pads()
+	field.set_pads(all_pads)
 	if terrain != null and is_instance_valid(terrain):
 		terrain.rebuild(field)
 	_refresh_slope_protection()
 	if farmland != null and is_instance_valid(farmland):
-		farmland.refresh_pads(scenery.building_pads)
+		farmland.refresh_pads(all_pads)
 		var fs := farmland.get_stats()
 		print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
 	if grass != null:
-		grass.refresh_terrain(field, scenery.building_pads)
+		grass.refresh_terrain(field, all_pads)
 	if snow_field != null:
 		snow_field.set_terrain(field)
 	if weather != null:
@@ -488,6 +497,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	field = TerrainField.new()
 	field.build(track, terrain_seed)
 	_build_roads()
+	_prepare_city_from_saved_route()
 	if farmland != null:
 		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
 	terrain = Terrain.new()
@@ -1332,6 +1342,8 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	terrain.material.metallic_specular = lerpf(0.22, 0.34, w)
 	if road_system != null:
 		road_system.update_weather(w, fr)
+	if city_system != null and is_instance_valid(city_system):
+		city_system.update_weather(w, fr)
 	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
@@ -1708,6 +1720,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	if scenery != null:
 		_generate_scenery(current_scenery_seed)
 	_apply_editor_env_values(int(doc.env.get("season", 1)), float(doc.env.get("temp_c", 0.0)), int(doc.env.get("weather", 0)), float(doc.env.get("snow_cm", 8.0)), float(doc.env.get("wind_pct", 20.0)), float(doc.env.get("time_flow_x", 1.0)), float(doc.env.get("time_hours", 6.5)))
+	apply_editor_city(doc)
 	if hud != null:
 		hud.set_route_info(_route_info())
 		if scenery != null:
@@ -1849,6 +1862,82 @@ func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
 		hud.set_route_info(_route_info())
 	var w_now: Dictionary = scenery_overrides.get("weights", {}) if scenery_overrides.get("weights", {}) is Dictionary else {}
 	print("[editor] 景物/绿植已刷新：总密度 %.2f× · 乔木 %.2f× · 建筑 %.2f× · 权重覆盖 %d 项" % [float(scenery_overrides.get("density", 1.0)), float(scenery_overrides.get("tree_density", 1.0)), float(scenery_overrides.get("house_density", 1.0)), w_now.size()])
+
+func _ensure_city_system() -> void:
+	if city_system != null and is_instance_valid(city_system):
+		return
+	city_system = CitySystem.new()
+	city_system.name = "City"
+	add_child(city_system)
+
+func _all_pads() -> Array:
+	var merged: Array = []
+	if city_system != null and is_instance_valid(city_system):
+		merged.append_array(city_system.pads)
+	if scenery != null and is_instance_valid(scenery):
+		merged.append_array(scenery.building_pads)
+	return merged
+
+func _apply_all_pads() -> void:
+	if field == null:
+		return
+	var pads := _all_pads()
+	field.set_pads(pads)
+	if terrain != null and is_instance_valid(terrain):
+		terrain.rebuild(field)
+	_refresh_slope_protection()
+	if farmland != null and is_instance_valid(farmland):
+		farmland.refresh_pads(pads)
+	if grass != null and is_instance_valid(grass):
+		grass.refresh_terrain(field, pads)
+	if snow_field != null and is_instance_valid(snow_field):
+		snow_field.set_terrain(field)
+	if weather != null and is_instance_valid(weather):
+		weather.set_terrain(field)
+
+func _city_build_and_wet() -> void:
+	if city_system == null or not is_instance_valid(city_system) or field == null:
+		return
+	if city_system.area_rects.is_empty():
+		city_system.clear_geometry()
+	else:
+		city_system.build(field)
+	if weather_model != null and terrain != null and track_nodes.has("materials"):
+		_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
+
+func _prepare_city_from_saved_route() -> void:
+	# 开局 / 切换线路：按当前线路已保存文档里的城市区域规划并生成；没有文档或没有区域就清空。
+	_ensure_city_system()
+	if field == null:
+		return
+	var areas: Array = []
+	if current_route_doc != null:
+		areas = current_route_doc.city_areas()
+	else:
+		var saved := JHRailRouteDoc.load_saved(current_route_id)
+		if saved != null:
+			areas = saved.city_areas()
+	field.set_pads([])
+	city_system.plan(areas, field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
+	_apply_all_pads()
+	_city_build_and_wet()
+
+## 编辑器「城市」页实时预览 / 保存后重建：只在 doc.city 划定的矩形区域内生成随机城市。
+func apply_editor_city(doc: JHRailRouteDoc) -> void:
+	if doc == null or field == null:
+		return
+	current_route_doc = doc
+	_ensure_city_system()
+	var t0 := Time.get_ticks_msec()
+	field.set_pads([])
+	city_system.plan(doc.city_areas(), field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
+	_apply_all_pads()
+	_city_build_and_wet()
+	if hud != null:
+		hud.set_route_info(_route_info())
+	var st := city_system.get_stats()
+	print("[editor] 随机城市已刷新：%d 个区域 | 商铺 %d 栋 | 参数化招牌 %d 块 | 工地 %d 个 | 用时 %d ms" % [
+		int(st.get("areas", 0)), int(st.get("buildings", 0)), int(st.get("signs", 0)) + int(st.get("signs_vertical", 0)), int(st.get("sites", 0)), Time.get_ticks_msec() - t0])
 
 func apply_editor_environment(env: Dictionary) -> void:
 	if env.is_empty():

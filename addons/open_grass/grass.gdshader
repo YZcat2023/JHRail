@@ -36,6 +36,11 @@ uniform int body_count = 0;
 uniform bool use_mask = false;
 uniform sampler2D density_mask : filter_linear, repeat_disable;
 uniform vec4 mask_rect;
+// JHRail：切坡护坡格内草皮压短（骨架肋条仍露出），与坡度/骨架具体位置无关。
+uniform bool use_slope_mask = false;
+uniform sampler2D slope_mask : filter_linear, repeat_disable;
+uniform vec4 slope_mask_rect = vec4(-500.0, -500.0, 1000.0, 1000.0);
+uniform float slope_height_scale = 0.42;
 uniform bool use_trails = false;
 uniform sampler2D trail_any : filter_linear, repeat_enable; // the same texture: one read says whether anything is here
 uniform sampler2D trail_map : filter_nearest, repeat_enable; // xy lie direction, z flatness, w time pressed
@@ -123,6 +128,7 @@ void vertex() {
 	// a tall stalk right against the lens would fill the screen
 	alive *= smoothstep(0.5, 1.8, distance(root + vec3(0.0, blade_height * 0.8, 0.0), focus));
 
+	float slope_scale = 1.0;
 	if (use_mask) {
 		vec2 muv = (root.xz - mask_rect.xy) / mask_rect.zw;
 		if (muv == clamp(muv, vec2(0.0), vec2(1.0))) {
@@ -131,9 +137,16 @@ void vertex() {
 			alive *= step(hash(root.xz + 71.0), m * 1.02 - 0.01) * mix(0.55, 1.0, m);
 		}
 	}
+	if (use_slope_mask) {
+		vec2 suv = (root.xz - slope_mask_rect.xy) / slope_mask_rect.zw;
+		if (suv == clamp(suv, vec2(0.0), vec2(1.0))) {
+			float sm = textureLod(slope_mask, suv, 0.0).r;
+			slope_scale = mix(1.0, slope_height_scale, sm);
+		}
+	}
 
 	float tuft = noise(root.xz * 0.8);
-	float h = blade_height * (0.55 + 0.7 * hash(root.xz + 3.1)) * (0.6 + 0.8 * tuft) * (1.0 + clumping * (hash(cell + 9.0) - 0.5)) * alive;
+	float h = blade_height * (0.55 + 0.7 * hash(root.xz + 3.1)) * (0.6 + 0.8 * tuft) * (1.0 + clumping * (hash(cell + 9.0) - 0.5)) * alive * slope_scale;
 	float yaw = hash(root.xz + 7.9) * TAU;
 	vec3 side = vec3(cos(yaw), 0.0, sin(yaw));
 	vec3 front = vec3(-side.z, 0.0, side.x);

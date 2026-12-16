@@ -33,6 +33,8 @@ func _winter_mesh(mesh: Mesh, deciduous: bool) -> void:
 			mesh.surface_set_material(surface, leaf)
 			PropMeshFactory.register_snow_material(leaf)
 			PropMeshFactory.register_wind_material(leaf)
+			if deciduous:
+				PropMeshFactory.register_season_material(leaf)
 			_winter_materials.append(leaf)
 		elif original is StandardMaterial3D:
 			var bark := original.duplicate() as StandardMaterial3D
@@ -46,6 +48,7 @@ func on_unload() -> void:
 		if mat is ShaderMaterial:
 			PropMeshFactory.unregister_snow_material(mat)
 			PropMeshFactory.unregister_wind_material(mat)
+			PropMeshFactory.unregister_season_material(mat)
 	_winter_materials.clear()
 	_mesh_sets.clear()
 
@@ -59,6 +62,7 @@ func _register_tree(id: String, preset_path: String, tree_seed: int, weight: flo
 		"category": "tree",
 		"scale": scale_range,
 		"shadow": true,
+		"deciduous": deciduous,
 	})
 
 func _build_mesh_set(id: String, preset_path: String, tree_seed: int, deciduous: bool) -> bool:

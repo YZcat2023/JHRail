@@ -18,8 +18,10 @@ func approx(a: float, b: float, eps: float) -> bool:
 func _initialize() -> void:
 	print("==== JHRail road system tests ====")
 	_test_textures_and_materials()
+	_test_concrete_textures_and_materials()
 	var net := _test_network()
 	_test_meshes(net)
+	_test_underpasses(net)
 	_test_vehicle_library()
 	_test_traffic(net)
 	print("\n==== road tests: passed=%d failed=%d ====" % [passed, failed])
@@ -78,6 +80,68 @@ func _test_textures_and_materials() -> void:
 	ok(asph.roughness < rough_dry_a and grav.roughness < rough_dry_g and asph.albedo_color.r < 0.9, "雨天材质响应：粗糙度下降并压暗反照率")
 	RoadSurfaceFactory.apply_weather(mats, 0.0, 0.0)
 
+func _test_concrete_textures_and_materials() -> void:
+	print("\n[road/concrete] 参数化混凝土 PBR 贴图与框架桥材质")
+	for suf in ["albedo", "normal", "orm", "height"]:
+		var p := "res://assets/textures/concrete/concrete_%s.png" % suf
+		ok(ResourceLoader.exists(p), "concrete_%s.png 已生成并可加载" % suf)
+	var alb_img := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/concrete/concrete_albedo.png"))
+	var norm_img := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/concrete/concrete_normal.png"))
+	var orm_img := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/concrete/concrete_orm.png"))
+	var hgt_img := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/concrete/concrete_height.png"))
+	ok(alb_img != null and alb_img.get_width() == 1024 and alb_img.get_height() == 1024, "混凝土反照率 1024²")
+	ok(hgt_img != null and hgt_img.get_width() == 1024 and hgt_img.get_height() == 1024, "混凝土高度图 1024²")
+	var blue_sum := 0.0
+	var rough_sum := 0.0
+	var lum_sum := 0.0
+	var sat_sum := 0.0
+	var tallied := 0
+	for i in 128:
+		var x := (i * 37 + 5) % 1024
+		var y := (i * 83 + 17) % 1024
+		var nc := norm_img.get_pixel(x, y)
+		var oc := orm_img.get_pixel(x, y)
+		var ac := alb_img.get_pixel(x, y)
+		blue_sum += nc.b
+		rough_sum += oc.g
+		var lum := ac.get_luminance()
+		lum_sum += lum
+		sat_sum += maxf(ac.r, maxf(ac.g, ac.b)) - minf(ac.r, minf(ac.g, ac.b))
+		tallied += 1
+	ok(blue_sum / float(tallied) > 0.50 and blue_sum / float(tallied) < 0.995, "混凝土法线蓝通道有效 (%.3f)" % (blue_sum / float(tallied)))
+	ok(rough_sum / float(tallied) > 0.74 and rough_sum / float(tallied) < 0.99, "混凝土 ORM 粗糙度落在风化水泥区间 (%.3f)" % (rough_sum / float(tallied)))
+	ok(lum_sum / float(tallied) > 0.25 and lum_sum / float(tallied) < 0.65, "混凝土反照率亮度写实 (%.3f)" % (lum_sum / float(tallied)))
+	ok(sat_sum / float(tallied) < 0.10, "混凝土反照率低饱和 (%.3f)" % (sat_sum / float(tallied)))
+	var seam := 0.0
+	var inner := 0.0
+	for k in 128:
+		var a := alb_img.get_pixel(k * 8, 0)
+		var b := alb_img.get_pixel(k * 8, 1023)
+		var c := alb_img.get_pixel((k * 8 + 1) % 1024, 511)
+		var d := alb_img.get_pixel((k * 8 + 1) % 1024, 512)
+		seam += absf(a.get_luminance() - b.get_luminance())
+		inner += absf(c.get_luminance() - d.get_luminance())
+	ok(seam <= inner * 2.4 + 0.012, "混凝土反照率上下无缝（接缝差 %.4f vs 内部 %.4f）" % [seam / 128.0, inner / 128.0])
+	# 模板缝 / 气孔 / 水渍等参数化细节：高度图应存在明显的局部起伏与孔隙凹坑。
+	var hmin := 1.0
+	var hmax := 0.0
+	for i in 64:
+		for j in 64:
+			var hv := hgt_img.get_pixel(i * 16, j * 16).r
+			hmin = minf(hmin, hv)
+			hmax = maxf(hmax, hv)
+	ok(hmax - hmin > 0.25, "高度图有孔隙/模板缝/裂缝造成的有效起伏 (range %.2f)" % (hmax - hmin))
+	var mats := ConcreteSurfaceFactory.create_materials()
+	var cm: StandardMaterial3D = mats["concrete"]
+	var dm: StandardMaterial3D = mats["concrete_damp"]
+	ok(bool(mats["has_textures"]) and cm.albedo_texture != null and cm.normal_texture != null and cm.roughness_texture != null and cm.ao_texture != null, "混凝土材质装配 albedo / normal / ORM(R+G) 三套 PBR 贴图")
+	ok(cm.normal_enabled and cm.vertex_color_use_as_albedo and dm.roughness_texture != null and dm.normal_scale > cm.normal_scale, "桥体材质启用顶点色做旧、潮湿内壁变体与更强法线")
+	var r_dry := cm.roughness
+	var d_dry := dm.roughness
+	ConcreteSurfaceFactory.apply_weather(mats, 1.0, 0.0)
+	ok(cm.roughness < r_dry and dm.roughness < d_dry and cm.albedo_color.r < 0.95, "雨天混凝土响应：粗糙度下降并压暗反照率")
+	ConcreteSurfaceFactory.apply_weather(mats, 0.0, 0.0)
+
 func _test_network() -> RoadNetwork:
 	print("\n[road/network] 路网、右侧通行、连通性与断头路")
 	var track := TrackPath.new()
@@ -85,18 +149,18 @@ func _test_network() -> RoadNetwork:
 	var field := TerrainField.new()
 	field.build(track, 8815)
 	var net := RoadNetwork.new()
-	net.build_demo()
+	net.build_demo(track)
 	var t0 := Time.get_ticks_msec()
 	net.finalize(field)
 	var build_ms := Time.get_ticks_msec() - t0
 	var st := net.get_stats()
-	ok(int(st["nodes"]) == 36 and int(st["edges"]) == 44 and int(st["lanes"]) == 88, "默认路网 = 36 节点 / 44 边 / 88 有向车道")
+	ok(int(st["nodes"]) == 44 and int(st["edges"]) == 48 and int(st["lanes"]) == 96, "默认路网 = 44 节点 / 48 边 / 96 有向车道（含 4 条正交穿心干道）")
 	ok(int(st["dead_ends"]) == 12, "路网含 12 个断头路终点")
 	ok(float(st["asphalt_m"]) > 3500.0 and float(st["gravel_m"]) > 500.0, "沥青 %.0f m、碎石 %.0f m" % [float(st["asphalt_m"]), float(st["gravel_m"])])
 	ok(float(st["total_m"]) > 5000.0, "路网总长 %.0f m" % float(st["total_m"]))
 	var rep := net.connectivity_report()
-	ok(bool(rep["connected"]) and int(rep["visited"]) == 36, "全部 36 个节点无向连通")
-	ok(bool(rep["lanes_connected"]) and int(rep["directed_lanes_reachable"]) == 88, "从任意车道可沿有向车道到达全部 88 条车道（覆盖所有公路与方向）")
+	ok(bool(rep["connected"]) and int(rep["visited"]) == 44, "全部 44 个节点无向连通")
+	ok(bool(rep["lanes_connected"]) and int(rep["directed_lanes_reachable"]) == 96, "从任意车道可沿有向车道到达全部 96 条车道（覆盖所有公路与方向）")
 	# 右侧通行：每条有向车道的取样点都应位于其行进方向右侧半幅；按车道自身切线计算，
 	# 并投影到最近的边中心线，避免弯道弧长差造成假误差。
 	var rh_ok := true
@@ -196,6 +260,81 @@ func _test_meshes(net: RoadNetwork) -> void:
 	ok(barrier.get_child_count() >= 6, "断头路红白挡板由立柱、交错条板与反光灯构成")
 	barrier.free()
 
+func _test_underpasses(net: RoadNetwork) -> void:
+	print("\n[road/underpass] 铁路—公路交叉自动识别、路堑剖面与下穿净空")
+	var field: TerrainField = root.get_meta("road_test_field")
+	var st := net.get_stats()
+	ok(int(st["underpasses"]) == 4 and net.underpasses.size() == 4, "默认路网与环形铁路自动识别出 4 处交叉并全部生成下穿")
+	ok(field.road_carves_count() == 4, "下穿路堑剖面已登记进地形高度场")
+	var edges_with := {}
+	var clearance_ok := true
+	var carve_ok := true
+	var ramp_ok := true
+	var orthogonal_ok := true
+	var worst_angle_err := 0.0
+	var min_clear := 1e9
+	for raw in net.underpasses:
+		var c: Dictionary = raw
+		var ei := int(c["edge"])
+		edges_with[ei] = true
+		var angle_err := absf(float(c["angle_deg"]) - 90.0)
+		worst_angle_err = maxf(worst_angle_err, angle_err)
+		if angle_err > 1.0 or float(c["sin_angle"]) < 0.9998:
+			orthogonal_ok = false
+		var p: Vector2 = c["point"]
+		var d: Vector2 = c["dir"]
+		var r: Vector2 = c["right"]
+		var road_y := field.height_at(p.x, p.y) + RoadNetwork.ROAD_LIFT
+		var gap := RoadUnderpass.UNDERSIDE_Y - road_y
+		min_clear = minf(min_clear, gap)
+		if gap < RoadUnderpass.CLEARANCE - 0.04 or absf(road_y - RoadUnderpass.ROAD_SURFACE_BOTTOM_Y) > 0.06:
+			clearance_ok = false
+		var fh_center := field.height_at(p.x, p.y)
+		if fh_center > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y - 0.05 or fh_center < RoadUnderpass.ROAD_SURFACE_BOTTOM_Y - 0.16:
+			carve_ok = false
+		for u in [-6.0, -4.0, 4.0, 6.0]:
+			var lat_y := field.height_at(p.x + r.x * float(u), p.y + r.y * float(u))
+			if lat_y > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y - 0.05:
+				carve_ok = false
+		var flat_s := float(c["flat_s"])
+		var ramp_len := float(c["ramp_len"])
+		if absf(field.corridor_height_at(p.x, p.y) - fh_center) < RoadUnderpass.CARVE_DEPTH - 0.08:
+			ramp_ok = false
+		for sgn in [1.0, -1.0]:
+			var prev_drop := RoadUnderpass.CARVE_DEPTH
+			for frac in [0.15, 0.3, 0.5, 0.7, 0.85, 1.0]:
+				var dist: float = flat_s + ramp_len * float(frac)
+				var ex: float = p.x + d.x * sgn * dist
+				var ez: float = p.y + d.y * sgn * dist
+				var drop := field.corridor_height_at(ex, ez) - field.height_at(ex, ez)
+				if drop < -0.03 or drop > prev_drop + 0.03:
+					ramp_ok = false
+				if frac >= 1.0 and absf(drop) > 0.06:
+					ramp_ok = false
+				prev_drop = drop
+		field.ensure_baked()
+		for zi in range(-int(float(c["half_len"])), int(float(c["half_len"])) + 1):
+			for xi in range(-4, 5):
+				var px: float = p.x + d.x * float(zi) + r.x * float(xi)
+				var pz: float = p.y + d.y * float(zi) + r.y * float(xi)
+				if field.mesh_height_at(px, pz) > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y - 0.02:
+					carve_ok = false
+	ok(edges_with.size() == 4, "4 处交叉分别位于 4 条穿心干道上")
+	ok(orthogonal_ok, "全部 4 座框架桥的桥孔轴线与铁路切线严格 90° 垂直（最大偏差 %.2f°）" % worst_angle_err)
+	ok(clearance_ok and min_clear >= RoadUnderpass.CLEARANCE - 0.04, "桥下净空满足设计值 %.2f m（实测最小 %.2f m，路面最低 %.2f m）" % [RoadUnderpass.CLEARANCE, min_clear, RoadUnderpass.ROAD_SURFACE_BOTTOM_Y])
+	ok(carve_ok, "地形高度场在桥孔与坡道路段被切至路面以下，地形网格不穿入桥孔")
+	ok(ramp_ok, "下穿前后坡道单调回升至原地面标高")
+	ok(net.blocks_scenery((net.underpasses[0]["point"] as Vector2).x, (net.underpasses[0]["point"] as Vector2).y, 1.0), "下穿桥位与路堑范围内禁止布景")
+	var lane_dip_ok := true
+	for c in net.underpasses:
+		var best := 1e9
+		for li_raw in (net.edges[int(c["edge"])]["lanes"] as Array):
+			var lane: Dictionary = net.lanes[int(li_raw)]
+			for pt in (lane["points"] as PackedVector3Array):
+				best = minf(best, pt.y)
+		if best > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y + 0.10:
+			lane_dip_ok = false
+	ok(lane_dip_ok, "双向车道采样均沿坡道降至桥下路面")
 func _test_vehicle_library() -> void:
 	print("\n[road/vehicles] 写实千禧年代免费素材目录、归一化与 PBR")
 	var lib := RoadVehicleLibrary.new()
@@ -228,6 +367,7 @@ func _test_vehicle_library() -> void:
 	var all_ok := true
 	var pbr_count := 0
 	var tested := 0
+	var max_model_h := 0.0
 	for e in lib.entries:
 		var model := lib.instantiate_entry(e)
 		if model == null:
@@ -238,6 +378,7 @@ func _test_vehicle_library() -> void:
 		var length := float(model.get_meta("vehicle_length", 0.0))
 		var width := float(model.get_meta("vehicle_width", 0.0))
 		var height := float(model.get_meta("vehicle_height", 0.0))
+		max_model_h = maxf(max_model_h, height)
 		if not approx(bb.size.z, length, 0.14) or absf(bb.size.x - width) > 0.22 or width < 1.60 or width > 2.45 or absf(bb.position.y) > 0.12:
 			all_ok = false
 			print("    bounds mismatch %s: size=(%.2f,%.2f,%.2f) meta=(%.2f,%.2f,%.2f) minY=%.3f" % [String(e["id"]), bb.size.x, bb.size.y, bb.size.z, width, height, length, bb.position.y])
@@ -247,6 +388,8 @@ func _test_vehicle_library() -> void:
 		tested += 1
 	ok(tested == lib.entry_count() and all_ok, "全部 %d 辆外部 GLB 均可实例化并归一化：车长贴合目标、车宽/车高合理、车底落在地面" % tested)
 	ok(pbr_count == lib.entry_count(), "全部 %d 辆车模型带 baseColor + normal + metallic/roughness PBR 贴图（%d/%d）" % [lib.entry_count(), pbr_count, lib.entry_count()])
+	var clearance_for_tallest := RoadUnderpass.UNDERSIDE_Y - RoadUnderpass.ROAD_SURFACE_BOTTOM_Y
+	ok(max_model_h > 1.0 and max_model_h + 0.30 < clearance_for_tallest, "最高车辆 %.2f m 加 0.30 m 余量后仍低于框架桥净空 %.2f m" % [max_model_h, clearance_for_tallest])
 
 func _model_has_pbr(node: Node) -> bool:
 	if node is MeshInstance3D:
@@ -278,9 +421,53 @@ func _test_traffic(net: RoadNetwork) -> void:
 	ok(rs.traffic != null and rs.traffic.agents.size() == 24, "初始生成 24 辆公路车辆")
 	ok(rs.road_root != null and rs.road_root.get_node_or_null("DeadEndBarriers").get_child_count() == 12, "12 条断头路均放置实体挡板")
 	ok(rs.road_root.get_node_or_null("LaneMarkings") != null and rs.road_root.get_node_or_null("RoadDelineators") != null, "主场景节点包含标线网格与示廓件")
+	ok(bool(st["has_concrete_pbr"]), "框架桥装配参数化混凝土 PBR 材质（albedo / normal / ORM）")
+	var up_root := rs.road_root.get_node_or_null("Underpasses")
+	ok(up_root != null and up_root.get_child_count() == 4 and int(st.get("underpasses", 0)) == 4, "每个铁路—公路交叉点都自动生成一座框架桥节点（4 座）")
+	var frames_ok := true
+	var signs_total := 0
+	var lamps_total := 0
+	var tri_count := 0
+	if up_root != null:
+		for ch in up_root.get_children():
+			var mi := ch.get_node_or_null("ConcreteFrame") as MeshInstance3D
+			if mi == null or mi.mesh == null or mi.mesh.get_surface_count() < 1:
+				frames_ok = false
+				continue
+			var mat := mi.material_override as StandardMaterial3D
+			if mat == null or mat.albedo_texture == null or mat.normal_texture == null or mat.roughness_texture == null or mat.ao_texture == null:
+				frames_ok = false
+			var faces := mi.mesh.get_faces()
+			tri_count += faces.size() / 3
+			var bb := mi.mesh.get_aabb()
+			# 局部 X 宽 16 m、Y 高 5 m+、Z 长 8~16 m
+			if bb.size.x < 15.0 or bb.size.y < 4.5 or bb.size.z < 8.0:
+				frames_ok = false
+			var signs := ch.get_node_or_null("ClearanceSigns")
+			if signs != null:
+				signs_total += signs.get_child_count()
+			var lamps := ch.get_node_or_null("WallLamps") as MeshInstance3D
+			if lamps != null and lamps.mesh != null:
+				lamps_total += lamps.mesh.get_faces().size() / 108
+	ok(frames_ok and tri_count > 200, "4 座框架桥含桥台/中墩/顶板/底板/翼墙网格（共 %d 三角形），材质带 PBR 贴图" % tri_count)
+	ok(signs_total >= 48, "每孔两侧均设限高牌与 4.5m 文字标志（%d 个标志部件）" % signs_total)
+	ok(lamps_total >= 8, "桥孔内壁布置照明灯具（%d 组）" % lamps_total)
 	var t0 := Time.get_ticks_msec()
-	for _i in 3200:
+	var underpass_visits := {}
+	for step_i in 3200:
 		rs.traffic.update_traffic(0.1)
+		if step_i % 10 == 0:
+			for a in rs.traffic.agents:
+				var li := int(a["lane"])
+				var lane: Dictionary = net.lanes[li]
+				var sm := net.sample_lane(li, clampf(float(a["s"]), 0.0, float(lane["length"])))
+				var pos: Vector3 = sm["pos"] as Vector3
+				if pos.y > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y + 0.25:
+					continue
+				for c in net.underpasses:
+					var lc := RoadUnderpass.local_coords(c, pos.x, pos.z)
+					if absf(lc.y) < 3.9 and absf(lc.x) <= float(c["half_len"]) + 0.5:
+						underpass_visits[String(c["id"])] = true
 	var sim_ms := Time.get_ticks_msec() - t0
 	rs.traffic.sync_visuals()
 	var ts := rs.traffic.get_stats()
@@ -318,6 +505,7 @@ func _test_traffic(net: RoadNetwork) -> void:
 				terminal_ok = false
 	ok(pose_ok, "所有活动车辆都贴合所在车道，车头沿行驶方向，不逆向/不越线")
 	ok(terminal_ok, "断头路末端没有滞留车辆")
+	ok(underpass_visits.size() == 4, "320 秒仿真中车辆实际驶入全部 4 座下穿桥孔（%d/4）" % underpass_visits.size())
 	# 统计同时占据同一路段最近点的最小间距，验证没有明显穿模。
 	var min_gap := 1e9
 	for i in rs.traffic.agents.size():

@@ -37,6 +37,8 @@ var grass_quality := "medium"
 var signal_layout := {"block_count": 6, "offset_ratio": 0.35}
 var env := {"time_hours": 6.5, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
 var water := {"bodies": [], "dig": [], "version": 0}
+## 随机城市区域：用户在平面图上划定的矩形；每个区域带一个随机变体号（variant），只在框内生成。
+var city := {"areas": [], "version": 0}
 ## 线路附属品：整段应用 + 按控制点圈出的排除区间（[start_idx, end_idx]，沿递增索引方向）。
 var accessories := {
 	"catenary": {"enabled": true, "exclusions": []},
@@ -296,7 +298,7 @@ func to_dict() -> Dictionary:
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
 		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
 		"signal": signal_layout.duplicate(true), "env": env.duplicate(true), "water": water.duplicate(true),
-		"accessories": accessories.duplicate(true),
+		"city": _city_doc_dict(), "accessories": accessories.duplicate(true),
 	}
 
 static func from_dict(d: Dictionary) -> JHRailRouteDoc:
@@ -341,6 +343,14 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	var wt: Dictionary = d.get("water", {})
 	for k in wt.keys():
 		doc.water[k] = wt[k]
+	var ci: Dictionary = d.get("city", {}) if d.get("city", {}) is Dictionary else {}
+	doc.city = {"areas": [], "version": int(ci.get("version", 0))}
+	var raw_areas = ci.get("areas", [])
+	if raw_areas is Array:
+		for raw in raw_areas:
+			var na := CitySystem.normalize_area(raw)
+			if not na.is_empty():
+				(doc.city["areas"] as Array).append(CitySystem.to_doc_area(na))
 	var acc: Dictionary = d.get("accessories", {}) if d.get("accessories", {}) is Dictionary else {}
 	for spec in ACCESSORY_SPECS:
 		var aid := String(spec["id"])
@@ -363,6 +373,35 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 					exs.append([a, b])
 		st["exclusions"] = exs
 	return doc
+
+func _city_doc_dict() -> Dictionary:
+	var out: Array = []
+	var raw_areas = city.get("areas", [])
+	if raw_areas is Array:
+		for raw in raw_areas:
+			var na := CitySystem.normalize_area(raw)
+			if not na.is_empty():
+				out.append(CitySystem.to_doc_area(na))
+	return {"areas": out, "version": int(city.get("version", 0))}
+
+func city_areas() -> Array:
+	var out: Array = []
+	var raw_areas = city.get("areas", [])
+	if raw_areas is Array:
+		for raw in raw_areas:
+			var na := CitySystem.normalize_area(raw)
+			if not na.is_empty():
+				out.append(na)
+	return out
+
+func set_city_areas(areas: Array) -> void:
+	var out: Array = []
+	for raw in areas:
+		var na := CitySystem.normalize_area(raw)
+		if not na.is_empty():
+			out.append(CitySystem.to_doc_area(na))
+	city["areas"] = out
+	city["version"] = int(city.get("version", 0)) + 1
 
 func doc_path() -> String:
 	return "%s/%s.json" % [SAVE_DIR, route_id.validate_filename()]

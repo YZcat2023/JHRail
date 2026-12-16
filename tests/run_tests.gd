@@ -19,16 +19,20 @@ func _initialize() -> void:
 	print("==== JHRail tests ====")
 	_test_track()
 	_test_terrain()
+	_test_slope_protection()
 	_test_train()
 	_test_vehicle_plugins()
 	_test_weather()
 	_test_weather_controls()
+	_test_season_weather()
 	_test_weather_impacts()
 	_test_puddles()
 	_test_scenery()
 	_test_plugins()
+	_test_regional_flora()
 	_test_surface_normals()
 	_test_signals()
+	_test_farmland()
 	_finish_with_runoff.call_deferred()
 
 func _test_weather_vehicle_rain() -> void:
@@ -161,7 +165,7 @@ func _test_weather_vehicle_rain() -> void:
 	tn2.free()
 	ws.free()
 
-	# 车辆材质链：只有车漆接收车体雨水；胶条/设备件不挂；雪层 → 湿膜 → 雨水层 → 近景细流
+	# 车辆材质链：只有车漆接收车体雨水；胶条/设备件不挂；车漆不再叠全局 runoff，避免两层流水互相截断
 	var rootn := Node3D.new()
 	var body := MeshInstance3D.new()
 	body.name = "BodyProbe"
@@ -179,7 +183,6 @@ func _test_weather_vehicle_rain() -> void:
 	rootn.add_child(trim)
 	ok(PropMeshFactory.is_vehicle_paint_material(base_mat) and not PropMeshFactory.is_vehicle_paint_material(trim_mat), "车漆外蒙皮属于雨水接收材质，密封胶条不属于")
 	PropMeshFactory.attach_snow_coat_to_tree(rootn, true)
-	PropMeshFactory.attach_runoff(base_mat)
 	PropMeshFactory.update_runoff(1.0, 12.0)
 	var paths: Array[String] = []
 	var bead_mat: ShaderMaterial = null
@@ -200,13 +203,28 @@ func _test_weather_vehicle_rain() -> void:
 			trim_paths.append((tcur as ShaderMaterial).shader.resource_path)
 		tcur = tcur.next_pass
 		tguard += 1
-	PropMeshFactory.update_runoff(0.0, 0.0)
 	ok(paths.find("res://src/weather/environment_grime.gdshader") == 0 and paths.count("res://src/weather/environment_grime.gdshader") == 1 and paths.find("res://src/weather/snow_coat.gdshader") == 1, "固定旧化仅一次，位于积雪前")
 	var i_wet := paths.find("res://src/weather/surface_puddle.gdshader")
 	var i_bead := paths.find("res://src/weather/vehicle_rain_beads.gdshader")
 	var i_run := paths.find("res://src/weather/runoff.gdshader")
-	ok(i_wet >= 0 and i_bead > i_wet and i_run > i_bead, "车漆材质 next_pass 含湿膜、雨水层、细流且顺序正确 %s" % str(paths))
+	ok(i_wet >= 0 and i_bead > i_wet and i_run < 0, "车漆材质 next_pass 只含湿膜与车体雨水层、不再叠全局细流 %s" % str(paths))
 	ok(trim_paths.find("res://src/weather/vehicle_rain_beads.gdshader") < 0, "密封胶条不接收车体雨水层 %s" % str(trim_paths))
+	var fb: Variant = null
+	var rb: Variant = null
+	for probe_mat in [base_mat, trim_mat]:
+		var cur2: Material = probe_mat
+		var g2 := 0
+		while cur2 != null and g2 < 16:
+			if cur2 is ShaderMaterial and (cur2 as ShaderMaterial).shader != null:
+				var spp := (cur2 as ShaderMaterial).shader.resource_path
+				if spp.ends_with("vehicle_rain_beads.gdshader"):
+					fb = (cur2 as ShaderMaterial).get_shader_parameter("flow_bounds")
+				elif spp.ends_with("runoff.gdshader"):
+					rb = (cur2 as ShaderMaterial).get_shader_parameter("runoff_y_bounds")
+			cur2 = cur2.next_pass
+			g2 += 1
+	ok(fb is Vector4 and (fb as Vector4).y > (fb as Vector4).x and rb is Vector2 and (rb as Vector2).y > (rb as Vector2).x, "车体雨水与近景细流都拿到当前网格的上下边界")
+	PropMeshFactory.update_runoff(0.0, 0.0)
 	PropMeshFactory.set_vehicle_frame(Vector3(1.5, 2.5, -3.5), Basis.IDENTITY)
 	var frame_ok := bead_mat != null
 	if bead_mat != null:
@@ -215,6 +233,139 @@ func _test_weather_vehicle_rain() -> void:
 	ok(frame_ok, "车体雨水层同步列车局部坐标原点")
 	PropMeshFactory.set_vehicle_frame(Vector3.ZERO, Basis.IDENTITY)
 	rootn.free()
+
+func _test_farmland() -> void:
+	print("\n[farmland] 参数化共享曲边农田 / 作物目录 / 四季收割")
+	var C = load("res://src/scenery/farmland_catalog.gd")
+	var GM = load("res://src/scenery/farmland_crop_meshes.gd")
+	var sh_ground := load("res://src/scenery/farmland_ground.gdshader") as Shader
+	var sh_crop := load("res://src/scenery/crop.gdshader") as Shader
+	ok(C.count() == 35 and C.CROPS.size() == 35, "主粮/油料/蔬菜目录共 35 种作物")
+	var ids := {}
+	var names_ok := true
+	var arrays_ok := true
+	for crop in C.CROPS:
+		var cid := String(crop["id"])
+		ids[cid] = true
+		if String(crop.get("name", "")) == "":
+			names_ok = false
+		for key in ["stages", "bloom", "fruit", "ripe"]:
+			var arr: Array = crop.get(key, [])
+			if arr.size() != 4:
+				arrays_ok = false
+	for need in ["rice", "winter_wheat", "spring_wheat", "barley", "corn", "sorghum", "millet", "soybean", "peanut", "potato", "sweetpotato", "rapeseed", "cotton", "sugarcane", "napa", "cabbage", "bokchoy", "spinach", "lettuce", "celery", "tomato", "cucumber", "eggplant", "pepper", "cowpea", "radish", "carrot", "onion", "garlic", "scallion", "watermelon", "pumpkin", "taro", "lotus"]:
+		if not ids.has(need):
+			names_ok = false
+	ok(ids.size() == 35 and names_ok, "稻麦玉豆薯油菜棉糖及大宗蔬菜全部在目录中（无缺项）")
+	ok(arrays_ok, "每种作物的 stages/bloom/fruit/ripe 均完整覆盖春夏秋冬四季")
+	ok(sh_ground != null and sh_crop != null, "农田共享曲边地表与作物着色器可加载")
+	var src_g: String = sh_ground.code
+	ok(src_g.contains("field_warp") and src_g.contains("sin(p.y * 0.0105 + p.x * 0.0031") and src_g.contains("cos(p.x * 0.0112 - p.y * 0.0038"), "GPU 地表分田使用带相位扭曲的共享 Voronoi 曲边")
+	var total_tris := 0
+	var all_mesh_ok := true
+	for crop in C.CROPS:
+		var m: ArrayMesh = GM.build(crop)
+		if m == null or m.get_surface_count() != 1:
+			all_mesh_ok = false
+			continue
+		var arrs := m.surface_get_arrays(0)
+		var vi: PackedInt32Array = arrs[Mesh.ARRAY_INDEX]
+		var uv2: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV2]
+		total_tris += vi.size() / 3
+		if vi.size() < 60 or uv2.size() != (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+			all_mesh_ok = false
+	ok(all_mesh_ok and total_tris > 10000, "35 种作物均生成非空 3D 植株网格（合计 %d 三角形，含部件 UV2 标记）" % total_tris)
+
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var field := TerrainField.new()
+	field.build(track, 20261232)
+	var road_query := func(_x: float, _z: float) -> float: return 1.0
+	var farm := FarmlandField.new()
+	get_root().add_child(farm)
+	farm.setup(field, road_query, [], 8801, "medium")
+	var st := farm.get_stats()
+	ok(int(st["fields"]) == 90 and int(st["field_crop_kinds"]) == 35 and int(st["crop_catalog"]) == 35, "1 km² 生成 90 块扭曲 Voronoi 田，35 种作物均落田")
+	ok(farm.warp_at(12.0, -35.0).is_equal_approx(Vector2(
+		sin(-35.0 * 0.0105 + 12.0 * 0.0031 + farm._warp_phase.x) * 7.5 + sin(-35.0 * 0.0240 - 12.0 * 0.0080 + 1.7) * 2.6 + sin((12.0 - 35.0) * 0.0390 + 0.4) * 0.7,
+		cos(12.0 * 0.0112 + 35.0 * 0.0038 + farm._warp_phase.y) * 7.5 + cos(12.0 * 0.0220 - 35.0 * 0.0070 + 2.2) * 2.6 + cos((12.0 + 35.0) * 0.0360 + 1.1) * 0.7)), "CPU warp_at 与地表着色器同式同相位")
+	# 同一物理边界只能属于一条 Voronoi 边：在边界附近分类，最近两田的距离差连续且非负。
+	var owners := {}
+	var min_gap := 1.0e9
+	var max_gap := 0.0
+	for iz in 31:
+		for ix in 31:
+			var cl: Array = farm.classify_at(-420.0 + float(ix) * 27.0, -430.0 + float(iz) * 28.0)
+			owners[int(cl[0])] = true
+			min_gap = minf(min_gap, float(cl[1]))
+			max_gap = maxf(max_gap, float(cl[1]))
+	ok(owners.size() >= 20 and min_gap >= -0.0001, "全图网格采样命中 %d 个田块，Voronoi 边界间距始终非负" % owners.size())
+	var sample_pts := [Vector2(-201.0, 133.0), Vector2(77.0, -244.0), Vector2(330.0, 260.0), Vector2(-61.0, -50.0)]
+	var owner_consistent := true
+	for sp in sample_pts:
+		var cl: Array = farm.classify_at(sp.x, sp.y)
+		var qi: Vector2 = sp + farm.warp_at(sp.x, sp.y)
+		var best_i := -1
+		var best_d := 1.0e30
+		for i in farm.fields.size():
+			var fd: Dictionary = farm.fields[i]
+			var d: float = qi.distance_squared_to(Vector2(float(fd["x"]), float(fd["z"])))
+			if d < best_d:
+				best_d = d
+				best_i = i
+		if int(cl[0]) != best_i:
+			owner_consistent = false
+	ok(owner_consistent, "CPU 分类与直接按扭曲坐标求最近田心一致，种植点不会越过共享曲边")
+	# 共享边界：找到一对真实相邻田块，沿连心线存在一点到两田等距，且附近分类两侧分别归属两田。
+	var adj_pair := Vector2i(-1, -1)
+	for iz in 80:
+		for ix in 80:
+			var a := int(farm.classify_at(-440.0 + float(ix) * 11.0, -440.0 + float(iz) * 11.0)[0])
+			var b := int(farm.classify_at(-440.0 + float(ix + 1) * 11.0, -440.0 + float(iz) * 11.0)[0])
+			var c := int(farm.classify_at(-440.0 + float(ix) * 11.0, -440.0 + float(iz + 1) * 11.0)[0])
+			if a != b:
+				adj_pair = Vector2i(a, b); break
+			if a != c:
+				adj_pair = Vector2i(a, c); break
+		if adj_pair.x >= 0: break
+	ok(adj_pair.x >= 0 and adj_pair.y >= 0, "相邻采样点可找到共享同一条曲边的两块不同田 (%d ↔ %d)" % [adj_pair.x, adj_pair.y])
+
+	var ground_idx: PackedInt32Array = farm._ground_mesh_instance.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	ok(ground_idx.size() == 375000 and farm._ground_mat.next_pass != null, "贴地农田叠加层 125000 三角形并挂接全局积雪后处理")
+	farm.set_season(3)
+	var winter := farm.get_stats()
+	ok(int(winter["active_fields"]) > 10 and int(winter["active_fields"]) < 90, "冬季有收割裸地也有越冬作物：%d/90 块仍长作物，其余露出带垄沟土壤" % int(winter["active_fields"]))
+	farm.set_season(0)
+	var spring := farm.get_stats()
+	ok(int(spring["active_fields"]) > int(winter["active_fields"]) and int(spring["active_fields"]) <= 90, "春季复种后作物田数量回升（冬 %d → 春 %d）" % [int(winter["active_fields"]), int(spring["active_fields"])])
+	# 找一块覆盖遮罩 > 0.8 且春季有作物的田心，强制重建近景。
+	var probe := Vector2.ZERO
+	var found := false
+	for fd in farm.fields:
+		var p := Vector2(float(fd["x"]), float(fd["z"]))
+		if farm.mask_at(p.x, p.y) > 0.78:
+			var cl: Array = farm.classify_at(p.x, p.y)
+			if int(cl[0]) >= 0 and farm._field_stage(int(cl[0])) > 0.05:
+				var ck: Dictionary = C.CROPS[int(farm.fields[int(cl[0])]["crop_idx"])]
+				if int(ck.get("weight", 5)) >= 7:
+					probe = p
+					found = true
+					break
+	ok(found, "找到覆盖遮罩与作物期都有效的近景流式探针田")
+	farm.update_streaming(Vector3(probe.x, 0.0, probe.y), true)
+	var live := farm.get_stats()
+	ok(int(live["active_instances"]) > 100 and int(live["active_crop_kinds"]) >= 2, "近景流式生成 %d 个 3D 作物实例 / %d 类作物（%.0f ms）" % [int(live["active_instances"]), int(live["active_crop_kinds"]), float(live["instance_ms"])])
+	var blocked_inside := farm.block_scenery_at(probe.x, probe.y, 7.5)
+	ok(blocked_inside and farm.grass_mask_at(probe.x, probe.y) < 0.1, "田内同时禁止随机树/灌木与 OpenGrass 草层穿生")
+	farm.set_weather(0.85, 0.7, 0.3, 0.26)
+	var mat0: ShaderMaterial = farm._crop_mats["rapeseed"]
+	ok(approx(float(mat0.get_shader_parameter("wetness")), 0.85, 0.001) and approx(float(farm._ground_mat.get_shader_parameter("wetness")), 0.85, 0.001), "降雨/积雪参数同步驱动湿土与植株材质")
+	farm.set_wind(0.9, Vector2(1.0, 0.0))
+	ok(approx(float(mat0.get_shader_parameter("wind_strength")), 0.9, 0.001), "真实天气风速/风向驱动作物风摆")
+	farm.set_quality("off")
+	var off_st := farm.get_stats()
+	ok(int(off_st["active_instances"]) == 0 and farm.grass_mask_at(probe.x, probe.y) < 0.1, "农田质量 off 仅关闭近景 3D 作物，田块土壤与草层避让仍保留")
+	farm.free()
 
 func _finish_with_runoff() -> void:
 	_test_weather_vehicle_rain()
@@ -350,7 +501,115 @@ func _test_terrain() -> void:
 	var mat := terrain.material
 	ok(mat != null and mat.normal_enabled and mat.normal_texture != null, "地面照片细粒法线保留")
 	ok(mat != null and ResourceLoader.exists("res://assets/textures/normals/ground_mid_nor_gl.png") and terrain.mid_normal_texture != null and mat.detail_enabled and mat.detail_normal != null and mat.detail_blend_mode == 3 and mat.uv2_triplanar and mat.uv2_world_triplanar and approx(mat.uv2_scale.x, 1.0 / Terrain.MID_NORMAL_TILE_M, 1e-5), "地面中档法线 detail_normal 已启用（6 m 世界三平面）")
+	# 季节地表：秋换落叶/枯草地表并转暖黄顶点色，冬换枯枝干草，春夏回草甸绿
+	var spring_tex := terrain.material.albedo_texture
+	terrain.set_season(WeatherModel.Season.AUTUMN)
+	var autumn_cols: PackedColorArray = terrain.mesh_instance.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	ok(terrain.autumn_texture != null and terrain.material.albedo_texture == terrain.autumn_texture and terrain.material.albedo_texture != spring_tex and terrain.season_base_color.r > terrain.season_base_color.b and autumn_cols.size() > 0 and autumn_cols[0].r > autumn_cols[0].b, "秋季地表切换落叶/枯草地表并转暖黄（albedo 基底 %.2f,%.2f,%.2f）" % [terrain.season_base_color.r, terrain.season_base_color.g, terrain.season_base_color.b])
+	terrain.set_season(WeatherModel.Season.WINTER)
+	ok(terrain.winter_texture != null and terrain.material.albedo_texture == terrain.winter_texture and terrain.season_base_color.r >= terrain.season_base_color.b, "冬季地表切换枯枝干草地表并偏冷灰")
+	terrain.set_season(WeatherModel.Season.SUMMER)
+	ok(terrain.material.albedo_texture == spring_tex and terrain.season_base_color == Terrain.season_base_color_for(1), "夏季地表恢复草甸绿与默认底色")
 	terrain.queue_free()
+
+func _test_slope_protection() -> void:
+	print("\n[slope] 山体切坡自动形成拱形骨架植草护坡与程序化混凝土")
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var field := TerrainField.new()
+	field.build(track, 20261215 + 17)
+	field.ensure_baked()
+	var cut_samples := 0
+	var face_ok := false
+	var face_depth_max := 0.0
+	for i in range(0, int(track.length), 6):
+		for side in [-1.0, 1.0]:
+			var p0 := track.point_at(float(i), side * (TerrainField.FLAT_RADIUS + 0.5), 0.0)
+			if not field.is_cut_face(p0.x, p0.z):
+				continue
+			cut_samples += 1
+			for dd in [10.0, 12.0, 14.0, 16.0]:
+				var pd := track.point_at(float(i), side * dd, 0.0)
+				if field.is_cut_face(pd.x, pd.z):
+					face_depth_max = maxf(face_depth_max, field.height_at(pd.x, pd.z) - TerrainField.TRACK_HEIGHT)
+			if not face_ok:
+				var p1 := track.point_at(float(i), side * (TerrainField.FLAT_RADIUS + 0.3), 0.0)
+				var p2 := track.point_at(float(i), side * (TerrainField.FLAT_RADIUS + 1.3), 0.0)
+				if field.is_cut_face(p1.x, p1.z) and field.is_cut_face(p2.x, p2.z):
+					var rise := field.height_at(p2.x, p2.z) - field.height_at(p1.x, p1.z)
+					face_ok = absf(rise - 1.0 / TerrainField.CUT_RUN_PER_RISE) < 0.035
+	ok(cut_samples > 0 and face_depth_max > 0.2, "山体挖方自动切出工程切坡 (样本 %d, 切深 %.2f m)" % [cut_samples, face_depth_max])
+	ok(face_ok, "切坡坡率按 1:%d 成形 (%.3f)" % [int(TerrainField.CUT_RUN_PER_RISE), 1.0 / TerrainField.CUT_RUN_PER_RISE])
+	# 切坡面程序化混凝土与草地：坡面格内保留草色，骨架贴合地形网格
+	var cut_pt := Vector3.ZERO
+	var cut_found := false
+	for i in range(0, int(track.length), 6):
+		for side in [-1.0, 1.0]:
+			var p := track.point_at(float(i), side * (TerrainField.FLAT_RADIUS + 0.8), 0.0)
+			if field.is_cut_face(p.x, p.z):
+				cut_pt = p
+				cut_found = true
+				break
+		if cut_found:
+			break
+	if cut_found:
+		var cc := field.ground_color(cut_pt.x, cut_pt.z, 1)
+		ok(cc.g > cc.r and cc.g > cc.b, "切坡护坡格内草色压过近轨土色 (rgb %.2f,%.2f,%.2f)" % [cc.r, cc.g, cc.b])
+	else:
+		ok(false, "未找到切坡色样点")
+	var sp := SlopeProtection.new()
+	get_root().add_child(sp)
+	sp.setup(track, field)
+	ok(int(sp.get_stats()["triangles"]) == 0 and not bool(sp.get_stats()["has_mesh"]), "仅单侧或低矮切坡不生成护坡（默认起伏最高切深约 1.8 m）")
+	sp.queue_free()
+	# 高大地形：提高起伏形成两侧同时深切的山体，才自动生成护坡
+	var high_field := TerrainField.new()
+	high_field.build(track, 20261215 + 17)
+	high_field.apply_terrain_params({"relief_strength": 2.5})
+	high_field.ensure_baked()
+	var both_high := 0
+	for i in range(0, int(track.length), 6):
+		var pl := track.point_at(float(i), -(TerrainField.FLAT_RADIUS + 1.0), 0.0)
+		var pr := track.point_at(float(i), TerrainField.FLAT_RADIUS + 1.0, 0.0)
+		if high_field.is_cut_face(pl.x, pl.z) and high_field.is_cut_face(pr.x, pr.z):
+			both_high += 1
+	ok(both_high > 0, "高起伏地形存在两侧同时深切区段 (样本 %d)" % both_high)
+	sp.setup(track, high_field)
+	var st := sp.get_stats()
+	ok(int(st["triangles"]) > 1000 and int(st["bays"]) > 0 and bool(st["has_mesh"]), "两侧高大地形区段自动生成拱形骨架网格 (%d 跨 / %d 段 / %d 三角形)" % [int(st["bays"]), int(st["runs"]), int(st["triangles"])])
+	var mat := sp.concrete_material
+	var albedo_ok := ResourceLoader.exists("res://assets/textures/slope/concrete_albedo.png") and ResourceLoader.exists("res://assets/textures/slope/concrete_normal.png") and ResourceLoader.exists("res://assets/textures/slope/concrete_orm.png")
+	ok(albedo_ok and mat != null and mat.albedo_texture != null and mat.normal_enabled and mat.normal_texture != null and mat.roughness_texture != null and mat.ao_enabled, "程序化混凝土反照率/法线/粗糙度-AO 贴图已接入")
+	ok(mat != null and mat.uv1_triplanar and mat.uv1_world_triplanar and approx(mat.uv1_scale.x, 1.0 / SlopeProtection.CONCRETE_TILE_M, 1e-5), "混凝土使用世界三平面投影覆盖骨架与挡墙")
+	var mesh := sp.mesh_instance.mesh as ArrayMesh
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var max_ground_dev := 0.0
+	var normals_ok := true
+	var stride := maxi(1, int(verts.size() / 600))
+	for i in range(0, verts.size(), stride):
+		var v := verts[i]
+		max_ground_dev = maxf(max_ground_dev, absf(v.y - high_field.mesh_height_at(v.x, v.z)))
+		if absf(norms[i].length() - 1.0) > 0.02:
+			normals_ok = false
+	ok(max_ground_dev < SlopeProtection.WALL_HEIGHT + 0.30, "骨架与挡墙贴合渲染地形表面 (最大高差 %.2f m)" % max_ground_dev)
+	ok(normals_ok and verts.size() > 0, "骨架网格法线为单位向量 (%d 顶点)" % verts.size())
+	sp.queue_free()
+	# 无起伏/无切坡：不生成任何护坡网格
+	var flat := TerrainField.new()
+	flat.build(track, 1)
+	flat.apply_terrain_params({"relief_strength": 0.0})
+	var sp2 := SlopeProtection.new()
+	get_root().add_child(sp2)
+	sp2.setup(track, flat)
+	ok(int(sp2.get_stats()["triangles"]) == 0 and not bool(sp2.get_stats()["has_mesh"]), "无山体切坡时不生成护坡")
+	sp2.queue_free()
+	# 草层：坡面草皮压短 uniform 与密度遮罩接入
+	var sh := load("res://addons/open_grass/grass.gdshader") as Shader
+	ok(sh != null and sh.code.contains("use_slope_mask") and sh.code.contains("slope_height_scale") and sh.code.contains("slope_mask_rect"), "草地着色器支持切坡面草皮压短并保留骨架")
+	var gf_src := FileAccess.get_file_as_string("res://src/scenery/grass_field.gd")
+	ok(gf_src.contains("slope_mask") and gf_src.contains("is_cut_face"), "草地密度与压短遮罩由切坡面自动生成")
 
 func _test_train() -> void:
 	print("\n[train] 车辆分类与韶山1型动力学")
@@ -554,6 +813,35 @@ func _test_weather() -> void:
 	m2.transition_duration = 0.2
 	m2.update(1.0)
 	ok(m2.transition_count == 1, "自动天气到时切换 (transition_count=%d)" % m2.transition_count)
+
+	# 用户主动切晴：清掉冲突手动覆盖，并在约 5s 内雨停云散、湿轨/水洼/积雪全部收尾
+	var q := WeatherModel.new(19, 15.0)
+	q.auto_weather = false
+	q.snap_to(WeatherModel.Type.RAIN)
+	q.set_manual("rain", 0.8)
+	q.set_manual("fog", 0.9)
+	q.update(0.1)
+	q.force(WeatherModel.Type.CLEAR, false, true)
+	ok(q.rain_manual < 0.0 and q.fog_manual < 0.0, "用户选晴会清除雨/雾等冲突手动覆盖")
+	for i in 60:
+		q.update(0.1)
+	ok(q.blend >= 1.0 and float(q.current["rain"]) < 0.02 and float(q.current["cloud"]) < 0.1 and q.wetness < 0.05 and q.standing_water < 0.05, "用户切晴 6s 内雨停云散且湿轨/水洼收尾 rain=%.2f cloud=%.2f wet=%.2f puddle=%.2f" % [float(q.current["rain"]), float(q.current["cloud"]), q.wetness, q.standing_water])
+	var qs := WeatherModel.new(19, 15.0)
+	qs.auto_weather = false
+	qs.snap_to(WeatherModel.Type.SNOW)
+	qs.force(WeatherModel.Type.CLEAR, false, true)
+	for i in 60:
+		qs.update(0.1)
+	ok(qs.snow_cover < 0.05 and float(qs.current["snow"]) < 0.02, "雪天用户切晴 6s 内积雪融尽 snow_cover=%.2f" % qs.snow_cover)
+	# 自动天气仍是雨时，把雨滑杆拉到 0 也要能在 12s 内干轨/退水（不再被预设 wet=1 锁住）
+	var mr := WeatherModel.new(23, 15.0)
+	mr.auto_weather = false
+	mr.snap_to(WeatherModel.Type.RAIN)
+	mr.update(0.1)
+	mr.set_manual("rain", 0.0)
+	for i in 150:
+		mr.update(0.1)
+	ok(mr.wetness < 0.05 and mr.standing_water < 0.05, "自动雨天手动雨=0：12s 内湿轨/水洼收尾 wet=%.2f puddle=%.2f" % [mr.wetness, mr.standing_water])
 
 	# --- 雷雨（THUNDER_RAIN）：介于「雨」与「雷暴」之间的独立天气档 ---
 	ok(WeatherModel.TYPE_COUNT == 8 and WeatherModel.TYPE_NAMES[WeatherModel.Type.THUNDER_RAIN] == "雷雨" and WeatherModel.TYPE_KEYS[WeatherModel.Type.THUNDER_RAIN] == "thunder_rain", "天气共 8 档，含独立「雷雨」档 (key=thunder_rain)")
@@ -760,6 +1048,39 @@ func _test_scenery() -> void:
 	ok(int(st1["total_instances"]) > 300, "景物实例数=%d (chunks=%d)" % [int(st1["total_instances"]), int(st1["chunks"])])
 	sg3.generate(track, field, 987654, {})
 	ok(String(st1["signature"]) != String(sg3.get_stats()["signature"]), "不同种子布局不同")
+	# 秋季树下落叶对象：落叶树生成 LeafLitter MultiMesh（附逐实例随机数），并接入风场/季节材质。
+	var lit_sg := SceneryGenerator.new()
+	get_root().add_child(lit_sg)
+	lit_sg.register_prop("test_deciduous", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 999.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": true})
+	lit_sg.register_prop("test_evergreen", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 1.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": false})
+	lit_sg.generate(track, field, 424242, {})
+	var lst := lit_sg.get_stats()
+	ok(int(lst["leaf_litter"]) > 0, "落叶树树下生成落叶对象 leaf_litter=%d" % int(lst["leaf_litter"]))
+	var litter_found := false
+	var litter_custom_ok := false
+	var litter_mat_ok := false
+	for c in lit_sg.chunks:
+		var lmat: ShaderMaterial = c.get("litter_mat", null)
+		var mmi: MultiMeshInstance3D = (c["root"] as Node3D).get_node_or_null("LeafLitter") as MultiMeshInstance3D
+		if lmat != null and mmi != null and mmi.multimesh != null:
+			litter_found = true
+			litter_custom_ok = mmi.multimesh.use_custom_data and mmi.multimesh.instance_count > 0 and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			litter_mat_ok = mmi.material_override == lmat and lmat.shader != null and lmat.shader.resource_path.ends_with("leaf_litter.gdshader") and PropMeshFactory._season_mats.has(lmat) and PropMeshFactory._wind_mats.has(lmat)
+			if litter_custom_ok and litter_mat_ok:
+				break
+	ok(litter_found and litter_custom_ok, "LeafLitter 为 MultiMesh + INSTANCE_CUSTOM 逐实例随机数且不投影")
+	ok(litter_mat_ok, "落叶材质接入 PropMeshFactory 季节与风场并随 set_season/set_wind 更新")
+	# 季节参数下发：秋=1、冬=1 分别控制枯黄/脱落与冬季全落（只对落叶树/落叶层生效）
+	PropMeshFactory.set_season(WeatherModel.Season.AUTUMN)
+	var season_sm := ShaderMaterial.new()
+	season_sm.shader = load("res://addons/cosmo_tree_gen/shaders/leaves.gdshader")
+	PropMeshFactory.register_season_material(season_sm)
+	ok(approx(float(season_sm.get_shader_parameter("season_autumn")), 1.0, 0.001) and approx(float(season_sm.get_shader_parameter("season_winter")), 0.0, 0.001), "set_season(秋) 下发 autumn=1 winter=0")
+	PropMeshFactory.set_season(WeatherModel.Season.WINTER)
+	ok(approx(float(season_sm.get_shader_parameter("season_autumn")), 0.0, 0.001) and approx(float(season_sm.get_shader_parameter("season_winter")), 1.0, 0.001), "set_season(冬) 下发 autumn=0 winter=1")
+	PropMeshFactory.unregister_season_material(season_sm)
+	PropMeshFactory.set_season(WeatherModel.Season.SUMMER)
+	lit_sg.queue_free()
 	# 各分块数量随机不等 → 非规则排布
 	var counts: Array = []
 	for c in sg1.chunks:
@@ -820,6 +1141,25 @@ func _test_scenery() -> void:
 	sg1.unregister_prop("test_extra")
 	sg1.generate(track, field, 424242, {})
 	ok(String(sg1.get_stats()["signature"]) == before, "注销后布局恢复原签名")
+	# 区域过滤：带 regions 标签的候选只在对应区域出现，无标签旧道具/内置道具保持通用
+	sg1.register_prop("test_region_a", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 1000.0, "category": "near", "scale": Vector2(1.0, 1.0), "shadow": false, "regions": ["zone_a"]})
+	sg1.register_prop("test_region_b", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 1000.0, "category": "near", "scale": Vector2(1.0, 1.0), "shadow": false, "regions": ["zone_b"]})
+	sg1.set_active_region("zone_a")
+	sg1.generate(track, field, 424242, {})
+	var st_a := sg1.get_stats()
+	var pt_a: Dictionary = st_a["per_type"]
+	ok(String(st_a["active_region"]) == "zone_a" and int(pt_a.get("test_region_a", 0)) > 0 and int(pt_a.get("test_region_b", 0)) == 0, "区域过滤只启用对应标签景物（zone_a 命中 %d，zone_b 排除）" % int(pt_a.get("test_region_a", 0)))
+	ok(int(pt_a.get("rock", 0)) > 0 and int(pt_a.get("house", 0)) > 0, "区域过滤下内置无标签景物照常生成")
+	sg1.set_active_region("zone_b")
+	sg1.generate(track, field, 424242, {})
+	var st_b := sg1.get_stats()
+	var pt_b: Dictionary = st_b["per_type"]
+	ok(String(st_b["active_region"]) == "zone_b" and int(pt_b.get("test_region_b", 0)) > 0 and int(pt_b.get("test_region_a", 0)) == 0, "切换到 zone_b 后区域候选同步替换（命中 %d，zone_a 排除）" % int(pt_b.get("test_region_b", 0)))
+	sg1.set_active_region("")
+	sg1.generate(track, field, 424242, {})
+	var st_all := sg1.get_stats()
+	var pt_all: Dictionary = st_all["per_type"]
+	ok(String(st_all["active_region"]) == "" and int(pt_all.get("test_region_a", 0)) > 0 and int(pt_all.get("test_region_b", 0)) > 0, "清空 active_region 后全部标签恢复通用")
 	sg1.queue_free()
 	sg2.queue_free()
 	sg3.queue_free()
@@ -891,9 +1231,290 @@ func _test_plugins() -> void:
 		if not scenery.catalog.has(tid):
 			cosmo_ok = false
 	ok(cosmo_ok and scenery.catalog.has("brick_hut"), "第三方 cosmo_trees 注册 6 种树/灌木，rural_huts 注册 brick_hut")
+	ok(bool(scenery.catalog["cosmo_ash"].get("deciduous", false)) and bool(scenery.catalog["cosmo_bush"].get("deciduous", false)) and not bool(scenery.catalog["cosmo_spruce"].get("deciduous", true)), "cosmo_trees 注册落叶标记：白蜡/灌木落叶，云杉常绿")
 	ok(not scenery.catalog.has("silver_pine") and not bundled.has("extra_pines"), "自写银松插件已弃用")
 	pm3.queue_free()
 	scenery.queue_free()
+
+
+
+func _flora_has_id(reg: Dictionary, sid: String) -> bool:
+	for sv in reg.get("species", []):
+		if String((sv as Dictionary).get("id", "")) == sid:
+			return true
+	return false
+
+func _flora_find(reg: Dictionary, sid: String) -> Dictionary:
+	for sv in reg.get("species", []):
+		if String((sv as Dictionary).get("id", "")) == sid:
+			return sv
+	return {}
+
+func _test_regional_flora() -> void:
+	print("\n[regional_flora] 四区植被目录、低面数参数与 OpenGrass 草层")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/regional_flora/data/regions.json"))
+	ok(raw is Dictionary, "四区植被目录 JSON 可解析")
+	var data: Dictionary = raw if raw is Dictionary else {}
+	var regions: Array = data.get("regions", [])
+	ok(regions.size() == 4, "目录含 4 个区域 (%d)" % regions.size())
+	var region_map := {}
+	var counts_ok := true
+	var meta_ok := true
+	var layer_ref_ok := true
+	var arch_set := {}
+	var total_wood := 0
+	for rv in regions:
+		var reg: Dictionary = rv
+		var rid := String(reg.get("id", ""))
+		region_map[rid] = reg
+		var sps: Array = reg.get("species", [])
+		var cnts: Dictionary = reg.get("counts", {})
+		if sps.size() < 15 or int(reg.get("species_count", 0)) != sps.size():
+			counts_ok = false
+		var sum_forms := 0
+		for ck in ["tree", "shrub", "herb"]:
+			var cv := int(cnts.get(ck, 0))
+			sum_forms += cv
+			if cv <= 0:
+				counts_ok = false
+		if sum_forms != sps.size():
+			counts_ok = false
+		if (reg.get("evidence", []) as Array).size() < 2:
+			meta_ok = false
+		var by_id := {}
+		var actual_forms := {}
+		for sv in sps:
+			var sp: Dictionary = sv
+			var sid := String(sp.get("id", ""))
+			var form := String(sp.get("form", ""))
+			if sid == "" or by_id.has(sid):
+				meta_ok = false
+			by_id[sid] = sp
+			actual_forms[form] = int(actual_forms.get(form, 0)) + 1
+			if String(sp.get("name_cn", "")) == "" or String(sp.get("latin", "")) == "" or String(sp.get("archetype", "")) == "":
+				meta_ok = false
+			if not (sp.get("gbif") is Dictionary) or not (sp.get("inat") is Dictionary):
+				meta_ok = false
+			if form == "herb":
+				continue
+			if form == "tree" or form == "shrub":
+				total_wood += 1
+				arch_set[String(sp.get("archetype", ""))] = true
+				var hts = sp.get("height_m", null)
+				var lt = sp.get("leaf_tint", null)
+				if not (hts is Array) or (hts as Array).size() != 2 or float((hts as Array)[0]) <= 0.0 or float((hts as Array)[1]) < float((hts as Array)[0]):
+					meta_ok = false
+				if float(sp.get("crown_ratio", 0.0)) <= 0.0:
+					meta_ok = false
+				if not (String(sp.get("leaf_tex", "")) in ["broad", "fine", "needle"]):
+					meta_ok = false
+				if not (lt is Array) or (lt as Array).size() != 3:
+					meta_ok = false
+				if not (sp.get("deciduous") is bool):
+					meta_ok = false
+			else:
+				meta_ok = false
+		for ck in ["tree", "shrub", "herb"]:
+			if int(cnts.get(ck, 0)) != int(actual_forms.get(ck, 0)):
+				counts_ok = false
+		var grass_ids := {}
+		for lv0 in reg.get("grass_layers", []):
+			var lv: Dictionary = lv0
+			if String(lv.get("role", "")) == "" or not OpenGrassPresets.GRASSES.has(String(lv.get("preset", ""))):
+				meta_ok = false
+			var ids: Array = lv.get("species", [])
+			if ids.is_empty():
+				layer_ref_ok = false
+			for sid0 in ids:
+				var sid := String(sid0)
+				if not by_id.has(sid) or String((by_id[sid] as Dictionary).get("form", "")) != "herb" or grass_ids.has(sid):
+					layer_ref_ok = false
+				grass_ids[sid] = true
+		for sid in by_id.keys():
+			if String((by_id[sid] as Dictionary).get("form", "")) == "herb" and not grass_ids.has(String(sid)):
+				layer_ref_ok = false
+	var region_ids_ok := region_map.has("north_china") and region_map.has("south_china") and region_map.has("southwest") and region_map.has("northeast")
+	ok(counts_ok, "四区各 >=15 种（16/16/16/16），乔木/灌木/草本计数与清单一致")
+	ok(meta_ok, "物种字段、证据、木本高度/叶色/落叶属性完整")
+	ok(layer_ref_ok, "每个草本物种都且只被一个区域草层覆盖，层预设合法")
+	ok(region_ids_ok and total_wood == 41 and arch_set.size() >= 10, "四区标识齐全，木本 %d 种，树形原型 %d 类" % [total_wood, arch_set.size()])
+	var shared_ok := false
+	if region_ids_ok:
+		shared_ok = _flora_has_id(region_map["north_china"], "zisuihuai") and _flora_has_id(region_map["northeast"], "zisuihuai_ne") \
+			and _flora_has_id(region_map["north_china"], "shaji") and _flora_has_id(region_map["northeast"], "shaji_ne") \
+			and _flora_has_id(region_map["south_china"], "chesangzi") and _flora_has_id(region_map["southwest"], "chesangzi_sw") \
+			and _flora_has_id(region_map["north_china"], "zihuamuxu") and _flora_has_id(region_map["southwest"], "zihuamuxu")
+	ok(shared_ok, "跨区共享物种 ID 去重正确（东北/西南木本加后缀，共享草本复用 ID）")
+	var flower_ok := true
+	var flower_kinds := {}
+	for rv in regions:
+		for sv in (rv as Dictionary).get("species", []):
+			var sp: Dictionary = sv
+			if String(sp.get("form", "")) == "herb":
+				continue
+			var fl0 = sp.get("flower", null)
+			if not (fl0 is Dictionary):
+				flower_ok = false
+				continue
+			var fd: Dictionary = fl0
+			var months0 = fd.get("months", null)
+			if String(fd.get("period", "")) == "" or String(fd.get("color", "")) == "" or not (months0 is Array) or (months0 as Array).is_empty():
+				flower_ok = false
+			if not (fd.get("spring_bloom") is bool) or not (fd.get("showy") is bool) or not (fd.get("phenology", "") in ["先花后叶", "花叶同放", "先叶后花"]):
+				flower_ok = false
+			flower_kinds[String(fd.get("kind", "none"))] = true
+	ok(flower_ok, "41 个木本均带花期/花色/花径/先花后叶物候字段，花序类型含 %d 类" % flower_kinds.size())
+	var summary: Dictionary = data.get("catalog_summary", {})
+	ok(int(summary.get("woody_cards", 0)) == 41 and int(summary.get("woody_unique_species", 0)) == 38 and (summary.get("woody_duplicates", []) as Array).size() == 3, "跨区重复木本统计正确：41 卡 / 38 个唯一物种 / 3 个重复种")
+	var meta_tax_ok := _flora_has_id(region_map["southwest"], "huanghuamu") and _flora_has_id(region_map["northeast"], "xingandujuan")
+	if meta_tax_ok:
+		meta_tax_ok = String((_flora_find(region_map["southwest"], "huanghuamu") as Dictionary).get("name_cn", "")) == "尼泊尔黄花木" \
+			and String((_flora_find(region_map["southwest"], "zangchuanyang") as Dictionary).get("latin", "")) == "Populus szechuanica var. tibetica" \
+			and String((_flora_find(region_map["south_china"], "taiwanxiangsi") as Dictionary).get("form", "")) == "tree" \
+			and String((_flora_find(region_map["northeast"], "xingandujuan") as Dictionary).get("protection", "")) != ""
+	ok(meta_tax_ok, "名称/学名/形态/保护等级修订已生效（尼泊尔黄花木、藏川杨变种、台湾相思乔木、兴安杜鹃保护）")
+
+	var state_path := "user://test_regional_flora_state.json"
+	if FileAccess.file_exists(state_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(state_path))
+	var api := PluginAPI.new()
+	var sg := SceneryGenerator.new()
+	var gf := GrassField.new()
+	get_root().add_child(sg)
+	get_root().add_child(gf)
+	gf.quality = "off"
+	gf.open_grass = OpenGrass3D.new()
+	gf.open_grass.name = "OpenGrass"
+	gf.add_child(gf.open_grass)
+	gf._capture_base_look()
+	api.scenery = sg
+	api.grass = gf
+	var pm := PluginManager.new()
+	get_root().add_child(pm)
+	pm.setup(PackedStringArray(["res://plugins"]), state_path, api)
+	pm.scan_and_activate()
+	var rec: Dictionary = pm.plugins.get("regional_flora", {})
+	var inst = rec.get("instance")
+	ok(bool(rec.get("valid", false)) and bool(rec.get("enabled", false)) and inst != null, "regional_flora 插件有效且默认启用")
+	var reg_expected := 0
+	var reg_count := 0
+	for rv in regions:
+		var reg: Dictionary = rv
+		var rid := String(reg.get("id", ""))
+		for sv in reg.get("species", []):
+			var sp: Dictionary = sv
+			if String(sp.get("form", "")) == "herb":
+				continue
+			reg_expected += 1
+			var pid := "flora_%s_%s" % [rid, String(sp.get("id", ""))]
+			if sg.catalog.has(pid) and (sg.catalog[pid].get("regions", []) as Array).has(rid):
+				reg_count += 1
+	var flora_prop_count := 0
+	for k in sg.catalog.keys():
+		if String(k).begins_with("flora_"):
+			flora_prop_count += 1
+	ok(reg_expected == 41 and reg_count == 41 and flora_prop_count == 41, "每区木本注册为带区域标签的 prop（共 %d 个），草本不单独建高模" % flora_prop_count)
+
+	var preset_ok := true
+	var thin_ok := true
+	var branch_ok := true
+	for rv in regions:
+		var reg: Dictionary = rv
+		for sv in reg.get("species", []):
+			var sp: Dictionary = sv
+			if String(sp.get("form", "")) == "herb":
+				continue
+			var preset: CosmoTreePreset = inst._make_preset(sp)
+			if preset == null or preset.foliage_params == null or preset.trunk_params == null:
+				preset_ok = false
+				continue
+			if preset.foliage_params.leaf_double or preset.foliage_params.type != CosmoFoliageParams.Type.LEAVES:
+				preset_ok = false
+			if not (preset.foliage_material is ShaderMaterial) or not (preset.trunk_material is StandardMaterial3D):
+				preset_ok = false
+			var fl_test: Dictionary = sp.get("flower", {})
+			var expect_leafless := String(fl_test.get("kind", "none")) != "none" and String(fl_test.get("phenology", "")) == "先花后叶"
+			if preset.trunk_params.quality != 1 or not preset.create_trunk or preset.create_foliage == expect_leafless:
+				thin_ok = false
+			if preset.branch_levels.is_empty() or preset.branch_levels.size() > 2:
+				branch_ok = false
+			for lv0 in preset.branch_levels:
+				var lv: CosmoBranchLevel = lv0
+				if lv.segments < 1 or lv.segments > 2:
+					branch_ok = false
+	ok(preset_ok, "41 个木本预设均为单层叶片薄卡（leaf_double=false）并带合法材质")
+	ok(thin_ok and branch_ok, "41 个木本预设树干 quality=1、枝级<=2、枝段 segments<=2")
+	var arch_sigs := {}
+	for arch in arch_set.keys():
+		var shape: Dictionary = inst._archetype_params(String(arch), 6.0, 1.0)
+		arch_sigs["%s|%s|%s" % [str(shape.get("trunk")), str(shape.get("levels")), str(shape.get("foliage"))]] = true
+	ok(arch_sigs.size() == arch_set.size(), "树形原型参数彼此不同 (%d/%d)" % [arch_sigs.size(), arch_set.size()])
+
+	var sample_ids := ["flora_north_china_maobaiyang", "flora_north_china_hanliu", "flora_south_china_maweisong", "flora_northeast_xinganluoyesong", "flora_north_china_zisuihuai"]
+	var build_ok := true
+	var lowpoly_ok := true
+	var far_ok := true
+	var tri_parts := PackedStringArray()
+	for pid in sample_ids:
+		if not sg.catalog.has(pid):
+			build_ok = false
+			continue
+		var e: Dictionary = sg.catalog[pid]
+		var near = (e["builder"] as Callable).call()
+		var far = (e["builder_far"] as Callable).call()
+		if not (near is ArrayMesh) or not (far is ArrayMesh):
+			build_ok = false
+			continue
+		var models: Dictionary = inst.get_stats().get("models", {})
+		if not models.has(pid):
+			build_ok = false
+			continue
+		var mst: Dictionary = models[pid]
+		var nt := int(mst.get("tris_lod0", 0))
+		var ft := int(mst.get("tris_far", 0))
+		if nt <= 0 or ft <= 0 or float(mst.get("height_m", 0.0)) <= 0.0:
+			build_ok = false
+		if nt > 12000:
+			lowpoly_ok = false
+		if ft > nt:
+			far_ok = false
+		tri_parts.append("%s=%d/%d" % [String(pid).replace("flora_", ""), nt, ft])
+	ok(build_ok, "抽样构建 5 个代表木本（杨/柳/松/落叶松/灌木）成功")
+	ok(lowpoly_ok and far_ok, "抽样 LOD0<=12000 三角形且远景 LOD 更省: %s" % ", ".join(tri_parts))
+
+	inst.set_region("north_china")
+	var g0: Dictionary = gf.get_stats()
+	var ly0: Array = g0.get("layers", [])
+	var north_ok := String(g0.get("region", "")) == "north_china" and int(g0.get("layer_count", 0)) == 3 and (g0.get("mix", []) as Array).size() == 6 and gf.get_child_count() == 3 and ly0.size() == 3
+	if north_ok:
+		var l0: Dictionary = ly0[0]
+		var l1: Dictionary = ly0[1]
+		var l2: Dictionary = ly0[2]
+		north_ok = String(l0.get("preset", "")) == "steppe" and String(l1.get("preset", "")) == "feather_grass" and String(l2.get("preset", "")) == "wildflowers" and int(l1.get("head_shape", -1)) == 1
+	ok(north_ok, "华北草层=3 层 OpenGrass（steppe/feather_grass/wildflowers），6 种草本全覆盖")
+	var mix_cfg_ok := false
+	if north_ok and gf._layer_nodes.size() == 3:
+		var plume: OpenGrass3D = gf._layer_nodes[1]
+		mix_cfg_ok = approx(plume.blade_height, 0.76, 0.001) and approx(plume.seed_heads, 0.26, 0.001) and approx(plume.density, 34.0, 0.001) and plume.head_shape == 1 and plume.root_color.is_equal_approx(Color(0.18, 0.16, 0.07))
+	ok(mix_cfg_ok, "区域草层覆盖 OpenGrass 高度/密度/穗型/颜色参数")
+	inst.set_region("southwest")
+	var g1: Dictionary = gf.get_stats()
+	var ly1: Array = g1.get("layers", [])
+	var sw_ok := String(g1.get("region", "")) == "southwest" and int(g1.get("layer_count", 0)) == 3 and (g1.get("mix", []) as Array).size() == 6 and gf.get_child_count() == 3 and ly1.size() == 3
+	if sw_ok:
+		sw_ok = String((ly1[0] as Dictionary).get("preset", "")) == "fescue_tussock" and String((ly1[1] as Dictionary).get("preset", "")) == "rye" and String((ly1[2] as Dictionary).get("role", "")) == "forb"
+	ok(sw_ok, "切换西南后替换为高原草甸/高草穗/杂类草 3 层，旧层节点已回收")
+	inst.set_region("not_a_region")
+	var g2: Dictionary = gf.get_stats()
+	ok(String(g2.get("region", "")) == "north_china" and int(g2.get("layer_count", 0)) == 3, "无效区域名回落到 north_china")
+	pm.set_enabled("regional_flora", false)
+	var gd: Dictionary = gf.get_stats()
+	ok(String(gd.get("region", "")) == "" and int(gd.get("layer_count", 0)) == 1 and (gd.get("mix", []) as Array).is_empty() and String(sg.active_region) == "", "禁用插件后移除景物区域过滤并恢复默认草甸")
+	if FileAccess.file_exists(state_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(state_path))
+	gf.queue_free()
+	sg.queue_free()
+	pm.queue_free()
 
 
 func _test_surface_normals() -> void:
@@ -1092,6 +1713,96 @@ func _normal_test_mesh(mat: Material = null) -> ArrayMesh:
 	return mesh
 
 
+func _test_season_weather() -> void:
+	print("\n[weather] 季节温度 / 云量 / 积水 / 连续积雪厚度 / 雨雾共存")
+	var m := WeatherModel.new(31, 12.0)
+	m.auto_weather = false
+	m.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+	m.set_season(WeatherModel.Season.SPRING)
+	var t_spring := m.effective_temp()
+	m.set_season(WeatherModel.Season.SUMMER)
+	var t_summer := m.effective_temp()
+	m.set_season(WeatherModel.Season.AUTUMN)
+	var t_autumn := m.effective_temp()
+	m.set_season(WeatherModel.Season.WINTER)
+	var t_winter := m.effective_temp()
+	ok(t_summer > t_spring and t_spring > t_autumn and t_winter < 0.0, "四季自动温度：春 %.1f / 夏 %.1f / 秋 %.1f / 冬 %.1f°C，冬季 <0" % [t_spring, t_summer, t_autumn, t_winter])
+	ok(approx(t_winter, -3.0, 0.001), "冬季自动温度压到 %.1f°C（< 0°C）" % t_winter)
+	m.snap_to(WeatherModel.Type.RAIN)
+	ok(m.effective_temp() < 0.0, "冬季雨天自动温度仍 <0°C (%.1f°C)" % m.effective_temp())
+	m.set_manual("temp", 23.5)
+	m.update(0.1)
+	ok(m.is_manual("temp") and m.manual_active().has("温") and approx(float(m.snapshot()["temp"]), 23.5, 0.001), "手动温度覆盖写入快照 temp=%.1f°C" % float(m.snapshot()["temp"]))
+	m.clear_manual_key("temp")
+	ok(not m.is_manual("temp") and m.effective_temp() < 0.0, "清除手动温度后恢复季节自动温度")
+	# 云量
+	m.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+	var cloud_auto := float(m.snapshot()["cloud"])
+	m.set_manual("cloud", 0.22)
+	m.update(0.1)
+	ok(approx(float(m.snapshot()["cloud"]), 0.22, 0.001) and m.is_manual("cloud"), "手动云量生效 cloud=%.2f" % float(m.snapshot()["cloud"]))
+	m.clear_manual_key("cloud")
+	m.update(0.1)
+	ok(approx(float(m.snapshot()["cloud"]), cloud_auto, 0.001), "清除手动云量后恢复天气预设 %.2f" % float(m.snapshot()["cloud"]))
+	# 地面积水手动
+	m.set_manual("standing_water", 0.37)
+	m.update(0.1)
+	ok(m.is_manual("standing_water") and approx(m.standing_water, 0.37, 0.001) and approx(float(m.snapshot()["standing_water"]), 0.37, 0.001), "手动地面积水生效 standing=%.2f" % m.standing_water)
+	m.clear_manual_key("standing_water")
+	# 温度 <0：持续降雨也不形成液态积水，而是结霜
+	var cold := WeatherModel.new(32, 12.0)
+	cold.auto_weather = false
+	cold.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+	cold.set_manual("temp", -3.0)
+	cold.set_manual("rain", 0.9)
+	cold.standing_water = 0.0
+	cold.frost = 0.0
+	var peak_water := 0.0
+	for i in 80:
+		cold.update(0.1)
+		peak_water = maxf(peak_water, cold.standing_water)
+	ok(peak_water == 0.0 and cold.frost > 0.10, "温度 -3°C 下降雨不积水（peak=%.2f）而结霜 frost=%.2f" % [peak_water, cold.frost])
+	# 连续积雪厚度 5–26cm
+	m.set_snow_thickness_m(0.050)
+	ok(m.snow_thickness_level == 0 and m.snow_thickness_name() == "小" and approx(m.snow_thickness_m(), 0.05, 0.0001), "积雪拖动条 5cm → 小档")
+	m.set_snow_thickness_m(0.187)
+	ok(m.snow_thickness_level == 1 and m.snow_thickness_name() == "中" and approx(float(m.snapshot()["snow_thickness_m"]), 0.187, 0.0001), "积雪厚度连续值 18.7cm 写入快照（中档）")
+	m.set_snow_thickness_m(0.260)
+	ok(m.snow_thickness_level == 2 and m.snow_thickness_name() == "大" and approx(m.snow_thickness_m(), 0.26, 0.0001), "积雪拖动条 26cm → 大档")
+	m.set_snow_thickness_m(0.01)
+	ok(approx(m.snow_thickness_m(), WeatherModel.SNOW_THICKNESS_MIN_M, 0.0001), "积雪厚度下限夹到 5cm")
+	m.set_snow_thickness_m(0.9)
+	ok(approx(m.snow_thickness_m(), WeatherModel.SNOW_THICKNESS_MAX_M, 0.0001), "积雪厚度上限夹到 26cm")
+	# 着色器规则检查：常绿排除、秋 40% 脱落、冬全落
+	var leaf_sh := load("res://addons/cosmo_tree_gen/shaders/leaves.gdshader") as Shader
+	var leaf_code := leaf_sh.code if leaf_sh != null else ""
+	ok(leaf_sh != null and leaf_code.contains("uniform bool deciduous") and leaf_code.contains("if (deciduous)") and leaf_code.contains("card_rand < season_winter") and leaf_code.contains("drop_k = season_autumn * 0.40") and leaf_code.contains("autumn_color"), "leaves.gdshader：常绿树跳过季节分支，落叶树冬全落/秋四成脱落并枯黄")
+	var litter_sh := load("res://src/weather/leaf_litter.gdshader") as Shader
+	var litter_code := litter_sh.code if litter_sh != null else ""
+	ok(litter_sh != null and litter_code.contains("INSTANCE_CUSTOM") and litter_code.contains("wind_direction") and litter_code.contains("smoothstep(threshold") and litter_code.contains("travel * cyc"), "leaf_litter.gdshader：逐实例随机数 + 风级阈值 + 顺风翻卷飘移淡出")
+	# PropMeshFactory 季节材质登记
+	var ssm := ShaderMaterial.new()
+	ssm.shader = leaf_sh
+	PropMeshFactory.register_season_material(ssm)
+	PropMeshFactory.set_season(WeatherModel.Season.AUTUMN)
+	ok(approx(float(ssm.get_shader_parameter("season_autumn")), 1.0, 0.001) and approx(float(ssm.get_shader_parameter("season_winter")), 0.0, 0.001), "PropMeshFactory 秋季参数：autumn=1 winter=0")
+	PropMeshFactory.set_season(WeatherModel.Season.WINTER)
+	ok(approx(float(ssm.get_shader_parameter("season_autumn")), 0.0, 0.001) and approx(float(ssm.get_shader_parameter("season_winter")), 1.0, 0.001), "PropMeshFactory 冬季参数：autumn=0 winter=1")
+	PropMeshFactory.unregister_season_material(ssm)
+	PropMeshFactory.set_season(WeatherModel.Season.SUMMER)
+
+	# 秋季草地也要枯黄：GrassField 接入季节色（草叶尖/枯黄比例/草穗），夏恢复青绿
+	var gf := GrassField.new()
+	gf.open_grass = OpenGrass3D.new()
+	gf._capture_base_look()
+	gf.set_season(WeatherModel.Season.AUTUMN)
+	var autumn_tip := gf.open_grass.tip_color
+	ok(gf.get_stats()["season"] == WeatherModel.Season.AUTUMN and gf.open_grass.dryness > 0.8 and autumn_tip.r > autumn_tip.b * 2.0 and autumn_tip.r > autumn_tip.g, "秋季草地转枯黄：dryness=%.2f tip=(%.2f, %.2f, %.2f)" % [gf.open_grass.dryness, autumn_tip.r, autumn_tip.g, autumn_tip.b])
+	gf.set_season(WeatherModel.Season.SUMMER)
+	var summer_tip := gf.open_grass.tip_color
+	ok(gf.get_stats()["season"] == WeatherModel.Season.SUMMER and summer_tip.g > summer_tip.r and gf.open_grass.dryness < 0.5, "夏季草地恢复青绿：dryness=%.2f tip=(%.2f, %.2f, %.2f)" % [gf.open_grass.dryness, summer_tip.r, summer_tip.g, summer_tip.b])
+	gf.free()
+
 class _FakePbrPlugin:
 	var pbr_level = 2
 
@@ -1138,10 +1849,12 @@ func _test_weather_controls() -> void:
 	var f := WeatherModel.new(5, 2.0)
 	f.auto_weather = false
 	f.snap_to(WeatherModel.Type.FOG)
+	f.set_manual("temp", -2.0)
 	f.frost = 0.0
 	for i in 300:
 		f.update(0.1)
 	ok(f.frost > 0.05, "寒冷有雾自动结霜 frost=%.2f" % f.frost)
+	f.clear_manual_key("temp")
 	f.force(WeatherModel.Type.RAIN, true)
 	for i in 400:
 		f.update(0.1)
@@ -1204,6 +1917,22 @@ func _test_weather_controls() -> void:
 	wf.model.snap_to(WeatherModel.Type.RAIN)
 	wf._apply()
 	ok(not wf.mist.visible and wf.env.fog_depth_begin <= 0.01, "雨天保持全天候距离雾，不生成地面雾团")
+	# 雨雾共存：拉高雨量不会把已有的雾清零（用户确认的耦合例外）。
+	wf.model.set_manual("fog", 0.85)
+	wf.model.set_manual("rain", 0.90)
+	wf.model.update(0.1)
+	wf._apply()
+	ok(wf.mist.visible and wf.mist_factor > 0.5 and wf.env.fog_depth_begin > 10.0 and float(wf.model.snapshot()["rain"]) > 0.89, "手动雨 0.90 + 雾 0.85 可共存：mist=%.2f begin=%.0fm rain=%.2f" % [wf.mist_factor, wf.env.fog_depth_begin, float(wf.model.snapshot()["rain"])])
+	# 手动把云/雨/雾清零后，太阳不再被雨天预设的 sun=0.26 压在低值
+	wf.model.snap_to(WeatherModel.Type.RAIN)
+	wf.model.set_time(12.0)
+	wf.model.set_manual("cloud", 0.0)
+	wf.model.set_manual("rain", 0.0)
+	wf.model.set_manual("fog", 0.0)
+	wf.model.update(0.1)
+	wf._apply()
+	ok(wf.sun.light_energy > 3.0, "手动云/雨/雾清零后阳光恢复（不再锁在雨天预设）energy=%.2f" % wf.sun.light_energy)
+	wf.model.clear_manual()
 	wf.free()
 
 func _test_weather_impacts() -> void:
@@ -1425,4 +2154,5 @@ func _test_signals() -> void:
 	sys.reset_for_track(track)
 	ok(sys.signal_entries.size() == 6 and approx(sys.signalling.track_length, track.length, 0.01), "reset_for_track 按新线形重建 6 架信号机与闭塞分区")
 	sys.queue_free()
+
 

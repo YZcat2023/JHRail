@@ -1,0 +1,585 @@
+class_name CitySystem
+extends Node3D
+## 随机旧城系统：只在用户划定的矩形区域内生成（严格不越界）。
+## 内容：沥青小街、逐块 0.42 m 压模方砖人行道（含破损/翘砖/缺砖/沙垫层）、
+## 1990s–2000s 临街商铺（运行时参数化随机招牌、虚构店名、虚构 000-xxxx 号段）、
+## 随机建筑/拆迁工地（蓝铁皮围挡、桩基钢筋、碎砖、挖机、工人、临时牌）、行道树/电线杆/路灯。
+
+const SIDEWALK_OUT := CityPavingBuilder.SIDEWALK_OUT
+const BUILDING_FRONT := SIDEWALK_OUT + 0.18
+const AREA_STYLES := ["auto", "old_town", "construction"]
+const AREA_STYLE_NAMES := {"auto": "自动混合（旧城 + 随机工地）", "old_town": "旧城商铺街", "construction": "建筑工地"}
+const MIN_AREA_SIDE := 18.0
+
+const WALL_PALETTE := [
+	Color(0.87, 0.84, 0.76), Color(0.90, 0.89, 0.85), Color(0.60, 0.74, 0.66), Color(0.84, 0.68, 0.63),
+	Color(0.86, 0.80, 0.63), Color(0.70, 0.76, 0.80), Color(0.75, 0.74, 0.70), Color(0.82, 0.70, 0.58),
+]
+const PAVING_PALETTES := [
+	[3, 4, 7, 1], [1, 4, 7, 3], [2, 4, 7], [0, 4, 3, 1], [6, 4, 3, 7], [3, 5, 7, 2],
+]
+
+var area_rects: Array = []
+var materials: Dictionary = {}
+var city_root: Node3D
+var pads: Array = []
+var last_stats: Dictionary = {}
+var _plans: Array = []
+var _built := false
+var _prim_meshes: Dictionary = {}
+
+static func normalize_area(raw: Variant) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var d: Dictionary = raw as Dictionary
+	var xa := clampf(float(d.get("x0", 0.0)), -TerrainField.HALF + 2.0, TerrainField.HALF - 2.0)
+	var xb := clampf(float(d.get("x1", 0.0)), -TerrainField.HALF + 2.0, TerrainField.HALF - 2.0)
+	var za := clampf(float(d.get("z0", 0.0)), -TerrainField.HALF + 2.0, TerrainField.HALF - 2.0)
+	var zb := clampf(float(d.get("z1", 0.0)), -TerrainField.HALF + 2.0, TerrainField.HALF - 2.0)
+	var x0 := minf(xa, xb)
+	var x1 := maxf(xa, xb)
+	var z0 := minf(za, zb)
+	var z1 := maxf(za, zb)
+	if x1 - x0 < MIN_AREA_SIDE or z1 - z0 < MIN_AREA_SIDE:
+		return {}
+	var st := String(d.get("style", "auto"))
+	if not AREA_STYLES.has(st):
+		st = "auto"
+	var id := String(d.get("id", ""))
+	if id == "":
+		id = "city_%d_%d" % [int(round(x0)), int(round(z0))]
+	var seed_v := int(d.get("seed", d.get("variant", 0)))
+	if seed_v == 0:
+		seed_v = int(hash(id + "|%.1f|%.1f|%.1f|%.1f" % [x0, z0, x1, z1]) & 0x7fffffff) + 1
+	return {
+		"id": id, "x0": x0, "z0": z0, "x1": x1, "z1": z1,
+		"seed": seed_v, "style": st,
+		"density": clampf(float(d.get("density", 1.0)), 0.4, 1.6),
+	}
+
+## 写入线路文档用的区域字典（字段名用 variant，文档约定不出现 seed 字样）。
+static func to_doc_area(a: Dictionary) -> Dictionary:
+	return {
+		"id": String(a.get("id", "")), "x0": float(a.get("x0", 0.0)), "z0": float(a.get("z0", 0.0)),
+		"x1": float(a.get("x1", 0.0)), "z1": float(a.get("z1", 0.0)), "style": String(a.get("style", "auto")),
+		"density": float(a.get("density", 1.0)), "variant": int(a.get("seed", a.get("variant", 0))),
+	}
+
+func set_areas(areas: Array) -> void:
+	area_rects.clear()
+	for raw in areas:
+		var a := normalize_area(raw)
+		if not a.is_empty():
+			area_rects.append(a)
+
+func clear_areas_mask() -> void:
+	area_rects.clear()
+
+func clear_geometry() -> void:
+	if city_root != null and is_instance_valid(city_root):
+		city_root.queue_free()
+	city_root = null
+	_plans.clear()
+	_built = false
+
+func _free_root_only() -> void:
+	if city_root != null and is_instance_valid(city_root):
+		city_root.queue_free()
+	city_root = null
+
+func _rect_depth(a: Dictionary, x: float, z: float) -> float:
+	# 正数 = 在矩形内且到最近边的距离；负数 = 在矩形外到最近边的距离（取负）。
+	var dx := minf(x - float(a["x0"]), float(a["x1"]) - x)
+	var dz := minf(z - float(a["z0"]), float(a["z1"]) - z)
+	if dx >= 0.0 and dz >= 0.0:
+		return minf(dx, dz)
+	return -maxf(maxf(-dx, 0.0), maxf(-dz, 0.0))
+
+func area_at(x: float, z: float) -> int:
+	for i in area_rects.size():
+		if _rect_depth(area_rects[i] as Dictionary, x, z) >= 0.0:
+			return i
+	return -1
+
+func contains(x: float, z: float, margin: float = 0.0) -> bool:
+	for a in area_rects:
+		if x >= float(a["x0"]) - margin and x <= float(a["x1"]) + margin and z >= float(a["z0"]) - margin and z <= float(a["z1"]) + margin:
+			return true
+	return false
+
+func blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
+	if area_rects.is_empty():
+		return false
+	return contains(x, z, 0.6 + clearance * 0.4)
+
+func grass_mask_at(x: float, z: float) -> float:
+	if area_rects.is_empty():
+		return 1.0
+	var m := 1.0
+	for a in area_rects:
+		var d := _rect_depth(a as Dictionary, x, z)
+		if d >= 0.0:
+			m = minf(m, clampf(1.0 - d / 1.6, 0.0, 1.0))
+	return m
+
+func _lot_clear(field: TerrainField, road_net, xf: Dictionary, uc: float, vc: float, bw: float, bd: float) -> bool:
+	if road_net == null:
+		pass
+	var hs_u := bw * 0.5
+	var hs_v := bd * 0.5
+	var pts := [Vector2(0, 0), Vector2(-hs_u, -hs_v), Vector2(hs_u, -hs_v), Vector2(hs_u, hs_v), Vector2(-hs_u, hs_v)]
+	var hmin := 1e9
+	var hmax := -1e9
+	for p in pts:
+		var l: Vector2 = p as Vector2
+		var w := CityLayout.to_world(xf, uc + l.x, vc + l.y)
+		if not field.in_bounds(w.x, w.y, 2.5):
+			return false
+		if field.distance_to_track(w.x, w.y) < 16.0:
+			return false
+		if road_net != null and road_net.distance_to_center(w.x, w.y) < 5.4:
+			return false
+		if road_net != null and road_net.underpass_structure_at(w.x, w.y, 3.0):
+			return false
+		var h := field.height_at(w.x, w.y)
+		hmin = minf(hmin, h)
+		hmax = maxf(hmax, h)
+	return (hmax - hmin) <= 2.6
+
+func _subtract_interval(intervals: Array, a: float, b: float) -> Array:
+	var out: Array = []
+	for iv in intervals:
+		var x0 := float((iv as Array)[0])
+		var x1 := float((iv as Array)[1])
+		if b <= x0 or a >= x1:
+			out.append([x0, x1])
+			continue
+		if a > x0:
+			out.append([x0, a])
+		if b < x1:
+			out.append([b, x1])
+	return out
+
+func _plan_area(a: Dictionary, field: TerrainField, road_net) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(a["seed"])
+	var W := float(a["x1"]) - float(a["x0"])
+	var D := float(a["z1"]) - float(a["z0"])
+	var along_x := W >= D
+	var center := Vector2((float(a["x0"]) + float(a["x1"])) * 0.5, (float(a["z0"]) + float(a["z1"])) * 0.5)
+	var xf := CityLayout.make_frame(center, along_x)
+	var L := W if along_x else D
+	var A := D if along_x else W
+	var u0 := -L * 0.5 + 1.2
+	var u1 := L * 0.5 - 1.2
+	var v_lim := A * 0.5 - 1.2
+	var style := String(a["style"])
+	var density := float(a["density"])
+	var depth_avail := v_lim - BUILDING_FRONT
+	var plan := {
+		"area": a, "xf": xf, "u0": u0, "u1": u1, "v_lim": v_lim,
+		"has_sidewalk": v_lim >= 6.3, "has_street": v_lim >= 6.0,
+		"paving_styles": PAVING_PALETTES[rng.randi() % PAVING_PALETTES.size()],
+		"sites": [], "buildings": [], "furniture": [],
+	}
+	if not bool(plan["has_street"]):
+		_plans.append(plan)
+		return
+
+	# ---- 工地规划
+	if depth_avail >= 3.6:
+		if style == "construction":
+			var sd := minf(depth_avail, 22.0)
+			plan["sites"].append({"side": 1.0, "u0": u0 + 0.5, "u1": u1 - 0.5, "v_inner": BUILDING_FRONT + 0.02, "depth": sd, "gate": true, "crane": sd >= 8.0 and (u1 - u0) >= 18.0})
+			if depth_avail >= 6.5 and (u1 - u0) >= 24.0:
+				plan["sites"].append({"side": -1.0, "u0": u0 + 0.5, "u1": u1 - 0.5, "v_inner": BUILDING_FRONT + 0.02, "depth": minf(depth_avail, 20.0), "gate": false, "crane": false})
+		elif style == "auto" and depth_avail >= 4.6 and (u1 - u0) >= 28.0 and rng.randf() < 0.64:
+			var s_side := 1.0 if rng.randf() < 0.5 else -1.0
+			var s_len := minf(rng.randf_range(17.0, 27.0), (u1 - u0) * 0.52)
+			var s_start := rng.randf_range(u0 + 1.0, maxf(u0 + 1.0, u1 - s_len - 1.0))
+			plan["sites"].append({"side": s_side, "u0": s_start, "u1": s_start + s_len, "v_inner": BUILDING_FRONT + 0.02, "depth": minf(depth_avail, 12.5), "gate": true, "crane": minf(depth_avail, 12.5) >= 8.0 and s_len >= 17.0})
+
+	# ---- 商铺规划
+	if depth_avail >= 5.2:
+		for sd in [1.0, -1.0]:
+			var side: float = float(sd)
+			var intervals: Array = [[u0 + 0.25, u1 - 0.25]]
+			for site in plan["sites"]:
+				if is_equal_approx(float(site["side"]), side):
+					intervals = _subtract_interval(intervals, float(site["u0"]) - 0.15, float(site["u1"]) + 0.15)
+			for iv in intervals:
+				var ia := float((iv as Array)[0])
+				var ib := float((iv as Array)[1])
+				var cur := ia + rng.randf_range(0.0, 0.6)
+				while cur < ib - 5.0:
+					if rng.randf() < (1.0 - density) * 0.42:
+						cur += rng.randf_range(1.6, 3.4)
+						continue
+					var bw := rng.randf_range(5.4, 8.8)
+					if cur + bw > ib - 0.05:
+						break
+					# 区域越深，商铺楼进深越大（2000 年代老城常见的前店后仓/商住楼），避免只占中间一条窄带。
+					var bd_cap := clampf(depth_avail - 0.4, 5.0, 17.0)
+					var bd := rng.randf_range(minf(6.4, bd_cap), bd_cap)
+					var uc := cur + bw * 0.5
+					var vc := side * (BUILDING_FRONT + bd * 0.5)
+					if _lot_clear(field, road_net, xf, uc, vc, bw, bd):
+						var wcen := CityLayout.to_world(xf, uc, vc)
+						var base_y := field.height_at(wcen.x, wcen.y)
+						var floors := 2
+						var fr := rng.randf()
+						if fr < 0.42:
+							floors = 2
+						elif fr < 0.80:
+							floors = 3
+						else:
+							floors = 4
+						var wc: Color = WALL_PALETTE[rng.randi() % WALL_PALETTE.size()]
+						wc = wc.lerp(Color(0.70, 0.68, 0.62), rng.randf_range(0.0, 0.22))
+						plan["buildings"].append({
+							"side": side, "u0": cur, "u1": cur + bw, "depth": bd, "base_y": base_y,
+							"floors": floors, "wall_color": wc,
+							"wall_style": "tile" if rng.randf() < 0.42 else "plaster",
+							"front": BUILDING_FRONT,
+						})
+						var rad := 0.5 * sqrt(bw * bw + bd * bd) + 0.9
+						pads.append({"x": wcen.x, "z": wcen.y, "y": base_y, "radius": rad, "blend": 4.5})
+						cur += bw + rng.randf_range(0.08, 0.55)
+					else:
+						cur += bw + 0.5
+					if rng.randf() < 0.12:
+						cur += rng.randf_range(1.8, 3.0)
+
+	# ---- 行道树 / 电线杆 / 路灯（全部位于人行道或外沿，严格在矩形内）
+	var tu := u0 + 3.0
+	while tu < u1 - 2.0:
+		for sd in [1.0, -1.0]:
+			var side: float = float(sd)
+			var blocked := false
+			for site in plan["sites"]:
+				if is_equal_approx(float(site["side"]), side) and tu > float(site["u0"]) - 0.8 and tu < float(site["u1"]) + 0.8 and String(a["style"]) == "construction":
+					blocked = true
+			if not blocked:
+				plan["furniture"].append({"type": "tree", "u": tu + rng.randf_range(-0.6, 0.6), "v": side * 3.86, "size": rng.randf_range(0.85, 1.2)})
+		tu += rng.randf_range(10.5, 15.0)
+	var pu := u0 + 6.0
+	while pu < u1 - 4.0:
+		plan["furniture"].append({"type": "pole", "u": pu, "v": -5.42})
+		pu += rng.randf_range(25.0, 31.0)
+	var lu := u0 + 14.0
+	while lu < u1 - 4.0:
+		plan["furniture"].append({"type": "lamp", "u": lu, "v": 5.44})
+		lu += rng.randf_range(27.0, 34.0)
+	_plans.append(plan)
+
+func plan(areas: Array, field: TerrainField, road_net = null) -> Array:
+	set_areas(areas)
+	pads = []
+	_plans = []
+	for a in area_rects:
+		_plan_area(a, field, road_net)
+	return pads
+
+func _tube(name_key: String) -> Mesh:
+	if not _prim_meshes.has(name_key):
+		if name_key == "cyl":
+			var c := CylinderMesh.new()
+			c.top_radius = 0.5
+			c.bottom_radius = 0.5
+			c.height = 1.0
+			c.radial_segments = 8
+			c.rings = 1
+			_prim_meshes[name_key] = c
+		elif name_key == "sphere":
+			var s := SphereMesh.new()
+			s.radius = 0.5
+			s.height = 1.0
+			s.radial_segments = 8
+			s.rings = 5
+			_prim_meshes[name_key] = s
+	return _prim_meshes[name_key] as Mesh
+
+func _pbr(dir_path: String, prefix: String, normal_scale: float, specular: float, vertex_color: bool = true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	var base := dir_path + prefix
+	if ResourceLoader.exists(base + "_albedo.png"):
+		m.albedo_texture = load(base + "_albedo.png") as Texture2D
+	if ResourceLoader.exists(base + "_normal.png"):
+		m.normal_enabled = true
+		m.normal_texture = load(base + "_normal.png") as Texture2D
+		m.normal_scale = normal_scale
+	var orm: Texture2D = null
+	if ResourceLoader.exists(base + "_orm.png"):
+		orm = load(base + "_orm.png") as Texture2D
+		m.roughness_texture = orm
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		m.roughness = 1.0
+		m.ao_enabled = orm != null
+		m.ao_texture = orm
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.ao_light_affect = 0.5
+	m.albedo_color = Color(1.0, 1.0, 1.0)
+	m.vertex_color_use_as_albedo = vertex_color
+	m.metallic = 0.0
+	m.metallic_specular = specular
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+func _create_materials() -> Dictionary:
+	var mats: Dictionary = {}
+	var pm := PavingSurfaceFactory.create_materials()
+	mats["paving_mats"] = pm
+	mats["paving"] = pm["paving"]
+	mats["curb"] = pm["curb"]
+	mats["bed"] = pm["bed"]
+	mats["asphalt"] = _pbr("res://assets/textures/road/", "asphalt", 1.1, 0.46)
+	mats["earth"] = _pbr("res://assets/textures/road/", "gravel", 1.25, 0.3)
+	mats["concrete"] = _pbr("res://assets/textures/concrete/", "concrete", 1.0, 0.32)
+	mats["tile_wall"] = mats["concrete"]
+	var plaster := StandardMaterial3D.new()
+	var bp := "res://assets/textures/buildings/"
+	if ResourceLoader.exists(bp + "clay_plaster_Diffuse_1k.jpg"):
+		plaster.albedo_texture = load(bp + "clay_plaster_Diffuse_1k.jpg") as Texture2D
+	if ResourceLoader.exists(bp + "clay_plaster_nor_gl_1k.jpg"):
+		plaster.normal_enabled = true
+		plaster.normal_texture = load(bp + "clay_plaster_nor_gl_1k.jpg") as Texture2D
+		plaster.normal_scale = 0.8
+	plaster.albedo_color = Color(1.0, 1.0, 1.0)
+	plaster.vertex_color_use_as_albedo = true
+	plaster.roughness = 0.92
+	plaster.metallic_specular = 0.26
+	plaster.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mats["plaster"] = plaster
+
+	var plain := StandardMaterial3D.new()
+	plain.resource_name = "City_PaintedPlain"
+	plain.albedo_color = Color(1.0, 1.0, 1.0)
+	plain.vertex_color_use_as_albedo = true
+	plain.roughness = 0.74
+	plain.metallic = 0.0
+	plain.metallic_specular = 0.3
+	mats["plain"] = plain
+
+	var metal := StandardMaterial3D.new()
+	metal.resource_name = "City_MetalPainted"
+	metal.albedo_color = Color(1.0, 1.0, 1.0)
+	metal.vertex_color_use_as_albedo = true
+	metal.roughness = 0.46
+	metal.metallic = 0.55
+	metal.metallic_specular = 0.5
+	mats["metal"] = metal
+
+	var glass := StandardMaterial3D.new()
+	glass.resource_name = "City_Glass"
+	glass.albedo_color = Color(0.10, 0.13, 0.16)
+	glass.vertex_color_use_as_albedo = true
+	glass.roughness = 0.10
+	glass.metallic = 0.55
+	glass.metallic_specular = 0.8
+	mats["glass"] = glass
+
+	var markings := StandardMaterial3D.new()
+	markings.albedo_color = Color(1.0, 1.0, 1.0)
+	markings.vertex_color_use_as_albedo = true
+	markings.roughness = 0.78
+	markings.metallic_specular = 0.24
+	markings.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mats["markings"] = markings
+
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.32, 0.24, 0.17)
+	wood.roughness = 0.9
+	mats["wood"] = wood
+
+	var fol := StandardMaterial3D.new()
+	fol.albedo_color = Color(0.19, 0.34, 0.15)
+	fol.roughness = 0.95
+	mats["foliage"] = fol
+	var fol2 := StandardMaterial3D.new()
+	fol2.albedo_color = Color(0.28, 0.43, 0.18)
+	fol2.roughness = 0.95
+	mats["foliage2"] = fol2
+
+	var pole := StandardMaterial3D.new()
+	pole.albedo_color = Color(0.70, 0.69, 0.65)
+	pole.roughness = 0.9
+	_prim_meshes["pole_mat"] = pole
+	var lamp := StandardMaterial3D.new()
+	lamp.albedo_color = Color(0.30, 0.32, 0.34)
+	lamp.roughness = 0.5
+	lamp.metallic = 0.5
+	_prim_meshes["lamp_mat"] = lamp
+	return mats
+
+func _ensure_materials() -> void:
+	if materials.is_empty():
+		_prim_meshes.clear()
+		materials = _create_materials()
+
+func update_weather(wet: float, frost: float = 0.0) -> void:
+	if materials.is_empty():
+		return
+	var pm: Dictionary = materials.get("paving_mats", {}) as Dictionary
+	PavingSurfaceFactory.apply_weather(pm, wet, frost)
+	RoadSurfaceFactory.apply_weather({"asphalt": materials["asphalt"], "gravel": materials["earth"], "markings": materials["markings"]}, wet, frost)
+
+func build(field: TerrainField) -> void:
+	_free_root_only()
+	_ensure_materials()
+	var t0 := Time.get_ticks_msec()
+	city_root = Node3D.new()
+	city_root.name = "CityGeometry"
+	add_child(city_root)
+	var total: Dictionary = {
+		"areas": _plans.size(), "buildings": 0, "signs": 0, "signs_vertical": 0, "tiles": 0,
+		"tiles_missing": 0, "tiles_lifted": 0, "tiles_cracked": 0, "tiles_sunken": 0,
+		"sites": 0, "fence_panels": 0, "piles": 0, "workers": 0, "excavators": 0, "cranes": 0,
+		"rubble_heaps": 0, "brick_stacks": 0, "trees": 0, "poles": 0, "lamps": 0,
+		"content_bounds": [], "area_bounds_from_rects": [],
+	}
+	var area_reports: Array = []
+	for plan in _plans:
+		var a: Dictionary = plan["area"] as Dictionary
+		var xf: Dictionary = plan["xf"] as Dictionary
+		var u0 := float(plan["u0"])
+		var u1 := float(plan["u1"])
+		if not bool(plan["has_street"]):
+			area_reports.append({"id": a["id"], "bounds": Rect2(), "stats": {}, "empty": true})
+			continue
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(a["seed"]) ^ 0x5bd1e995
+		var batch := CityBatch.new()
+		var area_root := Node3D.new()
+		area_root.name = "Area_" + String(a["id"])
+		city_root.add_child(area_root)
+		var sign_holder := Node3D.new()
+		sign_holder.name = "ParametricSigns"
+		area_root.add_child(sign_holder)
+		var stats: Dictionary = {}
+		var damage_n := clampi(int((u1 - u0) / 26.0) + 1, 1, 5)
+		CityPavingBuilder.build_streets(batch, materials, field, xf, u0, u1, rng, {
+			"paving_styles": plan["paving_styles"], "sidewalk": bool(plan["has_sidewalk"]),
+			"damage_patches": damage_n,
+		}, stats)
+		for b in plan["buildings"]:
+			CityBuildingFactory.build_shop(batch, materials, field, xf, b as Dictionary, rng, sign_holder, stats)
+		for site in plan["sites"]:
+			CityConstructionFactory.build_site(batch, materials, field, xf, site as Dictionary, rng, sign_holder, stats)
+		_build_furniture(batch, materials, field, xf, plan, rng, stats)
+		batch.commit(area_root, "Area_" + String(a["id"]))
+		# 网格 AABB 并集 → 严格边界证据
+		var have := false
+		var bmin := Vector3(1e9, 1e9, 1e9)
+		var bmax := Vector3(-1e9, -1e9, -1e9)
+		for ch in area_root.get_children():
+			if ch is MeshInstance3D:
+				var mi := ch as MeshInstance3D
+				if mi.mesh == null:
+					continue
+				var ab := mi.get_aabb()
+				if not have:
+					bmin = ab.position
+					bmax = ab.end
+					have = true
+				else:
+					bmin = bmin.min(ab.position)
+					bmax = bmax.max(ab.end)
+		var bounds := Rect2(bmin.x, bmin.z, bmax.x - bmin.x, bmax.z - bmin.z) if have else Rect2()
+		stats["content_bounds"] = bounds
+		stats["area_id"] = String(a["id"])
+		var rect_a := Rect2(float(a["x0"]), float(a["z0"]), float(a["x1"]) - float(a["x0"]), float(a["z1"]) - float(a["z0"]))
+		stats["area_rect"] = rect_a
+		stats["inside_area"] = have and bounds.position.x >= rect_a.position.x - 0.05 and bounds.position.y >= rect_a.position.y - 0.05 and bounds.end.x <= rect_a.end.x + 0.05 and bounds.end.y <= rect_a.end.y + 0.05
+		area_reports.append(stats)
+		for k in stats.keys():
+			if total.has(k) and stats[k] is int:
+				total[k] = int(total[k]) + int(stats[k])
+		total["area_bounds"] = total.get("area_bounds", [])
+		(total["area_bounds"] as Array).append(bounds)
+	total["area_reports"] = area_reports
+	total["build_ms"] = Time.get_ticks_msec() - t0
+	last_stats = total
+	_built = true
+	print("[city] 区域 %d | 商铺 %d | 招牌 %d（竖 %d）| 地砖 %d（缺 %d 翘 %d 裂 %d 沉 %d）| 工地 %d（围挡 %d 桩 %d 工人 %d 挖机 %d 塔吊 %d）| 树 %d 杆 %d 灯 %d | 用时 %d ms" % [
+		int(total["areas"]), int(total["buildings"]), int(total["signs"]), int(total["signs_vertical"]),
+		int(total["tiles"]), int(total["tiles_missing"]), int(total["tiles_lifted"]), int(total["tiles_cracked"]), int(total["tiles_sunken"]),
+		int(total["sites"]), int(total["fence_panels"]), int(total["piles"]), int(total["workers"]), int(total["excavators"]), int(total["cranes"]),
+		int(total["trees"]), int(total["poles"]), int(total["lamps"]), int(total["build_ms"])])
+
+func _build_furniture(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> void:
+	var earth: Material = mats["earth"]
+	var plain: Material = mats["plain"]
+	var metal: Material = mats["metal"]
+	var cyl := _tube("cyl")
+	var sph := _tube("sphere")
+	var pole_mat: Material = _prim_meshes["pole_mat"] as Material
+	var lamp_mat: Material = _prim_meshes["lamp_mat"] as Material
+	var wood: Material = mats["wood"]
+	var tile_top := CityPavingBuilder.TILE_Y
+	var pole_tops: Array = []
+	for raw in plan["furniture"]:
+		var f: Dictionary = raw as Dictionary
+		var u := float(f["u"])
+		var v := float(f["v"])
+		var w := CityLayout.to_world(xf, u, v)
+		var gy := field.height_at(w.x, w.y)
+		var t := String(f["type"])
+		if t == "tree":
+			var sz := float(f.get("size", 1.0))
+			var r := 0.125 * sz
+			var th := 3.0 * sz
+			# 树池（深色土）
+			var pit := 0.55
+			batch.quad("earth", earth,
+				Vector3(CityLayout.to_world(xf, u - pit, v + pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u - pit, v + pit).y),
+				Vector3(CityLayout.to_world(xf, u + pit, v + pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u + pit, v + pit).y),
+				Vector3(CityLayout.to_world(xf, u + pit, v - pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u + pit, v - pit).y),
+				Vector3(CityLayout.to_world(xf, u - pit, v - pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u - pit, v - pit).y),
+				Color(0.36, 0.30, 0.22), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0))
+			var trunk_xf := Transform3D(Basis.IDENTITY.scaled(Vector3(r * 2.0, th, r * 2.0)), Vector3(w.x, gy + tile_top + th * 0.5, w.y))
+			batch.primitive("trunk", wood, cyl, trunk_xf)
+			var blobs := 3
+			for bi in blobs:
+				var key := "foliage" if bi % 2 == 0 else "foliage2"
+				var fm: Material = mats[key] as Material
+				var br := (1.55 - float(bi) * 0.28) * sz * rng.randf_range(0.88, 1.12)
+				var bx := w.x + (0.0 if bi == 0 else rng.randf_range(-0.85, 0.85) * sz)
+				var bz := w.y + (0.0 if bi == 0 else rng.randf_range(-0.85, 0.85) * sz)
+				var by := gy + tile_top + th + (0.55 if bi == 0 else rng.randf_range(0.2, 1.1)) * sz
+				batch.primitive(key, fm, sph, Transform3D(Basis.IDENTITY.scaled(Vector3(br * 2.0, br * 2.0 * 0.82, br * 2.0)), Vector3(bx, by, bz)))
+			stats["trees"] = int(stats.get("trees", 0)) + 1
+		elif t == "pole":
+			var height := 8.4
+			var base := Vector3(w.x, gy + tile_top, w.y)
+			batch.primitive("pole", pole_mat, cyl, Transform3D(Basis.IDENTITY.scaled(Vector3(0.26, height, 0.26)), base + Vector3(0.0, height * 0.5, 0.0)))
+			var top := base + Vector3(0.0, height * 0.92, 0.0)
+			var wc := CityLayout.to_world(xf, u, v)
+			var b_yaw := CityLayout.basis_yaw(xf)
+			# 横担（垂直街道方向）
+			batch.box("metal", metal, top, Vector3(1.55, 0.08, 0.10), b_yaw, Color(0.32, 0.30, 0.27))
+			batch.box("metal", metal, top + Vector3(0.0, 0.55, 0.0), Vector3(1.05, 0.06, 0.08), b_yaw, Color(0.32, 0.30, 0.27))
+			for ix in [-0.62, 0.0, 0.62]:
+				var iw := CityLayout.to_world(xf, u, v + float(ix))
+				batch.box("plain", plain, Vector3(iw.x, top.y + 0.12, iw.y), Vector3(0.08, 0.16, 0.08), Basis.IDENTITY, Color(0.78, 0.78, 0.72))
+				pole_tops.append(Vector3(iw.x, top.y + 0.16, iw.y))
+			stats["poles"] = int(stats.get("poles", 0)) + 1
+		elif t == "lamp":
+			var height2 := 6.4
+			var base2 := Vector3(w.x, gy + tile_top, w.y)
+			batch.primitive("lamp", lamp_mat, cyl, Transform3D(Basis.IDENTITY.scaled(Vector3(0.15, height2, 0.15)), base2 + Vector3(0.0, height2 * 0.5, 0.0)))
+			var top2 := base2 + Vector3(0.0, height2 - 0.1, 0.0)
+			var arm_end := CityLayout.to_world3(xf, u, v - signf(v) * 1.55, gy + tile_top + height2 + 0.12)
+			batch.beam("metal", metal, top2, arm_end, 0.07, 0.07, Color(0.30, 0.32, 0.34))
+			batch.box("plain", plain, arm_end + Vector3(0.0, -0.05, 0.0), Vector3(0.58, 0.13, 0.26), CityLayout.basis_yaw(xf), Color(0.82, 0.82, 0.78))
+			stats["lamps"] = int(stats.get("lamps", 0)) + 1
+	# 电线：按每根电杆 3 个挂点依次连接，中间下垂
+	for pi in range(0, (pole_tops.size() / 3) - 1):
+		for k in 3:
+			var pa: Vector3 = pole_tops[pi * 3 + k]
+			var pb: Vector3 = pole_tops[(pi + 1) * 3 + k]
+			var mid := (pa + pb) * 0.5 + Vector3(0.0, -0.65, 0.0)
+			batch.beam("metal", metal, pa, mid, 0.035, 0.035, Color(0.10, 0.10, 0.10))
+			batch.beam("metal", metal, mid, pb, 0.035, 0.035, Color(0.10, 0.10, 0.10))
+
+func get_stats() -> Dictionary:
+	return last_stats

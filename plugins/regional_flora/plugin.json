@@ -1,0 +1,11 @@
+{
+  "id": "regional_flora",
+  "name": "四区铁路沿线植被",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "description": "华北、华南、西南、东北四区各 16 种代表植被：木本由 Cosmo Tree Gen 参数化生成低面数 LOD 网格，草本由 OpenGrass 区域群落层驱动，支持运行时切换区域。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true
+}
