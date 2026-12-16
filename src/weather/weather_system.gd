@@ -601,6 +601,8 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	_refresh_windshield_visible()
 
 func _apply() -> void:
+	# 季节 → 植被材质（落叶树冬季落光、秋季枯黄部分落叶，常绿树不受影响；同时驱动树下落叶）。
+	PropMeshFactory.set_season(int(model.season))
 	var p := model.current
 	var hour := model.time_hours
 	var cloud := clampf(float(p.get("cloud", 0.0)), 0.0, 1.0)
@@ -636,7 +638,11 @@ func _apply() -> void:
 	var overcast_k := smoothstep(0.25, 0.92, cloud)
 	var precip_k := clampf(maxf(rain, snow), 0.0, 1.0)
 	# 雾天同样属于灰白雾幕：雾足够浓时并入灰白天空，不再用蓝天散射。
-	var fog_k := smoothstep(0.006, 0.020, float(p.get("fog", 0.0))) * (1.0 - precip_k)
+	# 雨雾可共存：雾的浓度只由 fog 决定，不再被雨雪压成 0。
+	var fog_k := smoothstep(0.006, 0.020, float(p.get("fog", 0.0)))
+	# 太阳削弱由当前“有效”云量/雨雪/雾推导，而不是锁死在天气预设的 sun 字段：
+	# 手动把云/雨/雾滑杆调到 0 后，阳光也随之回来（否则自动天气仍是雨时，雨停了太阳却还只有 0.26 倍）。
+	sun_factor = clampf(1.0 - cloud * 0.55 - rain * 0.30 - snow * 0.12 - fog_k * 0.30, 0.15, 1.0)
 	# 中国大陆阴雨天：天空是均匀的灰白雨幕（不是深蓝晴空）。阴天先压成中性灰，
 	# 降雨/雷雨再往明亮的灰白靠，保留少量层次但不发蓝。
 	var gray_k := clampf(maxf(maxf(overcast_k, precip_k * 1.15), fog_k), 0.0, 1.0)
@@ -772,8 +778,9 @@ func _apply() -> void:
 	var fog_d := float(p.get("fog", 0.001))
 	var vf := float(p.get("vol_fog", 0.0008))
 	var precip := clampf(maxf(rain, snow), 0.0, 1.0)
-	# 雾天程度（FOG 预设/手动雾趋于 1；雨雪天不进入地面雾团模式）
-	mist_factor = smoothstep(0.002, 0.010, fog_d) * (1.0 - clampf(precip * 1.5, 0.0, 1.0))
+	# 雾天程度（FOG 预设/手动雾趋于 1）；雨雪不再压掉雾团：雨雾可同时存在。
+	# 阈值与 fog_k 对齐（0.006..0.020），普通雨雪预设自带的低雾量不会误开地面雾团。
+	mist_factor = smoothstep(0.006, 0.020, fog_d)
 	var dense := smoothstep(0.014, 0.033, vf)
 	var mist_mix := smoothstep(0.0, 0.6, mist_factor)
 	env.fog_enabled = true

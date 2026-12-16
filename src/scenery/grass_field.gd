@@ -42,6 +42,7 @@ var _last_tex_ms := 0.0
 var _snow_cover := 0.0
 var _snow_thickness := 0.13
 var _snow_dirty := true
+var _season: int = 1  # 0 春 / 1 夏 / 2 秋 / 3 冬（与 WeatherModel.Season 对齐）
 
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY) -> void:
@@ -91,6 +92,7 @@ func get_stats() -> Dictionary:
 		"tex_ms": _last_tex_ms,
 		"snow_cover": _snow_cover,
 		"snow_thickness_m": _snow_thickness,
+		"season": _season,
 	}
 
 ## 真实天气风：strength01 为 0..1 的风力，dir 为世界 (x, z) 方向。
@@ -106,6 +108,14 @@ func set_wind(strength01: float, dir: Vector2) -> void:
 		# 无风也留一点轻微摆动；雷暴（wind≈0.95）时接近满幅
 		open_grass.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
 		open_grass.wind_direction = d
+
+## 季节驱动草色：秋季草地整体转金黄/枯黄（草叶、草穗、枯黄比例一起变），冬季转枯灰褐，春夏恢复青绿。
+func set_season(s: int) -> void:
+	var ns := clampi(s, 0, 3)
+	if ns == _season:
+		return
+	_season = ns
+	_apply_look()
 
 ## 雨/雪/霜自动驱动草色与挂雪：湿了变深、下雪/结霜自动转冷变淡，并把积雪量 + 厚度写进 grass.gdshader 让草叶上端和草穗积雪。
 func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float = 0.13) -> void:
@@ -129,11 +139,35 @@ func _capture_base_look() -> void:
 		"tip_color": open_grass.tip_color,
 		"dry_color": open_grass.dry_color,
 		"dryness": open_grass.dryness,
+		"head_color": open_grass.head_color,
+		"head_color_2": open_grass.head_color_2,
 	}
 
 func _apply_look() -> void:
 	if open_grass == null or _base_look.is_empty():
 		return
+	var root_base: Color = _base_look["root_color"]
+	var tip_base: Color = _base_look["tip_color"]
+	var dry_base: Color = _base_look["dry_color"]
+	var head_base: Color = _base_look["head_color"]
+	var head2_base: Color = _base_look["head_color_2"]
+	var dry_val := float(_base_look["dryness"])
+	if _season == 2:
+		# 秋：草叶尖转金黄、枯黄比例大幅提高，草穗转枯褐
+		root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
+		tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
+		dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
+		head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
+		head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
+		dry_val = lerpf(dry_val, 0.92, 0.85)
+	elif _season == 3:
+		# 冬：草色褪成枯灰褐（积雪由 snow_cover 叠加覆盖）
+		root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
+		tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
+		dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
+		head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
+		head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
+		dry_val = lerpf(dry_val, 0.95, 0.85)
 	var w := 0.0
 	var sn := 0.0
 	if _weather_key != "":
@@ -141,20 +175,20 @@ func _apply_look() -> void:
 		if parts.size() >= 2:
 			w = clampf(float(parts[0]), 0.0, 1.0)
 			sn = clampf(float(parts[1]), 0.0, 1.0)
-	if w <= 0.0 and sn <= 0.0:
-		open_grass.root_color = _base_look["root_color"]
-		open_grass.tip_color = _base_look["tip_color"]
-		open_grass.dry_color = _base_look["dry_color"]
-	else:
-		# 有雨/雪/霜时草底色自动转换：淋湿变深，积雪/结霜转冷变淡（挂雪细节由 grass.gdshader 按 snow_cover 叠加）
-		var root_base: Color = _base_look["root_color"]
-		var tip_base: Color = _base_look["tip_color"]
-		var dry_base: Color = _base_look["dry_color"]
+	if w > 0.0 or sn > 0.0:
+		# 有雨/雪/霜时在季节色上再叠加：淋湿变深，积雪/结霜转冷变淡（挂雪细节由 grass.gdshader 按 snow_cover 叠加）
 		var snow_col := Color(0.80, 0.85, 0.93)
-		open_grass.root_color = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
-		open_grass.tip_color = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
-		open_grass.dry_color = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
-	open_grass.dryness = float(_base_look["dryness"])
+		root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
+		tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
+		dry_base = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+		head_base = head_base.darkened(0.08 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+		head2_base = head2_base.darkened(0.08 * w).lerp(snow_col.darkened(0.18), sn * 0.45)
+	open_grass.root_color = root_base
+	open_grass.tip_color = tip_base
+	open_grass.dry_color = dry_base
+	open_grass.head_color = head_base
+	open_grass.head_color_2 = head2_base
+	open_grass.dryness = dry_val
 	_push_snow_uniforms()
 
 ## 把积雪量 / 雪厚写进 OpenGrass 的 grass.gdshader（JHRail 追加的 snow_cover / snow_thickness_m uniform）。
