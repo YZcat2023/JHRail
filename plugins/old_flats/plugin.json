@@ -1,0 +1,5 @@
+{
+  "id":"old_flats", "name":"老城家属院", "version":"1.0.0", "api_version":1,
+  "author":"JHRail", "description":"八类参数化住宅与宿舍，包含敞开阳台、坡顶住宅和高层塔楼，随昼夜变化亮灯。",
+  "entry":"plugin.gd", "dependencies":[], "default_enabled":true
+}
