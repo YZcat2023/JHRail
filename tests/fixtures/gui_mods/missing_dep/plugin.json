@@ -1,0 +1,13 @@
+{
+  "id": "missing_dep",
+  "name": "缺依赖",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "test",
+  "description": "缺依赖 fixture",
+  "entry": "mod.gd",
+  "dependencies": [
+    "no_such_mod"
+  ],
+  "default_enabled": false
+}

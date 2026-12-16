@@ -1,0 +1,57 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "ss1",
+  "model_name": "SS1",
+  "description": "韶山1型电力机车；SS1 为型号名。",
+  "units": { "speed": "km/h", "length": "m", "mass": "t", "region": "CN" },
+  "fallback": "ss1_base",
+  "vehicles": {
+    "ss1_base": {
+      "role": "base",
+      "kind": "powered",
+      "display_name": "韶山1型 SS1（基础型）",
+      "model_name": "SS1",
+      "cargo": "电力机车",
+      "summary": "韶山1型电力机车基础型，可由任意变体继承。",
+      "length_m": 21.5,
+      "mass_t": 138.0,
+      "max_speed_kmh": 100.0,
+      "traction": {
+        "type": "electric",
+        "power_kw": 3780.0,
+        "max_traction_kn": 430.0,
+        "adhesion_dry": 0.32
+      },
+      "brake": { "service_kn": 320.0, "emergency_kn": 385.0 },
+      "resistance": { "a": 1600.0, "b": 90.0, "c": 11.0 },
+      "model": "res://assets/models/ss1/ss1_r24.glb",
+      "bogey": ["bogey_A", "bogey_B"],
+      "interior_file": "res://plugins/vehicles/ss1/interior_cab.json",
+      "engine_sound": "res://assets/audio/ss1_engine_loop.wav",
+      "horn_sound": "res://assets/audio/ss1_horn.wav",
+      "lights": { "scale": { "s": 0.32, "m": 0.55, "l": 1.0 } },
+      "animations": [
+        {
+          "name": "wiper_sweep",
+          "type": "simple",
+          "nodes": "wiper_*",
+          "driver": "rain",
+          "property": "rotation:x",
+          "unit": "deg",
+          "from": -55.0,
+          "to": 55.0,
+          "duration": 1.15,
+          "loop": true,
+          "phase": 0.0
+        }
+      ]
+    },
+    "ss1_0809": {
+      "role": "variant",
+      "base": "ss1_base",
+      "display_name": "韶山1型 SS1-0809",
+      "number": "0809",
+      "summary": "本作垂直切片使用韶山1型 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，外观与部件来自插件模型。"
+    }
+  }
+}

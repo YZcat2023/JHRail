@@ -1,0 +1,1423 @@
+extends SceneTree
+## 无头自动化测试：godot --headless --path . --script res://tests/run_tests.gd
+
+var passed := 0
+var failed := 0
+
+func ok(cond: bool, label: String) -> void:
+	if cond:
+		passed += 1
+		print("  PASS | " + label)
+	else:
+		failed += 1
+		print("  FAIL | " + label)
+
+func approx(a: float, b: float, eps: float) -> bool:
+	return absf(a - b) <= eps
+
+func _initialize() -> void:
+	print("==== JHRail tests ====")
+	_test_track()
+	_test_terrain()
+	_test_train()
+	_test_vehicle_plugins()
+	_test_weather()
+	_test_weather_controls()
+	_test_weather_impacts()
+	_test_puddles()
+	_test_scenery()
+	_test_plugins()
+	_test_surface_normals()
+	_test_signals()
+	_finish_with_runoff.call_deferred()
+
+func _test_weather_vehicle_rain() -> void:
+	print("\n[weather/vehicle] 雨丝速度、车窗落雨、车内隐藏、雨刷与车体水珠")
+	var motion_sh := load("res://src/weather/precipitation_motion.gdshader") as Shader
+	var rain_sh := load("res://src/weather/precipitation.gdshader") as Shader
+	var win_sh := load("res://src/weather/window_rain.gdshader") as Shader
+	var wf_sh := load("res://src/weather/windshield_rain.gdshader") as Shader
+	var bead_sh := load("res://src/weather/vehicle_rain_beads.gdshader") as Shader
+	ok(motion_sh != null and rain_sh != null and win_sh != null and wf_sh != null and bead_sh != null, "新增/调整的 5 个天气着色器均可加载")
+	ok(motion_sh.code.contains("uniform vec3 train_velocity") and motion_sh.code.contains("VELOCITY.xz - train_velocity.xz"), "雨滴粒子把相对车速写入 CUSTOM，供雨丝沿相对速度倾斜")
+	ok(rain_sh.code.contains("2.6 + 3.4 * slope") and rain_sh.code.contains("INSTANCE_CUSTOM.z, -1.0, INSTANCE_CUSTOM.w"), "雨丝长度随相对水平速度增加并沿相机空间速度方向拉长")
+	ok(win_sh.code.contains("wiper_enabled") and win_sh.code.contains("regrow") and wf_sh.code.contains("fan_clear") and wf_sh.code.contains("wipe_lo"), "窗面雨滴与司机室挡风玻璃均按雨刷扇形范围清除并回潮")
+	ok(bead_sh.code.contains("vehicle_origin") and bead_sh.code.contains("flow_layer") and bead_sh.code.contains("side_patch") and bead_sh.code.contains("snow_gate"), "车体雨水使用统一列车局部坐标、接收斑块门控与细流层")
+
+	# 速度→雨丝密度与粒子参数传递
+	var ws := WeatherSystem.new()
+	get_root().add_child(ws)
+	var d0 := ws._precip_speed_density(0.0)
+	var d11 := ws._precip_speed_density(11.0)
+	var d28 := ws._precip_speed_density(28.0)
+	ok(approx(d0, 0.34, 0.001) and d11 > d0 and d28 > d11 and approx(d28, 1.0, 0.001), "雨丝密度随车速单调增加: %.2f → %.2f → %.2f" % [d0, d11, d28])
+	var gp := GPUParticles3D.new()
+	var pm := ShaderMaterial.new()
+	pm.shader = motion_sh
+	gp.process_material = pm
+	var qm := QuadMesh.new()
+	var dm := ShaderMaterial.new()
+	dm.shader = rain_sh
+	qm.material = dm
+	gp.draw_pass_1 = qm
+	var vel := Vector3(2.0, 0.0, -21.0)
+	ws._set_precipitation(gp, Vector2(0.3, -0.2), 0.8, vel)
+	var got_vel: Variant = pm.get_shader_parameter("train_velocity")
+	ok(got_vel is Vector3 and (got_vel as Vector3).is_equal_approx(vel) and approx(float(dm.get_shader_parameter("daylight")), 0.8, 0.001), "车速向量与日光参数正确写入粒子/绘制材质")
+	gp.free()
+
+	# 车内视角隐藏外部 3D 雨雪、落地水花与滴水
+	var rp := GPUParticles3D.new()
+	rp.name = "RainParticles"
+	var sp := GPUParticles3D.new()
+	sp.name = "SnowParticles"
+	ws.add_child(rp)
+	ws.add_child(sp)
+	ws.rain_particles = rp
+	ws.snow_particles = sp
+	ws.impacts = RainImpacts.new()
+	ws.add_child(ws.impacts)
+	ws.impacts.setup(WeatherModel.new(7, 12.0))
+	var cam := Camera3D.new()
+	ws.add_child(cam)
+	ws.camera = cam
+	ws.add_child(ws.mist)
+	ws.mist_mat = ShaderMaterial.new()
+	ws.mist_mat.shader = load("res://src/weather/mist.gdshader")
+	var splash := ws.impacts.get_node_or_null("SplashMultiMesh") as MultiMeshInstance3D
+	ws.update_view(cam, 4)
+	ok(not rp.visible and not sp.visible and (splash == null or not splash.visible), "车内视角隐藏雨/雪粒子与外部水花")
+	ws.update_view(cam, 0)
+	ok(rp.visible and sp.visible and (splash == null or splash.visible), "离开车内视角后恢复雨/雪粒子与水花")
+
+	# GLB 中 window 命名的分组节点（即使子网格不叫 window）也自动获得窗面雨滴
+	var wt := TrainNode.new()
+	get_root().add_child(wt)
+	wt.model_root = Node3D.new()
+	wt.model_root.name = "WindowProbeRoot"
+	wt.add_child(wt.model_root)
+	var grp := Node3D.new()
+	grp.name = "Window_FrontGroup"
+	grp.position = Vector3(0.0, 2.0, -5.0)
+	wt.model_root.add_child(grp)
+	var gm := MeshInstance3D.new()
+	gm.name = "Glass_A"
+	var gq := QuadMesh.new()
+	gq.size = Vector2(1.2, 0.7)
+	gm.mesh = gq
+	grp.add_child(gm)
+	var wiper := Node3D.new()
+	wiper.name = "wiper_probe"
+	wiper.position = Vector3(0.25, 1.72, -5.1)
+	wt.model_root.add_child(wiper)
+	wt._build_exterior_window_rain()
+	ok(wt._window_rain_items.size() == 1, "window 分组节点生成 1 片窗面雨滴层 (items=%d)" % wt._window_rain_items.size())
+	if wt._window_rain_items.size() == 1:
+		var it: Dictionary = wt._window_rain_items[0]
+		var pane := it["node"] as MeshInstance3D
+		var pmat := it["mat"] as ShaderMaterial
+		ok(bool(it["wiper"]) and pmat != null and pmat.shader == win_sh and not pane.visible, "前挡风 window 分组自动启用雨刷并从隐藏/干燥状态起步")
+		wt.update_window_rain(0.8, 12.0, 2.0, true, deg_to_rad(-55.0), deg_to_rad(55.0), deg_to_rad(20.0), 0.2)
+		ok(pane.visible and approx(float(pmat.get_shader_parameter("rain")), 0.8, 0.001) and approx(float(pmat.get_shader_parameter("train_speed")), 12.0, 0.001) and approx(float(pmat.get_shader_parameter("wipe_edge")), deg_to_rad(20.0), 0.001), "窗面雨滴接收雨量、车速与雨刷扇形参数")
+		wt.update_window_rain(0.0, 0.0, 2.0, false, 0.0, 0.0, 0.0, 9.0)
+		ok(not pane.visible, "雨停后窗面雨滴层隐藏")
+	wt.free()
+
+	# 雨刷用 rotation:x 绕挡风玻璃法线左右摆；天气系统与 3D 雨刷使用同一相位
+	var ss1 := VehicleRegistry.build("ss1_base")
+	var win_anim: Dictionary = ss1.animations[0]
+	ok(String(win_anim.get("property", "")) == "rotation:x" and String(win_anim.get("driver", "")) == "rain" and approx(float(win_anim.get("from", 0.0)), -55.0, 0.01) and approx(float(win_anim.get("to", 0.0)), 55.0, 0.01), "SS1 雨刷动画为绕本地 X 轴 -55°..+55° 摆动")
+	var tn2 := TrainNode.new()
+	get_root().add_child(tn2)
+	tn2.model_root = Node3D.new()
+	tn2.model_root.name = "WiperRoot"
+	tn2.add_child(tn2.model_root)
+	var wa := Node3D.new()
+	wa.name = "wiper_A1"
+	tn2.model_root.add_child(wa)
+	tn2.wiper_intensity = 1.0
+	tn2._register_animation({"name": "wiper", "type": "simple", "nodes": "wiper_*", "driver": "rain", "property": "rotation:x", "unit": "deg", "from": -55.0, "to": 55.0, "duration": 1.0, "loop": true, "phase": 0.0})
+	tn2._anim_time = 0.0
+	var st0 := tn2.get_wiper_state()
+	tn2._anim_time = 0.5
+	var st5 := tn2.get_wiper_state()
+	ok(approx(float(st0["angle_deg"]), -55.0, 0.1) and approx(float(st5["angle_deg"]), 55.0, 0.1) and approx(float(st5["phase"]), 0.5, 0.001), "get_wiper_state 与简单动画相位一致 (-55° → +55°)")
+	var ws2 := WeatherSystem.new()
+	get_root().add_child(ws2)
+	ws2.add_child(ws2.mist)
+	ws2.model = WeatherModel.new(8, 12.0)
+	ws2.model.snap_to(WeatherModel.Type.RAIN)
+	ws2._train = tn2
+	ws2._ws_wet = 1.0
+	tn2._anim_time = 0.0
+	ws2._update_windshield(0.016)
+	var lo0 := ws2._ws_wipe_lo
+	var hi0 := ws2._ws_wipe_hi
+	var edge0 := ws2._ws_wipe_edge
+	tn2._anim_time = 0.5
+	ws2._update_windshield(0.016)
+	ok(ws2._ws_wipe_active and approx(lo0, deg_to_rad(-55.0), 0.01) and approx(hi0, deg_to_rad(55.0), 0.01) and approx(edge0, deg_to_rad(55.0), 0.01) and approx(ws2._ws_wipe_edge, deg_to_rad(-55.0), 0.01), "玻璃扇形范围与雨刷边缘角度同相且方向一致")
+	ws2.free()
+	tn2.free()
+	ws.free()
+
+	# 车辆材质链：只有车漆接收车体雨水；胶条/设备件不挂；雪层 → 湿膜 → 雨水层 → 近景细流
+	var rootn := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.name = "BodyProbe"
+	body.mesh = BoxMesh.new()
+	var base_mat := StandardMaterial3D.new()
+	base_mat.resource_name = "0809 外蒙皮 | 接收区探针"
+	body.material_override = base_mat
+	rootn.add_child(body)
+	var trim := MeshInstance3D.new()
+	trim.name = "TrimProbe"
+	trim.mesh = BoxMesh.new()
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.resource_name = "石墨 · 密封胶条"
+	trim.material_override = trim_mat
+	rootn.add_child(trim)
+	ok(PropMeshFactory.is_vehicle_paint_material(base_mat) and not PropMeshFactory.is_vehicle_paint_material(trim_mat), "车漆外蒙皮属于雨水接收材质，密封胶条不属于")
+	PropMeshFactory.attach_snow_coat_to_tree(rootn, true)
+	PropMeshFactory.attach_runoff(base_mat)
+	PropMeshFactory.update_runoff(1.0, 12.0)
+	var paths: Array[String] = []
+	var bead_mat: ShaderMaterial = null
+	var cur: Material = base_mat
+	var guard := 0
+	while cur != null and guard < 16:
+		if cur is ShaderMaterial and (cur as ShaderMaterial).shader != null:
+			paths.append((cur as ShaderMaterial).shader.resource_path)
+			if (cur as ShaderMaterial).shader.resource_path.ends_with("vehicle_rain_beads.gdshader"):
+				bead_mat = cur as ShaderMaterial
+		cur = cur.next_pass
+		guard += 1
+	var trim_paths: Array[String] = []
+	var tcur: Material = trim_mat
+	var tguard := 0
+	while tcur != null and tguard < 16:
+		if tcur is ShaderMaterial and (tcur as ShaderMaterial).shader != null:
+			trim_paths.append((tcur as ShaderMaterial).shader.resource_path)
+		tcur = tcur.next_pass
+		tguard += 1
+	PropMeshFactory.update_runoff(0.0, 0.0)
+	var i_wet := paths.find("res://src/weather/surface_puddle.gdshader")
+	var i_bead := paths.find("res://src/weather/vehicle_rain_beads.gdshader")
+	var i_run := paths.find("res://src/weather/runoff.gdshader")
+	ok(i_wet >= 0 and i_bead > i_wet and i_run > i_bead, "车漆材质 next_pass 含湿膜、雨水层、细流且顺序正确 %s" % str(paths))
+	ok(trim_paths.find("res://src/weather/vehicle_rain_beads.gdshader") < 0, "密封胶条不接收车体雨水层 %s" % str(trim_paths))
+	PropMeshFactory.set_vehicle_frame(Vector3(1.5, 2.5, -3.5), Basis.IDENTITY)
+	var frame_ok := bead_mat != null
+	if bead_mat != null:
+		var fo: Variant = bead_mat.get_shader_parameter("vehicle_origin")
+		frame_ok = fo is Vector3 and (fo as Vector3).is_equal_approx(Vector3(1.5, 2.5, -3.5))
+	ok(frame_ok, "车体雨水层同步列车局部坐标原点")
+	PropMeshFactory.set_vehicle_frame(Vector3.ZERO, Basis.IDENTITY)
+	rootn.free()
+
+func _finish_with_runoff() -> void:
+	_test_weather_vehicle_rain()
+	var m := WeatherModel.new(20261215, 10.0)
+	var tilt_root := Node3D.new()
+	get_root().add_child(tilt_root)
+	# 建筑和插件都从斜板实际下棱取点；视距按相机，而不是列车里程。
+	var cam := Camera3D.new()
+	tilt_root.add_child(cam)
+	var probe := RainImpacts.new()
+	tilt_root.add_child(probe)
+	probe.setup(m)
+	for mesh in [PropMeshFactory.house_mesh(), PropMeshFactory.brick_hut_mesh()]:
+		var ends: PackedVector3Array = mesh.get_meta("rain_eaves")
+		ok(ends.size() == 4 and ends[0].x < 0 and ends[2].x > 0 and ends[0].y > 3.0, "双坡屋顶左右檐线与墙顶匹配")
+		probe.building_eaves = [{"owner": tilt_root, "a": ends[0], "b": ends[1], "acc": 0.0}]
+		cam.position = ends[0] + Vector3.LEFT * 2.0
+		probe.prime_precipitation(1.0)
+		for i in 20:
+			probe.step(0.016, 0.75, 0.0, 0.0, Vector2.ZERO, cam, Vector3.ZERO)
+		ok(probe.active_drips() > 0 and is_equal_approx(probe._d_pos[0].x, ends[0].x), "近景滴水从实际檐口落下")
+		ok(approx(probe._drip_visibility(cam.position + Vector3.RIGHT * 16.0), 0.5, 0.001), "16米滴水半透明")
+		cam.position += Vector3.LEFT * 22.0
+		var before := probe.spawned_drips
+		for i in 20:
+			probe.step(0.016, 0.75, 0.0, 0.0, Vector2.ZERO, cam, Vector3.ZERO)
+		ok(probe.active_drips() == 0 and before == probe.spawned_drips, "远景清空旧水滴并停止生成")
+	var metal := StandardMaterial3D.new()
+	PropMeshFactory.attach_runoff(metal)
+	ok(metal.next_pass != null, "降雨中新增硬表面自动挂细流")
+	probe.step(0.016, 0.9, 1.0, 0.0, Vector2.ZERO, cam, Vector3.ZERO)
+	ok(metal.next_pass == null, "大雪时摘下细流绘制层")
+	tilt_root.queue_free()
+	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+func _test_track() -> void:
+	print("\n[track] 程序化连续线形")
+	var a := TrackPath.new()
+	a.generate(12345)
+	var b := TrackPath.new()
+	b.generate(12345)
+	var c := TrackPath.new()
+	c.generate(54321)
+	ok(a.length > 900.0, "线形长度 > 900m (%.1f m)" % a.length)
+	ok(approx(a.length, b.length, 0.001), "同种子长度完全一致")
+	ok(absf(a.length - c.length) > 0.1, "不同种子线形不同 (%.1f vs %.1f m)" % [a.length, c.length])
+	var max_err := 0.0
+	var ortho_err := 0.0
+	for i in 24:
+		var s := a.length * float(i) / 24.0
+		var t1 := a.sample_transform(s)
+		var t2 := a.sample_transform(s + a.length)
+		max_err = maxf(max_err, t1.origin.distance_to(t2.origin))
+		var bx := t1.basis.x
+		var by := t1.basis.y
+		var bz := t1.basis.z
+		ortho_err = maxf(ortho_err, absf(bx.length() - 1.0) + absf(by.length() - 1.0) + absf(bz.length() - 1.0) + absf(bx.dot(by)) + absf(by.dot(bz)) + absf(bx.dot(bz)))
+	ok(max_err < 0.01, "里程环绕连续 (max_err=%.5f m)" % max_err)
+	ok(ortho_err < 0.01, "轨道截面坐标系正交归一 (err=%.5f)" % ortho_err)
+	ok(a.max_cant > 0.0 and a.min_radius > 50.0, "曲率→外轨超高: Rmin=%.1f m, max_cant=%.2f°" % [a.min_radius, rad_to_deg(a.max_cant)])
+	var p0 := a.point_at(100.0, 0.0, 0.0)
+	var p1 := a.point_at(100.0, 2.0, 0.0)
+	ok(approx(p0.distance_to(p1), 2.0, 0.01), "横向偏移 2m 距离正确")
+	# 连续线形确实不是固定曲率拼接：曲率沿里程连续变化
+	var k0 := a.curvature_at(50.0)
+	var k1 := a.curvature_at(60.0)
+	var k2 := a.curvature_at(70.0)
+	ok(absf(k0 - k1) > 1e-5 or absf(k1 - k2) > 1e-5, "曲率随里程连续变化 (非固定半径块)")
+
+func _test_terrain() -> void:
+	print("\n[terrain] 1 km × 1 km 随机平缓起伏 + 约束整平 + 中档法线")
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var field := TerrainField.new()
+	field.build(track, 8801)
+	var max_dev := 0.0
+	for i in 12:
+		var s := track.length * float(i) / 12.0
+		var p := track.point_at(s, 0.0, 0.0)
+		var h := field.height_at(p.x, p.z)
+		max_dev = maxf(max_dev, absf(h - (p.y + TerrainField.TRACK_OFFSET_Y)))
+	ok(max_dev < 0.25, "轨道走廊地形整平 (max_dev=%.3f m)" % max_dev)
+	ok(field.height_at(123.0, -77.0) == field.height_at(123.0, -77.0), "高度场确定性")
+	ok(approx(TerrainField.WORLD_SIZE, 1000.0, 0.001) and field.in_bounds(-500.0, -500.0) and field.in_bounds(500.0, 500.0) and not field.in_bounds(500.01, 0.0), "初始世界为 1 km × 1 km 平面")
+	ok(approx(TrackPath.BASE_Y + TrackBuilder.BALLAST_BASE, 0.0, 0.001) and approx(TerrainField.TRACK_OFFSET_Y, -0.77, 0.001), "轨顶 0.77m 与道砟底面落地对齐")
+	ok(field.cols > 50 and field.rows > 50, "地形栅格 %dx%d" % [field.cols, field.rows])
+	var hr := field.height_range()
+	ok(hr.y - hr.x > 0.5, "自然地表非平面，起伏 %.2f..%.2f m (高差 %.2f m)" % [hr.x, hr.y, hr.y - hr.x])
+	var max_slope := 0.0
+	var sum_slope := 0.0
+	var slope_n := 0
+	for iz in range(0, TerrainField.ROWS, 10):
+		for ix in range(0, TerrainField.COLS, 10):
+			var wx := -TerrainField.HALF + float(ix) * TerrainField.CELL_SIZE
+			var wz := -TerrainField.HALF + float(iz) * TerrainField.CELL_SIZE
+			var sl := field.slope_at(wx, wz)
+			max_slope = maxf(max_slope, sl)
+			sum_slope += sl
+			slope_n += 1
+	ok(max_slope > 0.005 and max_slope < 0.40, "地表坡度平缓且非零 (最大 %.3f，均值 %.3f)" % [max_slope, sum_slope / float(slope_n)])
+	var far_x := 0.0
+	var far_z := 0.0
+	var far_best := -1.0
+	for iz in range(0, TerrainField.ROWS, 20):
+		for ix in range(0, TerrainField.COLS, 20):
+			var wx := -TerrainField.HALF + float(ix) * TerrainField.CELL_SIZE
+			var wz := -TerrainField.HALF + float(iz) * TerrainField.CELL_SIZE
+			var dd := field.distance_to_track(wx, wz)
+			if dd > far_best:
+				far_best = dd
+				far_x = wx
+				far_z = wz
+	ok(far_best > TerrainField.FLAT_RADIUS + TerrainField.BLEND_WIDTH and approx(field.height_at(far_x, far_z), field.natural_height_at(far_x, far_z), 1e-5), "远离轨道处保持自然起伏 (距轨 %.1f m)" % far_best)
+	var ver0 := field.version
+	field.add_pad(far_x, far_z, 1.5, 6.0, 8.0)
+	ok(field.version > ver0 and field.pads_count() == 1, "登记建筑地基后版本递增、计数 1")
+	ok(approx(field.height_at(far_x, far_z), 1.5, 1e-4) and approx(field.height_at(far_x + 5.0, far_z), 1.5, 1e-4), "地基范围内整平到落点高度 y=1.50")
+	ok(approx(field.height_at(far_x + 15.0, far_z), field.corridor_height_at(far_x + 15.0, far_z), 1e-4), "地基范围外保持原高度")
+	var blend_h := field.height_at(far_x + 10.0, far_z)
+	var blend_base := field.corridor_height_at(far_x + 10.0, far_z)
+	var blend_lo := minf(blend_base, 1.5)
+	var blend_hi := maxf(blend_base, 1.5)
+	ok(blend_h > blend_lo + 0.001 and blend_h < blend_hi - 0.001 and approx(field.height_at(far_x + 14.0, far_z), field.corridor_height_at(far_x + 14.0, far_z), 1e-4), "地基外缘平滑过渡且回到原地表 (blend h=%.3f, base=%.3f)" % [blend_h, blend_base])
+	field.clear_pads()
+	ok(field.pads_count() == 0, "清空建筑地基")
+	var gn := field.ground_normal(far_x, far_z)
+	ok(approx(gn.length(), 1.0, 1e-3) and gn.y > 0.9, "地面法线单位且朝上 n=(%.3f,%.3f,%.3f)" % [gn.x, gn.y, gn.z])
+	var terrain := Terrain.new()
+	get_root().add_child(terrain)
+	terrain.build(field)
+	ok(terrain.triangle_count == (TerrainField.COLS - 1) * (TerrainField.ROWS - 1) * 2 and terrain.mesh_instance != null, "地形网格 %d 三角形" % terrain.triangle_count)
+	var mat := terrain.material
+	ok(mat != null and mat.normal_enabled and mat.normal_texture != null, "地面照片细粒法线保留")
+	ok(mat != null and ResourceLoader.exists("res://assets/textures/normals/ground_mid_nor_gl.png") and terrain.mid_normal_texture != null and mat.detail_enabled and mat.detail_normal != null and mat.detail_blend_mode == 3 and mat.uv2_triplanar and mat.uv2_world_triplanar and approx(mat.uv2_scale.x, 1.0 / Terrain.MID_NORMAL_TILE_M, 1e-5), "地面中档法线 detail_normal 已启用（6 m 世界三平面）")
+	terrain.queue_free()
+
+func _test_train() -> void:
+	print("\n[train] 车辆分类与韶山1型动力学")
+	var mixed := Consist.by_preset("passenger")
+	ok(mixed.train_number == "559" and mixed.train_number_label() == "559次", "每个编组带车次属性，默认驾驶编组为 559次")
+	var named_consist := Consist.by_preset("passenger", "K17")
+	ok(named_consist.train_number == "K17" and named_consist.train_number_label() == "K17次" and mixed.train_number == "559", "车次可按编组分别设置，互不串号")
+	ok(mixed.vehicles.size() == 4 and mixed.powered_count() == 1 and mixed.trailer_count() == 3, "编组 = 可动车辆 1 + 拖车 3")
+	var lead: VehicleSpec = mixed.vehicles[0]
+	var coach: VehicleSpec = mixed.vehicles[1]
+	ok(lead is PoweredVehicle and lead.kind == "powered" and (lead as PoweredVehicle).power_w > 0.0 and (lead as PoweredVehicle).max_traction_n > 0.0, "机车分类为可动车辆并具备牵引参数")
+	ok(ResourceLoader.exists(lead.horn_sound_path) and ResourceLoader.exists(lead.engine_sound_path), "SS1 声明可选喇叭与引擎音频资源")
+	var horn_stream = load(lead.horn_sound_path) as AudioStream
+	var engine_stream = load(lead.engine_sound_path) as AudioStream
+	ok(horn_stream != null and horn_stream.get_length() > 1.0 and engine_stream != null and engine_stream.get_length() > 1.0, "占位喇叭/引擎音频可加载且有有效时长")
+	ok(coach is TrailerVehicle and coach.kind == "trailer" and not (coach is PoweredVehicle) and coach.brake_force_n > 0.0, "客车分类为拖车: 无牵引、有制动")
+	ok(mixed.summary().begins_with("可动车辆 1 辆") and "拖车 3 辆" in mixed.summary(), "编组摘要明确分类: " + mixed.summary())
+	var mixed_sim := TrainSim.new(mixed)
+	var mc := mixed_sim.classification()
+	ok(int(mc["motored_count"]) == 1 and int(mc["trailer_count"]) == 3 and int(mc["vehicle_count"]) == 4, "动力学分类计数: 可动 1 + 拖车 3")
+	ok(String(mc["train_number"]) == "559" and String(mc["train_number_label"]) == "559次", "动力学分类快照保留编组车次 559次")
+	ok(approx(float(mc["total_mass_t"]), 282.0, 0.01) and mixed_sim.train_length_m > 100.0, "编组总重 %.0f t、列车长 %.1f m" % [float(mc["total_mass_t"]), mixed_sim.train_length_m])
+	ok(approx(float(mc["trailer_mass_t"]), 144.0, 0.01) and approx(float(mc["motored_mass_t"]), 138.0, 0.01), "可动/拖车质量分开统计 %.0f + %.0f t" % [float(mc["motored_mass_t"]), float(mc["trailer_mass_t"])])
+	mixed_sim.throttle = 1.0
+	mixed_sim.update(0.05)
+	ok(mixed_sim.last_te > 0.0 and mixed_sim.v > 0.0, "可动车辆牵引整列前进 (Te %.0f kN)" % (mixed_sim.last_te / 1000.0))
+	var towed := TrainSim.new([TrailerVehicle.boxcar(), TrailerVehicle.passenger_coach()])
+	towed.throttle = 1.0
+	for i in 60:
+		towed.update(0.05)
+	ok(towed.motored_count == 0 and towed.last_te == 0.0 and towed.v == 0.0 and towed.s == 0.0, "纯拖车编组没有牵引力、无法自行起步")
+	ok(approx((TrailerVehicle.boxcar() as TrailerVehicle).payload_kg, 60000.0, 0.01) and TrailerVehicle.boxcar().kind == "trailer", "拖车载重计入质量、类别仍为拖车")
+	mixed_sim.throttle = 0.0
+	mixed_sim.brake = 1.0
+	mixed_sim.update(0.05)
+	var brake_solo := TrainSim.new(Consist.by_preset("solo"))
+	brake_solo.brake = 1.0
+	brake_solo.update(0.05)
+	ok(mixed_sim.last_brake > brake_solo.last_brake, "拖车参与制动: 编组 %.0f kN > 单机 %.0f kN" % [mixed_sim.last_brake / 1000.0, brake_solo.last_brake / 1000.0])
+	var offsets := mixed_sim.placement_offsets()
+	ok(offsets.size() == 4 and approx(float(offsets[1]), 24.85, 0.01) and float(offsets[3]) > float(offsets[2]), "拖车沿车尾依次排布 offsets=%s" % str(offsets))
+	var t := TrainSim.new()
+	t.throttle = 1.0
+	for i in 400:
+		t.update(0.05)
+	ok(t.v > 10.0, "20s 加速到 %.1f km/h" % t.speed_kmh())
+	ok(t.s > 50.0, "20s 走行 %.1f m" % t.s)
+	t.throttle = 0.0
+	t.brake = 1.0
+	for i in 400:
+		t.update(0.05)
+	ok(t.v < 0.2, "制动后停车 v=%.3f m/s" % t.v)
+	var top := TrainSim.new()
+	top.throttle = 1.0
+	for i in 6000:
+		top.update(0.05)
+	ok(top.speed_kmh() <= 100.5 and top.speed_kmh() > 80.0, "恒功率最高速度限制: %.1f km/h" % top.speed_kmh())
+	var dry := TrainSim.new()
+	dry.throttle = 1.0
+	dry.update(0.05)
+	var wet := TrainSim.new()
+	wet.throttle = 1.0
+	wet.wetness = 1.0
+	wet.update(0.05)
+	var snowy := TrainSim.new()
+	snowy.throttle = 1.0
+	snowy.wetness = 1.0
+	snowy.snow = 1.0
+	snowy.update(0.05)
+	ok(dry.last_te > wet.last_te and wet.last_te > snowy.last_te, "黏着随天气下降: 干 %.0f / 湿 %.0f / 雪 %.0f kN" % [dry.last_te / 1000.0, wet.last_te / 1000.0, snowy.last_te / 1000.0])
+	ok(wet.slipping, "湿轨大牵引触发空转标记")
+	ok(not dry.slipping, "干轨不空转")
+
+func _test_vehicle_plugins() -> void:
+	print("\n[vehicle_plugins] 车辆插件 base / variant / fallback / 单位 / 动画")
+	var manifests := VehicleRegistry.list_manifests()
+	ok(manifests.size() >= 3, "扫描到 %d 个车辆插件清单" % manifests.size())
+	var base := VehicleRegistry.build("ss1_base")
+	var v := VehicleRegistry.build("ss1_0809")
+	ok(base is PoweredVehicle and v is PoweredVehicle and base.display_name != "" and v.display_name != "", "SS1 基型与变体都是可显示、可实例化的可动车辆")
+	ok(v.model_name == "SS1" and v.variant_of == "ss1_base" and v.display_name.contains("SS1-0809"), "SS1 为型号名，ss1_0809 继承 base 并保留自己的显示名")
+	ok(v.bogey_specified and v.bogey_nodes.size() == 2 and v.bogey_nodes[0] == "bogey_A" and v.bogey_nodes[1] == "bogey_B", "变体省略 bogey 时继承基型转向架清单")
+	ok(v.interior_file.ends_with("interior_cab.json") and v.eye_local_overridden and v.orbit_anchor_overridden and v.pick_bounds_overridden, "变体省略 interior_file 时继承基型车内视角文件")
+	ok(v.eye_local.distance_to(Vector3(0.0, 2.62, -8.70)) < 0.001 and v.orbit_anchor.distance_to(Vector3(0.0, 2.0, 0.0)) < 0.001, "eye_local / orbit_anchor 解析正确 %s %s" % [str(v.eye_local), str(v.orbit_anchor)])
+	ok(v.pick_bounds.position.distance_to(Vector3(-1.75, 0.05, -10.75)) < 0.001 and v.pick_bounds.size.distance_to(Vector3(3.5, 4.0, 21.5)) < 0.001, "pick_bounds AABB 解析正确 %s" % str(v.pick_bounds))
+	ok(v.speed_unit == "km/h" and approx(v.max_speed_kmh(), 100.0, 0.01) and approx(v.mass_kg, 138000.0, 0.1), "非美国车辆默认 km/h，物理量 SI 存储")
+	ok(ResourceLoader.exists(v.engine_sound_path) and ResourceLoader.exists(v.horn_sound_path) and v.animations.size() == 1, "SS1 插件带引擎/喇叭音频与雨刷雨量驱动动画")
+	var box := TrailerVehicle.boxcar()
+	var flat := TrailerVehicle.flatcar()
+	var coach := TrailerVehicle.passenger_coach()
+	ok(box.model_name == "P64" and approx(box.length_m, 15.5, 0.01) and approx(box.payload_kg, 60000.0, 0.1), "无动力棚车由 freight 插件 base/variant 构造")
+	ok(flat.model_name == "C64" and approx(flat.length_m, 13.5, 0.01) and coach.model_name == "25G" and approx(coach.length_m, 25.5, 0.01), "敞车与客车同样由插件构造")
+	var synth := {
+		"schema": "jhrail.vehicle/1", "id": "demo", "model_name": "Demo",
+		"units": {"speed": "mph", "region": "US"}, "fallback": "demo_fallback",
+		"vehicles": {
+			"demo_base": {"role": "base", "kind": "powered", "display_name": "Demo Base", "length_m": 20.0, "mass_t": 100.0, "max_speed_mph": 75.0, "model": "demo.glb", "bogey": ["bogey_A"], "interior_file": "", "engine_sound": "e.wav", "horn_sound": "h.wav"},
+			"demo_var": {"role": "variant", "base": "demo_base", "display_name": "Demo Variant", "bogey": [], "animations": [
+				{"name": "a0", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a1", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a2", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a3", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a4", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a5", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a6", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a7", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a8", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a9", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a10", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a11", "type": "simple", "nodes": "wheel_*", "property": "rotation:z", "from": 0, "to": 360, "duration": 1.0},
+				{"name": "a12", "type": "clip", "clip": "ComplexMove", "loop": true}
+			]},
+			"empty_var": {"role": "variant", "base": "", "display_name": "空变体", "animations": []},
+			"demo_fallback": {"role": "base", "kind": "trailer", "display_name": "Demo Fallback", "length_m": 12.0, "mass_t": 10.0}
+		}
+	}
+	var dv := VehicleRegistry.build_from_manifest(synth, "demo_var")
+	ok(dv is PoweredVehicle and dv.speed_unit == "mph" and approx(dv.max_speed_kmh(), 75.0 * 1.609344, 0.01), "美国车辆可用 mph 声明并换算为 km/h (%.2f)" % dv.max_speed_kmh())
+	ok(dv.bogey_specified and dv.bogey_nodes.is_empty() and dv.interior_file == "", "变体显式 bogey=[] / interior_file 为空可清空基型缺省项")
+	ok(dv.animations.size() == 13 and String(dv.animations[12]["type"]) == "clip", "自定义动画不设 10 组上限，超过 10 组仍完整保留")
+	var fbv := VehicleRegistry.build_from_manifest(synth, "empty_var", "demo_fallback")
+	ok(fbv != null and fbv is TrailerVehicle and fbv.id == "demo_fallback" and fbv.used_fallback and fbv.fallback_id == "demo_fallback", "无任何可显示/动力/声音参数的条目回退到用户指定的任意 base")
+	var fbv2 := VehicleRegistry.build_from_manifest(synth, "missing_vehicle", "demo_base")
+	ok(fbv2 != null and fbv2.id == "demo_base" and fbv2.used_fallback, "缺失车辆 id 也回退到 fallback_override 指定的 base")
+	# 运行时动画：简单属性驱动 + 复杂 AnimationPlayer 片段
+	var tn := TrainNode.new()
+	get_root().add_child(tn)
+	tn.model_root = Node3D.new()
+	tn.model_root.name = "ProbeModelRoot"
+	tn.add_child(tn.model_root)
+	tn.loco_model = Node3D.new()
+	tn.loco_model.name = "ProbeModel"
+	tn.model_root.add_child(tn.loco_model)
+	var target := Node3D.new()
+	target.name = "Target"
+	tn.loco_model.add_child(target)
+	var ap := AnimationPlayer.new()
+	tn.model_root.add_child(ap)
+	var anim := Animation.new()
+	anim.length = 1.0
+	var tr_idx := anim.add_track(Animation.TYPE_VALUE)
+	anim.track_set_path(tr_idx, NodePath("Target:position"))
+	anim.track_insert_key(tr_idx, 0.0, Vector3.ZERO)
+	anim.track_insert_key(tr_idx, 1.0, Vector3.UP)
+	var ap_lib: AnimationLibrary
+	if ap.has_animation_library(""):
+		ap_lib = ap.get_animation_library("")
+	else:
+		ap_lib = AnimationLibrary.new()
+		ap.add_animation_library("", ap_lib)
+	ap_lib.add_animation("ComplexMove", anim)
+	tn._register_animation({"name": "complex", "type": "clip", "clip": "ComplexMove", "loop": true, "autoplay": true})
+	ok(tn._clip_anims.size() == 1 and ap.is_playing() and ap.has_animation("ComplexMove__plugin_loop"), "复杂动画直接复用 AnimationPlayer 片段并支持循环播放")
+	ok(tn.play_plugin_animation("complex"), "可按名字再次触发复杂动画片段")
+	var wn := Node3D.new()
+	wn.name = "wiper_probe"
+	tn.model_root.add_child(wn)
+	tn.wiper_intensity = 1.0
+	tn._register_animation({"name": "wiper", "type": "simple", "nodes": "wiper_*", "driver": "rain", "property": "rotation:z", "unit": "deg", "from": 0.0, "to": 90.0, "duration": 1.0, "loop": true})
+	tn._update_plugin_animations(0.5)
+	ok(absf(absf(wn.rotation.z) - PI * 0.5) < 0.03, "无限组简单动画按雨量驱动，0.5 周期转到 90°")
+	tn.queue_free()
+
+func _test_weather() -> void:
+	print("\n[weather] 天气模型")
+	var m := WeatherModel.new(7, 10.0)
+	m.auto_weather = false
+	m.force(WeatherModel.Type.RAIN, false)
+	for i in 120:
+		m.update(0.1)
+	ok(m.blend >= 1.0 and float(m.current["rain"]) > 0.6, "晴→雨 过渡完成 rain=%.2f" % float(m.current["rain"]))
+	ok(m.wetness > 0.4, "降雨使湿轨累积 wetness=%.2f" % m.wetness)
+	ok(m.current_type == WeatherModel.Type.RAIN, "过渡完成后当前天气=雨")
+	var wet_before := m.wetness
+	m.force(WeatherModel.Type.CLEAR, false)
+	for i in 100:
+		m.update(0.1)
+	ok(float(m.current["cloud"]) < 0.2, "雨→晴 云量下降 cloud=%.2f" % float(m.current["cloud"]))
+	ok(m.wetness < wet_before and m.wetness > 0.3, "放晴后湿轨缓慢消退 wetness=%.2f" % m.wetness)
+	m.snap_to(WeatherModel.Type.SNOW)
+	ok(m.snow_cover > 0.8, "雪天积雪覆盖 snow_cover=%.2f" % m.snow_cover)
+	m.force(WeatherModel.Type.THUNDERSTORM, true)
+	m.lightning_timer = 999.0
+	m.trigger_lightning()
+	ok(m.flash > 0.95, "闪电触发 flash=%.2f" % m.flash)
+	m.update(0.1)
+	ok(m.flash < 0.95 and m.flash > 0.0, "闪电影像衰减 flash=%.2f" % m.flash)
+	for i in 10:
+		m.update(0.1)
+	ok(m.flash == 0.0 and m.lightning_count >= 1, "闪电归零 count=%d" % m.lightning_count)
+	m.set_time(23.9)
+	m.time_scale = 1.0
+	m.update(1.0)
+	ok(m.time_hours < 1.0, "时间跨日环绕 %.2f" % m.time_hours)
+	var noon := m.sun_elevation_deg(12.0)
+	var midnight := m.sun_elevation_deg(0.0)
+	ok(noon > 50.0 and midnight < -40.0, "太阳高度角: 正午 %.1f°, 午夜 %.1f°" % [noon, midnight])
+	var m2 := WeatherModel.new(11, 10.0)
+	m2.auto_weather = true
+	m2.hold_timer = 0.5
+	m2.transition_duration = 0.2
+	m2.update(1.0)
+	ok(m2.transition_count == 1, "自动天气到时切换 (transition_count=%d)" % m2.transition_count)
+
+	# --- 雷雨（THUNDER_RAIN）：介于「雨」与「雷暴」之间的独立天气档 ---
+	ok(WeatherModel.TYPE_COUNT == 8 and WeatherModel.TYPE_NAMES[WeatherModel.Type.THUNDER_RAIN] == "雷雨" and WeatherModel.TYPE_KEYS[WeatherModel.Type.THUNDER_RAIN] == "thunder_rain", "天气共 8 档，含独立「雷雨」档 (key=thunder_rain)")
+	ok(WeatherModel.Type.RAIN < WeatherModel.Type.THUNDER_RAIN and WeatherModel.Type.THUNDER_RAIN < WeatherModel.Type.THUNDERSTORM, "枚举顺序：雨 < 雷雨 < 雷暴")
+	var pr := m.profile(WeatherModel.Type.RAIN)
+	var ptr := m.profile(WeatherModel.Type.THUNDER_RAIN)
+	var pts := m.profile(WeatherModel.Type.THUNDERSTORM)
+	ok(float(ptr["rain"]) > float(pr["rain"]) and float(ptr["rain"]) < float(pts["rain"]), "雷雨雨量介于雨与雷暴之间 (%.2f)" % float(ptr["rain"]))
+	ok(float(ptr["wind"]) > float(pr["wind"]) and float(ptr["wind"]) < float(pts["wind"]), "雷雨风力介于雨与雷暴之间 (%.2f)" % float(ptr["wind"]))
+	ok(WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.x > WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.x and WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.y > WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.y, "雷雨闪电间隔比雷暴更长 (%.1f–%.1fs vs %.1f–%.1fs)" % [WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.x, WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.y, WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.x, WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.y])
+	var tr := WeatherModel.new(17, 18.0)
+	tr.auto_weather = false
+	tr.snap_to(WeatherModel.Type.THUNDER_RAIN)
+	ok(float(tr.current["rain"]) > 0.8 and tr.standing_water > 0.6, "雷雨预设：大雨 + 地面积水 (rain=%.2f standing=%.2f)" % [float(tr.current["rain"]), tr.standing_water])
+	tr.lightning_timer = 999.0
+	for i in 20:
+		tr.update(0.1)
+	ok(tr.lightning_count == 0, "雷雨 lightning_timer 未到时不会误触闪电")
+	tr.lightning_timer = 0.05
+	tr.update(0.1)
+	ok(tr.lightning_count == 1 and tr.flash > 0.9, "雷雨到时触发闪电 (count=%d flash=%.2f)" % [tr.lightning_count, tr.flash])
+	tr.snap_to(WeatherModel.Type.RAIN)
+	tr.lightning_count = 0
+	tr.lightning_timer = 0.05
+	for i in 10:
+		tr.update(0.1)
+	ok(tr.lightning_count == 0, "普通雨天不触发闪电")
+	# 雷雨自动闪电间隔应落在雷雨区间内；雷暴仍按雷暴区间
+	tr.snap_to(WeatherModel.Type.THUNDER_RAIN)
+	ok(tr.lightning_timer >= WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.x and tr.lightning_timer <= WeatherModel.LIGHTNING_INTERVAL_THUNDER_RAIN.y, "雷雨 snap_to 后闪电定时在区间内 (%.2fs)" % tr.lightning_timer)
+	tr.snap_to(WeatherModel.Type.THUNDERSTORM)
+	ok(tr.lightning_timer >= WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.x and tr.lightning_timer <= WeatherModel.LIGHTNING_INTERVAL_THUNDERSTORM.y, "雷暴 snap_to 后闪电定时在区间内 (%.2fs)" % tr.lightning_timer)
+
+func _test_puddles() -> void:
+	print("\n[weather] 地面积水（水洼）：累积/消退逻辑 + 区域掩码 + 着色器")
+	var m := WeatherModel.new(21, 14.0)
+	m.auto_weather = false
+	m.snap_to(WeatherModel.Type.CLEAR)
+	ok(m.standing_water == 0.0, "晴天无水洼 standing=%.2f" % m.standing_water)
+	m.snap_to(WeatherModel.Type.RAIN)
+	ok(m.standing_water > 0.5 and approx(float(m.snapshot()["standing_water"]), m.standing_water, 1e-6), "雨天预设自带水洼 standing=%.2f 并写入快照" % m.standing_water)
+	m.snap_to(WeatherModel.Type.SNOW)
+	ok(m.standing_water == 0.0, "雪天地面不积水 standing=%.2f" % m.standing_water)
+	# 动态累积：从 0 开始，持续降雨逐步上涨并饱和
+	var d := WeatherModel.new(21, 14.0)
+	d.auto_weather = false
+	d.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+	d.standing_water = 0.0
+	d.set_manual("rain", 0.85)
+	for i in 15:
+		d.update(0.1)
+	ok(d.standing_water > 0.0 and d.standing_water < 0.25, "降雨初期水洼缓慢出现 standing=%.3f" % d.standing_water)
+	var prev := d.standing_water
+	var mono := true
+	for i in 150:
+		d.update(0.1)
+		if d.standing_water + 1e-6 < prev:
+			mono = false
+		prev = d.standing_water
+	ok(mono and d.standing_water > 0.5, "持续降雨 16.5s 后水洼明显增大 standing=%.2f 单调=%s" % [d.standing_water, str(mono)])
+	for i in 1200:
+		d.update(0.1)
+	ok(d.standing_water > 0.9 and d.standing_water <= 1.0, "长时间强降雨后水洼接近饱和 standing=%.3f" % d.standing_water)
+	# 雨停：先缩小、后干透
+	var peak := d.standing_water
+	d.set_manual("rain", 0.0)
+	for i in 50:
+		d.update(0.1)
+	ok(d.standing_water < peak and d.standing_water > peak * 0.5, "雨停 5s 后水洼仍在但已缩小 %.2f→%.2f" % [peak, d.standing_water])
+	for i in 600:
+		d.update(0.1)
+	ok(d.standing_water < 0.5, "雨停 65s 后水洼明显消退 standing=%.3f" % d.standing_water)
+	for i in 1800:
+		d.update(0.1)
+	ok(d.standing_water == 0.0, "最终完全干透 standing=%.3f" % d.standing_water)
+	# 雨夹雪/大雪：液态水少，不积水
+	var sn := WeatherModel.new(22, 14.0)
+	sn.auto_weather = false
+	sn.snap_to(WeatherModel.Type.SNOW)
+	sn.set_manual("rain", 0.9)
+	sn.set_manual("snow", 0.9)
+	sn.standing_water = 0.0
+	for i in 50:
+		sn.update(0.1)
+	ok(sn.standing_water == 0.0, "雨 0.9 + 雪 0.9 不形成液态积水 standing=%.3f" % sn.standing_water)
+	# 同种子/相同操作完全可复现
+	var a := WeatherModel.new(5, 14.0)
+	var b := WeatherModel.new(5, 14.0)
+	for x in [a, b]:
+		x.auto_weather = false
+		x.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+		x.set_manual("rain", 0.7)
+		for i in 100:
+			x.update(0.1)
+	ok(approx(a.standing_water, b.standing_water, 1e-9), "积水演化确定性一致 %.4f" % a.standing_water)
+
+	# 水洼层：贴合起伏地形、掩码按轨道种子生成、走廊内阻挡、轨旁与真实洼地可汇水、着色器可加载
+	var t1 := TrackPath.new()
+	t1.generate(20261215)
+	var t2 := TrackPath.new()
+	t2.generate(20261215)
+	var t3 := TrackPath.new()
+	t3.generate(54321)
+	var tf := TerrainField.new()
+	tf.build(t1, 8801)
+	var l1 := PuddleLayer.new()
+	get_root().add_child(l1)
+	l1.build_for_track(t1, tf)
+	var digest1 := l1.mask_digest
+	var stats1 := l1.mask_stats.duplicate()
+	ok(l1.has_mask and l1.mask_texture != null and l1.material != null and l1.material.shader != null, "水洼层着色器与区域掩码加载成功")
+	# 道砟水洼壳：直接复用实际道砟网格几何，逐顶点/三角形重合，不悬空
+	ok(l1.ballast_material != null and l1.ballast_material.shader != null and l1._ballast_node != null, "道砟水洼壳材质与节点存在")
+	var bmesh: ArrayMesh = l1._ballast_node.mesh if l1._ballast_node != null else null
+	var actual_ballast: ArrayMesh = TrackBuilder.Ballast.build(t1, TrackBuilder.BALLAST_TOP, TrackBuilder.BALLAST_BASE)
+	ok(bmesh != null and bmesh.get_surface_count() == 1, "道砟水洼壳网格已生成")
+	if bmesh != null and actual_ballast != null:
+		var barrays := bmesh.surface_get_arrays(0)
+		var aarrays := actual_ballast.surface_get_arrays(0)
+		var bverts: PackedVector3Array = barrays[Mesh.ARRAY_VERTEX]
+		var averts: PackedVector3Array = aarrays[Mesh.ARRAY_VERTEX]
+		var max_dev := 0.0
+		var ncmp := mini(bverts.size(), averts.size())
+		for i in ncmp:
+			max_dev = maxf(max_dev, bverts[i].distance_to(averts[i]))
+		ok(bverts.size() == averts.size() and max_dev < 0.0005, "道砟水洼壳逐顶点与道砟网格重合（%d 点，最大偏差 %.4f m，无浮空）" % [bverts.size(), max_dev])
+		ok((barrays[Mesh.ARRAY_INDEX] as PackedInt32Array) == (aarrays[Mesh.ARRAY_INDEX] as PackedInt32Array), "道砟水洼壳三角形索引与道砟网格一致")
+		var buv2: PackedVector2Array = barrays[Mesh.ARRAY_TEX_UV2] if barrays[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
+		ok(buv2.size() == bverts.size(), "道砟水洼壳带 UV2 支撑遮罩（排除边坡与外沿）")
+	ok(PuddleLayer.SURFACE_OFFSET <= 0.0001, "地面水洼层几何偏移 %.3f m（直接贴合地形）" % PuddleLayer.SURFACE_OFFSET)
+	var surface_mesh := l1.mesh as ArrayMesh
+	ok(surface_mesh != null and l1.position == Vector3.ZERO and l1.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "水洼网格贴合地形网格、不投射阴影")
+	var verts: PackedVector3Array = surface_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var vcols := TerrainField.COLS
+	var probe_ix := 120
+	var probe_iz := 60
+	var probe_k := probe_iz * vcols + probe_ix
+	var probe_x := -TerrainField.HALF + float(probe_ix) * TerrainField.CELL_SIZE
+	var probe_z := -TerrainField.HALF + float(probe_iz) * TerrainField.CELL_SIZE
+	ok(verts.size() == TerrainField.COLS * TerrainField.ROWS and approx(verts[probe_k].y, tf.grid_height(probe_ix, probe_iz) + PuddleLayer.SURFACE_OFFSET, 0.001) and absf(verts[probe_k].x - probe_x) < 0.001 and absf(verts[probe_k].z - probe_z) < 0.001, "水洼顶点 = 地形高度 + 薄层偏移 (%.3f m)" % verts[probe_k].y)
+	var ymin := 1e9
+	var ymax := -1e9
+	for i in range(0, verts.size(), 37):
+		ymin = minf(ymin, verts[i].y)
+		ymax = maxf(ymax, verts[i].y)
+	ok(ymax - ymin > 0.5, "水洼层随起伏地表贴合（高度跨度 %.2f m）" % (ymax - ymin))
+	var l2 := PuddleLayer.new()
+	get_root().add_child(l2)
+	l2.build_for_track(t2, tf)
+	ok(l2.mask_digest == digest1 and approx(float(stats1["blocked_ratio"]), float(l2.mask_stats["blocked_ratio"]), 1e-9), "同一线路种子水洼分布完全一致 digest=%d" % digest1)
+	l2.build_for_track(t3, tf)
+	ok(l2.mask_digest != digest1, "不同线路种子水洼分布不同")
+	ok(float(stats1["blocked_ratio"]) > 0.002 and float(stats1["blocked_ratio"]) < 0.12, "轨道走廊被阻挡（%.2f%% 区域）" % (float(stats1["blocked_ratio"]) * 100.0))
+	ok(float(stats1["verge_ratio"]) > 0.02, "轨旁排水沟/裸土汇水区存在（%.2f%% 区域）" % (float(stats1["verge_ratio"]) * 100.0))
+	ok(float(stats1["concavity_mean"]) > 0.0 and float(stats1["concavity_max"]) > 0.05, "真实地形洼地参与积水（均值 %.3f 峰值 %.2f）" % [float(stats1["concavity_mean"]), float(stats1["concavity_max"])])
+	l1.update_state(0.0, 0.0, 0.0, 0.0, null, Vector2(1, 0), 1.0)
+	ok(not l1.visible and not l1._ballast_node.visible, "无水时水洼层与道砟薄带一起隐藏")
+	l1.update_state(0.6, 0.72, 1.0, 12.5, null, Vector2(1, 0), 1.0)
+	ok(l1.visible and approx(float(l1.material.get_shader_parameter("standing_water")), 0.6, 1e-6) and approx(float(l1.material.get_shader_parameter("rain_amount")), 0.72, 1e-6), "水位/雨强写入水洼着色器参数并显示")
+	ok(l1._ballast_node.visible and approx(float(l1.ballast_material.get_shader_parameter("standing_water")), 0.6, 1e-6) and approx(float(l1.ballast_material.get_shader_parameter("rain_amount")), 0.72, 1e-6), "水位/雨强同步写入道砟薄带并显示")
+	# 物体表面（屋顶/车顶）湿膜 + 小水洼 next_pass：挂在积雪层后面，晴天/有雪时由着色器自行关闭
+	var hm := PropMeshFactory.house_mesh()
+	var surface_chain_ok := false
+	for si in hm.get_surface_count():
+		var smat := hm.surface_get_material(si)
+		if smat != null and smat.next_pass != null and smat.next_pass.next_pass != null:
+			var wshader: Shader = (smat.next_pass.next_pass as ShaderMaterial).shader if smat.next_pass.next_pass is ShaderMaterial else null
+			if wshader != null and wshader.resource_path.ends_with("surface_puddle.gdshader"):
+				surface_chain_ok = true
+				break
+	ok(surface_chain_ok, "屋顶材质 next_pass 链包含 surface_puddle.gdshader")
+	PropMeshFactory.set_surface_wet(1.0, 0.8, 0.9, 0.1, 12.34)
+	var surface_uniform_ok := false
+	for wm in PropMeshFactory._surface_wet_mats:
+		if wm != null and approx(float(wm.get_shader_parameter("wet_amount")), 1.0, 1e-6) and approx(float(wm.get_shader_parameter("standing_water")), 0.8, 1e-6) and approx(float(wm.get_shader_parameter("snow_cover")), 0.1, 1e-6):
+			surface_uniform_ok = true
+			break
+	ok(surface_uniform_ok, "屋顶/车顶湿膜参数由天气写入")
+	# 建筑地基改变高度场后，水洼网格按新版本高度自动重铺
+	var pad_y := tf.grid_height(probe_ix, probe_iz) + 1.0
+	tf.add_pad(verts[probe_k].x, verts[probe_k].z, pad_y, 10.0, 6.0)
+	l1.update_state(0.6, 0.72, 1.0, 12.6, null, Vector2(1, 0), 1.0)
+	var verts2: PackedVector3Array = (l1.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	ok(absf(verts2[probe_k].y - (tf.grid_height(probe_ix, probe_iz) + PuddleLayer.SURFACE_OFFSET)) < 0.001 and absf(verts2[probe_k].y - verts[probe_k].y) > 0.9, "地形重铺（建筑地基）后水洼网格自动贴合新高度 %.2f→%.2f" % [verts[probe_k].y, verts2[probe_k].y])
+	l1.queue_free()
+	l2.queue_free()
+
+func _test_scenery() -> void:
+	print("\n[scenery] 随机景物生成")
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var field := TerrainField.new()
+	field.build(track, 8801)
+	var sg1 := SceneryGenerator.new()
+	get_root().add_child(sg1)
+	var sg2 := SceneryGenerator.new()
+	get_root().add_child(sg2)
+	var sg3 := SceneryGenerator.new()
+	get_root().add_child(sg3)
+	sg1.generate(track, field, 424242, {})
+	var st1 := sg1.get_stats()
+	sg2.generate(track, field, 424242, {})
+	ok(String(st1["signature"]) == String(sg2.get_stats()["signature"]), "同种子景物布局完全一致 sig=%s" % String(st1["signature"]).substr(0, 10))
+	ok(int(st1["total_instances"]) > 300, "景物实例数=%d (chunks=%d)" % [int(st1["total_instances"]), int(st1["chunks"])])
+	sg3.generate(track, field, 987654, {})
+	ok(String(st1["signature"]) != String(sg3.get_stats()["signature"]), "不同种子布局不同")
+	# 各分块数量随机不等 → 非规则排布
+	var counts: Array = []
+	for c in sg1.chunks:
+		counts.append(int(c["count"]))
+	var cmin: int = counts.min()
+	var cmax: int = counts.max()
+	ok(cmax > cmin, "各分块景物数量随机不等 (%d..%d)" % [cmin, cmax])
+	# 净空校验：所有自动生成实例距轨道中心线水平距离 >= 3.5m
+	var track_xz: Array = []
+	var nsamples := int(track.length / 4.0)
+	for i in nsamples:
+		var tp := track.point_at(track.length * float(i) / float(nsamples), 0.0, 0.0)
+		track_xz.append(Vector2(tp.x, tp.z))
+	var min_clear := 1e9
+	var total_checked := 0
+	for c in sg1.chunks:
+		for lay in c["layout"]:
+			var lx: Dictionary = lay
+			var lxf: Transform3D = lx["transform"]
+			var oz := Vector2(lxf.origin.x, lxf.origin.z)
+			var best := 1e9
+			for txz in track_xz:
+				var d2: float = (txz as Vector2).distance_squared_to(oz)
+				if d2 < best:
+					best = d2
+			min_clear = minf(min_clear, sqrt(best))
+			total_checked += 1
+	ok(total_checked == int(st1["total_instances"]), "景物布局记录与统计一致 (%d)" % total_checked)
+	# 内置目录现在只有非植物道具（rock/house），树=第三方 cosmo_trees 插件，近轨草=OpenGrass。
+	ok(min_clear >= 3.5, "轨旁净空 >= 3.5m (内置道具实测最小 %.2f m)" % min_clear)
+	ok(not st1["catalog"].has("pine") and not st1["catalog"].has("broadleaf") and not st1["catalog"].has("weeds"), "内置自写树/草已移除，目录只剩非植物道具: %s" % str(st1["catalog"]))
+	# 用户手动覆盖 + 其余照常随机
+	var manual := [{"type": "house", "s": 30.0, "lateral": 22.0, "scale": 1.0}, {"type": "rock", "s": 45.0, "lateral": -18.0, "scale": 1.1}]
+	sg2.generate(track, field, 424242, {"manual": manual})
+	var st2 := sg2.get_stats()
+	# 手动指定必须精确出现在布局里；随机部分可能因避让建筑少一棵，所以不能只断言计数严格增加。
+	var manual_found := {}
+	for c in sg2.chunks:
+		for lay in c["layout"]:
+			var lx: Dictionary = lay
+			var lxf: Transform3D = lx["transform"]
+			for mm in manual:
+				var md: Dictionary = mm
+				var mp := track.point_at(float(md["s"]), float(md["lateral"]), 0.0)
+				if String(lx["type"]) == String(md["type"]) and Vector2(lxf.origin.x - mp.x, lxf.origin.z - mp.z).length() < 0.05:
+					manual_found[String(md["type"])] = true
+	ok(manual_found.has("house") and manual_found.has("rock"), "手动指定景物精确落在指定里程/横向位置 (house %d→%d, rock %d→%d)" % [int(st1["per_type"]["house"]), int(st2["per_type"]["house"]), int(st1["per_type"]["rock"]), int(st2["per_type"]["rock"])])
+	ok(int(st2["total_instances"]) > int(st1["total_instances"]), "手动覆盖后自动生成其余部分 (总数 %d→%d)" % [int(st1["total_instances"]), int(st2["total_instances"])])
+	# 流式加载
+	sg1.update_streaming(0.0)
+	ok(sg1.last_active_chunks > 0 and sg1.last_active_chunks < int(st1["chunks"]), "流式加载只激活部分块 active=%d/%d" % [sg1.last_active_chunks, int(st1["chunks"])])
+	ok(sg1.last_active_instances < int(st1["total_instances"]), "未加载块的实例不激活 (%d/%d)" % [sg1.last_active_instances, int(st1["total_instances"])])
+	# 插件目录热注册
+	var before := String(sg1.get_stats()["signature"])
+	sg1.register_prop("test_extra", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 999.0, "category": "near", "scale": Vector2(1, 1), "shadow": false})
+	sg1.generate(track, field, 424242, {})
+	ok(int(sg1.get_stats()["per_type"].get("test_extra", 0)) > 0, "运行时注册新景物后自动进入随机生成")
+	sg1.unregister_prop("test_extra")
+	sg1.generate(track, field, 424242, {})
+	ok(String(sg1.get_stats()["signature"]) == before, "注销后布局恢复原签名")
+	sg1.queue_free()
+	sg2.queue_free()
+	sg3.queue_free()
+
+func _test_plugins() -> void:
+	print("\n[plugins] 插件管理器")
+	var api := PluginAPI.new()
+	var scenery := SceneryGenerator.new()
+	get_root().add_child(scenery)
+	api.scenery = scenery
+	var state_path := "user://test_plugins_state.json"
+	if FileAccess.file_exists(state_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(state_path))
+	var pm := PluginManager.new()
+	get_root().add_child(pm)
+	pm.setup(PackedStringArray(["res://tests/fixtures/plugins"]), state_path, api)
+	pm.scan_and_activate()
+	var recs := {}
+	for r in pm.get_plugin_list():
+		recs[String(r["id"])] = r
+	ok(recs.has("alpha") and bool(recs["alpha"]["enabled"]), "发现并启用默认插件 alpha")
+	ok(pm.load_order.find("alpha") >= 0 and pm.load_order.find("beta") > pm.load_order.find("alpha"), "依赖排序: alpha 在 beta 之前 load_order=%s" % str(pm.load_order))
+	ok(recs.has("gamma") and not bool(recs["gamma"]["enabled"]), "gamma 默认禁用")
+	ok(recs.has("cycle_a") and not bool(recs["cycle_a"]["valid"]), "循环依赖被识别无效: %s" % str(recs.get("cycle_a", {}).get("errors", [])))
+	ok(recs.has("missing_dep") and not bool(recs["missing_dep"]["valid"]), "缺失依赖被识别无效")
+	ok(recs.has("broken_entry") and not bool(recs["broken_entry"]["valid"]), "入口脚本缺失被识别无效")
+	ok(recs.has("bad_json") and not bool(recs["bad_json"]["valid"]), "损坏 json 被识别无效")
+	ok(scenery.catalog.has("test_alpha") and scenery.catalog.has("test_beta"), "插件 on_enable 注册景物成功")
+	ok(not scenery.catalog.has("test_gamma"), "未启用插件不注册景物")
+	ok(pm.set_enabled("gamma", true), "勾选启用 gamma")
+	recs.clear()
+	for r in pm.get_plugin_list():
+		recs[String(r["id"])] = r
+	ok(bool(recs["gamma"]["enabled"]) and scenery.catalog.has("test_gamma"), "启用 gamma 即时生效并注册景物")
+	ok(pm.set_enabled("alpha", false), "禁用 alpha")
+	recs.clear()
+	for r in pm.get_plugin_list():
+		recs[String(r["id"])] = r
+	ok(not bool(recs["alpha"]["enabled"]) and not bool(recs["beta"]["enabled"]) and not bool(recs["gamma"]["enabled"]), "禁用 alpha 级联禁用 beta/gamma")
+	ok(not scenery.catalog.has("test_alpha") and not scenery.catalog.has("test_beta") and not scenery.catalog.has("test_gamma"), "禁用后自动回收景物注册")
+	ok(pm.set_enabled("alpha", true), "重新启用 alpha（依赖自动处理）")
+	pm.queue_free()
+	var api2 := PluginAPI.new()
+	api2.scenery = scenery
+	var pm2 := PluginManager.new()
+	get_root().add_child(pm2)
+	pm2.setup(PackedStringArray(["res://tests/fixtures/plugins"]), state_path, api2)
+	pm2.scan_and_activate()
+	var recs2 := {}
+	for r in pm2.get_plugin_list():
+		recs2[String(r["id"])] = r
+	ok(bool(recs2["alpha"]["enabled"]) and not bool(recs2["beta"]["enabled"]) and not bool(recs2["gamma"]["enabled"]), "启停状态跨实例持久化: alpha=%s beta=%s gamma=%s" % [str(recs2["alpha"]["enabled"]), str(recs2["beta"]["enabled"]), str(recs2["gamma"]["enabled"])])
+	pm2.reload()
+	ok(pm2.enabled_count() == 1, "reload() 后状态一致 enabled=%d" % pm2.enabled_count())
+	pm2.queue_free()
+	var pm3 := PluginManager.new()
+	get_root().add_child(pm3)
+	var api3 := PluginAPI.new()
+	api3.scenery = scenery
+	pm3.setup(PackedStringArray(["res://plugins"]), "user://test_plugins_bundled_state.json", api3)
+	pm3.scan_and_activate()
+	var bundled := {}
+	for r in pm3.get_plugin_list():
+		bundled[String(r["id"])] = r
+	ok(bundled.size() >= 2 and bool(bundled.get("cosmo_trees", {}).get("valid", false)) and bool(bundled.get("cosmo_trees", {}).get("enabled", false)), "内置插件 cosmo_trees（第三方 Cosmo Tree Gen）有效且默认启用")
+	var cosmo_tree_ids := ["cosmo_ash", "cosmo_ash_b", "cosmo_spruce", "cosmo_spruce_b", "cosmo_bush", "cosmo_bush_b"]
+	var cosmo_ok := true
+	for tid in cosmo_tree_ids:
+		if not scenery.catalog.has(tid):
+			cosmo_ok = false
+	ok(cosmo_ok and scenery.catalog.has("brick_hut"), "第三方 cosmo_trees 注册 6 种树/灌木，rural_huts 注册 brick_hut")
+	ok(not scenery.catalog.has("silver_pine") and not bundled.has("extra_pines"), "自写银松插件已弃用")
+	pm3.queue_free()
+	scenery.queue_free()
+
+
+func _test_surface_normals() -> void:
+	print("\n[surface_normals] 全局参数化凹凸法线")
+	SurfaceNormalManager.load_config()
+	var profiles := SurfaceNormalManager._profiles()
+	ok(profiles.has("vehicle_gentle") and profiles.has("concrete") and profiles.has("concrete_rough"), "配置包含 vehicle_gentle / concrete / concrete_rough 三套档位")
+	ok(SurfaceNormalManager.resolve_profile({"surface_group": "vehicle"}) == "vehicle_gentle", "车辆组解析到 vehicle_gentle")
+	ok(SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": 0}) == "concrete" and SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": 1}) == "concrete", "建筑 pbr_level 0/1 → concrete")
+	ok(SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": 2}) == "concrete_rough" and SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": 3}) == "concrete_rough" and SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": 99}) == "concrete_rough", "建筑 pbr_level 2/3/99 → concrete_rough")
+	ok(SurfaceNormalManager.resolve_profile({"surface_group": "railway_subgrade", "pbr_level": 1}) == "concrete" and SurfaceNormalManager.resolve_profile({"surface_group": "railway_subgrade", "pbr_level": 2}) == "concrete_rough", "铁路路基组同样按 pbr_level 选择 concrete / concrete_rough")
+	ok(SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": "high"}) == "concrete_rough" and SurfaceNormalManager.resolve_profile({"category": "building", "pbr_level": "smooth"}) == "concrete", "pbr_level 支持 high / smooth 等文本档位")
+	ok(SurfaceNormalManager.resolve_profile({"category": "building"}) == "concrete" and SurfaceNormalManager.resolve_profile({"category": "railway_subgrade"}) == "concrete_rough", "缺省 pbr_level 时建筑用 concrete、路基用 concrete_rough")
+	ok(SurfaceNormalManager.resolve_profile({"surface_group": "vehicle", "normal_profile": "concrete_rough"}) == "concrete_rough", "显式 normal_profile 覆盖组默认值")
+	ok(SurfaceNormalManager.resolve_profile({"surface_group": "vehicle", "normal_profile": "none"}) == "" and SurfaceNormalManager.resolve_profile({"category": "building", "custom_normal": true}) == "", "normal_profile=none / custom_normal 可显式关闭全局法线")
+	ok(SurfaceNormalManager.resolve_profile({"category": "tree"}) == "" and SurfaceNormalManager.resolve_profile({"category": "near"}) == "", "未归类的植物/近景不套用全局凹凸法线")
+
+	# 材质级：只处理没有自定义法线的 StandardMaterial3D / ORMMaterial3D。
+	var plain := StandardMaterial3D.new()
+	plain.roughness = 0.82
+	plain.metallic = 0.0
+	var building_def := {"surface_group": "building", "pbr_level": 2}
+	var out := SurfaceNormalManager.apply_to_material(plain, building_def, true, "unit_building") as StandardMaterial3D
+	ok(out != null and out != plain and out.detail_enabled and out.detail_normal != null and out.normal_texture == null, "无自定义法线建筑材质获得 detail_normal，原 normal_texture 仍为空")
+	ok(out.detail_blend_mode == 3 and out.detail_albedo == null, "detail 使用 Multiply 混合（默认白色 albedo 不改变底色，避免 D3D12 发白）" )
+	ok(out.detail_normal.get_image().get_format() == Image.FORMAT_RGBAH and out.detail_normal.get_image().has_mipmaps(), "detail normal 使用 half-float + mipmap，低强度下不存在 8-bit 色阶且缩小时平滑")
+	ok(approx(out.uv2_triplanar_sharpness, 0.5, 0.01), "建筑/路基三轴投影低速混合，曲面/倒角过渡更平滑")
+	ok(not plain.detail_enabled, "默认复制材质，不污染共享源材质")
+	ok(out.uv2_triplanar and out.detail_uv_layer == BaseMaterial3D.DETAIL_UV_2, "detail normal 使用 UV2 三平面，摆脱插件 UV 限制")
+	ok(out.uv2_world_triplanar, "建筑/路基默认世界空间三平面：任意缩放/朝向的插件表面凹凸密度一致")
+	var meta: Dictionary = out.get_meta(SurfaceNormalManager.META_APPLIED, {})
+	ok(String(meta.get("profile", "")) == "concrete_rough" and String(meta.get("owner", "")) == "unit_building", "材质元数据记录 concrete_rough 与来源插件")
+
+	var soft := SurfaceNormalManager.apply_to_material(plain, {"surface_group": "building", "pbr_level": 2, "normal_strength": 0.5}, true, "unit") as StandardMaterial3D
+	ok(soft != null and soft.detail_enabled and soft.detail_normal != out.detail_normal and approx(float((soft.get_meta(SurfaceNormalManager.META_APPLIED) as Dictionary).get("strength", 0.0)), 0.5, 0.001), "normal_strength=0.5 生成不同强度的法线贴图")
+	var zero := SurfaceNormalManager.apply_to_material(plain, {"surface_group": "building", "normal_strength": 0.0}, true, "unit")
+	ok(zero == plain and not zero.has_meta(SurfaceNormalManager.META_APPLIED), "strength=0 不套用法线")
+	var twice := SurfaceNormalManager.apply_to_material(out, building_def, true, "unit")
+	ok(twice == out, "同一材质重复调用不会叠加第二层法线")
+
+	var ntex := PlaceholderTexture2D.new()
+	ntex.size = Vector2i(4, 4)
+	var custom := StandardMaterial3D.new()
+	custom.roughness = 0.82
+	custom.normal_enabled = true
+	custom.normal_texture = ntex
+	var custom_out := SurfaceNormalManager.apply_to_material(custom, building_def, true, "unit")
+	ok(custom_out == custom and not custom_out.has_meta(SurfaceNormalManager.META_APPLIED) and (custom_out as StandardMaterial3D).normal_texture == ntex, "已有 normal_texture 的自定义法线材质保持原样")
+	var custom_detail := StandardMaterial3D.new()
+	custom_detail.roughness = 0.82
+	custom_detail.detail_enabled = true
+	custom_detail.detail_normal = ntex
+	ok(SurfaceNormalManager.apply_to_material(custom_detail, building_def, true, "unit") == custom_detail, "已有 detail_normal 的材质不被覆盖")
+	var shader_mat := ShaderMaterial.new()
+	ok(SurfaceNormalManager.apply_to_material(shader_mat, building_def, true, "unit") == shader_mat and not shader_mat.has_meta(SurfaceNormalManager.META_APPLIED), "ShaderMaterial 视为自定义着色器法线，保持原样")
+
+	var glass := StandardMaterial3D.new()
+	glass.roughness = 0.82
+	glass.metallic = 0.45
+	ok(SurfaceNormalManager.apply_to_material(glass, building_def, true, "unit") == glass, "建筑组跳过高金属度玻璃/五金")
+	var alpha_mat := StandardMaterial3D.new()
+	alpha_mat.roughness = 0.82
+	alpha_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ok(SurfaceNormalManager.apply_to_material(alpha_mat, building_def, true, "unit") == alpha_mat, "透明材质跳过凹凸法线")
+	var emi := StandardMaterial3D.new()
+	emi.roughness = 0.82
+	emi.emission_enabled = true
+	ok(SurfaceNormalManager.apply_to_material(emi, building_def, true, "unit") == emi, "自发光材质跳过凹凸法线")
+
+	# 车辆：缓和凹凸。
+	var paint := StandardMaterial3D.new()
+	paint.roughness = 0.36
+	paint.metallic = 0.45
+	var car_out := SurfaceNormalManager.apply_to_material(paint, {"surface_group": "vehicle"}, true, "train_unit") as StandardMaterial3D
+	var car_meta: Dictionary = car_out.get_meta(SurfaceNormalManager.META_APPLIED, {}) if car_out != null else {}
+	ok(car_out != null and car_out.detail_enabled and String(car_meta.get("profile", "")) == "vehicle_gentle", "车辆漆面材质获得 vehicle_gentle 缓和凹凸")
+	ok(car_out != null and not car_out.uv2_world_triplanar, "车辆保持随车物体空间三平面，行驶时不发生世界空间纹理滑动")
+	ok(car_out != null and approx(car_out.uv2_triplanar_sharpness, 0.35, 0.01), "车辆三轴投影低速混合，过渡更平滑")
+
+	# Mesh / 节点树：逐表面跳过已有法线的表面。
+	var mixed_mesh := _normal_test_mesh(plain)
+	var st2 := SurfaceTool.new()
+	st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st2.set_normal(Vector3.UP)
+	st2.add_vertex(Vector3(1, 0, 0)); st2.add_vertex(Vector3(0, 0, 1)); st2.add_vertex(Vector3(1, 0, 1))
+	mixed_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st2.commit_to_arrays())
+	mixed_mesh.surface_set_material(1, custom)
+	var mesh_applied := SurfaceNormalManager.apply_to_mesh(mixed_mesh, building_def, "mesh_unit")
+	var mesh_s0 := mixed_mesh.surface_get_material(0) as StandardMaterial3D
+	ok(mesh_applied == 1 and mesh_s0 != null and mesh_s0.detail_enabled and String((mesh_s0.get_meta(SurfaceNormalManager.META_APPLIED) as Dictionary).get("profile", "")) == "concrete_rough" and mixed_mesh.surface_get_material(1) == custom, "ArrayMesh 只给无自定义法线的表面加 detail_normal")
+
+	var tree_root := Node3D.new()
+	var mi_plain := MeshInstance3D.new()
+	mi_plain.mesh = _normal_test_mesh(plain)
+	mi_plain.material_override = paint
+	tree_root.add_child(mi_plain)
+	var mi_custom := MeshInstance3D.new()
+	mi_custom.mesh = _normal_test_mesh(custom)
+	tree_root.add_child(mi_custom)
+	var tree_applied := SurfaceNormalManager.apply_to_tree(tree_root, {"surface_group": "vehicle"}, "tree_unit")
+	var over := mi_plain.material_override as StandardMaterial3D
+	ok(tree_applied == 1 and over != null and over.detail_enabled and String((over.get_meta(SurfaceNormalManager.META_APPLIED) as Dictionary).get("profile", "")) == "vehicle_gentle", "节点树给车辆 GLB/回退模型的无语法线材质加 vehicle_gentle")
+	ok(mi_custom.get_active_material(0) == custom and not custom.has_meta(SurfaceNormalManager.META_APPLIED), "节点树保留已有自定义法线的材质")
+	tree_root.free()
+
+	# 内置对象：房屋只补无自定义法线的表面，道砟/轨枕接入轨道交通表面组。
+	var sg := SceneryGenerator.new()
+	get_root().add_child(sg)
+	var house_def: Dictionary = sg.catalog["house"]
+	ok(String(house_def.get("surface_group", "")) == "building" and int(house_def.get("pbr_level", -1)) == 2, "内置 house 从配置接入 building / pbr_level=2")
+	sg._ensure_meshes()
+	var house_mesh: Mesh = sg.catalog["house"]["_mesh"]
+	var house_applied := 0
+	var house_custom_kept := 0
+	for si in house_mesh.get_surface_count():
+		var hm := house_mesh.surface_get_material(si) as BaseMaterial3D
+		if hm == null:
+			continue
+		if hm.has_meta(SurfaceNormalManager.META_APPLIED):
+			house_applied += 1
+		if hm.normal_texture != null and not hm.has_meta(SurfaceNormalManager.META_APPLIED):
+			house_custom_kept += 1
+	ok(house_applied > 0 and house_custom_kept > 0, "内置 house: 无自定义法线表面补齐(%d)，原有墙/瓦法线保留(%d)" % [house_applied, house_custom_kept])
+
+	# 插件 API：manifest、插件实例 pbr_level、运行期 setter 与 register_prop 显式值。
+	var api := PluginAPI.new()
+	api.scenery = sg
+	api.current_plugin_id = "test_building_plugin"
+	api.current_manifest = {"pbr_level": 1, "surface_group": "building"}
+	var fake_plugin := _FakePbrPlugin.new()
+	fake_plugin.pbr_level = 3
+	api.current_instance = fake_plugin
+	var plugin_mesh := _normal_test_mesh(plain)
+	api.register_prop("test_pbr_building", {"builder": func() -> Mesh: return plugin_mesh, "category": "building", "weight": 0.0, "scale": Vector2(1, 1), "shadow": false})
+	ok(int(sg.catalog["test_pbr_building"].get("pbr_level", -1)) == 3 and String(sg.catalog["test_pbr_building"].get("plugin_id", "")) == "test_building_plugin", "插件实例的 pbr_level=3 自动带入注册景物")
+	api.set_pbr_level(1)
+	var plugin_mesh2 := _normal_test_mesh(plain)
+	api.register_prop("test_runtime_building", {"builder": func() -> Mesh: return plugin_mesh2, "category": "building", "weight": 0.0, "scale": Vector2(1, 1), "shadow": false})
+	ok(int(sg.catalog["test_runtime_building"].get("pbr_level", -1)) == 1, "PluginAPI.set_pbr_level() 覆盖 manifest/实例值")
+	var plugin_mesh3 := _normal_test_mesh(plain)
+	api.register_prop("test_explicit_building", {"builder": func() -> Mesh: return plugin_mesh3, "category": "building", "pbr_level": 2, "weight": 0.0, "scale": Vector2(1, 1), "shadow": false})
+	ok(int(sg.catalog["test_explicit_building"].get("pbr_level", -1)) == 2, "register_prop 显式 pbr_level 优先级最高")
+	# 第二个插件的 manifest 不应收到上一个插件 set_pbr_level 的残留。
+	api.current_plugin_id = "test_second_plugin"
+	api.current_manifest = {"pbr_level": 0, "surface_group": "building"}
+	api.current_instance = null
+	var plugin_mesh4 := _normal_test_mesh(plain)
+	api.register_prop("test_second_building", {"builder": func() -> Mesh: return plugin_mesh4, "category": "building", "weight": 0.0, "scale": Vector2(1, 1), "shadow": false})
+	ok(int(sg.catalog["test_second_building"].get("pbr_level", -1)) == 0, "set_pbr_level 的运行期默认值按插件隔离，不串到下一个插件")
+	api.current_plugin_id = ""
+	sg._ensure_meshes()
+	var pm1 := (sg.catalog["test_pbr_building"]["_mesh"] as Mesh).surface_get_material(0) as BaseMaterial3D
+	var pm2 := (sg.catalog["test_runtime_building"]["_mesh"] as Mesh).surface_get_material(0) as BaseMaterial3D
+	var pm3 := (sg.catalog["test_explicit_building"]["_mesh"] as Mesh).surface_get_material(0) as BaseMaterial3D
+	ok(pm1 != null and String((pm1.get_meta(SurfaceNormalManager.META_APPLIED, {}) as Dictionary).get("profile", "")) == "concrete_rough", "pbr_level=3 的建筑插件材质得到 concrete_rough")
+	ok(pm2 != null and String((pm2.get_meta(SurfaceNormalManager.META_APPLIED, {}) as Dictionary).get("profile", "")) == "concrete", "pbr_level=1 的建筑插件材质得到 concrete")
+	ok(pm3 != null and String((pm3.get_meta(SurfaceNormalManager.META_APPLIED, {}) as Dictionary).get("profile", "")) == "concrete_rough", "显式 pbr_level=2 按 concrete_rough 应用")
+	api.release_owned("test_building_plugin")
+	ok(not sg.catalog.has("test_pbr_building") and not sg.catalog.has("test_runtime_building") and not sg.catalog.has("test_explicit_building"), "禁用插件回收注册景物与法线归属")
+	api.release_owned("test_second_plugin")
+	sg.queue_free()
+
+	# 轨道：道砟使用独立纹理和分段散布半径，轨枕=concrete，钢轨不套用。
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var ds_radius := track.length / track.ballast_radius.size()
+	track.ballast_radius[0] = 5.0
+	track.ballast_radius[1] = 1.0
+	track.ballast_radius[-1] = 2.0
+	ok(is_equal_approx(track.ballast_radius_at(ds_radius*0.5), 5.0) and is_equal_approx(track.ballast_radius_at(ds_radius*1.5), 1.0), "分段半径独立")
+	ok(is_equal_approx(track.ballast_radius_at(ds_radius), 3.0), "相邻段半径平滑过渡")
+	ok(is_equal_approx(track.ballast_radius_at(0), 3.5) and is_equal_approx(track.ballast_radius_at(track.length), 3.5), "闭环半径连续")
+	var tb := TrackBuilder.build(track)
+	var mats: Dictionary = tb["materials"]
+	var ballast_mat := mats["ballast"] as StandardMaterial3D
+	var sleeper_mat := mats["sleeper"] as StandardMaterial3D
+	var rail_mat := mats["rail"] as StandardMaterial3D
+	ok(ballast_mat.normal_enabled and ballast_mat.normal_texture != null and ballast_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, "道砟使用匹配石粒的法线及坡脚裁切")
+	ok(sleeper_mat.detail_enabled and String((sleeper_mat.get_meta(SurfaceNormalManager.META_APPLIED, {}) as Dictionary).get("profile", "")) == "concrete", "混凝土轨枕得到 concrete 细法线")
+	ok(not rail_mat.detail_enabled and not rail_mat.has_meta(SurfaceNormalManager.META_APPLIED), "钢轨等未归类金属不套用路基凹凸")
+	(tb["root"] as Node).free()
+	SurfaceNormalManager.load_config()
+	print("  INFO | 纹理缓存 %d 项（含默认贴图与测试强度变体）" % SurfaceNormalManager._texture_cache.size())
+
+
+func _normal_test_mesh(mat: Material = null) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	st.add_vertex(Vector3(-1, 0, 0))
+	st.add_vertex(Vector3(0, 0, 1))
+	st.add_vertex(Vector3(-1, 0, 1))
+	var mesh := st.commit() as ArrayMesh
+	if mat != null:
+		mesh.surface_set_material(0, mat)
+	return mesh
+
+
+class _FakePbrPlugin:
+	var pbr_level = 2
+
+
+class _FakeTrain extends Node3D:
+	var model_root: Node3D
+	var trailing_nodes: Array = []
+
+func _test_weather_controls() -> void:
+	print("\n[weather] 风/霜/雨/雪手动调节、结霜累积消退与随机雾事件")
+	var m := WeatherModel.new(3, 12.0)
+	m.auto_weather = false
+	m.snap_to(WeatherModel.Type.CLEAR)
+	m.update(0.1)
+	# 风
+	m.set_manual("wind", 0.82)
+	m.update(0.1)
+	ok(approx(float(m.snapshot()["wind"]), 0.82, 0.0001) and m.manual_active().has("风"), "手动风速立即覆盖预设 wind=%.2f" % float(m.snapshot()["wind"]))
+	# 雨（晴天手动开雨也应起作用）
+	m.set_manual("rain", 0.7)
+	for i in 40:
+		m.update(0.1)
+	ok(approx(float(m.snapshot()["rain"]), 0.7, 0.0001) and m.wetness > 0.01, "晴天手动降雨生效并开始湿轨 rain=%.2f wetness=%.2f" % [float(m.snapshot()["rain"]), m.wetness])
+	# 雪
+	m.set_manual("snow", 0.9)
+	for i in 60:
+		m.update(0.1)
+	ok(approx(float(m.snapshot()["snow"]), 0.9, 0.0001) and m.snow_cover > 0.01, "手动降雪生效并开始积雪 snow=%.2f snow_cover=%.2f" % [float(m.snapshot()["snow"]), m.snow_cover])
+	# 恢复自动
+	m.clear_manual()
+	m.update(0.1)
+	ok(m.manual_active().is_empty() and approx(float(m.snapshot()["wind"]), 0.15, 0.01) and float(m.snapshot()["rain"]) < 0.01, "clear_manual 后恢复预设 wind=%.2f rain=%.2f" % [float(m.snapshot()["wind"]), float(m.snapshot()["rain"])])
+	# 霜：手动覆盖 + 回落
+	m.snap_to(WeatherModel.Type.CLEAR)
+	m.set_manual("frost", 1.0)
+	for i in 20:
+		m.update(0.1)
+	ok(m.frost > 0.5, "手动霜覆盖上升 frost=%.2f" % m.frost)
+	m.set_manual("frost", 0.0)
+	for i in 40:
+		m.update(0.1)
+	ok(m.frost < 0.05, "手动霜回落到 0 frost=%.2f" % m.frost)
+	# 自动结霜：寒冷有雾 30s 累积，转降雨/暖湿后退霜
+	var f := WeatherModel.new(5, 2.0)
+	f.auto_weather = false
+	f.snap_to(WeatherModel.Type.FOG)
+	f.frost = 0.0
+	for i in 300:
+		f.update(0.1)
+	ok(f.frost > 0.05, "寒冷有雾自动结霜 frost=%.2f" % f.frost)
+	f.force(WeatherModel.Type.RAIN, true)
+	for i in 400:
+		f.update(0.1)
+	ok(f.frost < 0.02, "降雨后霜消退 frost=%.2f" % f.frost)
+	# 霜降低钢轨黏着
+	var dry := TrainSim.new()
+	dry.throttle = 1.0
+	dry.update(0.05)
+	var frosted := TrainSim.new()
+	frosted.throttle = 1.0
+	frosted.frost = 1.0
+	frosted.update(0.05)
+	ok(frosted.last_te < dry.last_te and frosted.last_mu < dry.last_mu, "霜使黏着下降: 干 μ=%.2f → 霜 μ=%.2f" % [dry.last_mu, frosted.last_mu])
+	# 随机雾事件：同种子可复现、提高雾密度、结束后衰减
+	var fa := WeatherModel.new(99, 12.0)
+	var fb := WeatherModel.new(99, 12.0)
+	for fm in [fa, fb]:
+		fm.auto_weather = true
+		fm.hold_timer = 999.0
+		fm.fog_event_timer = 1.0
+		fm.fog_events_enabled = true
+		fm.fog_burst = 0.0
+		fm.fog_event_count = 0
+	for i in 15:
+		fa.update(0.1)
+		fb.update(0.1)
+	ok(fa.fog_event_count == 1 and fb.fog_event_count == 1 and approx(fa.fog_burst, fb.fog_burst, 0.0001), "随机雾事件触发且同种子可复现 burst=%.3f" % fa.fog_burst)
+	var clear_fog := float(fa.profile(WeatherModel.Type.PARTLY_CLOUDY)["fog"])
+	ok(float(fa.snapshot()["fog"]) > clear_fog + 0.005, "雾事件提高雾密度 fog=%.4f → %.4f" % [clear_fog, float(fa.snapshot()["fog"])])
+	var burst_before := fa.fog_burst
+	for i in 300:
+		fa.update(0.1)
+	ok(fa.fog_burst < burst_before - 0.5, "雾事件约 28s 内自然消散 burst=%.3f" % fa.fog_burst)
+	ok(fa.wind_vector().length() > 0.99 and fa.manual_value("wind") < 0.0, "风向向量归一且默认跟随自动")
+
+	# 雾天：深度雾（近景无雾、远处按曲线渐隐）+ 原生体积雾（低全域底雾 + FogVolume 雾团）
+	var wf := WeatherSystem.new()
+	get_root().add_child(wf)
+	wf.setup(WeatherModel.new(7, 12.0))
+	wf.model.auto_weather = false
+	wf.model.snap_to(WeatherModel.Type.FOG)
+	wf.model.set_time(8.2)
+	wf._apply()
+	var fe := wf.env
+	ok(fe.fog_mode == Environment.FOG_MODE_DEPTH and fe.fog_depth_begin >= 20.0 and fe.fog_depth_end > fe.fog_depth_begin + 80.0, "雾天深度雾为 FOG_MODE_DEPTH：begin=%.0fm end=%.0fm（近景无雾、远处渐隐）" % [fe.fog_depth_begin, fe.fog_depth_end])
+	ok(fe.fog_density > 0.9 and fe.fog_depth_curve > 1.2, "雾天深度雾远端不透明度足够 density=%.2f curve=%.2f" % [fe.fog_density, fe.fog_depth_curve])
+	ok(fe.volumetric_fog_enabled and fe.volumetric_fog_density < 0.004 and wf.mist.visible and wf.mist.size.x >= 400.0, "雾天原生体积雾启用：低全域底雾 %.4f + FogVolume 采样范围 %.0fm" % [fe.volumetric_fog_density, wf.mist.size.x])
+	var mstrength: Variant = wf.mist_mat.get_shader_parameter("strength")
+	ok(mstrength != null and float(mstrength) > 0.03, "FogVolume 雾团强度随雾天激活 strength=%.3f" % float(mstrength if mstrength != null else 0.0))
+	var msh := load("res://src/weather/mist.gdshader") as Shader
+	ok(msh != null and msh.code.contains("cam_pos") and msh.code.contains("near_fade") and msh.code.contains("noise3"), "mist.gdshader 使用 3D 噪声雾团并按相机距离近景清零")
+	wf.model.snap_to(WeatherModel.Type.CLEAR)
+	wf.model.set_time(12.5)
+	wf._apply()
+	ok(wf.env.fog_mode == Environment.FOG_MODE_DEPTH and wf.env.fog_depth_begin <= 0.01 and wf.env.fog_density < 0.15 and not wf.mist.visible, "晴天深度雾退化为从镜头起算的等效衰减、不启用地面雾团")
+	wf.model.snap_to(WeatherModel.Type.RAIN)
+	wf._apply()
+	ok(not wf.mist.visible and wf.env.fog_depth_begin <= 0.01, "雨天保持全天候距离雾，不生成地面雾团")
+	wf.free()
+
+func _test_weather_impacts() -> void:
+	print("\n[weather] 雨滴撞击：落地水花 / 涟漪 / 车顶溅水 / 檐口滴水 / 雪天抑制")
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var m := WeatherModel.new(2, 12.0)
+	m.auto_weather = false
+	m.snap_to(WeatherModel.Type.RAIN)
+	var ri := RainImpacts.new()
+	get_root().add_child(ri)
+	ri.setup(m, track)
+	# 轨道走廊高度栅格：轨顶/道砟高于平地
+	var tp := track.point_at(300.0, 0.0, 0.0)
+	var gy_track := ri.ground_y(tp.x, tp.z)
+	ok(gy_track > 0.3, "轨道走廊落点取道砟/轨面高度 %.2f m（平地 0）" % gy_track)
+	# 受雨面法线：道砟顶面随超高，边坡法线外倾（不再一律假设朝上）
+	var fr300 := track.sample_transform(300.0)
+	var right_p := fr300.origin + fr300.basis.x * 2.35
+	var left_p := fr300.origin - fr300.basis.x * 2.35
+	var n_right := ri.ground_normal(right_p.x, right_p.z)
+	var n_left := ri.ground_normal(left_p.x, left_p.z)
+	ok(n_right.y < 0.99 and n_right.y > 0.8 and n_right.dot(fr300.basis.x) > 0.12, "右侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_right.x, n_right.y, n_right.z])
+	ok(n_left.y < 0.998 and n_left.y > 0.8 and n_left.dot(fr300.basis.x) < -0.12, "左侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_left.x, n_left.y, n_left.z])
+	var top_p := fr300.origin + fr300.basis.x * 0.5
+	var n_top := ri.ground_normal(top_p.x, top_p.z)
+	ok(n_top.dot(fr300.basis.y) > 0.999, "道砟顶面法线跟随轨道超高/侧倾")
+	var flat_p := Vector3(60.0, 0.0, 60.0)
+	var n_flat := ri.ground_normal(flat_p.x, flat_p.z)
+	ok(n_flat.distance_to(Vector3.UP) < 0.001, "平地法线朝上")
+	# 边缘避让：轨顶/轨枕边/道砟坡边拒绝，轨枕与平台内部接受
+	var rail_pt := track.point_at(300.3, 0.7175, 0.0)
+	ok(not ri._ground_edge_safe(rail_pt.x, rail_pt.z, 0.10), "轨顶窄边拒绝水花/涟漪")
+	var sleeper_mid := track.point_at(300.3, 0.0, 0.0)
+	var surf_sl := ri._surface_at(sleeper_mid.x, sleeper_mid.z)
+	ok(str(surf_sl.get("kind", "")) == "sleeper" and ri._ground_edge_safe(sleeper_mid.x, sleeper_mid.z, 0.09), "轨枕中部可生成（高度按实际轨枕顶 %.2f m）" % float(surf_sl.get("y", 0.0)))
+	var sleeper_edge := track.point_at(300.43, 0.0, 0.0)
+	ok(not ri._ground_edge_safe(sleeper_edge.x, sleeper_edge.z, 0.12), "轨枕边缘拒绝")
+	var slope_edge_pt := track.point_at(300.0, 2.35, 0.0)
+	ok(not ri._ground_edge_safe(slope_edge_pt.x, slope_edge_pt.z, 0.12), "道砟边坡拒绝")
+	var bench_pt := track.point_at(300.0, 4.6, 0.0)
+	var surf_bench := ri._surface_at(bench_pt.x, bench_pt.z)
+	ok(str(surf_bench.get("kind", "")) == "ballast_bench" and ri._ground_edge_safe(bench_pt.x, bench_pt.z, 0.16), "道砟平台内部可生成，贴平台面（kind=%s）" % str(surf_bench.get("kind", "")))
+	# 无雨：无水花、无涟漪
+	for i in 60:
+		ri.step(1.0 / 60.0, 0.0, 0.0, 0.0, Vector2(1, 0), null, Vector3.ZERO)
+	ok(ri.active_splashes() == 0 and ri.active_rings() == 0 and ri.active_drips() == 0, "无雨时不产生任何水花/涟漪/滴水")
+	# 降雨：产生水花与涟漪，且与雨强正相关
+	for i in 30:
+		ri.step(1.0 / 60.0, 0.35, 0.0, 0.3, Vector2(1, 0), null, Vector3.ZERO)
+	var low_spawned := ri.spawned_splashes
+	var low_expect := 0.5 * 0.35 * RainImpacts.GROUND_SPAWN_RATE
+	ok(ri.spawned_rings == low_spawned and low_spawned > int(low_expect * 0.72) and low_spawned <= int(low_expect) + 1, "地面雨滴与涟漪成对生成，边缘过滤后 %d/%d" % [low_spawned, int(low_expect)])
+	ok(ri.active_splashes() > 5 and ri.active_rings() > 5, "小雨即有落地水花与涟漪 splashes=%d rings=%d" % [ri.active_splashes(), ri.active_rings()])
+	ri.spawned_splashes = 0
+	for i in 30:
+		ri.step(1.0 / 60.0, 0.95, 0.0, 0.3, Vector2(1, 0), null, Vector3.ZERO)
+	ok(ri.spawned_splashes > low_spawned, "雨强越大水花越多 0.35→%d 个 / 0.95→%d 个" % [low_spawned, ri.spawned_splashes])
+	ok(ri.roof_wetness() > 0.2, "降雨使车顶湿润 roof_wetness=%.2f" % ri.roof_wetness())
+	# 车顶溅水 + 檐口滴水（用程序化假车体，避免加载 36MB GLB）
+	var ft := _FakeTrain.new()
+	get_root().add_child(ft)
+	var mr := Node3D.new()
+	ft.add_child(mr)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(3.0, 4.0, 20.0)
+	mi.mesh = bm
+	mi.position = Vector3(0.0, 2.0, 0.0)
+	mr.add_child(mi)
+	ft.model_root = mr
+	var tr_node := Node3D.new()
+	ft.add_child(tr_node)
+	var mi2 := MeshInstance3D.new()
+	var bm2 := BoxMesh.new()
+	bm2.size = Vector3(3.0, 3.2, 24.0)
+	mi2.mesh = bm2
+	mi2.position = Vector3(0.0, 1.6, -26.0)
+	tr_node.add_child(mi2)
+	ft.trailing_nodes.append(tr_node)
+	ri.attach_world(track, ft)
+	ri.spawned_drips = 0
+	ri.spawned_rings = 0
+	for i in 120:
+		ri.step(1.0 / 60.0, 0.9, 0.0, 0.25, Vector2(1, 0), null, Vector3.ZERO)
+	ok(ri.spawned_drips > 0 and ri.active_drips() > 0, "车顶檐口开始滴水 spawned=%d active=%d" % [ri.spawned_drips, ri.active_drips()])
+	ok(ri.spawned_rings > 0, "车顶溅水同时产生车顶涟漪 rings=%d" % ri.spawned_rings)
+	# 雨停后：车顶仍湿、滴水继续，落地再溅起小水花
+	var spawn_before := ri.spawned_splashes
+	var drip_before := ri.spawned_drips
+	for i in 120:
+		ri.step(1.0 / 60.0, 0.0, 0.0, 0.0, Vector2(1, 0), null, Vector3.ZERO)
+	ok(ri.roof_wetness() > 0.3 and ri.spawned_drips > drip_before, "雨停 2s 后车顶仍湿并继续滴水 wet=%.2f +%d 滴" % [ri.roof_wetness(), ri.spawned_drips - drip_before])
+	ok(ri.active_splashes() < 40 and ri.active_splashes() < int(120.0 * 0.9 * 360.0 / 60.0), "雨停 2s 后地面落雨水花基本消失，仅剩少量滴水落地小水花 active=%d" % ri.active_splashes())
+	# 大雪抑制液态水花
+	ri.prime_precipitation(0.0)
+	for i in 150:
+		ri.step(1.0 / 60.0, 0.0, 0.0, 0.0, Vector2(1, 0), null, Vector3.ZERO)
+	var s0 := ri.spawned_splashes
+	for i in 120:
+		ri.step(1.0 / 60.0, 0.9, 0.9, 0.2, Vector2(1, 0), null, Vector3.ZERO)
+	ok(ri.spawned_splashes - s0 < 6, "大雪时液态水花被抑制（雨 0.9 + 雪 0.9 共 2s 仅新增 %d 个）" % (ri.spawned_splashes - s0))
+	# 涟漪平面/水花向上轴跟随受雨面法线，而不是固定水平面
+	# （MultiMesh 实例缓冲在 headless 下不可回读，这里直接验证定向函数）
+	var slope_pt := track.point_at(300.0, 2.35, 0.0)
+	var slope_n := ri.ground_normal(slope_pt.x, slope_pt.z)
+	var ring_b := ri._ring_basis(slope_n, 0.2)
+	ok(ring_b.y.normalized().dot(slope_n) > 0.999, "涟漪平面法线对齐受雨面法线")
+	var expect_up := (slope_n - Vector3(0.0, 0.0, 1.0) * slope_n.z).normalized()
+	var splash_up := ri._splash_up(slope_n, Vector3.UP, Vector3(0.0, 0.0, 1.0))
+	ok(splash_up.dot(expect_up) > 0.999 and absf(splash_up.z) < 0.001, "水花向上轴跟随受雨面法线（相机平面投影）")
+	# 车顶：真实网格射线采样应返回倾斜顶面的法线，而不是固定朝上
+	var tilt_root := Node3D.new()
+	get_root().add_child(tilt_root)
+	var tilt_mi := MeshInstance3D.new()
+	var tilt_box := BoxMesh.new()
+	tilt_box.size = Vector3(2.0, 0.2, 4.0)
+	tilt_mi.mesh = tilt_box
+	tilt_mi.rotation.z = deg_to_rad(20.0)
+	tilt_root.add_child(tilt_mi)
+	var tilt_surfs := ri._collect_roof_surfaces(tilt_root, tilt_root)
+	var fake_v := {"aabb": AABB(Vector3(-1.5, -0.2, -2.5), Vector3(3.0, 1.2, 5.0)), "roof_surfaces": tilt_surfs}
+	var roof_hit := ri._sample_vehicle_roof(fake_v, 0.0, 0.0)
+	var expect_roof_n := Vector3(-sin(deg_to_rad(20.0)), cos(deg_to_rad(20.0)), 0.0)
+	ok(not roof_hit.is_empty() and (roof_hit["normal"] as Vector3).dot(expect_roof_n) > 0.99, "车顶射线采样返回倾斜顶面的真实法线 %s" % str(roof_hit.get("normal", Vector3.ZERO)))
+	if not roof_hit.is_empty():
+		var rp: Vector3 = roof_hit["position"]
+		var rn: Vector3 = roof_hit["normal"]
+		ok(ri._roof_edge_safe(fake_v, 0.0, 0.0, 0.20, rp, rn), "车顶中心整圈支撑通过（允许 20° 倾斜平顶）")
+		ok(not ri._roof_edge_safe(fake_v, 0.90, 0.0, 0.18, rp, rn), "车顶侧缘支撑拒绝（水花/涟漪不出檐）")
+		ok(not ri._roof_edge_safe(fake_v, 0.0, 1.90, 0.18, rp, rn), "车顶端部边缘支撑拒绝")
+	tilt_root.queue_free()
+	ft.queue_free()
+	ri.queue_free()
+
+func _test_signals() -> void:
+	print("\n[signal] 三显示自动闭塞 / 轨道电路 / 灯丝监督 / 冒进停车")
+	var sig := BlockSignalling.new()
+	sig.configure(1200.0, 6, 0.35)
+	ok(approx(sig.block_length, 200.0, 0.001) and approx(sig.boundary_offset, 70.0, 0.001), "6 个闭塞分区、每区 200 m、边界偏移 70 m")
+	ok(approx(sig.signal_boundary(0), 70.0, 0.001) and approx(sig.signal_boundary(5), 1070.0, 0.001), "通过信号机 T1..T6 位于各分区入口")
+	ok(sig.block_index_at(0.0) == 5 and sig.block_index_at(69.9) == 5 and sig.block_index_at(70.0) == 0 and sig.block_index_at(269.9) == 0 and sig.block_index_at(270.0) == 1, "闭环分区归属与边界取整正确（0 m 落在 B6 内部）")
+	ok(sig.next_signal_index(0.0) == 0 and approx(sig.distance_to_signal_ahead(0.0, 0), 70.0, 0.001), "0 m 处下一架为 T1，距离 70 m")
+	ok(sig.next_signal_index(100.0) == 1 and sig.next_signal_index(1190.0) == 0 and approx(sig.distance_to_signal_ahead(1190.0, 0), 80.0, 0.001), "下一架信号按运行方向跨环线起点计算")
+
+	sig.update_train_occupancy(100.0, 102.0)
+	sig.recompute_aspects()
+	ok(sig.train_occupied[5] != 0 and sig.train_occupied[0] != 0 and sig.train_occupied[1] == 0, "长 102 m 列车头在 B1、尾跨环线起点，同时占用 B6 与 B1")
+	ok(sig.aspects[5] == BlockSignalling.Aspect.RED and sig.aspects[0] == BlockSignalling.Aspect.RED, "被占用分区入口 T6/T1 显示红灯")
+	ok(sig.aspects[4] == BlockSignalling.Aspect.YELLOW, "占用分区前一架 T5 自动显示黄灯")
+	ok(sig.aspects[3] == BlockSignalling.Aspect.GREEN and sig.aspects[1] == BlockSignalling.Aspect.GREEN and sig.aspects[2] == BlockSignalling.Aspect.GREEN, "其余前方分区有至少两个空闲分区，显示绿灯")
+
+	sig.refresh(100.0, 0.0)
+	ok(sig.aspects[0] == BlockSignalling.Aspect.RED and sig.aspects[5] == BlockSignalling.Aspect.YELLOW and sig.aspects[1] == BlockSignalling.Aspect.GREEN, "单分区占用：本区红、前一架黄、更前一架绿")
+	sig.set_manual_occupied(2, true)
+	sig.refresh(100.0, 0.0)
+	ok(sig.aspects[2] == BlockSignalling.Aspect.RED and sig.aspects[1] == BlockSignalling.Aspect.YELLOW and sig.aspects[3] == BlockSignalling.Aspect.GREEN, "人工占用 B3 叠加列车占用，三显示逐级更新")
+	ok(sig.occupied_reason(2) == "人工占用（试验）" and sig.occupied_reason(0) == "列车占用", "轨道电路占用原因区分列车/人工试验")
+	sig.clear_manual_occupancy()
+	ok(sig.manual_occupied[2] == 0 and sig.aspects[2] == BlockSignalling.Aspect.GREEN, "清除人工占用后恢复")
+
+	# 灯丝监督（主副灯丝均断，相当于该灯位完全失效）
+	sig.refresh(100.0, 0.0)
+	sig.set_lamp_fault(1, BlockSignalling.LAMP_GREEN, true)
+	ok(sig.command_aspects[1] == BlockSignalling.Aspect.GREEN and sig.aspects[1] == BlockSignalling.Aspect.RED, "绿灯灯丝失效：允许灯光自动降级为红灯")
+	sig.set_lamp_fault(5, BlockSignalling.LAMP_YELLOW, true)
+	ok(sig.command_aspects[5] == BlockSignalling.Aspect.YELLOW and sig.aspects[5] == BlockSignalling.Aspect.RED, "黄灯灯丝失效：允许灯光自动降级为红灯")
+	sig.set_lamp_fault(0, BlockSignalling.LAMP_RED, true)
+	ok(sig.command_aspects[0] == BlockSignalling.Aspect.RED and sig.aspects[0] == BlockSignalling.Aspect.DARK, "红灯灯丝失效：禁止信号开放并灭灯，按停车办理")
+	sig.set_lamp_fault(2, BlockSignalling.LAMP_GREEN, true)
+	sig.set_lamp_fault(2, BlockSignalling.LAMP_RED, true)
+	ok(sig.command_aspects[2] == BlockSignalling.Aspect.GREEN and sig.aspects[2] == BlockSignalling.Aspect.DARK, "红灯监督失效时不得开放绿灯，改为灭灯")
+	sig.clear_lamp_faults()
+	ok(sig.aspects[0] == BlockSignalling.Aspect.RED and sig.aspects[5] == BlockSignalling.Aspect.YELLOW and sig.aspects[1] == BlockSignalling.Aspect.GREEN and sig.aspects[2] == BlockSignalling.Aspect.GREEN, "清除灯丝故障后恢复命令显示")
+
+	# 三维信号系统、快捷试验、冒进监督与解锁
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var sys := SignalSystem.new()
+	get_root().add_child(sys)
+	sys.setup(track)
+	ok(sys.signal_entries.size() == 6 and sys.signals_root != null and sys.signals_root.get_child_count() == 6, "主系统生成 6 架三维通过信号机")
+	var lamp_geom_ok := true
+	for ent in sys.signal_entries:
+		var group: Node3D = ent["node"]
+		if group.find_child("Backboard", true, false) == null or group.find_child("Lamp_0", true, false) == null or group.find_child("Lamp_1", true, false) == null or group.find_child("Lamp_2", true, false) == null:
+			lamp_geom_ok = false
+	ok(lamp_geom_ok, "每架信号机包含方形背板与红/黄/绿三灯位几何体")
+	sys.reset_runtime(280.0, 0.0)
+	var snap0 := sys.build_snapshot(280.0, 0.0)
+	ok(int(snap0.get("signal_count", 0)) == 6 and (snap0["blocks"] as Array).size() == 6 and (snap0["signals"] as Array).size() == 6, "快照提供 6 个分区与 6 架信号机的完整状态")
+	var next0: Dictionary = snap0.get("next", {})
+	ok(String(next0.get("signal_id", "")) == "T2" and int(next0.get("aspect", -1)) == BlockSignalling.Aspect.GREEN, "280 m 处下一架为 T2 绿灯 (%s)" % String(next0.get("signal_id", "?")))
+	sys.apply_quick_test("yellow", 280.0, 0.0)
+	var next_y: Dictionary = sys.build_snapshot(280.0, 0.0).get("next", {})
+	ok(int(next_y.get("aspect", -1)) == BlockSignalling.Aspect.YELLOW, "「前方黄灯试验」把下一架 T2 设为黄灯")
+	sys.apply_quick_test("red", 280.0, 0.0)
+	var next_r: Dictionary = sys.build_snapshot(280.0, 0.0).get("next", {})
+	ok(int(next_r.get("aspect", -1)) == BlockSignalling.Aspect.RED, "「前方红灯试验」把下一架 T2 设为红灯")
+
+	var red_boundary := sys.signalling.signal_boundary(1)
+	var trip_ev := sys.on_train_step(red_boundary - 1.0, red_boundary + 1.0, 0.0, 35.0)
+	ok(bool(trip_ev.get("type", "") == "spad") and sys.is_trip_active() and sys.trip_count == 1, "越过红灯触发一次冒进/自动停车监督（T2）")
+	ok(String(sys.last_trip.get("signal_id", "")) == "T2" and String(sys.last_trip.get("aspect_name", "")) == "红灯", "冒进记录保存信号机号与越过瞬间显示")
+	sys.on_train_step(red_boundary - 1.0, red_boundary + 1.0, 0.0, 35.0)
+	ok(sys.trip_count == 1, "同一停车动作重复跨过不重复累计冒进次数")
+	ok(not sys.acknowledge_trip(12.0) and sys.is_trip_active(), "未停稳（>0.5 km/h）不能确认解锁")
+	ok(sys.acknowledge_trip(0.4) and not sys.is_trip_active(), "停稳至 0.5 km/h 以下可确认解锁")
+
+	sys.apply_quick_test("clear", 280.0, 0.0)
+	var green_boundary := sys.signalling.signal_boundary(1)
+	var green_ev := sys.on_train_step(green_boundary - 1.0, green_boundary + 1.0, 0.0, 35.0)
+	ok(green_ev.is_empty() and not sys.is_trip_active() and sys.trip_count == 1, "绿灯正常通过不触发冒进")
+
+	sys.set_lamp_fault(2, BlockSignalling.LAMP_RED, true, 280.0, 0.0)
+	sys.set_manual_occupied(0, true, 280.0, 0.0)
+	sys.reset_runtime(280.0, 0.0)
+	ok(not sys.is_trip_active() and sys.trip_count == 0 and sys.signalling.manual_occupied[0] == 0 and not sys.signalling.is_lamp_failed(2, BlockSignalling.LAMP_RED), "reset_runtime 清除人工占用、灯丝故障与冒进状态")
+	sys.reset_for_track(track)
+	ok(sys.signal_entries.size() == 6 and approx(sys.signalling.track_length, track.length, 0.01), "reset_for_track 按新线形重建 6 架信号机与闭塞分区")
+	sys.queue_free()
+

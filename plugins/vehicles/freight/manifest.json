@@ -1,0 +1,49 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "freight",
+  "model_name": "P64/C64",
+  "units": { "speed": "km/h", "length": "m", "mass": "t", "region": "CN" },
+  "fallback": "boxcar_base",
+  "vehicles": {
+    "boxcar_base": {
+      "role": "base",
+      "kind": "trailer",
+      "display_name": "棚车 P64（基础型）",
+      "model_name": "P64",
+      "cargo": "棚车",
+      "length_m": 15.5,
+      "mass_t": 22.0,
+      "payload_t": 60.0,
+      "max_speed_kmh": 100.0,
+      "brake": { "service_kn": 180.0, "emergency_kn": 210.0 },
+      "resistance": { "a": 900.0, "b": 35.0, "c": 3.0 },
+      "bogey": true
+    },
+    "boxcar": {
+      "role": "variant",
+      "base": "boxcar_base",
+      "display_name": "棚车 P64",
+      "cargo": "棚车 · 日用百货"
+    },
+    "flatcar_base": {
+      "role": "base",
+      "kind": "trailer",
+      "display_name": "敞车 C64（基础型）",
+      "model_name": "C64",
+      "cargo": "敞车",
+      "length_m": 13.5,
+      "mass_t": 21.0,
+      "payload_t": 61.0,
+      "max_speed_kmh": 100.0,
+      "brake": { "service_kn": 170.0, "emergency_kn": 200.0 },
+      "resistance": { "a": 850.0, "b": 32.0, "c": 2.8 },
+      "bogey": true
+    },
+    "flatcar": {
+      "role": "variant",
+      "base": "flatcar_base",
+      "display_name": "敞车 C64",
+      "cargo": "敞车 · 煤炭"
+    }
+  }
+}

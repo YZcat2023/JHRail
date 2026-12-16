@@ -1,0 +1,11 @@
+{
+  "id": "my_style",
+  "name": "我的工业操作台涂装",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "你的名字",
+  "description": "覆盖黄铜/信号红/仪表数字令牌，并在设置中心挂载铆接黄铜信号灯板。",
+  "entry": "mod.gd",
+  "dependencies": [],
+  "default_enabled": false
+}

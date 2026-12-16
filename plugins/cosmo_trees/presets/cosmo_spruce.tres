@@ -1,0 +1,60 @@
+[gd_resource type="Resource" script_class="CosmoTreePreset" load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/branch_level.gd" id="1_branch"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/foliage_params.gd" id="2_foliage"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/preset.gd" id="3_preset"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/trunk_params.gd" id="4_trunk"]
+[ext_resource type="Material" path="res://addons/cosmo_tree_gen/materials/bark.tres" id="5_bark"]
+[ext_resource type="Material" path="res://plugins/cosmo_trees/materials/conifer_leaves.tres" id="6_leaves"]
+
+[sub_resource type="Curve" id="Curve_branch"]
+_data = [Vector2(0, 0.88026786), 0.0, -0.14157727, 0, 0, Vector2(1, 0), -0.55938643, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Resource" id="Branch_main"]
+script = ExtResource("1_branch")
+count = 60
+start = 0.156
+end = 0.97
+angle = 88.0
+length = 0.429
+length_curve = SubResource("Curve_branch")
+gnarl = 0.1
+up_force = -0.6
+
+[sub_resource type="Curve" id="Curve_leaf"]
+_data = [Vector2(0, 1), 0.0, 0.0, 0, 0, Vector2(0.938999, 0.60456264), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Resource" id="Foliage_main"]
+script = ExtResource("2_foliage")
+type = 2
+leaf_count = 11
+leaf_tip = true
+leaf_size = 1.0
+leaf_size_curve = SubResource("Curve_leaf")
+leaf_length_influence = 0.33
+leaf_size_variance = 0.2
+leaf_start = 0.05
+leaf_angle = 25.0
+leaf_canopy_normals = 0.5
+leaf_inner_ao = 0.5
+
+[sub_resource type="Resource" id="Trunk_main"]
+script = ExtResource("4_trunk")
+quality = 2
+height = 8.8
+radius_bottom = 0.28
+radius_top = 0.012
+lean = 0.08
+wobble = 0.08
+sink_depth = 0.48
+
+[resource]
+script = ExtResource("3_preset")
+trunk_params = SubResource("Trunk_main")
+branch_levels = Array[ExtResource("1_branch")]([SubResource("Branch_main")])
+foliage_params = SubResource("Foliage_main")
+trunk_material = ExtResource("5_bark")
+foliage_material = ExtResource("6_leaves")
+lod_trunk_share = 0.33

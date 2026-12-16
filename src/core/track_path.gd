@@ -1,0 +1,140 @@
+class_name TrackPath
+extends RefCounted
+## 程序化连续轨道线形。
+## 由种子生成带随机谐波的闭合半径函数（C∞ 连续曲率，无拼接缝），再用 Catmull-Rom 样条平滑；
+## 轨道几何沿连续曲线扫掠，不使用预制轨道块拼接。
+
+const GAUGE := 1.435
+const BASE_Y := 0.77          # 轨顶相对地面(y=0)的高度：道砟底面(轨顶-0.77)正好落地
+const SAMPLE_STEP := 4.0
+
+var seed_value: int = 0
+var curve: Curve3D = Curve3D.new()
+var length: float = 0.0
+var control_points: PackedVector3Array = PackedVector3Array()
+var min_radius: float = 0.0
+var max_radius: float = 0.0
+var max_cant: float = 0.0
+# One radius in metres per ~4 m sample interval, indexed from the loop origin.
+var ballast_radius := PackedFloat32Array()
+var _n: int = 0
+var _curv: PackedFloat32Array = PackedFloat32Array()
+var _cant: PackedFloat32Array = PackedFloat32Array()
+var _samples: PackedVector3Array = PackedVector3Array()
+
+func generate(p_seed: int) -> void:
+	seed_value = p_seed
+	var rng := RandomNumberGenerator.new()
+	rng.seed = p_seed
+	curve = Curve3D.new()
+	curve.closed = true
+	curve.bake_interval = 1.0
+	var n_ctrl := 36
+	var r0 := 215.0 + rng.randf_range(-8.0, 12.0)
+	var harmonics: Array = []
+	for k in [2, 3, 4, 5, 6]:
+		harmonics.append([k, rng.randf_range(-1.0, 1.0) * (15.0 / float(k - 1)) / (1.0 + 0.3 * float(k)), rng.randf_range(0.0, TAU)])
+	control_points = PackedVector3Array()
+	for i in n_ctrl:
+		var th := TAU * float(i) / float(n_ctrl)
+		var r := r0
+		for h in harmonics:
+			r += float(h[1]) * sin(float(h[0]) * th + float(h[2]))
+		control_points.append(Vector3(cos(th) * r, BASE_Y, sin(th) * r))
+	for i in n_ctrl:
+		var prev := control_points[(i - 1 + n_ctrl) % n_ctrl]
+		var nxt := control_points[(i + 1) % n_ctrl]
+		var tangent := (nxt - prev) / 6.0
+		curve.add_point(control_points[i], -tangent, tangent)
+	length = curve.get_baked_length()
+	_build_samples()
+
+func _build_samples() -> void:
+	_n = maxi(8, int(ceil(length / SAMPLE_STEP)))
+	_samples = PackedVector3Array()
+	_curv = PackedFloat32Array()
+	_cant = PackedFloat32Array()
+	_samples.resize(_n)
+	var settings: Dictionary = preload("res://config/ballast.json").data
+	ballast_radius.resize(_n)
+	ballast_radius.fill(maxf(0.0, settings.radius))
+	for key in settings.segments:
+		if key.is_valid_int() and int(key) >= 0 and int(key) < _n:
+			ballast_radius[int(key)] = maxf(0.0, settings.segments[key].radius)
+	_curv.resize(_n)
+	_cant.resize(_n)
+	# 让采样步长近似均匀
+	var ds := length / float(_n)
+	for i in _n:
+		_samples[i] = curve.sample_baked(length * float(i) / float(_n), true)
+	# 数值曲率（水平面内航向角对弧长的变化率），并据此求真实曲线半径与平衡超高
+	for i in _n:
+		var p0 := _samples[(i - 1 + _n) % _n]
+		var p1 := _samples[i]
+		var p2 := _samples[(i + 1) % _n]
+		var p3 := _samples[(i + 2) % _n]
+		var t0 := (p1 - p0).normalized()
+		var t1 := (p3 - p2).normalized()
+		var yaw0 := atan2(t0.x, t0.z)
+		var yaw1 := atan2(t1.x, t1.z)
+		var kappa := wrapf(yaw1 - yaw0, -PI, PI) / ds
+		_curv[i] = kappa
+		# 平衡超高：按设计速度 25 m/s 计算，限制在 ±0.12 m
+		var cant_m := clampf(kappa * GAUGE * 25.0 * 25.0 / 9.81, -0.12, 0.12)
+		_cant[i] = atan(cant_m / GAUGE)
+	min_radius = 1e12
+	max_radius = 0.0
+	var max_abs_k := 0.0
+	var min_abs_k := 1e12
+	for k in _curv:
+		var ak := absf(k)
+		if ak > 1e-7:
+			max_abs_k = maxf(max_abs_k, ak)
+			min_abs_k = minf(min_abs_k, ak)
+	if max_abs_k > 1e-7:
+		min_radius = 1.0 / max_abs_k
+	if min_abs_k < 1e11:
+		max_radius = 1.0 / min_abs_k
+	max_cant = 0.0
+	for c in _cant:
+		max_cant = maxf(max_cant, absf(c))
+
+func sample_transform(s: float) -> Transform3D:
+	var u := fposmod(s, length)
+	var p := curve.sample_baked(u, true)
+	var p_prev := curve.sample_baked(fposmod(u - 2.0, length), true)
+	var p_next := curve.sample_baked(fposmod(u + 2.0, length), true)
+	var fwd := (p_next - p_prev).normalized()
+	if fwd.length() < 0.5:
+		fwd = Vector3.FORWARD
+	var f := u / length * float(_n)
+	var i0 := int(floor(f)) % _n
+	var i1 := (i0 + 1) % _n
+	var a: float = f - floor(f)
+	var roll := lerp_angle(_cant[i0], _cant[i1], a)
+	var b := Basis.looking_at(fwd, Vector3.UP)
+	b = b.rotated(b.z, roll)
+	return Transform3D(b, p)
+
+func point_at(s: float, lateral: float, height: float = 0.0) -> Vector3:
+	var xf := sample_transform(s)
+	return xf.origin + xf.basis.x * lateral + xf.basis.y * height
+
+func offset_transform(s: float, lateral: float, height: float = 0.0) -> Transform3D:
+	var xf := sample_transform(s)
+	xf.origin += xf.basis.x * lateral + xf.basis.y * height
+	return xf
+
+func curvature_at(s: float) -> float:
+	var u := fposmod(s, length)
+	var f := u / length * float(_n)
+	var i0 := int(floor(f)) % _n
+	var i1 := (i0 + 1) % _n
+	return lerpf(_curv[i0], _curv[i1], f - floor(f))
+
+
+
+func ballast_radius_at(s: float) -> float:
+	var f := fposmod(s, length) * _n / length - 0.5
+	var i := floori(f)
+	return lerpf(ballast_radius[posmod(i, _n)], ballast_radius[(i+1)%_n], smoothstep(0.0, 1.0, f-i))

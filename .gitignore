@@ -1,0 +1,20 @@
+# Godot 编辑器缓存与导入产物
+.godot/
+*.translation
+
+# 二进制与本地工具
+godot.exe
+godot_console.exe
+*.exe
+*.pck
+
+# 体积巨大且可再生成的运行/截图/探针产物
+captures/
+probe/
+tools/__pycache__/
+__pycache__/
+*.pyc
+
+# 日志与临时文件
+*.log
+.tmp_*

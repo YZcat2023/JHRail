@@ -1,0 +1,122 @@
+{
+  "enabled": true,
+  "aliases": {
+    "car": "vehicle",
+    "cars": "vehicle",
+    "train": "vehicle",
+    "rolling_stock": "vehicle",
+    "house": "building",
+    "houses": "building",
+    "buildings": "building",
+    "subgrade": "railway_subgrade",
+    "rail_subgrade": "railway_subgrade",
+    "railway_subgrade": "railway_subgrade",
+    "track_ballast": "railway_subgrade"
+  },
+  "profiles": {
+    "vehicle_gentle": {
+      "texture": "res://assets/textures/normals/vehicle_gentle_nor_gl.png",
+      "strength": 0.9,
+      "uv_scale": 0.2,
+      "world_space": false,
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "skip_transparent": true,
+      "skip_emissive": true,
+      "triplanar_sharpness": 0.35,
+      "normal_scale": 0.12
+    },
+    "concrete": {
+      "texture": "res://assets/textures/normals/concrete_nor_gl.png",
+      "strength": 1.0,
+      "uv_scale": 0.45,
+      "world_space": true,
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "skip_transparent": true,
+      "skip_emissive": true,
+      "triplanar_sharpness": 0.5,
+      "normal_scale": 0.38
+    },
+    "concrete_rough": {
+      "texture": "res://assets/textures/normals/concrete_rough_nor_gl.png",
+      "strength": 1.0,
+      "uv_scale": 0.36,
+      "world_space": true,
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "skip_transparent": true,
+      "skip_emissive": true,
+      "triplanar_sharpness": 0.5,
+      "normal_scale": 0.49
+    }
+  },
+  "groups": {
+    "vehicle": {
+      "profile": "vehicle_gentle",
+      "min_roughness": 0.18,
+      "max_roughness": 0.98,
+      "min_metallic": 0.0,
+      "max_metallic": 0.85,
+      "skip_transparent": true,
+      "skip_emissive": true
+    },
+    "building": {
+      "profile": "concrete",
+      "pbr_level_field": "pbr_level",
+      "levels": {
+        "0": "concrete",
+        "1": "concrete",
+        "2": "concrete_rough",
+        "3": "concrete_rough"
+      },
+      "rough_from": 2.0,
+      "smooth_profile": "concrete",
+      "rough_profile": "concrete_rough",
+      "min_roughness": 0.35,
+      "max_roughness": 0.98,
+      "min_metallic": 0.0,
+      "max_metallic": 0.3,
+      "skip_transparent": true,
+      "skip_emissive": true
+    },
+    "railway_subgrade": {
+      "profile": "concrete_rough",
+      "pbr_level_field": "pbr_level",
+      "levels": {
+        "0": "concrete",
+        "1": "concrete",
+        "2": "concrete_rough",
+        "3": "concrete_rough"
+      },
+      "rough_from": 2.0,
+      "smooth_profile": "concrete",
+      "rough_profile": "concrete_rough",
+      "min_roughness": 0.2,
+      "max_roughness": 0.99,
+      "min_metallic": 0.0,
+      "max_metallic": 0.35,
+      "skip_transparent": true,
+      "skip_emissive": true
+    }
+  },
+  "builtins": {
+    "house": {
+      "surface_group": "building",
+      "pbr_level": 2
+    },
+    "track_ballast": {
+      "surface_group": "railway_subgrade",
+      "pbr_level": 2
+    },
+    "track_sleeper": {
+      "normal_profile": "concrete"
+    }
+  }
+}

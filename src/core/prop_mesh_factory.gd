@@ -1,0 +1,521 @@
+class_name PropMeshFactory
+extends RefCounted
+## 写实景物网格工厂：岩石为噪声位移网格，民居/砖房使用 PBR 灰泥/砖墙/瓦顶；
+## 另提供全项目共用的积雪 next_pass、淋雨变暗与风场材质登记。
+## （树与草已全部改用第三方：树 = addons/cosmo_tree_gen，草 = addons/open_grass。）
+
+const TEX_TERRAIN := "res://assets/textures/terrain/"
+const TEX_BUILDINGS := "res://assets/textures/buildings/"
+
+## 全局积雪叠加材质（next_pass）：屋顶/岩石随雪量与厚度档位覆雪，不改源模型。
+static var _snow_coat_mats: Array[ShaderMaterial] = []
+## 仅近景增加细流；干燥时从材质链摘下，避免额外绘制。
+const RUNOFF_RANGE := Vector2(12.0, 20.0)
+static var _runoff: ShaderMaterial
+static var _runoff_tails: Dictionary = {}
+static var _flowing := false
+## 车辆雨水层：统一用列车局部坐标，避免各零件 UV/局部轴产生拉伸和接缝。
+static var _vehicle_bead_mats: Array[ShaderMaterial] = []
+static var _vehicle_frame_origin := Vector3.ZERO
+static var _vehicle_frame_x := Vector3.RIGHT
+static var _vehicle_frame_y := Vector3.UP
+static var _vehicle_frame_z := Vector3.BACK
+
+static func _set_vehicle_frame_on(sm: ShaderMaterial) -> void:
+	if sm == null or not is_instance_valid(sm):
+		return
+	sm.set_shader_parameter("vehicle_origin", _vehicle_frame_origin)
+	sm.set_shader_parameter("vehicle_right", _vehicle_frame_x)
+	sm.set_shader_parameter("vehicle_up", _vehicle_frame_y)
+	sm.set_shader_parameter("vehicle_fwd", _vehicle_frame_z)
+
+## TrainNode.sync_to_track() 每帧同步车体原点与正交基；所有车体雨水层共享同一坐标系。
+static func set_vehicle_frame(origin: Vector3, basis: Basis) -> void:
+	var bx := basis.x
+	var by := basis.y
+	var bz := basis.z
+	bx = bx.normalized() if bx.length_squared() > 1e-8 else Vector3.RIGHT
+	by = by.normalized() if by.length_squared() > 1e-8 else Vector3.UP
+	bz = bz.normalized() if bz.length_squared() > 1e-8 else Vector3.BACK
+	if origin.is_equal_approx(_vehicle_frame_origin) and bx.is_equal_approx(_vehicle_frame_x) \
+			and by.is_equal_approx(_vehicle_frame_y) and bz.is_equal_approx(_vehicle_frame_z):
+		return
+	_vehicle_frame_origin = origin
+	_vehicle_frame_x = bx
+	_vehicle_frame_y = by
+	_vehicle_frame_z = bz
+	for sm in _vehicle_bead_mats:
+		if sm != null and is_instance_valid(sm):
+			_set_vehicle_frame_on(sm)
+
+## 车体雨水只接收车漆外蒙皮与拖车漆面，不铺到胶条、风口、灯罩、设备件或转向架。
+static func is_vehicle_paint_material(mat: Material) -> bool:
+	if mat == null:
+		return false
+	if mat.has_meta("jhrail_vehicle_paint"):
+		return true
+	var nm := String(mat.resource_name)
+	return nm.begins_with("0809 外蒙皮") or nm.begins_with("象牙白 · 飘带")
+
+## 共用一个近景层，保留原来的雪层/积水链；不覆盖发光、透明和植物着色器。
+static func attach_runoff(base: Material) -> void:
+	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
+		return
+	if _runoff == null:
+		_runoff = ShaderMaterial.new()
+		_runoff.shader = preload("res://src/weather/runoff.gdshader")
+		_runoff.render_priority = 2
+		_runoff.set_shader_parameter("near_range", RUNOFF_RANGE)
+	var tail := base
+	while tail.next_pass != null:
+		tail = tail.next_pass
+		if tail == _runoff:
+			return
+	_runoff_tails[tail.get_instance_id()] = weakref(tail)
+	if _flowing:
+		tail.next_pass = _runoff
+
+static func update_runoff(amount: float, seconds: float) -> void:
+	if _runoff == null:
+		return
+	var active := amount > 0.001
+	if active != _flowing:
+		_flowing = active
+		for id in _runoff_tails.keys():
+			var tail := _runoff_tails[id].get_ref() as Material
+			if tail == null:
+				_runoff_tails.erase(id)
+			elif active and tail.next_pass == null:
+				tail.next_pass = _runoff
+			elif not active and tail.next_pass == _runoff:
+				tail.next_pass = null
+		if not active:
+			_runoff.set_shader_parameter("flow", 0.0)
+	if active:
+		_runoff.set_shader_parameter("flow", amount)
+		_runoff.set_shader_parameter("clock_s", seconds)
+
+## 湿膜与小水洼位于雪层之后、近景细流之前。
+static var _surface_wet_mats: Array[ShaderMaterial] = []
+
+# Retain dry values once so repeated updates do not compound the tint.
+static var _wet_surfaces: Dictionary = {}
+
+static func _wet_surface(mat: Material, porous: bool = false) -> Material:
+	if mat is StandardMaterial3D and mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not mat.emission_enabled and not _wet_surfaces.has(mat):
+		_wet_surfaces[mat] = [mat.albedo_color, mat.roughness, mat.metallic_specular, porous, -1.0]
+	return mat
+
+static func wet_color(dry: Color, w: float, absorption: float) -> Color:
+	var c := Color.from_hsv(dry.h, minf(1.0, dry.s * (1.0 + 0.24*w)), dry.v * (1.0 - absorption*w), dry.a)
+	return c if w > 0.0 else dry
+
+static func update_wet_surfaces(w: float) -> void:
+	for mat in _wet_surfaces:
+		var dry: Array = _wet_surfaces[mat]
+		if dry[4] == w:
+			continue
+		dry[4] = w
+		mat.albedo_color = wet_color(dry[0], w, 0.24 if dry[3] else 0.095)
+		mat.roughness = lerpf(dry[1], minf(dry[1], 0.49 if dry[3] else 0.18), w)
+		mat.metallic_specular = lerpf(dry[2], maxf(dry[2], 0.52), w)
+
+static func register_snow_material(sm: ShaderMaterial) -> void:
+	_snow_coat_mats.append(sm)
+
+static func unregister_snow_material(sm: ShaderMaterial) -> void:
+	_snow_coat_mats.erase(sm)
+
+## 叶片风场材质（第三方 Cosmo Tree Gen leaves.gdshader 的 wind_* uniform）。
+static var _wind_mats: Array[ShaderMaterial] = []
+static var _wind_strength := -1.0
+static var _wind_dir := Vector2.ZERO
+
+static func register_wind_material(sm: ShaderMaterial) -> void:
+	if sm == null or _wind_mats.has(sm):
+		return
+	_wind_mats.append(sm)
+	if _wind_strength >= 0.0:
+		_apply_wind(sm, _wind_strength, _wind_dir)
+
+static func unregister_wind_material(sm: ShaderMaterial) -> void:
+	_wind_mats.erase(sm)
+
+## 所有树种共用真实天气风：strength01 0..1 风级，dir 为世界 (x, z) 风向。
+static func set_wind(strength01: float, dir: Vector2) -> void:
+	var s := clampf(strength01, 0.0, 1.0)
+	var d := dir.normalized() if dir.length_squared() > 1e-8 else Vector2(1.0, 0.3)
+	if absf(s - _wind_strength) < 0.006 and d.dot(_wind_dir) >= 0.9996:
+		return
+	_wind_strength = s
+	_wind_dir = d
+	var alive: Array[ShaderMaterial] = []
+	for sm in _wind_mats:
+		if sm != null:
+			_apply_wind(sm, s, d)
+			alive.append(sm)
+	_wind_mats = alive
+
+static func _apply_wind(sm: ShaderMaterial, s: float, d: Vector2) -> void:
+	# 叶片卡片以枝干为根：无风也有 6 cm 级微摆，雷暴（0.95）约 40 cm 且频率更高。
+	sm.set_shader_parameter("wind_direction", Vector3(d.x, 0.0, d.y))
+	sm.set_shader_parameter("wind_strength", 0.06 + 0.36 * s)
+	sm.set_shader_parameter("wind_speed", 0.85 + 1.5 * s)
+
+static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
+	if mat == null or mat.has_meta("jhrail_snow_coat"):
+		return
+	if mat is BaseMaterial3D and (mat as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return
+	if mat.next_pass != null:
+		return
+	var path := "res://src/weather/snow_coat.gdshader"
+	if not ResourceLoader.exists(path):
+		return
+	var sm := ShaderMaterial.new()
+	sm.shader = load(path)
+	sm.set_shader_parameter("snow_cover", 0.0)
+	sm.set_shader_parameter("snow_thickness_m", 0.13)
+	sm.set_shader_parameter("wind_dir", Vector2(1.0, 0.0))
+	mat.next_pass = sm
+	mat.set_meta("jhrail_snow_coat", true)
+	_snow_coat_mats.append(sm)
+	_attach_surface_wet_after(sm)
+	if vehicle_beads and is_vehicle_paint_material(mat):
+		_attach_vehicle_beads_after(sm)
+	attach_runoff(mat)
+
+static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
+	if sm == null or sm.next_pass != null:
+		return
+	var path := "res://src/weather/surface_puddle.gdshader"
+	if not ResourceLoader.exists(path):
+		return
+	var wm := ShaderMaterial.new()
+	wm.shader = load(path)
+	wm.render_priority = 1
+	wm.set_shader_parameter("wet_amount", 0.0)
+	wm.set_shader_parameter("standing_water", 0.0)
+	wm.set_shader_parameter("rain_amount", 0.0)
+	wm.set_shader_parameter("snow_cover", 0.0)
+	wm.set_shader_parameter("time_s", 0.0)
+	wm.set_shader_parameter("noise_seed", 3.17)
+	sm.next_pass = wm
+	_surface_wet_mats.append(wm)
+
+## 车辆外蒙皮/拖车专用附着小雨滴层：挂在湿膜之后、近景流水之前，不改模型网格与 UV。
+static func _attach_vehicle_beads_after(base: Material) -> void:
+	if base == null:
+		return
+	var path := "res://src/weather/vehicle_rain_beads.gdshader"
+	if not ResourceLoader.exists(path):
+		return
+	var tail := base
+	while tail.next_pass != null:
+		if tail.next_pass is ShaderMaterial:
+			var existing := (tail.next_pass as ShaderMaterial).shader
+			if existing != null and existing.resource_path.ends_with("vehicle_rain_beads.gdshader"):
+				return
+		tail = tail.next_pass
+	var wm := ShaderMaterial.new()
+	wm.shader = load(path)
+	wm.render_priority = 1
+	wm.set_shader_parameter("wet_amount", 0.0)
+	wm.set_shader_parameter("standing_water", 0.0)
+	wm.set_shader_parameter("rain_amount", 0.0)
+	wm.set_shader_parameter("snow_cover", 0.0)
+	wm.set_shader_parameter("time_s", 0.0)
+	wm.set_shader_parameter("noise_seed", 3.17)
+	_set_vehicle_frame_on(wm)
+	tail.next_pass = wm
+	_surface_wet_mats.append(wm)
+	_vehicle_bead_mats.append(wm)
+
+## 给任意节点子树里的不透明 MeshInstance3D 材质挂 snow_coat next_pass；
+## vehicle_beads=true 时仅给车漆材质追加雨水层（不改 GLB / 程序化网格及其 UV）。
+static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false) -> void:
+	if root == null:
+		return
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		if mi.has_meta("solid_snow"):
+			for s in mi.mesh.get_surface_count():
+				var base := mi.get_active_material(s)
+				if base != null:
+					var own := base.duplicate() as Material
+					if own.has_meta("jhrail_snow_coat"):
+						own.next_pass = null
+					mi.set_surface_override_material(s, _wet_surface(own))
+					if vehicle_beads and is_vehicle_paint_material(own):
+						_attach_vehicle_beads_after(own)
+					attach_runoff(own)
+		elif mi.material_override != null:
+			_attach_snow_coat(_wet_surface(mi.material_override), vehicle_beads)
+		elif mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				_attach_snow_coat(_wet_surface(mi.get_active_material(s)), vehicle_beads)
+	for c in root.get_children():
+		attach_snow_coat_to_tree(c, vehicle_beads)
+
+static func set_snow_coat(snow_cover: float, thickness_m: float, wind_vec: Vector2) -> void:
+	var cov := clampf(snow_cover, 0.0, 1.0)
+	var tm := clampf(thickness_m, 0.02, 0.5)
+	var wd := wind_vec.normalized() if wind_vec.length_squared() > 1e-8 else Vector2(1.0, 0.0)
+	var alive: Array[ShaderMaterial] = []
+	for sm in _snow_coat_mats:
+		if sm != null:
+			sm.set_shader_parameter("snow_cover", cov)
+			sm.set_shader_parameter("snow_thickness_m", tm)
+			sm.set_shader_parameter("wind_dir", wd)
+			alive.append(sm)
+	_snow_coat_mats = alive
+
+## 天气 → 屋顶/车顶/岩石等表面的湿膜与小水洼。snow_cover 用于在有雪时关闭水洼层。
+static func set_surface_wet(wet: float, standing: float, rain_now: float, snow: float, time_s: float) -> void:
+	var w := clampf(wet, 0.0, 1.0)
+	var sw := clampf(standing, 0.0, 1.0)
+	var ra := clampf(rain_now, 0.0, 1.0)
+	var sc := clampf(snow, 0.0, 1.0)
+	var t := maxf(time_s, 0.0)
+	var alive: Array[ShaderMaterial] = []
+	for wm in _surface_wet_mats:
+		if wm != null:
+			wm.set_shader_parameter("wet_amount", w)
+			wm.set_shader_parameter("standing_water", sw)
+			wm.set_shader_parameter("rain_amount", ra)
+			wm.set_shader_parameter("snow_cover", sc)
+			wm.set_shader_parameter("time_s", t)
+			alive.append(wm)
+	_surface_wet_mats = alive
+	var alive_beads: Array[ShaderMaterial] = []
+	for bm in _vehicle_bead_mats:
+		if bm != null:
+			alive_beads.append(bm)
+	_vehicle_bead_mats = alive_beads
+
+static func mat(color: Color, roughness: float = 0.9, metallic: float = 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = roughness
+	m.metallic = metallic
+	return m
+
+static func combine(parts: Array) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	var eaves := PackedVector3Array()
+	for part in parts:
+		if part.has("eave"):
+			eaves.append_array(part["eave"])
+		var src: Mesh = part["mesh"]
+		var xf: Transform3D = part.get("transform", Transform3D.IDENTITY)
+		for s in src.get_surface_count():
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.append_from(src, s, xf)
+			var arrays := st.commit_to_arrays()
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var m = part.get("material", null)
+			if m == null:
+				m = src.surface_get_material(s)
+			if m != null:
+				out.surface_set_material(out.get_surface_count() - 1, m)
+	if not eaves.is_empty():
+		out.set_meta("rain_eaves", eaves)
+	return out
+
+# ---------------------------------------------------------------- 材质
+static func _tex(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
+
+static func _pbr_mat(diff_path: String, nor_path: String, tint: Color, uv_scale: Vector3, rough: float = 0.9) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	m.albedo_texture = _tex(diff_path)
+	m.normal_enabled = true
+	m.normal_texture = _tex(nor_path)
+	m.normal_scale = 1.1
+	m.uv1_scale = uv_scale
+	m.roughness = rough
+	m.metallic_specular = 0.3
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+# ---------------------------------------------------------------- SurfaceTool 几何助手
+static func _finish(st: SurfaceTool, mesh: ArrayMesh, material: Material) -> void:
+	var arrays := st.commit_to_arrays()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, material)
+
+static func house_mesh() -> ArrayMesh:
+	var parts: Array = []
+	var wall := _wall_material_plaster()
+	var roof := _roof_material()
+	var trim := mat(Color(0.20, 0.17, 0.14), 0.82)
+	var glass := mat(Color(0.10, 0.14, 0.18), 0.16, 0.35)
+	glass.metallic_specular = 0.75
+	var stone := mat(Color(0.42, 0.40, 0.37), 0.94)
+	var W := 8.6
+	var D := 6.0
+	var wall_h := 3.1
+	# 勒脚 + 墙体
+	parts.append(_box_part(Vector3(W + 0.16, 0.42, D + 0.16), Vector3(0, 0.21, 0), Vector3.ZERO, stone))
+	parts.append(_box_part(Vector3(W, wall_h, D), Vector3(0, 0.42 + wall_h * 0.5, 0), Vector3.ZERO, wall))
+	var eave_y := 0.42 + wall_h
+	var rise := 2.05
+	_gable_roof(parts, eave_y, W * 0.5, D * 0.5, rise, 0.55, roof, wall)
+	# 门窗（正面 z+ 与背面 z-）
+	var fz := D * 0.5
+	for wx in [-2.45, 2.45]:
+		_add_window(parts, Vector3(wx, 1.95, 0.0), Vector3(1.25, 1.35, 0.0), fz, trim, glass)
+		_add_window(parts, Vector3(wx, 1.95, 0.0), Vector3(1.25, 1.35, 0.0), -fz, trim, glass)
+	# 侧窗（±X 面，用薄盒直接做）
+	for sx in [-1.0, 1.0]:
+		for wz in [-1.35, 1.35]:
+			parts.append(_box_part(Vector3(0.06, 1.30, 1.10), Vector3(float(sx) * (W * 0.5 + 0.035), 1.95, wz), Vector3.ZERO, glass))
+			parts.append(_box_part(Vector3(0.12, 0.09, 1.28), Vector3(float(sx) * (W * 0.5 + 0.045), 2.64, wz), Vector3.ZERO, trim))
+			parts.append(_box_part(Vector3(0.12, 0.09, 1.28), Vector3(float(sx) * (W * 0.5 + 0.045), 1.26, wz), Vector3.ZERO, trim))
+			parts.append(_box_part(Vector3(0.12, 1.38, 0.09), Vector3(float(sx) * (W * 0.5 + 0.045), 1.95, wz - 0.64), Vector3.ZERO, trim))
+			parts.append(_box_part(Vector3(0.12, 1.38, 0.09), Vector3(float(sx) * (W * 0.5 + 0.045), 1.95, wz + 0.64), Vector3.ZERO, trim))
+	# 正门 + 门框 + 门前台阶
+	parts.append(_box_part(Vector3(1.02, 2.12, 0.08), Vector3(0.0, 1.48, fz + 0.045), Vector3.ZERO, mat(Color(0.24, 0.18, 0.13), 0.7)))
+	parts.append(_box_part(Vector3(1.26, 0.10, 0.14), Vector3(0.0, 2.59, fz + 0.055), Vector3.ZERO, trim))
+	parts.append(_box_part(Vector3(0.10, 2.24, 0.14), Vector3(-0.58, 1.48, fz + 0.055), Vector3.ZERO, trim))
+	parts.append(_box_part(Vector3(0.10, 2.24, 0.14), Vector3(0.58, 1.48, fz + 0.055), Vector3.ZERO, trim))
+	parts.append(_box_part(Vector3(1.65, 0.16, 0.55), Vector3(0.0, 0.38, fz + 0.32), Vector3.ZERO, stone))
+	# 烟囱
+	var chim := _wall_material_brick()
+	parts.append(_box_part(Vector3(0.62, 1.85, 0.62), Vector3(2.55, eave_y + rise * 0.62, -1.25), Vector3.ZERO, chim))
+	parts.append(_box_part(Vector3(0.74, 0.12, 0.74), Vector3(2.55, eave_y + rise * 0.62 + 0.98, -1.25), Vector3.ZERO, stone))
+	return combine(parts)
+
+static func brick_hut_mesh() -> ArrayMesh:
+	var parts: Array = []
+	var wall := _wall_material_brick()
+	var roof := _roof_material()
+	var trim := mat(Color(0.18, 0.15, 0.12), 0.82)
+	var glass := mat(Color(0.09, 0.12, 0.15), 0.18, 0.3)
+	glass.metallic_specular = 0.7
+	var stone := mat(Color(0.38, 0.36, 0.33), 0.94)
+	var W := 6.4
+	var D := 4.8
+	var wall_h := 2.8
+	parts.append(_box_part(Vector3(W + 0.14, 0.36, D + 0.14), Vector3(0, 0.18, 0), Vector3.ZERO, stone))
+	parts.append(_box_part(Vector3(W, wall_h, D), Vector3(0, 0.36 + wall_h * 0.5, 0), Vector3.ZERO, wall))
+	var eave_y := 0.36 + wall_h
+	var rise := 1.55
+	_gable_roof(parts, eave_y, W * 0.5, D * 0.5, rise, 0.45, roof, wall)
+	_add_window(parts, Vector3(1.35, 1.80, 0.0), Vector3(1.05, 1.05, 0.0), D * 0.5, trim, glass)
+	_add_window(parts, Vector3(1.35, 1.80, 0.0), Vector3(1.05, 1.05, 0.0), -D * 0.5, trim, glass)
+	# 木门
+	parts.append(_box_part(Vector3(0.95, 2.02, 0.08), Vector3(-1.35, 1.42, D * 0.5 + 0.045), Vector3.ZERO, mat(Color(0.25, 0.18, 0.12), 0.72)))
+	parts.append(_box_part(Vector3(1.15, 0.09, 0.14), Vector3(-1.35, 2.46, D * 0.5 + 0.055), Vector3.ZERO, trim))
+	parts.append(_box_part(Vector3(0.09, 2.12, 0.14), Vector3(-1.88, 1.42, D * 0.5 + 0.055), Vector3.ZERO, trim))
+	parts.append(_box_part(Vector3(0.09, 2.12, 0.14), Vector3(-0.82, 1.42, D * 0.5 + 0.055), Vector3.ZERO, trim))
+	return combine(parts)
+# ---------------------------------------------------------------- 岩石（噪声位移网格）
+static func rock_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_rock_blob(st, Vector3(0.0, 0.28, 0.0), Vector3(1.15, 0.72, 0.92), 11, 7, 1.0)
+	_add_rock_blob(st, Vector3(1.02, 0.10, 0.52), Vector3(0.55, 0.38, 0.48), 9, 6, 2.3)
+	_add_rock_blob(st, Vector3(-0.82, 0.08, -0.48), Vector3(0.42, 0.30, 0.40), 8, 5, 4.1)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.86, 0.84, 0.80)
+	m.albedo_texture = _tex(TEX_TERRAIN + "rock_albedo.jpg")
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(0.55, 0.55, 0.55)
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	m.metallic_specular = 0.22
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_attach_snow_coat(m)
+	_finish(st, mesh, m)
+	return mesh
+
+static func _rock_disp(d: Vector3, seed_v: float) -> float:
+	return 1.0 + 0.20 * sin(d.x * 2.3 + seed_v) * cos(d.z * 2.1 - seed_v * 0.7) + 0.13 * sin(d.y * 3.1 + d.x * 1.7 + seed_v * 1.9) + 0.07 * sin(d.y * 6.3 + d.z * 5.1 + seed_v)
+
+static func _rock_point(center: Vector3, radii: Vector3, dir: Vector3, seed_v: float) -> Vector3:
+	var d := dir.normalized()
+	return center + Vector3(d.x * radii.x, d.y * radii.y, d.z * radii.z) * _rock_disp(d, seed_v)
+
+static func _add_rock_blob(st: SurfaceTool, center: Vector3, radii: Vector3, seg: int, rings: int, seed_v: float) -> void:
+	for r in rings:
+		var v0 := PI * float(r) / float(rings)
+		var v1 := PI * float(r + 1) / float(rings)
+		for s in seg:
+			var u0 := TAU * float(s) / float(seg)
+			var u1 := TAU * float(s + 1) / float(seg)
+			var d00 := Vector3(sin(v0) * cos(u0), cos(v0), sin(v0) * sin(u0))
+			var d10 := Vector3(sin(v0) * cos(u1), cos(v0), sin(v0) * sin(u1))
+			var d01 := Vector3(sin(v1) * cos(u0), cos(v1), sin(v1) * sin(u0))
+			var d11 := Vector3(sin(v1) * cos(u1), cos(v1), sin(v1) * sin(u1))
+			var p00 := _rock_point(center, radii, d00, seed_v)
+			var p10 := _rock_point(center, radii, d10, seed_v)
+			var p01 := _rock_point(center, radii, d01, seed_v)
+			var p11 := _rock_point(center, radii, d11, seed_v)
+			var n00 := (d00 + Vector3(0.18, 0.12, -0.1)).normalized()
+			var n10 := (d10 + Vector3(0.18, 0.12, -0.1)).normalized()
+			var n01 := (d01 + Vector3(0.18, 0.12, -0.1)).normalized()
+			var n11 := (d11 + Vector3(0.18, 0.12, -0.1)).normalized()
+			var tri := [[p00, n00, Color(0.86, 0.84, 0.8), Vector2(0, 0)], [p10, n10, Color(0.90, 0.88, 0.84), Vector2(1, 0)], [p11, n11, Color(0.98, 0.96, 0.92), Vector2(1, 1)], [p00, n00, Color(0.86, 0.84, 0.8), Vector2(0, 0)], [p11, n11, Color(0.98, 0.96, 0.92), Vector2(1, 1)], [p01, n01, Color(0.94, 0.92, 0.88), Vector2(0, 1)]]
+			for t in tri:
+				st.set_normal(t[1])
+				st.set_color(t[2])
+				st.set_uv(t[3])
+				st.add_vertex(t[0])
+
+# ---------------------------------------------------------------- 建筑材质与构件
+static func _wall_material_brick() -> StandardMaterial3D:
+	return _wet_surface(_pbr_mat(TEX_BUILDINGS + "brick_wall_001_Diffuse_1k.jpg", TEX_BUILDINGS + "brick_wall_001_nor_gl_1k.jpg", Color(0.84, 0.76, 0.70), Vector3(0.32, 0.32, 1.0), 0.93), true) as StandardMaterial3D
+
+static func _wall_material_plaster() -> StandardMaterial3D:
+	return _wet_surface(_pbr_mat(TEX_BUILDINGS + "clay_plaster_Diffuse_1k.jpg", TEX_BUILDINGS + "clay_plaster_nor_gl_1k.jpg", Color(0.95, 0.92, 0.85), Vector3(0.28, 0.28, 1.0), 0.92), true) as StandardMaterial3D
+
+static func _roof_material() -> StandardMaterial3D:
+	var m := _pbr_mat(TEX_BUILDINGS + "clay_roof_tiles_Diffuse_1k.jpg", TEX_BUILDINGS + "clay_roof_tiles_nor_gl_1k.jpg", Color(0.78, 0.72, 0.68), Vector3(0.42, 0.42, 1.0), 0.86)
+	_attach_snow_coat(m)
+	_wet_surface(m, true)
+	return m
+
+static func _box_mesh(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b
+
+static func _box_part(size: Vector3, pos: Vector3, rot: Vector3, mat_i: Material) -> Dictionary:
+	return {"mesh": _box_mesh(size), "transform": Transform3D(Basis.from_euler(rot), pos), "material": mat_i}
+
+static func _add_window(parts: Array, pos: Vector3, size: Vector3, face_z: float, frame_mat: Material, glass_mat: Material) -> void:
+	var dir := 1.0 if face_z > 0.0 else -1.0
+	parts.append(_box_part(Vector3(size.x, size.y, 0.06), Vector3(pos.x, pos.y, face_z + dir * 0.035), Vector3.ZERO, glass_mat))
+	var ft := 0.09
+	parts.append(_box_part(Vector3(size.x + ft * 2.0, ft, 0.12), Vector3(pos.x, pos.y + size.y * 0.5 + ft * 0.5, face_z + dir * 0.045), Vector3.ZERO, frame_mat))
+	parts.append(_box_part(Vector3(size.x + ft * 2.0, ft, 0.12), Vector3(pos.x, pos.y - size.y * 0.5 - ft * 0.5, face_z + dir * 0.045), Vector3.ZERO, frame_mat))
+	parts.append(_box_part(Vector3(ft, size.y + ft * 2.0, 0.12), Vector3(pos.x - size.x * 0.5 - ft * 0.5, pos.y, face_z + dir * 0.045), Vector3.ZERO, frame_mat))
+	parts.append(_box_part(Vector3(ft, size.y + ft * 2.0, 0.12), Vector3(pos.x + size.x * 0.5 + ft * 0.5, pos.y, face_z + dir * 0.045), Vector3.ZERO, frame_mat))
+	parts.append(_box_part(Vector3(ft * 0.75, size.y, 0.10), Vector3(pos.x, pos.y, face_z + dir * 0.05), Vector3.ZERO, frame_mat))
+	parts.append(_box_part(Vector3(size.x + 0.30, 0.08, 0.26), Vector3(pos.x, pos.y - size.y * 0.5 - ft - 0.04, face_z + dir * 0.13), Vector3.ZERO, frame_mat))
+
+static func _gable_roof(parts: Array, eave_y: float, half_span_x: float, half_len_z: float, rise: float, overhang: float, roof_mat: Material, gable_mat: Material) -> void:
+	var run := half_span_x + overhang
+	var slope_len := sqrt(run * run + rise * rise) + 0.18
+	var ang := atan2(rise, run)
+	for sx in [-1.0, 1.0]:
+		var mid_x: float = float(sx) * run * 0.5
+		var mid_y := eave_y + rise * 0.5
+		parts.append(_box_part(Vector3(slope_len, 0.14, half_len_z * 2.0 + overhang * 2.0), Vector3(mid_x, mid_y + 0.09, 0.0), Vector3(0.0, 0.0, -float(sx) * ang), roof_mat))
+		# 瓦板外侧下棱：与实际斜板共用旋转、加长量和厚度。端点成对存为模型局部坐标。
+		var tile: Dictionary = parts.back()
+		var xf: Transform3D = tile["transform"]
+		var half: Vector3 = tile["mesh"].size * 0.5
+		tile["eave"] = PackedVector3Array([
+			xf * Vector3(sx * half.x, -half.y, -half.z),
+			xf * Vector3(sx * half.x, -half.y, half.z)])
+	var gable := PrismMesh.new()
+	gable.size = Vector3(half_span_x * 2.0 - 0.04, rise - 0.06, half_len_z * 2.0 - 0.04)
+	gable.left_to_right = 0.5
+	parts.append({"mesh": gable, "transform": Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0.0, eave_y + rise * 0.5 - 0.02, 0.0)), "material": gable_mat})

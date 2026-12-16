@@ -1,0 +1,128 @@
+class_name Terrain
+extends Node3D
+## 1 km × 1 km 自然起伏地表：251×251 顶点（4 m 格），写实草甸 PBR + 中档起伏法线 + 细粒照片法线。
+## - 反照率 + 照片法线（8 m 平铺，细粒草甸/枯枝）+ ARM；
+## - detail_normal 中档法线（6 m 世界三平面平铺，米级缓起伏）；
+## - 顶点法线直接来自 TerrainField 高度场梯度（缓丘/走廊/建筑地基过渡）。
+
+const TEX_DIR := "res://assets/textures/terrain/"
+const NORMAL_DIR := "res://assets/textures/normals/"
+const UV_TILE_M := 8.0
+const MID_NORMAL_TILE_M := 6.0
+
+var field: TerrainField
+var mesh_instance: MeshInstance3D
+var material: StandardMaterial3D
+var meadow_texture: Texture2D
+var snow_texture: Texture2D
+var mid_normal_texture: Texture2D
+var triangle_count: int = 0
+
+func _load_tex(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
+
+func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
+	field = p_field
+	field.ensure_baked()
+	var cols := TerrainField.COLS
+	var rows := TerrainField.ROWS
+	var cells_x := cols - 1
+	var cells_z := rows - 1
+	var step := TerrainField.CELL_SIZE
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var vcols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var n := cols * rows
+	verts.resize(n)
+	norms.resize(n)
+	uvs.resize(n)
+	vcols.resize(n)
+	for iz in rows:
+		var z := -TerrainField.HALF + float(iz) * step
+		for ix in cols:
+			var x := -TerrainField.HALF + float(ix) * step
+			var k := iz * cols + ix
+			verts[k] = Vector3(x, field.grid_height(ix, iz), z)
+			norms[k] = field.grid_normal(ix, iz)
+			uvs[k] = Vector2(x, z) / UV_TILE_M
+			vcols[k] = field.ground_color(x, z)
+	for iz in cells_z:
+		for ix in cells_x:
+			var a := iz * cols + ix
+			var b := a + 1
+			var c := a + cols
+			var d := c + 1
+			# Godot 以顺时针为正面：从上方俯视 a→b→c 为顺时针，法线朝上，不会被背面剔除。
+			idx.append(a); idx.append(b); idx.append(c)
+			idx.append(b); idx.append(d); idx.append(c)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = vcols
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if mesh_instance != null and is_instance_valid(mesh_instance):
+		remove_child(mesh_instance)
+		mesh_instance.queue_free()
+	mesh_instance = null
+	meadow_texture = _load_tex(TEX_DIR + "meadow_ground_Diffuse_2k.jpg")
+	snow_texture = _load_tex(TEX_DIR + "snow_ground_Diffuse_2k.jpg")
+	mid_normal_texture = _load_tex(NORMAL_DIR + "ground_mid_nor_gl.png")
+	material = StandardMaterial3D.new()
+	# 压一点曝光并略偏橄榄绿，避免晴天实拍草甸贴图被高光冲成荧光绿
+	material.albedo_color = Color(0.86, 0.93, 0.78)
+	material.albedo_texture = meadow_texture
+	material.vertex_color_use_as_albedo = true
+	material.normal_enabled = true
+	material.normal_texture = _load_tex(TEX_DIR + "forrest_ground_01_nor_gl_2k.jpg")
+	material.normal_scale = 1.05
+	if mid_normal_texture != null:
+		# 中档起伏：每 6 m 一铺的世界三平面 detail normal，补足照片法线只有 1–13cm 细粒的缺口。
+		var s := 1.0 / MID_NORMAL_TILE_M
+		material.detail_enabled = true
+		material.detail_normal = mid_normal_texture
+		material.detail_albedo = null
+		material.detail_mask = null
+		# Godot 4.8 detail_blend_mode=3 是 Multiply；默认 MIX 会把未设置的白色 detail_albedo 混入，D3D12 下整面发白。
+		material.detail_blend_mode = 3
+		material.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+		material.uv2_triplanar = true
+		material.uv2_world_triplanar = true
+		material.uv2_scale = Vector3(s, s, s)
+		material.uv2_offset = Vector3.ZERO
+	material.ao_enabled = true
+	material.ao_texture = _load_tex(TEX_DIR + "forrest_ground_01_arm_2k.jpg")
+	material.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	material.ao_light_affect = 0.35
+	material.roughness = 1.0
+	material.roughness_texture = _load_tex(TEX_DIR + "forrest_ground_01_arm_2k.jpg")
+	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	material.metallic = 0.0
+	material.metallic_specular = 0.32
+	material.uv1_scale = Vector3(1, 1, 1)
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mesh.surface_set_material(0, material)
+	mesh_instance = MeshInstance3D.new()
+	mesh_instance.name = "Ground_1kmx1km"
+	mesh_instance.mesh = mesh
+	add_child(mesh_instance)
+	attach_patch_snow(material, 1.0)
+	triangle_count = cells_x * cells_z * 2
+
+func rebuild(p_field: TerrainField) -> void:
+	build(p_field)
+
+func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
+	var layer := ShaderMaterial.new()
+	layer.shader = load("res://src/weather/patch_snow.gdshader")
+	layer.set_shader_parameter("snow_tex", snow_texture)
+	layer.set_shader_parameter("retention", retention)
+	base.next_pass = layer
+	PropMeshFactory.register_snow_material(layer)

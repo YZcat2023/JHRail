@@ -1,0 +1,11 @@
+{
+  "id": "cosmo_trees",
+  "name": "Cosmo Tree Gen 树林包",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail / Cosmonaut Frog (MIT)",
+  "description": "调用 Cosmo Tree Gen 1.1.1 生成白蜡树与云杉的 LOD0/LOD2 网格，接入随机景物目录。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true
+}

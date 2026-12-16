@@ -1,0 +1,125 @@
+class_name Consist
+extends RefCounted
+## 列车编组：可动车辆（PoweredVehicle）+ 拖车（TrailerVehicle）列表。
+## 只有可动车辆产生牵引力；拖车只能被牵引（可多节，动力分散列车也可多辆可动车辆）。
+
+const VEHICLE_GAP_M := 1.35
+const DEFAULT_TRAIN_NUMBER := "559"
+
+var train_number: String = DEFAULT_TRAIN_NUMBER
+var vehicles: Array[VehicleSpec] = []
+
+func set_train_number(value: String) -> Consist:
+	var cleaned := value.strip_edges().trim_suffix("次")
+	train_number = cleaned if cleaned != "" else DEFAULT_TRAIN_NUMBER
+	return self
+
+func train_number_label() -> String:
+	var cleaned := train_number.strip_edges().trim_suffix("次")
+	return (cleaned if cleaned != "" else DEFAULT_TRAIN_NUMBER) + "次"
+
+func add(v: VehicleSpec) -> Consist:
+	vehicles.append(v)
+	return self
+
+func powered_vehicles() -> Array:
+	var out: Array = []
+	for v in vehicles:
+		if v.kind == "powered":
+			out.append(v)
+	return out
+
+func trailers() -> Array:
+	var out: Array = []
+	for v in vehicles:
+		if v.kind == "trailer":
+			out.append(v)
+	return out
+
+func powered_count() -> int:
+	return powered_vehicles().size()
+
+func trailer_count() -> int:
+	return trailers().size()
+
+func total_mass_kg() -> float:
+	var m := 0.0
+	for v in vehicles:
+		m += v.mass_kg
+		if v is TrailerVehicle:
+			m += (v as TrailerVehicle).payload_kg
+	return m
+
+func total_length_m() -> float:
+	var l := 0.0
+	for v in vehicles:
+		l += v.length_m
+	return l
+
+func total_length_with_gaps_m() -> float:
+	return total_length_m() + maxf(float(vehicles.size() - 1), 0.0) * VEHICLE_GAP_M
+
+func placement_offsets() -> Array:
+	# 每辆车中心相对第一辆车中心的纵向偏移（向车尾为正）。
+	var offsets: Array = []
+	for i in vehicles.size():
+		if i == 0:
+			offsets.append(0.0)
+			continue
+		var prev_v: VehicleSpec = vehicles[i - 1]
+		var cur_v: VehicleSpec = vehicles[i]
+		offsets.append(float(offsets[i - 1]) + prev_v.length_m * 0.5 + VEHICLE_GAP_M + cur_v.length_m * 0.5)
+	return offsets
+
+func tail_behind_first_m() -> float:
+	if vehicles.is_empty():
+		return 0.0
+	var offsets := placement_offsets()
+	var last: VehicleSpec = vehicles[vehicles.size() - 1]
+	return float(offsets[offsets.size() - 1]) + last.length_m * 0.5
+
+func summary() -> String:
+	var p := powered_vehicles()
+	var t := trailers()
+	var head := "可动车辆 %d 辆" % p.size()
+	if not p.is_empty():
+		var pn: Array = []
+		for v in p:
+			pn.append(v.display_name)
+		head += " (" + "、".join(PackedStringArray(pn)) + ")"
+	var tail := "拖车 %d 辆" % t.size()
+	if not t.is_empty():
+		var counts := {}
+		for v in t:
+			counts[v.display_name] = int(counts.get(v.display_name, 0)) + 1
+		var tn: Array = []
+		for k in counts.keys():
+			tn.append("%s×%d" % [String(k), int(counts[k])])
+		tail += " (" + "、".join(PackedStringArray(tn)) + ")"
+	return "%s + %s" % [head, tail]
+
+static func single_ss1(train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	return Consist.new().set_train_number(train_number).add(PoweredVehicle.ss1_0809())
+
+static func ss1_freight(n_box: int = 2, n_flat: int = 1, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	var c := single_ss1(train_number)
+	for i in n_box:
+		c.add(TrailerVehicle.boxcar())
+	for i in n_flat:
+		c.add(TrailerVehicle.flatcar())
+	return c
+
+static func ss1_passenger(n_coach: int = 2, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	var c := single_ss1(train_number)
+	for i in n_coach:
+		c.add(TrailerVehicle.passenger_coach())
+	return c
+
+static func by_preset(preset: String, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	var key := preset.strip_edges().to_lower()
+	if key == "solo":
+		return single_ss1(train_number)
+	if key == "freight":
+		return ss1_freight(3, 3, train_number)
+	return ss1_passenger(3, train_number)
+

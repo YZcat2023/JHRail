@@ -1,0 +1,28 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "passenger",
+  "model_name": "25G",
+  "units": { "speed": "km/h", "length": "m", "mass": "t", "region": "CN" },
+  "fallback": "coach_25g_base",
+  "vehicles": {
+    "coach_25g_base": {
+      "role": "base",
+      "kind": "trailer",
+      "display_name": "客车 25G（基础型）",
+      "model_name": "25G",
+      "cargo": "客车",
+      "length_m": 25.5,
+      "mass_t": 48.0,
+      "max_speed_kmh": 100.0,
+      "brake": { "service_kn": 280.0, "emergency_kn": 320.0 },
+      "resistance": { "a": 1300.0, "b": 45.0, "c": 5.0 },
+      "bogey": true
+    },
+    "coach_25g": {
+      "role": "variant",
+      "base": "coach_25g_base",
+      "display_name": "客车 25G 硬座",
+      "cargo": "客车 · 118 座"
+    }
+  }
+}

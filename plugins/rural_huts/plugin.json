@@ -1,0 +1,11 @@
+{
+  "id": "rural_huts",
+  "name": "乡间砖屋包",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "description": "向随机建筑目录添加红砖小屋，禁用后自动从景物生成中移除。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true
+}

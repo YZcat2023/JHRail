@@ -1,0 +1,11 @@
+{
+  "id": "alpha",
+  "name": "Alpha 基底",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "test",
+  "description": "Alpha 基底 fixture",
+  "entry": "mod.gd",
+  "dependencies": [],
+  "default_enabled": true
+}

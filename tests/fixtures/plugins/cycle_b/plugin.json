@@ -1,0 +1,1 @@
+{"id":"cycle_b","name":"CycleB","version":"1.0.0","api_version":1,"entry":"plugin.gd","dependencies":["cycle_a"],"default_enabled":true}

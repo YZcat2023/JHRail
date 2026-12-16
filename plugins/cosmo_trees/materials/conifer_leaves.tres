@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://addons/cosmo_tree_gen/shaders/leaves.gdshader" id="1_leaves"]
+[ext_resource type="Texture2D" path="res://plugins/cosmo_trees/textures/branchlet_06.png" id="2_tex"]
+
+[resource]
+shader = ExtResource("1_leaves")
+shader_parameter/albedo = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("2_tex")
+shader_parameter/alpha_scissor_threshold = 0.42
+shader_parameter/backlight = Color(0.38, 0.46, 0.25, 1)
+shader_parameter/ao_light_affect = 0.5
+shader_parameter/wind_direction = Vector3(1, 0, 0.3)
+shader_parameter/wind_strength = 0.12
+shader_parameter/wind_speed = 1.0
+shader_parameter/wind_phase_scale = 2.0

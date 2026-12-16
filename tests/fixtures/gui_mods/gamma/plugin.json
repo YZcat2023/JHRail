@@ -1,0 +1,13 @@
+{
+  "id": "gamma",
+  "name": "Gamma 末端",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "test",
+  "description": "Gamma 末端 fixture",
+  "entry": "mod.gd",
+  "dependencies": [
+    "beta"
+  ],
+  "default_enabled": true
+}

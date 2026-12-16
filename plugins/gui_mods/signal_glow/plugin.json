@@ -1,0 +1,11 @@
+{
+  "id": "signal_glow",
+  "name": "信号灯牌 · 黄铜四联灯",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "description": "完整 GDScript 示例：覆盖信号红、琥珀黄铜与仪表数字令牌，并在 HUD 与设置中心挂载自绘黄铜信号灯牌。",
+  "entry": "mod.gd",
+  "dependencies": [],
+  "default_enabled": false
+}

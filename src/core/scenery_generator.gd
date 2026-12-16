@@ -1,0 +1,448 @@
+class_name SceneryGenerator
+extends Node3D
+## 轨旁随机景物生成器。
+## - 未指定种子时由主程序掷随机种子；指定种子则完全可复现；
+## - 沿轨道按 120m 分块，每块用独立 RNG（由 全局种子+块号+景物目录指纹 派生）；
+## - 植被分布是随机的：近轨随机杂草、树丛簇状随机散布（正态偏移）、稀疏孤树，
+##   并受距轨道净空、房屋避让、地形坡度约束；
+## - 树木网格为参数化程序化生成（主干/分枝层级/冠层叶簇），带 250m 近景/远景 LOD 切换；
+## - 支持用户手动覆盖（manual placements），自动生成的其余部分照常随机；
+## - 按列车所在里程流式显示/隐藏分块。
+
+signal generated(stats)
+
+const CHUNK_LEN := 120.0
+const ACTIVE_METERS := 470.0
+const MAX_LATERAL := 88.0
+
+var track: TrackPath
+var field: TerrainField
+var base_seed: int = 0
+var chunk_len := CHUNK_LEN
+var density := 1.0
+var catalog: Dictionary = {}
+var chunks: Array = []
+var manual_placements: Array = []
+var building_pads: Array = []
+var rain_eaves: Array = []
+var layout_signature: String = ""
+var total_instances: int = 0
+var last_active_chunks: int = 0
+var last_active_instances: int = 0
+var catalog_fingerprint: String = ""
+var _builtin_ids: PackedStringArray = PackedStringArray()
+var _pending_catalog_rebuild := false
+
+func _init() -> void:
+	reset_catalog()
+
+func reset_catalog() -> void:
+	catalog.clear()
+	_builtin_ids = PackedStringArray()
+	# 树 / 灌木 / 草全部来自第三方：树 = plugins/cosmo_trees（addons/cosmo_tree_gen），草 = OpenGrass。
+	# 这里只保留非植物道具。
+	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
+	_register_builtin("house", func() -> Mesh: return PropMeshFactory.house_mesh(), 1.0, "building", Vector2(0.85, 1.15), true)
+	_pending_catalog_rebuild = true
+
+func _register_builtin(id: String, builder: Callable, weight: float, category: String, scale_range: Vector2, shadow: bool, far_builder: Callable = Callable()) -> void:
+	var def := {"builder": builder, "weight": weight, "category": category, "scale": scale_range, "shadow": shadow, "builtin": true}
+	if far_builder.is_valid():
+		def["builder_far"] = far_builder
+	SurfaceNormalManager.apply_builtin_metadata(id, def)
+	catalog[id] = def
+	_builtin_ids.append(id)
+
+func register_prop(id: String, def: Dictionary) -> void:
+	if not def.has("builder") or not (def["builder"] is Callable):
+		push_warning("register_prop 缺少 builder: " + id)
+		return
+	var d: Dictionary = def.duplicate(true)
+	if not d.has("weight"): d["weight"] = 1.0
+	if not d.has("category"): d["category"] = "tree"
+	if not d.has("scale"): d["scale"] = Vector2(0.8, 1.25)
+	if not d.has("shadow"): d["shadow"] = String(d["category"]) != "near"
+	catalog[id] = d
+	_pending_catalog_rebuild = true
+
+func unregister_prop(id: String) -> void:
+	if catalog.has(id) and not bool(catalog[id].get("builtin", false)):
+		catalog.erase(id)
+		_pending_catalog_rebuild = true
+
+func _clear_chunks() -> void:
+	for c in chunks:
+		var node: Node = c.get("root", null)
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	chunks.clear()
+
+func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_overrides: Dictionary = {}) -> void:
+	_clear_chunks()
+	track = p_track
+	field = p_field
+	# 布点时按无建筑地基的自然地形取值；生成完由主程序把 building_pads 交给 TerrainField 并重铺地形。
+	if field != null:
+		field.clear_pads()
+	building_pads.clear()
+	rain_eaves.clear()
+	base_seed = p_seed
+	density = float(p_overrides.get("density", 1.0))
+	manual_placements = p_overrides.get("manual", [])
+	_ensure_meshes()
+	catalog_fingerprint = _fingerprint()
+	var n_chunks := maxi(int(ceil(track.length / chunk_len)), 4)
+	chunks.resize(n_chunks)
+	var manual_by_chunk := {}
+	for m in manual_placements:
+		if not (m is Dictionary):
+			continue
+		var d: Dictionary = m
+		var sv := fposmod(float(d.get("s", 0.0)), track.length)
+		var ci := int(floor(sv / chunk_len)) % n_chunks
+		if not manual_by_chunk.has(ci):
+			manual_by_chunk[ci] = []
+		manual_by_chunk[ci].append(d)
+	var sig_parts := PackedStringArray()
+	total_instances = 0
+	for ci in n_chunks:
+		var ml: Array = manual_by_chunk.get(ci, [])
+		var chunk := _generate_chunk(ci, ml)
+		chunks[ci] = chunk
+		total_instances += int(chunk["count"])
+		sig_parts.append("%d|%s" % [ci, String(chunk["sig"])])
+	layout_signature = "\n".join(sig_parts).sha256_text()
+	_pending_catalog_rebuild = false
+	update_streaming(0.0)
+	generated.emit(get_stats())
+
+func _ensure_meshes() -> void:
+	for id in catalog.keys():
+		var e: Dictionary = catalog[id]
+		if not e.has("_mesh"):
+			var mesh = (e["builder"] as Callable).call()
+			if mesh == null:
+				push_warning("景物 builder 返回空网格: " + String(id))
+				continue
+			e["_mesh"] = mesh
+			SurfaceNormalManager.apply_to_mesh(mesh, e, String(e.get("plugin_id", "builtin")))
+			for surface in mesh.get_surface_count():
+				PropMeshFactory.attach_runoff(mesh.surface_get_material(surface))
+		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
+			var far_mesh = (e["builder_far"] as Callable).call()
+			if far_mesh != null:
+				e["_mesh_far"] = far_mesh
+				SurfaceNormalManager.apply_to_mesh(far_mesh, e, String(e.get("plugin_id", "builtin")))
+
+func _fingerprint() -> String:
+	var ids: Array = catalog.keys()
+	ids.sort()
+	var s := ""
+	for id in ids:
+		var e: Dictionary = catalog[id]
+		s += "%s:%.2f:%s;%s:%s;" % [String(id), float(e["weight"]), String(e["category"]), str(e["scale"]), "1" if e.has("_mesh_far") else "0"]
+	return s.sha256_text()
+
+func _ids_in_category(cat: String) -> Array:
+	var out: Array = []
+	for id in catalog.keys():
+		var e: Dictionary = catalog[id]
+		if String(e["category"]) == cat and e.has("_mesh"):
+			out.append(String(id))
+	out.sort()
+	return out
+
+func _weighted_pick(rng: RandomNumberGenerator, ids: Array) -> String:
+	if ids.is_empty():
+		return ""
+	var total := 0.0
+	for id in ids:
+		total += float(catalog[id]["weight"])
+	if total <= 0.0:
+		return ""
+	var r := rng.randf() * total
+	for id in ids:
+		r -= float(catalog[id]["weight"])
+		if r <= 0.0:
+			return String(id)
+	return String(ids[ids.size() - 1])
+
+func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
+	var sr: Vector2 = catalog[id]["scale"]
+	return rng.randf_range(sr.x, sr.y)
+
+func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D) -> void:
+	if not item_map.has(type_id):
+		item_map[type_id] = []
+	item_map[type_id].append(xf)
+
+func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d:%d:%s" % [base_seed, ci, catalog_fingerprint])
+	var s0 := float(ci) * chunk_len
+	var item_map := {}
+	var houses: Array = []
+	# 1) 用户手动指定（优先，始终生成）
+	for m in manual_list:
+		var d: Dictionary = m
+		var t := String(d.get("type", "rock"))
+		if not catalog.has(t) or not catalog[t].has("_mesh"):
+			continue
+		var ms := fposmod(float(d.get("s", 0.0)), track.length)
+		var mlat := float(d.get("lateral", 18.0))
+		var pos := track.point_at(ms, mlat, 0.0)
+		pos.y = field.height_at(pos.x, pos.z) + float(d.get("y_offset", 0.0))
+		var sc := float(d.get("scale", 1.0))
+		var rot := float(d.get("rot", 0.0))
+		var xf := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc)), pos)
+		_add_item(item_map, t, xf)
+		if String(catalog[t]["category"]) == "building":
+			houses.append(Vector2(pos.x, pos.z))
+	# 2) 建筑（低概率，随机位置，避开既有建筑）
+	var building_ids := _ids_in_category("building")
+	if not building_ids.is_empty() and rng.randf() < clampf(0.56 * density, 0.0, 0.9):
+		for b in (1 + (1 if rng.randf() < 0.25 else 0)):
+			var bs := s0 + rng.randf_range(10.0, chunk_len - 10.0)
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			var blat := side * rng.randf_range(20.0, 48.0)
+			var bp := track.point_at(bs, blat, 0.0)
+			var bxz := Vector2(bp.x, bp.z)
+			var ok := true
+			for hxz in houses:
+				if (hxz as Vector2).distance_to(bxz) < 28.0:
+					ok = false
+					break
+			if not ok:
+				continue
+			bp.y = field.height_at(bp.x, bp.z) - 0.25
+			var bt := String(building_ids[rng.randi() % building_ids.size()])
+			var bsc := _rand_scale(rng, bt)
+			var bb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(bsc, bsc, bsc))
+			_add_item(item_map, bt, Transform3D(bb, bp))
+			houses.append(bxz)
+	# 3) 近轨随机杂草/灌木/碎石（高密度，随机抖动）
+	var near_ids := _ids_in_category("near")
+	if not near_ids.is_empty():
+		var n_near := int(round(chunk_len * 0.72 * density))
+		for i in n_near:
+			var ts := s0 + rng.randf() * chunk_len
+			var tside := -1.0 if rng.randf() < 0.5 else 1.0
+			var tlat := tside * rng.randf_range(3.9, 13.5)
+			var tp := track.point_at(ts, tlat, 0.0)
+			var tg := _weighted_pick(rng, near_ids)
+			if tg == "":
+				continue
+			tp.y = field.height_at(tp.x, tp.z) - 0.03
+			var scn := _rand_scale(rng, tg)
+			var nb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scn, scn, scn))
+			_add_item(item_map, tg, Transform3D(nb, tp))
+	# 4) 随机树丛：簇中心随机 + 簇内正态随机偏移 → 自然聚散
+	var tree_ids := _ids_in_category("tree")
+	if not tree_ids.is_empty():
+		var cluster_count := int(round(rng.randf_range(2.2, 5.2) * clampf(density, 0.2, 1.6)))
+		for c in cluster_count:
+			var cs := s0 + rng.randf() * chunk_len
+			var cside := -1.0 if rng.randf() < 0.5 else 1.0
+			var clat := cside * rng.randf_range(20.0, 70.0)
+			var crad := rng.randf_range(6.0, 19.0)
+			var ccount := rng.randi_range(5, 15)
+			for k in ccount:
+				var s_off: float = rng.randfn(0.0, crad * 0.55)
+				var lat_off: float = rng.randfn(0.0, crad * 0.5)
+				var ws := s0 + fposmod(cs - s0 + s_off, chunk_len)
+				var wlat := clat + lat_off
+				if absf(wlat) < 12.5 or absf(wlat) > MAX_LATERAL:
+					continue
+				var wp := track.point_at(ws, wlat, 0.0)
+				var wxz := Vector2(wp.x, wp.z)
+				var blocked := false
+				for hxz in houses:
+					if (hxz as Vector2).distance_to(wxz) < 11.0:
+						blocked = true
+						break
+				if blocked and absf(wlat) + 14.0 <= MAX_LATERAL:
+					# 房屋附近不直接少一棵树：把候选树向外侧让开，保持自然密度与布局稳定。
+					wlat += 14.0 if wlat >= 0.0 else -14.0
+					wp = track.point_at(ws, wlat, 0.0)
+					wxz = Vector2(wp.x, wp.z)
+					blocked = false
+					for hxz in houses:
+						if (hxz as Vector2).distance_to(wxz) < 11.0:
+							blocked = true
+							break
+				if blocked or field.slope_at(wp.x, wp.z) > 0.62:
+					continue
+				wp.y = field.height_at(wp.x, wp.z) - 0.08
+				var tt := _weighted_pick(rng, tree_ids)
+				if tt == "":
+					continue
+				var sct := _rand_scale(rng, tt)
+				var tb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sct, sct, sct))
+				_add_item(item_map, tt, Transform3D(tb, wp))
+		# 5) 稀疏孤树/孤石，补足随机性
+		var n_single := int(round(rng.randf_range(4.0, 11.0) * density))
+		for i in n_single:
+			var ss := s0 + rng.randf() * chunk_len
+			var sside := -1.0 if rng.randf() < 0.5 else 1.0
+			var slat := sside * rng.randf_range(13.0, 54.0)
+			var sp := track.point_at(ss, slat, 0.0)
+			var sxz := Vector2(sp.x, sp.z)
+			var blk := false
+			for hxz in houses:
+				if (hxz as Vector2).distance_to(sxz) < 11.0:
+					blk = true
+					break
+			if blk and absf(slat) + 14.0 <= MAX_LATERAL:
+				slat += 14.0 if slat >= 0.0 else -14.0
+				sp = track.point_at(ss, slat, 0.0)
+				sxz = Vector2(sp.x, sp.z)
+				blk = false
+				for hxz in houses:
+					if (hxz as Vector2).distance_to(sxz) < 11.0:
+						blk = true
+						break
+			if blk or field.slope_at(sp.x, sp.z) > 0.66:
+				continue
+			sp.y = field.height_at(sp.x, sp.z) - 0.08
+			var st := _weighted_pick(rng, tree_ids)
+			if st == "":
+				continue
+			var scs := _rand_scale(rng, st)
+			var sb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scs, scs, scs))
+			_add_item(item_map, st, Transform3D(sb, sp))
+	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。
+	var pad_margin := 0.8
+	var pad_blend := 7.0
+	for t in item_map.keys():
+		if not catalog.has(t):
+			continue
+		var pe: Dictionary = catalog[t]
+		if String(pe.get("category", "")) != "building":
+			continue
+		var pm = pe.get("_mesh")
+		if not (pm is Mesh):
+			continue
+		var ab: AABB = (pm as Mesh).get_aabb()
+		var reach_x := maxf(absf(ab.position.x), absf(ab.end.x))
+		var reach_z := maxf(absf(ab.position.z), absf(ab.end.z))
+		var base_radius := sqrt(reach_x * reach_x + reach_z * reach_z)
+		for xf_item in (item_map[t] as Array):
+			var bxf: Transform3D = xf_item
+			var bo := bxf.origin
+			var bscale := maxf(bxf.basis.x.length(), bxf.basis.z.length())
+			building_pads.append({
+				"x": bo.x, "z": bo.z,
+				"y": field.height_at(bo.x, bo.z),
+				"radius": base_radius * bscale + pad_margin,
+				"blend": pad_blend,
+			})
+	# 建节点：每种景物一个 MultiMeshInstance3D
+	var root := Node3D.new()
+	root.name = "Chunk_%02d" % ci
+	add_child(root)
+	var count := 0
+	var sig_parts := PackedStringArray()
+	var layout: Array = []
+	var keys: Array = item_map.keys()
+	keys.sort()
+	for t in keys:
+		var list: Array = item_map[t]
+		if list.is_empty():
+			continue
+		var entry: Dictionary = catalog[t]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = entry["_mesh"]
+		mm.instance_count = list.size()
+		var has_far := entry.has("_mesh_far")
+		var mm_far: MultiMesh = null
+		if has_far:
+			mm_far = MultiMesh.new()
+			mm_far.transform_format = MultiMesh.TRANSFORM_3D
+			mm_far.mesh = entry["_mesh_far"]
+			mm_far.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+			if mm_far != null:
+				mm_far.set_instance_transform(i, list[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "MM_" + String(t)
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(entry["shadow"]) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if has_far:
+			mmi.visibility_range_end = 250.0
+			mmi.visibility_range_end_margin = 32.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		else:
+			mmi.visibility_range_end = 620.0
+			mmi.visibility_range_end_margin = 60.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		root.add_child(mmi)
+		# 建筑插件也可在 Mesh 上声明成对的 rain_eaves 局部端点。
+		if mm.mesh.has_meta("rain_eaves"):
+			var edges: PackedVector3Array = mm.mesh.get_meta("rain_eaves")
+			for xf: Transform3D in list:
+				for j in range(0, edges.size() - 1, 2):
+					rain_eaves.append({"owner": mmi, "a": xf * edges[j], "b": xf * edges[j+1], "acc": 0.0})
+		if mm_far != null:
+			var mmi_far := MultiMeshInstance3D.new()
+			mmi_far.name = "MM_%s_LOD1" % String(t)
+			mmi_far.multimesh = mm_far
+			mmi_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi_far.visibility_range_begin = 218.0
+			mmi_far.visibility_range_begin_margin = 32.0
+			mmi_far.visibility_range_end = 620.0
+			mmi_far.visibility_range_end_margin = 60.0
+			mmi_far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			root.add_child(mmi_far)
+		count += list.size()
+		for xf in list:
+			layout.append({"type": String(t), "transform": xf})
+			var o: Vector3 = (xf as Transform3D).origin
+			var sc = (xf as Transform3D).basis.get_scale().x
+			sig_parts.append("%s:%.2f,%.2f,%.2f,%.2f" % [String(t), o.x, o.y, o.z, sc])
+	return {"index": ci, "start_s": s0, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true}
+
+func update_streaming(ref_s: float) -> void:
+	if track == null or chunks.is_empty():
+		return
+	var half := track.length * 0.5
+	var ac := 0
+	var ai := 0
+	for c in chunks:
+		var center := float(c["start_s"]) + chunk_len * 0.5
+		var dist := absf(wrapf(center - ref_s, -half, half))
+		var vis := dist < ACTIVE_METERS + chunk_len * 0.5
+		if bool(c["active"]) != vis:
+			c["active"] = vis
+			(c["root"] as Node3D).visible = vis
+		if vis:
+			ac += 1
+			ai += int(c["count"])
+	last_active_chunks = ac
+	last_active_instances = ai
+
+func get_stats() -> Dictionary:
+	var per_type := {}
+	for id in catalog.keys():
+		per_type[String(id)] = 0
+	for c in chunks:
+		var root: Node3D = c["root"]
+		for child in root.get_children():
+			if child is MultiMeshInstance3D:
+				var mmi := child as MultiMeshInstance3D
+				var name := String(mmi.name)
+				if name.begins_with("MM_") and not name.ends_with("_LOD1"):
+					per_type[name.substr(3)] = int(per_type.get(name.substr(3), 0)) + mmi.multimesh.instance_count
+	return {
+		"seed": base_seed,
+		"chunks": chunks.size(),
+		"active_chunks": last_active_chunks,
+		"total_instances": total_instances,
+		"active_instances": last_active_instances,
+		"signature": layout_signature,
+		"catalog": catalog.keys(),
+		"per_type": per_type,
+		"track_length": track.length if track != null else 0.0,
+	}
+

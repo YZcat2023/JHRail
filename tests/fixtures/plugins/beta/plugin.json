@@ -1,0 +1,1 @@
+{"id":"beta","name":"Beta","version":"1.0.0","api_version":1,"description":"fixture beta depends alpha","entry":"plugin.gd","dependencies":["alpha"],"default_enabled":true}

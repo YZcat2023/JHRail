@@ -1,0 +1,1 @@
+{"id":"gamma","name":"Gamma","version":"1.0.0","api_version":1,"description":"fixture gamma default disabled","entry":"plugin.gd","dependencies":["alpha"],"default_enabled":false}

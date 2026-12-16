@@ -1,0 +1,818 @@
+class_name WeatherSystem
+extends Node3D
+## 天气渲染系统：把 WeatherModel 的状态映射到天空/太阳/环境光/雾/体积雾/云层/雨雪粒子/闪电，
+## 3D 闪电实体采用第三方 UltimateWeather3D 的 LightningBolt（MIT，见 src/weather/lightning/）：
+## model.lightning_count 增加时在相机前方落雷（主干 + 分支 + 局部 OmniLight 爆闪），与全局 flash 光照叠加。
+## 并驱动雨滴撞击表现（RainImpacts：落地水花、涟漪、车顶溅水、檐口滴水）、地面积水层（PuddleLayer：随机水洼/水面反射/雨滴波纹）与司机室挡风玻璃雨滴。
+## 同时负责把大气状态（湿轨、积雪、霜）暴露给主程序去驱动材质与列车黏着。
+
+var model: WeatherModel
+var env: Environment
+var sky_mat: PhysicalSkyMaterial
+var sky_dusk_mat: ProceduralSkyMaterial
+var _sky_uses_procedural := false
+var world_env: WorldEnvironment
+var sun: DirectionalLight3D
+## 第三方体积云：SunshineClouds3（MIT，addons/SunshineClouds3，Godot 4.8 Forward+ 合成器效果）。
+## 光线步进体积云 + 预计算大气散射；云量/密度/云色/风全部参数化，由 _apply_clouds3() 每帧按天气驱动。
+## 只画云（skybox_enabled=false），天空仍由 JHRail 自己的 PhysicalSkyMaterial / 晨昏程序化天空负责。
+var clouds3: SunshineClouds3
+var clouds_driver: SunshineClouds3Driver
+var _clouds3_layer: CloudLayer
+var _clouds3_light: CloudDirectionalLightSettings
+var _clouds3_comp: Compositor
+var rain_particles: GPUParticles3D
+var snow_particles: GPUParticles3D
+var impacts: RainImpacts
+var puddles: PuddleLayer
+var lightning_root: Node3D
+var _lightning_rng := RandomNumberGenerator.new()
+var _terrain_field: TerrainField
+var _last_lightning_count: int = 0
+var windshield_layer: CanvasLayer
+var windshield_mat: ShaderMaterial
+var elapsed: float = 0.0
+var camera: Camera3D
+var mist := FogVolume.new()
+var mist_mat := ShaderMaterial.new()
+## 雾天轮廓柔化 pass（屏幕空间多次散射近似；见 fog_soften.gdshader）
+var fog_soft_quad: MeshInstance3D
+var fog_soft_mat: ShaderMaterial
+var drift := Vector2.ZERO
+var mist_factor := 0.0
+var beam_scatter := 0.0
+
+# Independent stream: gusts must not change weather events or rotate the cloud map.
+var _gust_rng := RandomNumberGenerator.new()
+var _gust_time := 0.0
+var _gust_angle := 0.0
+var _gust_target := 0.0
+var _gust_gain := 1.0
+var _gain_target := 1.0
+
+func _advance_gust(dt: float) -> void:
+	_gust_time -= dt
+	if _gust_time <= 0.0:
+		_gust_time = _gust_rng.randf_range(1.2, 4.2)
+		_gust_target = _gust_rng.randf_range(-1.25, 1.25)
+		_gain_target = _gust_rng.randf_range(0.58, 1.22)
+	var weight := 1.0 - exp(-1.55 * dt)
+	_gust_angle = lerpf(_gust_angle, _gust_target, weight)
+	_gust_gain = lerpf(_gust_gain, _gain_target, weight)
+
+var _view_mode: int = 0
+var _train: Node3D
+var _last_train_pos := Vector3.ZERO
+var _has_last_train := false
+var _train_vel := Vector3.ZERO
+
+# 挡风玻璃雨滴状态（雨刷相位由 TrainNode 实际动画统一提供，保证玻璃清洁扇形与 3D 雨刷同步）
+var _ws_wet: float = 0.0
+var _ws_since: float = 9.0
+var _ws_last_stroke: int = -1
+var _ws_wipe_active: bool = false
+var _ws_wipe_lo: float = -0.96
+var _ws_wipe_hi: float = 0.96
+var _ws_wipe_edge: float = 0.0
+const WIPER_FROM_DEG := -55.0
+const WIPER_TO_DEG := 55.0
+
+func setup(p_model: WeatherModel) -> void:
+	model = p_model
+	_build()
+
+func attach_world(p_track: TrackPath, p_train: Node3D, _p_field: Variant = null) -> void:
+	_train = p_train
+	_has_last_train = false
+	var pf: TerrainField = _p_field as TerrainField
+	_terrain_field = pf
+	if impacts != null:
+		impacts.attach_world(p_track, p_train, pf)
+	if puddles != null:
+		puddles.build_for_track(p_track, pf)
+
+func set_terrain(p_field: TerrainField) -> void:
+	_terrain_field = p_field
+	if impacts != null:
+		impacts.set_terrain(p_field)
+	if puddles != null:
+		puddles.set_terrain(p_field)
+
+func _build() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = Sky.new()
+	# 官方文档：ProceduralSkyMaterial 便宜但“unrealistic”；写实程序化天空用 PhysicalSkyMaterial（Preetham 日光大气散射）。
+	sky_mat = PhysicalSkyMaterial.new()
+	sky_mat.use_debanding = true
+	sky_mat.sun_disk_scale = 1.0
+	# PhysicalSkyMaterial 在太阳低于地平线时输出全黑（实测），所以晨昏/夜空另备一份程序化渐变材质，
+	# 在 _apply 里按太阳高度切换。
+	sky_dusk_mat = ProceduralSkyMaterial.new()
+	sky_dusk_mat.sky_curve = 0.12
+	sky_dusk_mat.ground_curve = 0.08
+	sky_dusk_mat.sun_angle_max = 2.0
+	sky_dusk_mat.sun_curve = 0.18
+	env.sky.sky_material = sky_mat
+	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.8
+	# ACES：实测在 PhysicalSkyMaterial 上比 AgX 更能保住晴天天空的蓝色（AgX 在本项目亮度区间明显发灰）。
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.22
+	env.glow_bloom = 0.025
+	env.ssao_enabled = true
+	env.ssao_radius = 1.6
+	env.ssao_intensity = 2.2
+	env.ssr_enabled = true
+	env.ssr_max_steps = 32
+	env.ssr_fade_in = 0.2
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.3
+	env.fog_enabled = true
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_length = 220.0
+	env.volumetric_fog_detail_spread = 2.0
+	env.volumetric_fog_anisotropy = 0.45
+	env.volumetric_fog_ambient_inject = 0.22
+	env.volumetric_fog_sky_affect = 0.10
+	env.volumetric_fog_gi_inject = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.12
+	world_env = WorldEnvironment.new()
+	world_env.name = "WorldEnvironment"
+	world_env.environment = env
+	add_child(world_env)
+
+	# Cover the full fog range. Only the sampling bounds follow the camera.
+	mist.name = "GroundMist"
+	# FogVolume.shape 默认即 BOX(3)。采样范围随相机移动，覆盖近中景雾团；密度场用世界坐标，不随相机漂移。
+	mist.size = Vector3(440, 96, 440)
+	mist_mat.shader = preload("res://src/weather/mist.gdshader")
+	mist.material = mist_mat
+	add_child(mist)
+
+	# 雾天轮廓柔化：原生雾之后按视距做渐进模糊，让雾里的物体轮廓真正变虚（近景半径 0）。
+	fog_soft_mat = ShaderMaterial.new()
+	fog_soft_mat.shader = preload("res://src/weather/fog_soften.gdshader")
+	fog_soft_mat.render_priority = 127
+	var soft_mesh := QuadMesh.new()
+	soft_mesh.size = Vector2(2.0, 2.0)
+	fog_soft_quad = MeshInstance3D.new()
+	fog_soft_quad.name = "FogSoftenPass"
+	fog_soft_quad.mesh = soft_mesh
+	fog_soft_quad.material_override = fog_soft_mat
+	fog_soft_quad.extra_cull_margin = 16384.0
+	fog_soft_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fog_soft_quad.visible = false
+	add_child(fog_soft_quad)
+
+	sun = DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.shadow_enabled = true
+	sun.light_angular_distance = 0.53
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_max_distance = 230.0
+	sun.directional_shadow_fade_start = 0.85
+	sun.directional_shadow_split_1 = 0.055
+	sun.shadow_bias = 0.035
+	sun.shadow_normal_bias = 0.65
+	sun.shadow_blur = 0.9
+	add_child(sun)
+
+	_build_clouds3()
+
+	rain_particles = _make_precipitation(false)
+	add_child(rain_particles)
+	snow_particles = _make_precipitation(true)
+	add_child(snow_particles)
+
+	impacts = RainImpacts.new()
+	impacts.name = "RainImpacts"
+	add_child(impacts)
+	impacts.setup(model, null, null)
+
+	puddles = PuddleLayer.new()
+	add_child(puddles)
+
+	lightning_root = Node3D.new()
+	lightning_root.name = "LightningStrikes"
+	add_child(lightning_root)
+	_last_lightning_count = model.lightning_count if model != null else 0
+
+	_build_windshield()
+	_apply()
+
+func _build_clouds3() -> void:
+	# 第三方 SunshineClouds3（MIT，https://github.com/Bonkahe/SunshineClouds3，addons/SunshineClouds3）。
+	# 它在 Godot 4.8 Forward+ 里以 CompositorEffect（计算着色器）跑体积云与大气；默认参数取自上游客厅 demo。
+	clouds3 = SunshineClouds3.new()
+	clouds3.layers = [CloudLayer.new()]
+	_clouds3_layer = clouds3.layers[0]
+	clouds3.coverage = 0.5
+	clouds3.density = 0.6
+	# 天空仍用 JHRail 自己的 PhysicalSkyMaterial / 晨昏程序化天空；大气的预计算散射仍参与云的光照。
+	clouds3.skybox_enabled = false
+	clouds3.atmosphere_enabled = true
+	clouds3.reflections_enabled = false
+	# 原版 Godot 没有 directional light projector，第三方会自动回退屏幕空间云影；这里直接选屏幕空间
+	clouds3.cloud_shadows = true
+	clouds3.cloud_shadow_mode = 1  # Screen Space（对照 @export_enum "Screen Space:1"）
+	clouds3.cloud_shadow_strength = 0.32
+	clouds3.cloud_shadow_update_interval = 12
+	# 体素高度：草甸在 0 m 上下，云底 1400 m、云顶 5200 m（比 demo 的 2000..7000 略低，地平线附近更有层次）
+	_clouds3_layer.cloud_floor = 1400.0
+	_clouds3_layer.cloud_ceiling = 5200.0
+	# 单层基准覆盖率置 1，让每层的有效覆盖完全等于全局 clouds3.coverage(0..1)；
+	# 否则 0.581 * 0.94 在最厚处也只有 ~0.55，阈值过高只会剩下薄薄一层碎云，撑不起阴雨雪满云盖。
+	_clouds3_layer.cloud_coverage = 1.0
+	var comp := Compositor.new()
+	comp.compositor_effects = [clouds3]
+	_clouds3_comp = comp
+	world_env.compositor = comp
+	clouds_driver = SunshineClouds3Driver.new()
+	clouds_driver.name = "SunshineCloudsDriver"
+	clouds_driver.clouds_resource = clouds3
+	clouds_driver.world_environment = world_env
+	clouds_driver.iterate_wind_in_game = true
+	clouds_driver.transition_speed = 0.5
+	clouds_driver.wind_scale = 0.3
+	add_child(clouds_driver)
+	_clouds3_light = clouds_driver.add_directional_light(sun)
+	# 太阳颜色/能量由 JHRail 天气模型自己算（晨昏变暖、阴雨变暗、闪电爆闪），禁止驱动覆盖 light_color
+	_clouds3_light.drive_light_color = false
+	_clouds3_light.energy_multiplier = 1.0
+
+func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: float, storm: float, flash: float, low: float, day: float, wv: Vector2, wind: float, fog_k: float = 0.0) -> void:
+	if clouds3 == null or clouds_driver == null:
+		return
+	# 云量：晴(cloud=0.04)→几乎无云；多云(0.34)→散云；阴(0.86)→接近满云盖；雨雪→满云盖
+	# （层 cloud_coverage=1，所以这里就是有效覆盖率：阴 0.86≈0.84，雨雪≈0.96~1.0）
+	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
+	# 密度：云量越高越厚；雨雪再加厚压暗（全局 density 会乘到每层 density 上）
+	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
+	clouds3.coverage = cov
+	clouds3.density = dens
+	# 阴/雨/雪天不用第三方体积云合成器接管天空：它的布鲁内特大气会把整个天空染成深蓝。
+	# 直接摘掉合成器，让 JHRail 自己的程序化灰白雨幕天空（env.sky）与原光照完整生效。
+	# 浓雾天也用程序化灰白天空并摘掉第三方云合成器（ProceduralSky 下它会失去云层表现，只剩一片蓝）。
+	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5
+	var want_comp := null if use_gray_sky else _clouds3_comp
+	if world_env != null and world_env.compositor != want_comp:
+		world_env.compositor = want_comp
+	# 云色：直接决定云的受光色（不再乘昼夜，亮度交给下面的灯光归一化统一控制）
+	var tint := Color(1.0, 1.0, 1.0)
+	tint = tint.lerp(Color(0.86, 0.89, 0.93), overcast_k * 0.85)
+	tint = tint.lerp(Color(0.62, 0.66, 0.72), precip_k * 0.75)
+	tint = tint.lerp(Color(1.0, 0.72, 0.50), low * 0.55 * (1.0 - precip_k * 0.7))
+	tint = tint.lerp(Color(0.88, 0.93, 1.0), flash * 0.85)
+	clouds3.cloud_tint = tint
+	# 阴雨雪时 JHRail 把太阳直射压得很低（sun 0.17~0.42），但体积云还需要足够光才能看出体积与层次：
+	# 按“目标云受光强度 / 当前太阳有效能量”反推 CloudDirectionalLightSettings.energy_multiplier。
+	if _clouds3_light != null:
+		var sun_eff := maxf(sun.light_energy * sun.light_volumetric_fog_energy, 0.02)
+		var day_k := clampf(day, 0.0, 1.0)
+		var target_sun := lerpf(0.06, 1.0, day_k) * lerpf(1.08, 0.88, overcast_k)
+		target_sun *= lerpf(1.0, 0.66, precip_k) * lerpf(1.0, 1.35, low * (1.0 - overcast_k))
+		_clouds3_light.energy_multiplier = clampf(target_sun / sun_eff, 0.05, 16.0)
+	# 风向/风速：第三方 driver 会把方向缓动过去，并把 wind_scale*0.05 当作噪声流动速度系数
+	clouds_driver.wind_scale = 0.15 + wind * 1.15
+	clouds_driver.wind_direction = Vector3(wv.x, 0.0, wv.y)
+
+func _build_windshield() -> void:
+	windshield_layer = CanvasLayer.new()
+	windshield_layer.name = "WindshieldRainLayer"
+	windshield_layer.layer = 5
+	windshield_layer.visible = false
+	add_child(windshield_layer)
+	var rect := ColorRect.new()
+	rect.name = "WindshieldRain"
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	windshield_mat = ShaderMaterial.new()
+	windshield_mat.shader = load("res://src/weather/windshield_rain.gdshader")
+	windshield_mat.set_shader_parameter("rain", 0.0)
+	windshield_mat.set_shader_parameter("since_wipe", 9.0)
+	windshield_mat.set_shader_parameter("wipe_active", 0.0)
+	windshield_mat.set_shader_parameter("wipe_lo", deg_to_rad(-55.0))
+	windshield_mat.set_shader_parameter("wipe_hi", deg_to_rad(55.0))
+	windshield_mat.set_shader_parameter("wipe_edge", 0.0)
+	windshield_mat.set_shader_parameter("wipe_strength", 0.96)
+	windshield_mat.set_shader_parameter("aspect", 1.7777)
+	windshield_mat.set_shader_parameter("drop_scale", 11.0)
+	rect.material = windshield_mat
+	windshield_layer.add_child(rect)
+
+func prime_precipitation(amount: float = 1.0) -> void:
+	# 截图/快进用：直接进入“已下了一段时间雨”的湿润状态
+	_ws_wet = clampf(amount, 0.0, 1.0) * 1.4
+	_ws_wet = clampf(_ws_wet, 0.0, 1.0)
+	_ws_since = 9.0
+	_ws_last_stroke = -1
+	_ws_wipe_active = false
+	if impacts != null:
+		impacts.prime_precipitation(amount)
+	if model != null:
+		model.standing_water = maxf(model.standing_water, clampf(amount, 0.0, 1.0) * 0.92)
+
+func update(dt: float) -> void:
+	if model == null:
+		return
+	elapsed += dt
+	model.update(dt)
+	_maybe_spawn_lightning()
+	drift += model.wind_vector() * float(model.current.get("wind", 0.0)) * dt * 5.0
+	_advance_gust(dt)
+	_update_train_velocity(dt)
+	_apply()
+	if impacts != null:
+		var rain_now := float(model.current.get("rain", 0.0))
+		var snow_now := float(model.current.get("snow", 0.0))
+		var wind_now := float(model.current.get("wind", 0.0))
+		impacts.step(dt, rain_now, snow_now, wind_now * _gust_gain, model.wind_vector().rotated(_gust_angle), camera, _train_vel)
+	_update_puddles()
+	_update_windshield(dt)
+
+func _maybe_spawn_lightning() -> void:
+	if model == null:
+		return
+	if model.lightning_count > _last_lightning_count:
+		_last_lightning_count = model.lightning_count
+		_spawn_lightning_strike()
+
+func _spawn_lightning_strike() -> void:
+	if lightning_root == null:
+		return
+	var cam: Camera3D = camera
+	if cam == null or not is_instance_valid(cam):
+		var vp := get_viewport()
+		cam = vp.get_camera_3d() if vp != null else null
+	if cam == null or not is_instance_valid(cam):
+		return
+	var rng := _lightning_rng
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		fwd = Vector3(0.0, 0.0, -1.0)
+	fwd = fwd.normalized()
+	var right := cam.global_transform.basis.x
+	right.y = 0.0
+	if right.length() < 0.01:
+		right = fwd.cross(Vector3.UP).normalized()
+	if right.length() < 0.01:
+		right = Vector3.RIGHT
+	right = right.normalized()
+	# 落点：以「相机 → 列车」轴线为基准做侧向偏移，横向至少离车/轨 75 m 以上，
+	# 避免闪电落在列车车顶、车头正前方或轨道走廊上；同时保持落点在地形范围内。
+	var lane_axis := fwd
+	if _train != null and is_instance_valid(_train):
+		var to_train := _train.global_position - cam.global_position
+		to_train.y = 0.0
+		if to_train.length() > 4.0:
+			lane_axis = to_train.normalized()
+	var lane_side := Vector3(lane_axis.z, 0.0, -lane_axis.x).normalized()
+	var bounds_min := -TerrainField.HALF + 20.0
+	var bounds_max := TerrainField.HALF - 20.0
+	var safe_side := 75.0
+	var dist := rng.randf_range(140.0, 360.0)
+	var hit := Vector3.ZERO
+	var picked := false
+	for _attempt in 10:
+		dist = rng.randf_range(140.0, 360.0)
+		var side_sign := 1.0 if rng.randf() > 0.5 else -1.0
+		var lateral := maxf(safe_side, dist * rng.randf_range(0.30, 0.52)) * side_sign
+		var cand := cam.global_position + lane_axis * dist + lane_side * lateral
+		if cand.x < bounds_min or cand.x > bounds_max or cand.z < bounds_min or cand.z > bounds_max:
+			continue
+		hit = cand
+		picked = true
+		break
+	if not picked:
+		# 兜底：相机→列车轴线侧向 75 m 外取点，再夹进地形范围。
+		var side_sign2 := 1.0 if rng.randf() > 0.5 else -1.0
+		hit = cam.global_position + lane_axis * 140.0 + lane_side * (safe_side * side_sign2)
+		hit.x = clampf(hit.x, bounds_min, bounds_max)
+		hit.z = clampf(hit.z, bounds_min, bounds_max)
+		dist = Vector2(hit.x - cam.global_position.x, hit.z - cam.global_position.z).length()
+	var ground_y := 0.0
+	if _terrain_field != null:
+		ground_y = _terrain_field.height_at(hit.x, hit.z)
+	elif _train != null and is_instance_valid(_train):
+		ground_y = _train.global_position.y - 0.6
+	var end_pos := Vector3(hit.x, ground_y + 1.0, hit.z)
+	var height := rng.randf_range(190.0, 330.0)
+	var top_pos := end_pos + Vector3(rng.randf_range(-45.0, 45.0), height, rng.randf_range(-45.0, 45.0))
+	var main_width := clampf(dist * 0.009, 2.2, 4.0)
+	_spawn_lightning_bolt(top_pos, end_pos, 24, 6.5, main_width)
+	# 分支：从主干 30%–72% 处岔出，朝侧下方延伸（沿用同一第三方 LightningBolt，仅参数不同）。
+	var axis := end_pos - top_pos
+	var main_dir := axis.normalized()
+	var main_len := axis.length()
+	var branch_count := rng.randi_range(1, 3)
+	for _i in branch_count:
+		var t := rng.randf_range(0.30, 0.72)
+		var branch_start := top_pos + axis * t + Vector3(rng.randf_range(-3.0, 3.0), 0.0, rng.randf_range(-3.0, 3.0))
+		var branch_len := main_len * rng.randf_range(0.22, 0.45)
+		var branch_end := branch_start + main_dir * branch_len * rng.randf_range(0.5, 0.85) \
+			+ right * (rng.randf_range(0.35, 0.9) * branch_len * (1.0 if rng.randf() > 0.5 else -1.0)) \
+			+ Vector3(rng.randf_range(-6.0, 6.0), rng.randf_range(-10.0, 4.0), rng.randf_range(-6.0, 6.0))
+		_spawn_lightning_bolt(branch_start, branch_end, 14, 4.2, main_width * 0.55)
+	# 落点附近的局部照亮：短促爆闪后衰减并自毁（全局 flash 光照仍由 _apply 负责）。
+	var flash_light := OmniLight3D.new()
+	flash_light.name = "LightningFlashLight"
+	flash_light.light_color = Color(0.78, 0.86, 1.0)
+	flash_light.light_energy = 0.0
+	flash_light.omni_range = 520.0
+	flash_light.omni_attenuation = 1.0
+	flash_light.shadow_enabled = false
+	lightning_root.add_child(flash_light)
+	flash_light.global_position = end_pos + Vector3(0.0, 45.0, 0.0)
+	var tween := flash_light.create_tween()
+	tween.tween_property(flash_light, "light_energy", 140.0, 0.04)
+	tween.tween_property(flash_light, "light_energy", 0.0, 0.26)
+	tween.tween_callback(flash_light.queue_free)
+
+func _spawn_lightning_bolt(from_pos: Vector3, to_pos: Vector3, segments: int, jaggedness: float, width: float) -> void:
+	var bolt := LightningBolt.new()
+	bolt.name = "LightningBolt"
+	lightning_root.add_child(bolt)
+	bolt.generate(from_pos, to_pos, segments, jaggedness, width)
+
+func _update_puddles() -> void:
+	if puddles == null or model == null:
+		return
+	var rain_now := float(model.current.get("rain", 0.0))
+	var snow_now := float(model.current.get("snow", 0.0))
+	var liquid := RainImpacts.liquid_amount(rain_now, snow_now)
+	puddles.update_state(
+		model.standing_water, liquid, model.wetness, elapsed, camera,
+		model.wind_vector(), model.daylight(model.time_hours)
+	)
+
+func _update_train_velocity(dt: float) -> void:
+	if _train == null or not is_instance_valid(_train) or not _train.is_inside_tree():
+		_train_vel = Vector3.ZERO
+		return
+	# 直接读取 TrainSim.v 与车体前向（-Z），速度变化当帧生效；否则位置差分在切视角/瞬移后会滞后。
+	var sim_obj: Variant = _train.get("sim")
+	if sim_obj != null:
+		var fwd := -_train.global_transform.basis.z
+		if fwd.length_squared() < 1e-6:
+			fwd = Vector3.FORWARD
+		var v := fwd.normalized() * float(sim_obj.get("v"))
+		if v.length() > 60.0:
+			v = v.normalized() * 60.0
+		_train_vel = v
+		_last_train_pos = _train.global_position
+		_has_last_train = true
+		return
+	var p := _train.global_position
+	if _has_last_train:
+		var v2 := (p - _last_train_pos) / maxf(dt, 0.001)
+		if v2.length() > 60.0:
+			v2 = v2.normalized() * 60.0
+		_train_vel = _train_vel.lerp(v2, 0.5)
+	else:
+		_train_vel = Vector3.ZERO
+		_has_last_train = true
+	_last_train_pos = p
+
+func _update_windshield(dt: float) -> void:
+	var rain_now := float(model.current.get("rain", 0.0))
+	var snow_now := float(model.current.get("snow", 0.0))
+	var liquid := clampf(rain_now * clampf(1.0 - clampf(snow_now, 0.0, 1.0) * 1.1, 0.0, 1.0), 0.0, 1.0)
+	_ws_wet = move_toward(_ws_wet, clampf(liquid * 1.4, 0.0, 1.0), dt / (3.0 if liquid > 0.05 else 9.0))
+
+	var wi := {
+		"active": false, "gain": 0.0, "phase": 0.0, "angle_deg": 0.0,
+		"rest_deg": 0.0, "from_deg": WIPER_FROM_DEG, "to_deg": WIPER_TO_DEG,
+	}
+	if _train != null and is_instance_valid(_train) and _train.has_method("get_wiper_state"):
+		var got: Variant = _train.get_wiper_state()
+		if got is Dictionary:
+			wi = got
+	var gain := clampf(float(wi.get("gain", 0.0)), 0.0, 1.0)
+	var wiping := bool(wi.get("active", false)) and gain > 0.01 and _ws_wet > 0.03
+	if wiping:
+		var phase := float(wi.get("phase", 0.0))
+		var stroke := int(floor(phase * 2.0))
+		if _ws_last_stroke < 0 or stroke != _ws_last_stroke:
+			_ws_since = 0.0
+		_ws_last_stroke = stroke
+	else:
+		_ws_last_stroke = -1
+	_ws_since = minf(_ws_since + dt, 9.0)
+
+	# 3D 雨刷绕本地 X 正角 = 车体左侧；窗面雨滴着色器约定「向下为 0、向右为正」，故取负。
+	var rest_deg := float(wi.get("rest_deg", 0.0))
+	var a_from := -(rest_deg + float(wi.get("from_deg", WIPER_FROM_DEG)) * gain)
+	var a_to := -(rest_deg + float(wi.get("to_deg", WIPER_TO_DEG)) * gain)
+	_ws_wipe_lo = deg_to_rad(minf(a_from, a_to))
+	_ws_wipe_hi = deg_to_rad(maxf(a_from, a_to))
+	_ws_wipe_edge = deg_to_rad(-float(wi.get("angle_deg", 0.0)))
+	_ws_wipe_active = wiping
+
+	if windshield_mat != null:
+		windshield_mat.set_shader_parameter("rain", clampf(_ws_wet, 0.0, 1.0))
+		windshield_mat.set_shader_parameter("since_wipe", _ws_since)
+		windshield_mat.set_shader_parameter("wipe_active", 1.0 if _ws_wipe_active else 0.0)
+		windshield_mat.set_shader_parameter("wipe_lo", _ws_wipe_lo)
+		windshield_mat.set_shader_parameter("wipe_hi", _ws_wipe_hi)
+		windshield_mat.set_shader_parameter("wipe_edge", _ws_wipe_edge)
+		windshield_mat.set_shader_parameter("wipe_strength", 0.96)
+	if _train != null and is_instance_valid(_train) and _train.has_method("update_window_rain"):
+		_train.update_window_rain(
+			clampf(_ws_wet, 0.0, 1.0), _train_vel.length(), elapsed,
+			_ws_wipe_active, _ws_wipe_lo, _ws_wipe_hi, _ws_wipe_edge, _ws_since
+		)
+	_refresh_windshield_visible()
+
+func _refresh_windshield_visible() -> void:
+	if windshield_layer != null:
+		windshield_layer.visible = (_view_mode == 1) and _ws_wet > 0.02
+
+func update_view(cam: Camera3D, view_mode: int = -1) -> void:
+	if view_mode >= 0:
+		_view_mode = view_mode
+	camera = cam
+	if cam == null:
+		return
+	var cp := cam.global_position
+	if puddles != null:
+		puddles.set_camera(cp)
+	var rail_y := _train.global_position.y if _train != null else 0.0
+	mist.global_position = Vector3(cp.x, rail_y, cp.z)
+	mist_mat.set_shader_parameter("rail_y", rail_y)
+	mist_mat.set_shader_parameter("cam_pos", cp)
+	if rain_particles != null:
+		# 雨滴只在相机 4 m 内可见：发射盒贴着相机上方，滴子在离开可见球之前就落进来，
+		# 否则高速行进时滴子降下来时早已被甩在身后 10 多米外。
+		rain_particles.global_position = cp + Vector3(0.0, 2.6, 0.0)
+	if snow_particles != null:
+		snow_particles.global_position = cp + Vector3(0.0, 9.0, 0.0)
+	var interior_view := _view_mode == 4
+	if rain_particles != null:
+		rain_particles.visible = not interior_view
+	if snow_particles != null:
+		snow_particles.visible = not interior_view
+	if impacts != null and impacts.has_method("set_view_hidden"):
+		impacts.set_view_hidden(interior_view)
+	_refresh_windshield_visible()
+
+func _apply() -> void:
+	var p := model.current
+	var hour := model.time_hours
+	var cloud := clampf(float(p.get("cloud", 0.0)), 0.0, 1.0)
+	var rain := float(p.get("rain", 0.0))
+	var snow := float(p.get("snow", 0.0))
+	var wind := clampf(float(p.get("wind", 0.0)), 0.0, 1.0)
+	var sun_factor := float(p.get("sun", 1.0))
+	var flash := clampf(model.flash, 0.0, 1.0)
+	var sun_dir := model.sun_direction(hour)
+	var day := model.daylight(hour)
+	var sin_elev := sin(deg_to_rad(model.sun_elevation_deg(hour)))
+	var low := clampf(1.0 - absf(sin_elev) * 4.0, 0.0, 1.0) * (1.0 if sin_elev > -0.3 else 0.0)
+	var wv := model.wind_vector()
+
+	# --- 天空：白天用 PhysicalSkyMaterial（Preetham 大气散射），日落后切回程序化晨昏/夜空 ---
+	# top/hor 同时用于程序化晨昏天空、云层地平线、雾色与天空下半球地面色。
+	var day_top := Color(0.09, 0.29, 0.72)
+	var day_hor := Color(0.66, 0.79, 0.94)
+	var dusk_top := Color(0.16, 0.20, 0.42)
+	var dusk_hor := Color(0.96, 0.52, 0.28)
+	var night_top := Color(0.008, 0.012, 0.035)
+	var night_hor := Color(0.025, 0.035, 0.07)
+	var top := night_top.lerp(day_top, day)
+	var hor := night_hor.lerp(day_hor, day)
+	top = top.lerp(dusk_top, low * 0.75)
+	hor = hor.lerp(dusk_hor, low * 0.85)
+	var ov_k := clampf((cloud - 0.15) / 0.85, 0.0, 1.0)
+	var overcast_k := smoothstep(0.25, 0.92, cloud)
+	var precip_k := clampf(maxf(rain, snow), 0.0, 1.0)
+	# 雾天同样属于灰白雾幕：雾足够浓时并入灰白天空，不再用蓝天散射。
+	var fog_k := smoothstep(0.006, 0.020, float(p.get("fog", 0.0))) * (1.0 - precip_k)
+	# 中国大陆阴雨天：天空是均匀的灰白雨幕（不是深蓝晴空）。阴天先压成中性灰，
+	# 降雨/雷雨再往明亮的灰白靠，保留少量层次但不发蓝。
+	var gray_k := clampf(maxf(maxf(overcast_k, precip_k * 1.15), fog_k), 0.0, 1.0)
+	var gray_top := Color(0.024, 0.028, 0.038).lerp(Color(0.50, 0.54, 0.59), day)
+	var gray_hor := Color(0.050, 0.055, 0.065).lerp(Color(0.74, 0.77, 0.80), day)
+	top = top.lerp(gray_top, gray_k * 0.95)
+	hor = hor.lerp(gray_hor, gray_k * 0.95)
+	var rain_k := smoothstep(0.20, 0.85, rain)
+	top = top.lerp(Color(0.018, 0.021, 0.028).lerp(Color(0.56, 0.59, 0.62), day), rain_k * 0.55)
+	hor = hor.lerp(Color(0.040, 0.045, 0.055).lerp(Color(0.78, 0.80, 0.82), day), rain_k * 0.60)
+	top = top.lerp(Color(0.022, 0.025, 0.032).lerp(Color(0.60, 0.63, 0.66), day), fog_k * 0.60)
+	hor = hor.lerp(Color(0.045, 0.050, 0.058).lerp(Color(0.80, 0.82, 0.84), day), fog_k * 0.65)
+	var storm := clampf((rain - 0.5) * 1.6, 0.0, 1.0)
+	var dim := 1.0 - storm * 0.18
+	top *= dim
+	hor *= dim
+	var fog_col := hor.lerp(Color(0.75, 0.78, 0.82), 0.35 * day)
+
+	# 白天阴/雨天不再用 PhysicalSky 的蓝天散射，直接切到程序化灰白雨幕天空。
+	var overcast_day_sky := day > 0.02 and (overcast_k > 0.55 or precip_k > 0.06 or fog_k > 0.5)
+	var use_procedural := sin_elev <= 0.0 or overcast_day_sky
+	if use_procedural != _sky_uses_procedural:
+		_sky_uses_procedural = use_procedural
+		env.sky.sky_material = sky_dusk_mat if use_procedural else sky_mat
+
+	# 浑浊度：晴天通透(1.2) → 多云(3.2) → 阴雨雪(8~12)；清晨/黄昏略增霾感
+	var turb := lerpf(1.4, 2.8, smoothstep(0.05, 0.40, cloud))
+	turb = lerpf(turb, 8.0, smoothstep(0.55, 0.95, cloud))
+	turb = lerpf(turb, 12.0, clampf(precip_k * 0.7, 0.0, 1.0))
+	turb += low * 4.0 * (1.0 - overcast_k)
+	sky_mat.turbidity = turb
+	# 瑞利散射：晴天约 1.1 的深蓝；阴雨天改用较高散射 + 高浑浊度，让地平线变成明亮的灰白而不是暗带
+	var ray := lerpf(0.65, 1.05, smoothstep(0.05, 0.40, cloud))
+	ray = lerpf(ray, 2.4, smoothstep(0.55, 0.95, cloud))
+	ray *= 1.0 - precip_k * 0.15
+	sky_mat.rayleigh_coefficient = ray
+	sky_mat.rayleigh_color = Color(0.26, 0.40, 0.66).lerp(Color(0.58, 0.62, 0.68), gray_k * 0.85)
+	# 米氏散射：太阳周围与地平线的泛白/雾感；阴雨天加大，使天空与云层亮度衔接
+	var mie := lerpf(0.0012, 0.004, smoothstep(0.05, 0.40, cloud))
+	mie = lerpf(mie, 0.010, overcast_k)
+	mie += precip_k * 0.004
+	sky_mat.mie_coefficient = mie
+	sky_mat.mie_eccentricity = 0.8
+	sky_mat.mie_color = Color(0.69, 0.729, 0.812)
+	# 天空亮度：晴天 1.9（ACES 下接近真实白天的天蓝），阴雨雪靠更高散射托亮成灰白幕
+	var sky_energy := lerpf(0.10, 1.45, day)
+	sky_energy *= lerpf(1.0, 1.80, overcast_k)  # 阴雨雪用高浑浊天空托成灰白幕（≈2.6）
+	sky_energy *= 1.0 - storm * 0.12
+	sky_mat.energy_multiplier = maxf(sky_energy, 0.01)
+	# 下半球取与雾色一致的灰/雾色，避免阴雨天云层下方露出一条深色底板。
+	# 实测 PhysicalSky 的 ground_color 进 shader 后输出约衰减到 0.42 倍（0.46→0.19、1.0→0.33），
+	# 因此乘 2.2 才能让地平线以下的灰带与上方雾带、云底亮度衔接。
+	sky_mat.ground_color = fog_col * 2.2
+
+	# 程序化晨昏 / 夜空（日落后使用）
+	sky_dusk_mat.sky_top_color = top
+	sky_dusk_mat.sky_horizon_color = hor
+	sky_dusk_mat.energy_multiplier = lerpf(1.0, 1.15, day * clampf(gray_k, 0.0, 1.0))
+	sky_dusk_mat.ground_bottom_color = Color(0.03, 0.03, 0.035)
+	# 地平线下半区与雾色一致；阴云夜（如傍晚雷暴）略托亮到深灰蓝，避免树后出现一条纯黑带
+	var dusk_ground_hor := fog_col.lerp(Color(0.19, 0.21, 0.25), overcast_k * (1.0 - day) * 0.65)
+	sky_dusk_mat.ground_horizon_color = dusk_ground_hor
+	env.background_energy_multiplier = 1.0 + flash * 2.4
+
+	# --- 太阳 / 夜间月光 / 闪电 ---
+	# Vertical panels still face the sun when horizontal ground receives grazing light.
+	var clear_beam := (1.0 - overcast_k) * (1.0 - precip_k)
+	var beam := smoothstep(0.0, 0.16, sin_elev)
+	# Restrict the warmer, stronger beam to high sun; keep sunset unchanged.
+	var warm_season := model.season == WeatherModel.Season.SUMMER or model.season == WeatherModel.Season.AUTUMN
+	var noon := smoothstep(0.48, 0.86, sin_elev)
+	var direct := lerpf(day * 2.05, beam * lerpf(3.55, 5.35 if warm_season else 3.55, noon), clear_beam)
+	var sun_energy := direct * sun_factor * (1.0 - cloud * 0.72)
+	var golden := beam * (1.0 - smoothstep(0.18, 0.48, sin_elev)) * clear_beam
+	sun.light_specular = 1.0 + golden * 0.85
+	# Optical path stays longer well beyond the short horizon tint of the sky.
+	var warmth := (1.0 - smoothstep(0.0, 0.79, sin_elev)) * (1.0 - ov_k)
+	var sun_col := Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.66, 0.29), warmth)
+	sun_col = sun_col.lerp(Color(1.0, 0.92, 0.72), noon * clear_beam)
+	var active_dir := sun_dir
+	if sin_elev > -0.02:
+		sun.light_energy = maxf(sun_energy, 0.0) + flash * 3.5
+		sun.light_color = sun_col.lerp(Color(0.82, 0.88, 1.0), flash)
+	else:
+		sun.light_energy = 0.10 * (1.0 - cloud * 0.5) + flash * 3.5
+		sun.light_color = Color(0.62, 0.72, 1.0)
+		active_dir = Vector3(0.35, 0.85, 0.4).normalized()
+	var look_dir := -active_dir
+	if absf(look_dir.dot(Vector3.UP)) > 0.985:
+		look_dir = (look_dir + Vector3(0.03, 0.0, 0.02)).normalized()
+	sun.global_transform = Transform3D(Basis.looking_at(look_dir, Vector3.UP), Vector3.ZERO)
+
+	# --- 环境光 / 曝光 ---
+	# 白天环境光以天空辐射图为主（晴天约 76%，天空上冷下亮，阴影自然偏蓝），
+	# 剩余比例由纯色补光托底；阴雨天降低天空占比并用更亮的补光维持明度。
+	var fill_col := Color(0.10, 0.14, 0.26).lerp(Color(0.52, 0.64, 0.86), day)
+	fill_col = fill_col.lerp(Color(0.52, 0.55, 0.60), ov_k * 0.5 * day)
+	fill_col = fill_col.lerp(Color(0.96, 0.58, 0.42), low * 0.35 * (1.0 - overcast_k) * (1.0 - day))
+	env.ambient_light_color = fill_col.lerp(Color(0.80, 0.86, 1.0), flash)
+	env.ambient_light_energy = lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15) + day * overcast_k * 0.22 + day * precip_k * 0.12 + day * snow * 0.06 + flash * 2.2
+	env.ambient_light_sky_contribution = clampf(lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day, 0.0, 1.0)
+	env.tonemap_exposure = 1.0 + flash * 0.45
+	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
+	env.glow_intensity = lerpf(0.10, 0.15, day) + golden * 0.22
+	env.glow_bloom = lerpf(0.006, 0.017, day) + flash * 0.02
+
+	# --- 深度雾 + 原生体积雾（Forward+）---
+	# 深度雾统一用 FOG_MODE_DEPTH：fog_depth_begin 之前完全无雾（近景清晰），
+	# fog_depth_begin..end 之间按曲线渐浓（远处轮廓随距离逐渐融进雾色），不再从镜头脚下就开始衰减。
+	# 公式取自 Godot 场景前向着色器：fog_amount = pow(smoothstep(begin, end, dist), curve) * density。
+	var fog_d := float(p.get("fog", 0.001))
+	var vf := float(p.get("vol_fog", 0.0008))
+	var precip := clampf(maxf(rain, snow), 0.0, 1.0)
+	# 雾天程度（FOG 预设/手动雾趋于 1；雨雪天不进入地面雾团模式）
+	mist_factor = smoothstep(0.002, 0.010, fog_d) * (1.0 - clampf(precip * 1.5, 0.0, 1.0))
+	var dense := smoothstep(0.014, 0.033, vf)
+	var mist_mix := smoothstep(0.0, 0.6, mist_factor)
+	env.fog_enabled = true
+	env.fog_light_color = fog_col
+	env.fog_light_energy = 1.0
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = lerpf(0.0, 20.0, fog_k)
+	env.fog_depth_end = lerpf(185.0, 110.0, fog_k)
+	env.fog_depth_curve = lerpf(1.0, 1.3, fog_k)
+	# 深度雾在 end 处的最大不透明度：与原指数雾在 185m 处的衰减量级一致，非雾天观感连续。
+	var fog_d_eff := fog_d * (1.0 + (1.0 - day) * 0.4)
+	env.fog_density = (1.0 - exp(-fog_d_eff * 185.0)) * lerpf(1.0, 0.99, fog_k)
+	env.fog_sun_scatter = 0.12 * day * (1.0 - cloud) * (1.0 - fog_k)
+	env.fog_sky_affect = lerpf(0.18, 0.08, day * (1.0 - overcast_k))
+	env.fog_aerial_perspective = lerpf(0.35, 0.22, day * (1.0 - overcast_k))
+	# 原生体积雾：非雾天保留原密度；雾天只留很低的全域底雾（避免近景整片发灰），
+	# 结构与光影交给随相机采样的 FogVolume（mist.gdshader：3D 噪声雾团 + 高度衰减 + 近景清零）。
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.07, mist_mix)
+	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
+	env.volumetric_fog_detail_spread = 2.0
+	env.volumetric_fog_albedo = fog_col.lightened(0.25).lerp(Color(0.92, 0.95, 0.99), mist_mix)
+	env.volumetric_fog_emission = fog_col * 0.08
+	env.volumetric_fog_emission_energy = 0.4 * (1.0 - mist_mix)
+	env.volumetric_fog_anisotropy = lerpf(0.45, 0.42 - 0.12 * dense, mist_mix)
+	env.volumetric_fog_temporal_reprojection_amount = lerpf(0.9, 0.72, mist_mix)
+	# 夜间太阳(月光)不再给整片体积雾供光；夜间体积雾的环境注入也从 0.04 起步。
+	env.volumetric_fog_ambient_inject = lerpf(0.04, 0.22, day)
+	env.volumetric_fog_sky_affect = lerpf(0.10, 0.65, mist_mix)
+	sun.light_volumetric_fog_energy = day * (1.0 + mist_factor * (0.40 - 1.0 * dense) * (1.0 - ov_k))
+	# 车灯在空气中的丁达尔散射系数：晴夜≈0.02、雾夜上限 0.45、雨雪夜 0.11~0.13，白天再压到 15%。
+	# 不能直接用 mist_factor 驱动：它含 (1 - max(rain, snow))，雨夜归零，旧写法反而把散射开到满值 1.0。
+	var beam_raw := 0.93 * mist_factor * (1.0 - 0.6 * precip) + 0.09 * precip
+	beam_scatter = clampf((0.02 + beam_raw) * lerpf(0.15, 1.0, 1.0 - day), 0.0, 0.45)
+	mist.visible = mist_factor > 0.01
+	if mist.visible:
+		mist_mat.set_shader_parameter("strength", vf * mist_factor * 1.45)
+		mist_mat.set_shader_parameter("drift", drift)
+	# 雾天轮廓柔化 pass：按深度雾参数推导的视距渐进模糊（雾越浓最大半径越大）
+	if fog_soft_quad != null:
+		var soften_on := fog_k > 0.02 and env.fog_density > 0.01
+		fog_soft_quad.visible = soften_on
+		if soften_on:
+			var fb: float = env.fog_depth_begin
+			var fe: float = env.fog_depth_end
+			fog_soft_mat.set_shader_parameter("blur_begin", fb + 2.0)
+			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.62)
+			fog_soft_mat.set_shader_parameter("max_radius_px", 22.0 * fog_k)
+
+	_apply_clouds3(cloud, precip_k, snow, overcast_k, storm, flash, low, day, wv, wind, fog_k)
+
+	# --- 雨雪粒子 ---
+	var airflow := wv.rotated(_gust_angle) * wind * _gust_gain
+	var speed_now := _train_vel.length()
+	# 静止时只保留较少雨丝，列车提速后相对气流变强、更多雨滴被扫入视野。
+	var rain_density := _precip_speed_density(speed_now)
+	var interior_view := _view_mode == 4
+	if rain_particles != null:
+		var liquid := RainImpacts.liquid_amount(rain, snow)
+		var emitting := liquid > 0.01 and not interior_view
+		rain_particles.emitting = emitting
+		rain_particles.amount_ratio = clampf(liquid * rain_density, 0.0, 1.0) if emitting else 0.0
+		rain_particles.visible = not interior_view
+		_set_precipitation(rain_particles, airflow, day, _train_vel)
+	if snow_particles != null:
+		var snow_emitting := snow > 0.02 and not interior_view
+		snow_particles.emitting = snow_emitting
+		snow_particles.amount_ratio = clampf(snow, 0.0, 1.0) if snow_emitting else 0.0
+		snow_particles.visible = not interior_view
+		_set_precipitation(snow_particles, airflow, day, _train_vel)
+
+func _precip_speed_density(speed_now: float) -> float:
+	return lerpf(0.34, 1.0, smoothstep(0.0, 22.0, speed_now))
+
+func _set_precipitation(p: GPUParticles3D, airflow: Vector2, day: float, train_vel: Vector3 = Vector3.ZERO) -> void:
+	var mat := p.process_material as ShaderMaterial
+	mat.set_shader_parameter("airflow", airflow)
+	mat.set_shader_parameter("train_velocity", train_vel)
+	var draw := (p.draw_pass_1 as QuadMesh).material as ShaderMaterial
+	draw.set_shader_parameter("daylight", day)
+
+func _make_precipitation(snow: bool) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = "SnowParticles" if snow else "RainParticles"
+	p.amount = 6200 if snow else RainImpacts.RAIN_COUNT
+	p.lifetime = 5.6 if snow else RainImpacts.RAIN_LIFETIME
+	p.local_coords = false
+	p.preprocess = p.lifetime
+	p.visibility_aabb = AABB(Vector3(-64, -40, -64), Vector3(128, 80, 128))
+	var motion := ShaderMaterial.new()
+	motion.shader = load("res://src/weather/precipitation_motion.gdshader")
+	motion.set_shader_parameter("snow", snow)
+	motion.set_shader_parameter("width_m", RainImpacts.SNOW_EMITTER_WIDTH if snow else RainImpacts.RAIN_EMITTER_WIDTH)
+	p.process_material = motion
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://src/weather/precipitation.gdshader")
+	mat.set_shader_parameter("snow", snow)
+	if not snow:
+		mat.set_shader_parameter("visible_dist", RainImpacts.RAIN_VISIBLE_DIST)
+	qm.material = mat
+	p.draw_pass_1 = qm
+	p.emitting = false
+	p.amount_ratio = 0.0
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p

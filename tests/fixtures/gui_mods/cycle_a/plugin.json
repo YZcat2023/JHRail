@@ -1,0 +1,13 @@
+{
+  "id": "cycle_a",
+  "name": "循环 A",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "test",
+  "description": "循环 A fixture",
+  "entry": "mod.gd",
+  "dependencies": [
+    "cycle_b"
+  ],
+  "default_enabled": false
+}

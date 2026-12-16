@@ -1,0 +1,11 @@
+{
+  "id": "blue_moment",
+  "name": "蓝钢夜班 · 波形仪台",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "description": "把整套操作台切换为蓝钢夜班质感，并在设置中心叠加自绘铆接波形仪与三联状态灯。",
+  "entry": "mod.gd",
+  "dependencies": [],
+  "default_enabled": false
+}
