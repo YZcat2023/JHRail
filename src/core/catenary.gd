@@ -6,35 +6,19 @@ const POLE := 3.35
 const CONTACT_RADIUS := 0.014
 var batches := {}
 
-func build(root: Node3D, track: TrackPath, spacing: float, concrete: Material, wire: Material) -> int:
-	var count := maxi(1, int(track.length / spacing))
-	var span := track.length / count
-	var steps := maxi(4, ceili(span / 8.0) * 4)
+## allowed_spans: [Vector2(start_s, end_s)] 米制弧长区段；end 允许超过 track.length 一次以跨环缝。
+## 空数组表示一处都不铺；[[0, length]] 表示整环闭合铺设（与旧行为一致）。
+func build(root: Node3D, track: TrackPath, spacing: float, concrete: Material, wire: Material, allowed_spans: Array = []) -> int:
+	batches.clear()
+	var spans := _normalized_spans(track, allowed_spans)
+	if spans.is_empty():
+		return 0
 	var group := Node3D.new()
 	group.name = "CatenaryMasts"
 	root.add_child(group)
-	for i in count:
-		var start := (i + 0.3) * span
-		var frame := _level(track.sample_transform(start))
-		var x := _offset(track.sample_transform(start), i, count)
-		var next_x := _offset(track.sample_transform(start + span), (i + 1) % count, count)
-		_add("Masts", frame.translated_local(Vector3(POLE, 0, 0)))
-		_arm(frame, x)
-		var prev := Vector3.ZERO
-		var upper := Vector3.ZERO
-		for j in range(steps + 1):
-			var t := float(j) / steps
-			var fr := _level(track.sample_transform(start + span * t))
-			var p := fr * Vector3(lerpf(x, next_x, t), HEIGHT + CONTACT_RADIUS, 0)
-			var q := p + Vector3.UP * (RISE - CONTACT_RADIUS - 4.0 * t * (1.0 - t) * minf(0.8, 0.46 * pow(span / 45.0, 2)))
-			if j > 0:
-				_rod("ContactWire", prev, p, CONTACT_RADIUS)
-				_rod("MessengerWire", upper, q, 0.012)
-			if j > 0 and j < steps and j % 4 == 0:
-				_rod("Droppers", p, q, 0.007)
-				_rod("Clips", p, p + Vector3.UP * 0.052, 0.022)
-			prev = p
-			upper = q
+	var masts := 0
+	for span in spans:
+		masts += _build_span(track, span, spacing)
 	var steel := StandardMaterial3D.new()
 	steel.albedo_color = Color("53616a")
 	steel.metallic = 0.58
@@ -71,15 +55,77 @@ func build(root: Node3D, track: TrackPath, spacing: float, concrete: Material, w
 			root.add_child(node)
 		else:
 			group.add_child(node)
+	return masts
+
+func _normalized_spans(track: TrackPath, allowed: Array) -> Array:
+	var out: Array = []
+	for raw in allowed:
+		if not (raw is Vector2):
+			continue
+		var span: Vector2 = raw
+		var a := clampf(span.x, 0.0, track.length)
+		var b := clampf(span.y, a, a + track.length)
+		if b - a > 0.5:
+			out.append(Vector2(a, b))
+	return out
+
+func _build_span(track: TrackPath, span: Vector2, spacing: float) -> int:
+	if absf(span.x) < 0.01 and absf(span.y - track.length) < 0.01:
+		return _build_closed_loop(track, spacing)
+	var span_len := span.y - span.x
+	var n_spans := maxi(1, int(round(span_len / spacing)))
+	var step := span_len / float(n_spans)
+	var steps := maxi(4, ceili(step / 8.0) * 4)
+	for k in n_spans + 1:
+		var s := span.x + step * float(k)
+		var fr := _level(track.sample_transform(s))
+		var x := _offset(fr, k, n_spans + 1, false)
+		_add("Masts", fr.translated_local(Vector3(POLE, 0, 0)))
+		_arm(fr, x)
+		if k < n_spans:
+			var next_fr := _level(track.sample_transform(s + step))
+			var next_x := _offset(next_fr, k + 1, n_spans + 1, false)
+			_wire_span(track, s, step, x, next_x, steps)
+	return n_spans + 1
+
+func _build_closed_loop(track: TrackPath, spacing: float) -> int:
+	var count := maxi(1, int(track.length / spacing))
+	var span := track.length / float(count)
+	var steps := maxi(4, ceili(span / 8.0) * 4)
+	for i in count:
+		var start := (float(i) + 0.3) * span
+		var frame := _level(track.sample_transform(start))
+		var x := _offset(track.sample_transform(start), i, count, true)
+		var next_x := _offset(track.sample_transform(start + span), (i + 1) % count, count, true)
+		_add("Masts", frame.translated_local(Vector3(POLE, 0, 0)))
+		_arm(frame, x)
+		_wire_span(track, start, span, x, next_x, steps)
 	return count
+
+func _wire_span(track: TrackPath, start: float, span: float, x0: float, x1: float, steps: int) -> void:
+	var prev := Vector3.ZERO
+	var upper := Vector3.ZERO
+	for j in range(steps + 1):
+		var t := float(j) / float(steps)
+		var fr := _level(track.sample_transform(start + span * t))
+		var p := fr * Vector3(lerpf(x0, x1, t), HEIGHT + CONTACT_RADIUS, 0)
+		var q := p + Vector3.UP * (RISE - CONTACT_RADIUS - 4.0 * t * (1.0 - t) * minf(0.8, 0.46 * pow(span / 45.0, 2)))
+		if j > 0:
+			_rod("ContactWire", prev, p, CONTACT_RADIUS)
+			_rod("MessengerWire", upper, q, 0.012)
+		if j > 0 and j < steps and j % 4 == 0:
+			_rod("Droppers", p, q, 0.007)
+			_rod("Clips", p, p + Vector3.UP * 0.052, 0.022)
+		prev = p
+		upper = q
 
 func _level(fr: Transform3D) -> Transform3D:
 	return Transform3D(Basis.looking_at(-fr.basis.z, Vector3.UP), fr.origin)
 
-func _offset(fr: Transform3D, i: int, count: int) -> float:
+func _offset(fr: Transform3D, i: int, count: int, close_loop: bool = true) -> float:
 	# Centre the stagger on the tilted pantograph axis. Close odd loops at zero.
 	var stagger := 0.18 if i % 2 == 0 else -0.18
-	if count % 2 == 1 and i == count - 1:
+	if close_loop and count % 2 == 1 and i == count - 1:
 		stagger = 0.0
 	return stagger + HEIGHT * fr.basis.y.dot(_level(fr).basis.x) / fr.basis.y.y
 

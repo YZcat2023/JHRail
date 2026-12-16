@@ -82,7 +82,7 @@ static func build(track: TrackPath) -> Dictionary:
 	root.add_child(sleepers)
 
 	# --- 接触网：支柱与腕臂（沿连续曲线布置）---
-	var mast_count := preload("res://src/core/catenary.gd").new().build(root, track, MAST_SPACING, mast_mat, wire_mat)
+	var mast_count := preload("res://src/core/catenary.gd").new().build(root, track, MAST_SPACING, mast_mat, wire_mat, [Vector2(0.0, track.length)])
 
 	return {
 		"root": root,
