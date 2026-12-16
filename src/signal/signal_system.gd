@@ -132,11 +132,17 @@ func _build_signal_nodes() -> void:
 		group.transform = Transform3D(basis, pos)
 		signals_root.add_child(group)
 
-		_add_cylinder(group, 0.29, 0.33, 0.38, Vector3(0.0, ground_local + 0.19, 0.0), base_mat, "Footing")
-		_add_cylinder(group, 0.085, 0.125, 4.42, Vector3(0.0, ground_local + 2.21, 0.0), mast_mat, "Mast")
-		_add_box(group, Vector3(0.86, 1.86, 0.06), Vector3(0.0, 2.66, 0.010), board_rim_mat, "BackboardRim")
-		_add_box(group, Vector3(0.78, 1.78, 0.08), Vector3(0.0, 2.66, 0.032), board_mat, "Backboard")
-		_add_box(group, Vector3(0.44, 0.21, 0.045), Vector3(0.0, 1.46, 0.135), plate_mat, "NumberPlate")
+		var dwarf := i == 0
+		if dwarf:
+			_add_box(group, Vector3(.56,.91,.56), Vector3(0,ground_local+.405,0), base_mat, "Footing")
+			_add_box(group, Vector3(.48,.77,.21), Vector3(0,.47,-.06), board_mat, "Backboard")
+			_add_box(group, Vector3(.34,.18,.03), Vector3(0,-.08,.29), plate_mat, "NumberPlate")
+		else:
+			_add_cylinder(group, 0.29, 0.33, 0.38, Vector3(0.0, ground_local + 0.19, 0.0), base_mat, "Footing")
+			_add_cylinder(group, 0.085, 0.125, 4.42, Vector3(0.0, ground_local + 2.21, 0.0), mast_mat, "Mast")
+			_add_box(group, Vector3(0.86, 1.86, 0.06), Vector3(0.0, 2.66, 0.010), board_rim_mat, "BackboardRim")
+			_add_box(group, Vector3(0.78, 1.78, 0.08), Vector3(0.0, 2.66, 0.032), board_mat, "Backboard")
+			_add_box(group, Vector3(0.44, 0.21, 0.045), Vector3(0.0, 1.46, 0.135), plate_mat, "NumberPlate")
 		var label := Label3D.new()
 		label.name = "NumberLabel"
 		label.text = "T%d" % (i + 1)
@@ -145,13 +151,22 @@ func _build_signal_nodes() -> void:
 		label.modulate = Color(0.06, 0.06, 0.055)
 		label.outline_size = 0
 		label.position = Vector3(0.0, 1.46, 0.160)
+		if dwarf:
+			label.position = Vector3(0,-.08,.31)
 		group.add_child(label)
 
 		var mats: Array = []
 		var lights: Array = []
 		for lamp in 3:
-			var y: float = float(LAMP_HEIGHTS[lamp])
-			_add_cylinder(group, 0.155, 0.155, 0.065, Vector3(0.0, y, 0.082), rim_mat, "LampRim_%d" % lamp, true)
+			var y: float = .29 + .36*mini(lamp,1) if dwarf else float(LAMP_HEIGHTS[lamp])
+			if dwarf and lamp != 1:
+				_add_cylinder(group,.178,.178,.29,Vector3(0,y,-.03),board_mat,"Housing%d" % lamp,true)
+				for j in 11:
+					var angle := (j-5)*PI/11
+					var hood := _add_box(group,Vector3(.052,.013,.29),Vector3(.164*sin(angle),y+.164*cos(angle),.24),rim_mat)
+					hood.rotation.z = -angle
+			if not dwarf or lamp != 1:
+				_add_cylinder(group, 0.155, 0.155, 0.065, Vector3(0.0, y, 0.082), rim_mat, "LampRim_%d" % lamp, true)
 			var lm := _lamp_mat()
 			_add_cylinder(group, 0.122, 0.122, 0.055, Vector3(0.0, y, 0.132), lm, "Lamp_%d" % lamp, true)
 			mats.append(lm)
@@ -187,12 +202,23 @@ func _update_visuals(force: bool = false) -> void:
 				mat.emission = glow
 				mat.emission_energy_multiplier = 6.0
 				light.light_color = glow
-				light.light_energy = 2.4
+				light.light_energy = 0.14 if i == 0 else 2.4
 				light.visible = true
 			else:
 				mat.albedo_color = ASPECT_OFF[lamp]
 				mat.emission_enabled = false
 				light.visible = false
+
+		if i == 0:
+			# 三路逻辑灯共用两个透镜位置。绿黄同亮时黄灯移到下方。
+			var group: Node3D = entry["node"]
+			var yellow := group.get_node("Lamp_1") as MeshInstance3D
+			var green_on: bool = lights[2].visible
+			yellow.visible = lights[1].visible
+			yellow.position.y = .29 if green_on else .65
+			lights[1].position.y = yellow.position.y
+			group.get_node("Lamp_0").visible = not (yellow.visible and green_on)
+			group.get_node("Lamp_2").visible = green_on or not yellow.visible
 
 func refresh_at(head_s: float, train_length: float = 0.0) -> void:
 	signalling.refresh(head_s, train_length)
