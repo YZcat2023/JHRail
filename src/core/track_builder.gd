@@ -23,7 +23,7 @@ static func build(track: TrackPath) -> Dictionary:
 	mats["rail"] = rail_shiny
 	var rail_rust := _simple_mat(Color(0.30, 0.20, 0.13), 0.35, 0.82)
 	mats["rail_rust"] = rail_rust
-	var mast_mat := _simple_mat(Color(0.36, 0.38, 0.40), 0.55, 0.55)
+	var mast_mat := _simple_mat(Color(0.58, 0.60, 0.61), 0.0, 0.88)
 	mats["mast"] = mast_mat
 	var wire_mat := _simple_mat(Color(0.10, 0.10, 0.11), 0.6, 0.45)
 	wire_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -82,23 +82,12 @@ static func build(track: TrackPath) -> Dictionary:
 	root.add_child(sleepers)
 
 	# --- 接触网：支柱与腕臂（沿连续曲线布置）---
-	var masts := _mast_node(track, mast_mat)
-	root.add_child(masts)
-	var contact := MeshInstance3D.new()
-	contact.name = "ContactWire"
-	contact.mesh = _build_sweep(track, [Vector2(-0.026, 5.52), Vector2(0.026, 5.52)], 3.0, 1.0)
-	contact.material_override = wire_mat
-	root.add_child(contact)
-	var messenger := MeshInstance3D.new()
-	messenger.name = "MessengerWire"
-	messenger.mesh = _build_sweep(track, [Vector2(-0.02, 6.32), Vector2(0.02, 6.32)], 3.0, 1.0, 0.5, MAST_SPACING)
-	messenger.material_override = wire_mat
-	root.add_child(messenger)
+	var mast_count := preload("res://src/core/catenary.gd").new().build(root, track, MAST_SPACING, mast_mat, wire_mat)
 
 	return {
 		"root": root,
 		"materials": mats,
-		"stats": {"sleepers": count, "masts": int(track.length / MAST_SPACING)},
+		"stats": {"sleepers": count, "masts": mast_count},
 	}
 
 static func _simple_mat(albedo: Color, metallic: float, roughness: float) -> StandardMaterial3D:
@@ -108,7 +97,7 @@ static func _simple_mat(albedo: Color, metallic: float, roughness: float) -> Sta
 	m.roughness = roughness
 	return m
 
-static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_scale: float, sag_amp: float = 0.0, sag_period: float = 45.0) -> ArrayMesh:
+static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_scale: float) -> ArrayMesh:
 	var n := maxi(int(round(track.length / s_step)), 8)
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -132,14 +121,10 @@ static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_sca
 	for i in range(1, n + 1):
 		var s := track.length * float(i) / float(n)
 		var fr := track.sample_transform(s)
-		var sag := 0.0
-		if sag_amp > 0.0:
-			var ph := fposmod(s, sag_period) / sag_period
-			sag = sag_amp * 4.0 * ph * (1.0 - ph)
 		var cur_points: Array = []
 		for j in profile.size():
 			var pr: Vector2 = profile[j]
-			cur_points.append(fr.origin + fr.basis.x * pr.x + fr.basis.y * (pr.y - sag))
+			cur_points.append(fr.origin + fr.basis.x * pr.x + fr.basis.y * pr.y)
 		for j in seg_count:
 			var n2: Vector2 = edge_normals[j]
 			var n_world := (fr.basis.x * n2.x + fr.basis.y * n2.y).normalized()
@@ -162,27 +147,3 @@ static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_sca
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
-
-static func _mast_node(track: TrackPath, mat: Material) -> Node3D:
-	var node := Node3D.new()
-	node.name = "CatenaryMasts"
-	var count := int(track.length / MAST_SPACING)
-	var pole_mesh := CylinderMesh.new()
-	pole_mesh.top_radius = 0.085
-	pole_mesh.bottom_radius = 0.16
-	pole_mesh.height = 8.7
-	pole_mesh.radial_segments = 8
-	var arm_mesh := BoxMesh.new()
-	arm_mesh.size = Vector3(3.5, 0.07, 0.07)
-	var pole_mm := MultiMesh.new(); pole_mm.transform_format = MultiMesh.TRANSFORM_3D; pole_mm.mesh = pole_mesh; pole_mm.instance_count = count
-	var arm_mm := MultiMesh.new(); arm_mm.transform_format = MultiMesh.TRANSFORM_3D; arm_mm.mesh = arm_mesh; arm_mm.instance_count = count
-	for i in count:
-		var s := (float(i) + 0.3) * MAST_SPACING
-		var fr := track.sample_transform(s)
-		var pole_xf := fr * Transform3D(Basis.IDENTITY, Vector3(3.35, 3.55, 0.0))
-		var arm_xf := fr * Transform3D(Basis.IDENTITY, Vector3(1.72, 5.95, 0.0))
-		pole_mm.set_instance_transform(i, pole_xf)
-		arm_mm.set_instance_transform(i, arm_xf)
-	var poles := MultiMeshInstance3D.new(); poles.name = "Masts"; poles.multimesh = pole_mm; poles.material_override = mat; node.add_child(poles)
-	var arms := MultiMeshInstance3D.new(); arms.name = "Cantilevers"; arms.multimesh = arm_mm; arms.material_override = mat; node.add_child(arms)
-	return node
