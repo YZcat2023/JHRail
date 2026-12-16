@@ -70,6 +70,7 @@ var _mouse_screen_pos := Vector2.ZERO
 var _coupler_hover_gap := -1
 var _cam_press_on_blank := false
 var _blank_release_pending := false
+var _free_coord_last_xz := Vector2(INF, INF)
 var _blank_click_count := 0
 var _blank_click_last_ms := 0
 const BLANK_CLICKS_FOR_FREE := 4
@@ -225,6 +226,7 @@ func _build_world() -> void:
 	cam_rig.name = "CameraRig"
 	add_child(cam_rig)
 	cam_rig.setup(train_node, track)
+	cam_rig.ground_height = Callable(self, "_ground_height_at")
 
 	birds = BirdSystem.new()
 	birds.name = "Birds"
@@ -591,6 +593,27 @@ func _free_coord_target() -> Dictionary:
 		gy = field.height_at(p.x, p.z)
 	return {"label": label, "pos": Vector3(p.x, gy + 0.06, p.z), "s": s}
 
+func _ground_height_at(x: float, z: float) -> float:
+	return field.height_at(x, z) if field != null else 0.0
+
+## 自由视角移动后：坐标窗口跟着相机脚下地面走，并按最近轨道里程刷新「站名+行别+K里程」。
+func _sync_free_coord_to_camera(force: bool = false) -> void:
+	if cam_rig == null or cam_rig.mode != CameraRig.Mode.FREE or track == null or field == null:
+		return
+	var cp := cam_rig.free_pos
+	if not force and Vector2(cp.x, cp.z).distance_to(_free_coord_last_xz) < 1.2:
+		return
+	_free_coord_last_xz = Vector2(cp.x, cp.z)
+	var gy := field.height_at(cp.x, cp.z)
+	var s := field._nearest_track_s(cp.x, cp.z)
+	if s < 0.0:
+		s = 0.0
+	var dir_label := "上行"
+	if train_sim != null and train_sim.travel_sign < 0:
+		dir_label = "下行"
+	var label := JHCatalog.coordinate_label(current_route_id, track.length, s, dir_label)
+	cam_rig.set_free_coord(Vector3(cp.x, gy + 0.06, cp.z), label)
+
 func _enter_free_view() -> void:
 	if cam_rig == null or cam_rig.mode == CameraRig.Mode.FREE:
 		return
@@ -598,6 +621,7 @@ func _enter_free_view() -> void:
 	var coord := _free_coord_target()
 	if not cam_rig.enter_free(String(coord["label"]), coord["pos"] as Vector3):
 		return
+	_free_coord_last_xz = Vector2(cam_rig.free_pos.x, cam_rig.free_pos.z)
 	_after_camera_mode_change(prev)
 
 func _exit_free_to_orbit() -> void:
@@ -793,6 +817,7 @@ func _process(delta: float) -> void:
 	var gloom := float(weather_model.current.get("cloud", 0.0)) * 0.6 + float(weather_model.current.get("fog", 0.0)) * 30.0
 	train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	cam_rig.update(dt)
+	_sync_free_coord_to_camera()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
 	var wind_dir := weather_model.wind_vector()
 	if grass != null:
@@ -840,6 +865,14 @@ func _handle_continuous_input(dt: float) -> void:
 		return
 	if hud != null:
 		hud.apply_touch_driving(dt, train_sim)
+	if cam_rig != null and cam_rig.mode == CameraRig.Mode.FREE and not _capture_running:
+		var move_axis := 0.0
+		if Input.is_key_pressed(KEY_UP):
+			move_axis += 1.0
+		if Input.is_key_pressed(KEY_DOWN):
+			move_axis -= 1.0
+		if absf(move_axis) > 0.001:
+			cam_rig.free_move_forward(move_axis * 14.0 * dt)
 	if key_bindings.is_pressed("throttle_up"):
 		train_sim.throttle = clampf(train_sim.throttle + dt * 0.55, 0.0, 1.0)
 	if key_bindings.is_pressed("throttle_down"):
@@ -864,7 +897,7 @@ func _input(event: InputEvent) -> void:
 				if mode == CameraRig.Mode.ORBIT:
 					_blank_release_pending = _cam_pointer_down and _cam_press_on_blank and not _cam_drag_moved
 				else:
-					_blank_release_pending = mode != CameraRig.Mode.FREE and _cam_pointer_down and not _cam_drag_moved
+					_blank_release_pending = _cam_pointer_down and not _cam_drag_moved
 				_reset_camera_pointer()
 			else:
 				_blank_release_pending = false
@@ -1154,7 +1187,8 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 	elif cam_rig.mode == CameraRig.Mode.FREE:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				var fhit := cam_rig.pick_vehicle(mb.position)
+				_blank_release_pending = false
+				var fhit := cam_rig.pick_vehicle_strict(mb.position)
 				if fhit >= 0:
 					var prev_free := cam_rig.mode
 					if cam_rig.focus_from_free(fhit):
@@ -1164,8 +1198,14 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				_cam_press_pos = mb.position
 				_cam_drag_moved = false
 			else:
+				var was_blank_click := _blank_release_pending or (_cam_pointer_down and not _cam_drag_moved)
+				_blank_release_pending = false
 				_cam_pointer_down = false
 				_cam_drag_moved = false
+				if was_blank_click:
+					var moved_to := cam_rig.free_click_move(mb.position)
+					if not is_nan(moved_to.x):
+						_sync_free_coord_to_camera(true)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 			_exit_free_to_orbit()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -1244,7 +1284,7 @@ func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
 			if _cam_drag_moved:
 				cam_rig.free_drag(mm.relative)
 		else:
-			var fhover := cam_rig.pick_vehicle(mm.position)
+			var fhover := cam_rig.pick_vehicle_strict(mm.position)
 			if fhover != _last_hover_target:
 				_last_hover_target = fhover
 				cam_rig.hover_target = fhover

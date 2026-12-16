@@ -49,6 +49,9 @@ var free_pos := Vector3.ZERO
 var free_yaw := 0.0
 var free_pitch := 0.0
 var free_fov := BASE_FOV
+var free_agl := 6.0
+## 地面高度采样回调：(x, z) -> y；由主场景注入地形高度，自由视角贴地移动用。
+var ground_height := Callable()
 var free_beacon: Node3D
 var free_coord_label := ""
 var free_coord_pos := Vector3.ZERO
@@ -146,6 +149,7 @@ func _enter_free_state(label: String, ground_pos: Vector3) -> void:
 	free_yaw = atan2(-fwd.x, -fwd.z)
 	free_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
 	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
+	free_agl = clampf(free_pos.y - _free_ground_y(free_pos.x, free_pos.z), 1.6, 120.0)
 	mode = Mode.FREE
 	cancel_hold()
 	hover_target = -1
@@ -189,6 +193,99 @@ func free_zoom(steps: float) -> void:
 	free_fov = clampf(free_fov * pow(0.90, steps), FREE_FOV_MIN, FREE_FOV_MAX)
 	if cam != null:
 		cam.fov = free_fov
+
+func _free_ground_y(x: float, z: float) -> float:
+	if ground_height.is_valid():
+		return float(ground_height.call(x, z))
+	return 0.0
+
+## 自由视角前进/后退（沿水平视线方向，即相机本地 Z 轴）；保持相对地面的高度。
+func free_move_forward(amount: float) -> void:
+	if mode != Mode.FREE:
+		return
+	if absf(amount) < 0.00001:
+		return
+	var dir := Vector3(-sin(free_yaw), 0.0, -cos(free_yaw))
+	free_pos += dir * amount
+	free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
+	_apply_free_pose()
+
+## 自由视角点击空白地面：沿屏幕射线找到地面交点，把机位移到该点上方（保持相对地面高度与朝向）。
+## 返回落点地面坐标；没打中地面（比如点到天空）返回 (NAN, NAN, NAN)。
+func free_click_move(screen_pos: Vector2) -> Vector3:
+	var nan_pos := Vector3(NAN, NAN, NAN)
+	if mode != Mode.FREE or cam == null:
+		return nan_pos
+	var origin := cam.project_ray_origin(screen_pos)
+	var dir := cam.project_ray_normal(screen_pos)
+	if dir.y > -0.001:
+		return nan_pos
+	var t := 1.0
+	var prev_t := 0.0
+	var hit := nan_pos
+	while t <= 800.0:
+		var p := origin + dir * t
+		if p.y <= _free_ground_y(p.x, p.z):
+			var lo := prev_t
+			var hi := t
+			for k in 16:
+				var mid := (lo + hi) * 0.5
+				var q := origin + dir * mid
+				if q.y <= _free_ground_y(q.x, q.z):
+					hi = mid
+				else:
+					lo = mid
+			var g := origin + dir * hi
+			hit = Vector3(g.x, _free_ground_y(g.x, g.z), g.z)
+			break
+		prev_t = t
+		t += 1.5
+	if is_nan(hit.x):
+		return nan_pos
+	free_pos = Vector3(hit.x, hit.y + free_agl, hit.z)
+	_apply_free_pose()
+	return hit
+
+## 把坐标窗口挪到指定地面点（+0.06 m 贴地），可选同时改文字。
+func set_free_coord(ground_pos: Vector3, label: String = "") -> void:
+	if mode != Mode.FREE or free_beacon == null or not is_instance_valid(free_beacon):
+		return
+	if label != "":
+		free_coord_label = label
+	free_coord_pos = ground_pos
+	free_beacon.global_position = ground_pos
+	free_beacon.set_coordinate(free_coord_label)
+	if cam != null:
+		free_beacon.face_camera(cam.global_position)
+
+## 自由视角车体拾取（收紧版）：只认车体实心中段，车顶上方、车底下方、两端收窄、两侧收窄，
+## 避免点空白草地/天空时被大包围盒误判成“点中车体”而被迫回到原车。
+func pick_vehicle_strict(screen_pos: Vector2) -> int:
+	if cam == null or train_node == null:
+		return -1
+	var origin := cam.project_ray_origin(screen_pos)
+	var dir := cam.project_ray_normal(screen_pos)
+	var best := -1
+	var best_t := INF
+	for i in _vehicle_count():
+		var tf := train_node.vehicle_world_transform(i)
+		var inv := tf.affine_inverse()
+		var local_origin := inv * origin
+		var local_dir := inv.basis * dir
+		var base := train_node.vehicle_pick_bounds(i)
+		var len_z := base.size.z
+		var shrink_z := minf(2.4, len_z * 0.16)
+		var shrink_x := minf(0.38, base.size.x * 0.12)
+		var box := AABB(
+			base.position + Vector3(shrink_x, 0.55, shrink_z),
+			Vector3(base.size.x - shrink_x * 2.0, base.size.y - 1.05, len_z - shrink_z * 2.0))
+		if box.size.x <= 0.2 or box.size.y <= 0.2 or box.size.z <= 0.2:
+			continue
+		var t := ray_aabb(local_origin, local_dir, box)
+		if t >= 0.0 and t < best_t:
+			best_t = t
+			best = i
+	return best
 
 ## 自由视角下点击车体：重新追随该车并回到环绕视角（默认舒适机位）。
 func focus_from_free(idx: int) -> bool:
@@ -655,7 +752,7 @@ func get_focus_info() -> Dictionary:
 	var hint := ""
 	if mode == Mode.FREE:
 		vname = "自由视角"
-		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮变焦 · 点击车体重新跟随 · Esc 返回环绕" % free_coord_label
+		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮缩放 · ↑/↓ 前后移动 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕" % free_coord_label
 	elif mode == Mode.ORBIT:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:
