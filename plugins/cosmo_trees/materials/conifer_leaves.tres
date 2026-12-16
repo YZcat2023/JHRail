@@ -5,10 +5,10 @@
 
 [resource]
 shader = ExtResource("1_leaves")
-shader_parameter/albedo = Color(1, 1, 1, 1)
+shader_parameter/albedo = Color(0.34, 0.47, 0.33, 1)
 shader_parameter/albedo_texture = ExtResource("2_tex")
 shader_parameter/alpha_scissor_threshold = 0.42
-shader_parameter/backlight = Color(0.38, 0.46, 0.25, 1)
+shader_parameter/backlight = Color(0.14, 0.2, 0.11, 1)
 shader_parameter/ao_light_affect = 0.5
 shader_parameter/wind_direction = Vector3(1, 0, 0.3)
 shader_parameter/wind_strength = 0.12

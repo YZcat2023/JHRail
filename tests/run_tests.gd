@@ -1189,13 +1189,17 @@ func _test_weather_controls() -> void:
 	ok(fe.fog_density > 0.9 and fe.fog_depth_curve > 1.2, "雾天深度雾远端不透明度足够 density=%.2f curve=%.2f" % [fe.fog_density, fe.fog_depth_curve])
 	ok(fe.volumetric_fog_enabled and fe.volumetric_fog_density < 0.004 and wf.mist.visible and wf.mist.size.x >= 400.0, "雾天原生体积雾启用：低全域底雾 %.4f + FogVolume 采样范围 %.0fm" % [fe.volumetric_fog_density, wf.mist.size.x])
 	var mstrength: Variant = wf.mist_mat.get_shader_parameter("strength")
-	ok(mstrength != null and float(mstrength) > 0.03, "FogVolume 雾团强度随雾天激活 strength=%.3f" % float(mstrength if mstrength != null else 0.0))
+	ok(mstrength != null and float(mstrength) > 0.008 and float(mstrength) < 0.03, "FogVolume 雾团为近地补充层、密度不过曝 strength=%.3f" % float(mstrength if mstrength != null else 0.0))
 	var msh := load("res://src/weather/mist.gdshader") as Shader
 	ok(msh != null and msh.code.contains("cam_pos") and msh.code.contains("near_fade") and msh.code.contains("noise3"), "mist.gdshader 使用 3D 噪声雾团并按相机距离近景清零")
+	var fsoft := load("res://src/weather/fog_soften.gdshader") as Shader
+	ok(fsoft != null and fsoft.code.contains("max_radius_px") and fsoft.code.contains("view_dist") and fsoft.code.contains("near_guard_m"), "fog_soften.gdshader 可按深度做雾中轮廓柔化并剔除更近的前景采样")
+	ok(wf.fog_soft_quad != null and wf.fog_soft_quad.visible and wf.fog_soft_mat != null and float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")) > 20.0, "雾天启用轮廓柔化 pass（最大模糊半径 %.0fpx）" % float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")))
 	wf.model.snap_to(WeatherModel.Type.CLEAR)
 	wf.model.set_time(12.5)
 	wf._apply()
 	ok(wf.env.fog_mode == Environment.FOG_MODE_DEPTH and wf.env.fog_depth_begin <= 0.01 and wf.env.fog_density < 0.15 and not wf.mist.visible, "晴天深度雾退化为从镜头起算的等效衰减、不启用地面雾团")
+	ok(not wf.fog_soft_quad.visible, "晴天关闭轮廓柔化 pass（不影响非雾天清晰度）")
 	wf.model.snap_to(WeatherModel.Type.RAIN)
 	wf._apply()
 	ok(not wf.mist.visible and wf.env.fog_depth_begin <= 0.01, "雨天保持全天候距离雾，不生成地面雾团")

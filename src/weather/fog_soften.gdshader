@@ -14,6 +14,7 @@ uniform float blur_begin = 22.0;
 uniform float blur_end = 76.0;
 uniform float max_radius_px = 22.0;
 uniform float near_guard_m = 3.0;
+uniform mat4 inv_projection;
 const int TAPS = 16;
 
 void vertex() {
@@ -23,7 +24,7 @@ void vertex() {
 float view_dist(vec2 uv) {
 	float d = texture(depth_tex, uv).r;
 	vec4 ndc = vec4(uv * 2.0 - 1.0, d, 1.0);
-	vec4 v = INV_PROJECTION_MATRIX * ndc;
+	vec4 v = inv_projection * ndc;
 	v.xyz /= v.w;
 	return length(v.xyz);
 }
@@ -48,6 +49,7 @@ void fragment() {
 		float rot = hash12(FRAGCOORD.xy) * 6.2831853;
 		vec3 acc = base;
 		float wsum = 1.0;
+		float guard_z = blur_begin + near_guard_m;
 		for (int i = 0; i < TAPS; i++) {
 			float fi = float(i);
 			float r = sqrt((fi + 0.5) / float(TAPS));
@@ -55,10 +57,10 @@ void fragment() {
 			vec2 off = vec2(cos(a), sin(a)) * r * radius / VIEWPORT_SIZE;
 			vec2 suv = clamp(uv + off, vec2(0.001), vec2(0.999));
 			float ds = view_dist(suv);
-			if (ds < dc - near_guard_m) {
+			if (ds < guard_z) {
 				continue;
 			}
-			float w = 1.0 - 0.75 * r * r;
+			float w = 1.0 - 0.60 * r * r;
 			acc += texture(screen_tex, suv).rgb * w;
 			wsum += w;
 		}

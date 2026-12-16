@@ -547,6 +547,8 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	mist.global_position = Vector3(cp.x, rail_y, cp.z)
 	mist_mat.set_shader_parameter("rail_y", rail_y)
 	mist_mat.set_shader_parameter("cam_pos", cp)
+	if fog_soft_mat != null:
+		fog_soft_mat.set_shader_parameter("inv_projection", cam.get_camera_projection().inverse())
 	if rain_particles != null:
 		# 雨滴只在相机 4 m 内可见：发射盒贴着相机上方，滴子在离开可见球之前就落进来，
 		# 否则高速行进时滴子降下来时早已被甩在身后 10 多米外。
@@ -745,7 +747,9 @@ func _apply() -> void:
 	beam_scatter = clampf((0.02 + beam_raw) * lerpf(0.15, 1.0, 1.0 - day), 0.0, 0.45)
 	mist.visible = mist_factor > 0.01
 	if mist.visible:
-		mist_mat.set_shader_parameter("strength", vf * mist_factor * 1.45)
+		# 雾团只补充贴近地面的雾带层次；主要远距消隐交给深度雾，避免 ~90m 以上整片漂成白色。
+		mist_mat.set_shader_parameter("strength", vf * mist_factor * 0.40)
+		mist_mat.set_shader_parameter("fog_color", fog_col.darkened(0.06))
 		mist_mat.set_shader_parameter("drift", drift)
 	# 雾天轮廓柔化 pass：按深度雾参数推导的视距渐进模糊（雾越浓最大半径越大）
 	if fog_soft_quad != null:
@@ -755,8 +759,8 @@ func _apply() -> void:
 			var fb: float = env.fog_depth_begin
 			var fe: float = env.fog_depth_end
 			fog_soft_mat.set_shader_parameter("blur_begin", fb + 2.0)
-			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.62)
-			fog_soft_mat.set_shader_parameter("max_radius_px", 22.0 * fog_k)
+			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.50)
+			fog_soft_mat.set_shader_parameter("max_radius_px", 34.0 * fog_k)
 
 	_apply_clouds3(cloud, precip_k, snow, overcast_k, storm, flash, low, day, wv, wind, fog_k)
 

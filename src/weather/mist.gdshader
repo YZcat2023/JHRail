@@ -4,6 +4,8 @@ uniform vec2 drift;
 uniform float strength;
 uniform float rail_y;
 uniform vec3 cam_pos;
+// 雾团散射色必须与深度雾/地平线雾色一致，不能设成近白，否则中远景会被漂白。
+uniform vec3 fog_color = vec3(0.72, 0.77, 0.82);
 // 近景无雾：相机水平距离 near_start 内密度为 0，到 near_end 渐入（与深度雾 fog_depth_begin 呼应）。
 uniform float near_start = 28.0;
 uniform float near_end = 78.0;
@@ -34,7 +36,7 @@ void fog() {
 	float detail = noise3(vec3(p.x * 0.058, h * 0.19, p.y * 0.058) + vec3(3.7, 1.3, 8.1));
 	float patches = banks * 0.74 + detail * 0.26;
 	// 贴地雾层：顶部 2.2..12m 随雾团起伏，高于 rail_y 越多越稀；低于 -6m 的地形洼地渐隐。
-	float top = 2.2 + patches * 7.5 + detail * 2.2;
+	float top = 1.5 + patches * 6.0 + detail * 1.5;
 	float layer = 1.0 - smoothstep(0.0, top, h);
 	layer *= smoothstep(-6.0, -1.0, h);
 	// 雾团边缘软过渡，雾团之间留出清晰空气（不是均匀灰幕）。
@@ -43,5 +45,5 @@ void fog() {
 	float dc = distance(WORLD_POSITION.xz, cam_pos.xz);
 	float near_fade = smoothstep(near_start, near_end, dc);
 	DENSITY = strength * layer * body * near_fade;
-	ALBEDO = vec3(0.94, 0.96, 0.99);
+	ALBEDO = fog_color;
 }
