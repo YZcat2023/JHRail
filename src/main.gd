@@ -184,7 +184,7 @@ func _build_world() -> void:
 	farmland = FarmlandField.new()
 	farmland.name = "Farmland"
 	add_child(farmland)
-	farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
+	farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
 	var fs := farmland.get_stats()
 	print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
 	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
@@ -264,6 +264,14 @@ func _resolve_flora_region() -> String:
 	if current_route_id == "guangnan_2001":
 		return "south_china"
 	return "north_china"
+
+## 农田稻作区划：华南/西南双季稻，其余（京沪等）华北一季稻；可用 --farmland-region=south 覆盖。
+func _farmland_region() -> String:
+	var explicit := String(args.get("farmland-region", "")).strip_edges().to_lower()
+	if explicit != "":
+		return explicit
+	var fr := _resolve_flora_region()
+	return "south" if (fr == "south_china" or fr == "southwest") else "north"
 
 func _regional_flora_instance():
 	if plugins == null:
@@ -499,7 +507,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	_build_roads()
 	_prepare_city_from_saved_route()
 	if farmland != null:
-		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
+		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
@@ -1684,7 +1692,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	field = new_field
 	_build_roads()
 	if farmland != null:
-		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality)
+		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)

@@ -25,6 +25,7 @@ const QUALITY_DENSITY := {"low": 0.58, "medium": 0.86, "high": 1.0}
 
 var field: TerrainField
 var quality := "medium"
+var region := "north"          # "north" 华北一季稻 / "south" 华南双季稻（见 FarmlandCatalog.RICE_REGIONS）
 var road_mask_query: Callable = Callable()
 var pads: Array = []
 var base_seed := 0
@@ -40,6 +41,11 @@ var _snow_mat: ShaderMaterial
 var _crop_nodes: Dictionary = {}
 var _crop_mats: Dictionary = {}
 var _crop_meshes: Dictionary = {}
+var _node_crop: Dictionary = {}     # 节点 key → 目录作物 id（水稻拆成 @transplant / @direct 两种）
+var _node_method: Dictionary = {}   # 节点 key → 水稻播种方式（其它作物为空）
+var _terrace_sites: Array = []      # 山地稻田梯田：参数化等高梯级
+var _terrace_nodes: Array = []
+var _terrace_verts := 0
 var _season := -1
 var _weather_key := ""
 var _wet := 0.0
@@ -56,12 +62,14 @@ var _last_mask_ms := 0.0
 var _last_ground_ms := 0.0
 var _field_active_current := 0
 
-func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_seed: int = 8801, p_quality: String = "medium") -> void:
+func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_seed: int = 8801, p_quality: String = "medium", p_region: String = "") -> void:
 	field = p_field
 	road_mask_query = p_road_mask
 	pads = p_pads if p_pads != null else []
 	base_seed = p_seed
 	quality = p_quality if QUALITIES.has(p_quality) else "medium"
+	if p_region != "":
+		region = _norm_region(p_region)
 	_warp_phase = Vector2(fposmod(float(p_seed) * 0.0173 + 0.8, TAU), fposmod(float(p_seed) * 0.0119 + 2.1, TAU))
 	_coverage_noise = FastNoiseLite.new()
 	_coverage_noise.seed = p_seed + 41
@@ -71,6 +79,7 @@ func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_s
 	_generate_fields()
 	_rebuild_mask()
 	_build_ground()
+	_build_terraces()
 	_build_crop_nodes()
 	_last_center = Vector2(1.0e9, 1.0e9)
 	_season = -1
@@ -78,6 +87,24 @@ func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_s
 	set_weather(0.0, 0.0, 0.0, 0.13)
 	set_season(1)
 	_apply_quality()
+
+static func _norm_region(r: String) -> String:
+	var k := r.strip_edges().to_lower()
+	if k == "south" or k == "south_china" or k == "southwest" or k == "south-china":
+		return "south"
+	return "north"
+
+## 切换区域（华北一季稻 / 华南双季稻）：水稻排程与稻作梯田随区域重排。
+func set_region(r: String) -> void:
+	var nr := _norm_region(r)
+	if nr == region:
+		return
+	region = nr
+	_apply_crop_season()
+	_update_ground_state()
+	if field != null:
+		_update_field_counts()
+		_last_center = Vector2(1.0e9, 1.0e9)
 
 func refresh_pads(p_pads: Array = []) -> void:
 	if field == null:
@@ -159,19 +186,38 @@ func set_season(s: int) -> void:
 	if ns == _season:
 		return
 	_season = ns
-	for ci in Catalog.CROPS.size():
-		var crop: Dictionary = Catalog.CROPS[ci]
-		var mat: ShaderMaterial = _crop_mats.get(String(crop["id"]), null)
-		if mat == null:
-			continue
-		mat.set_shader_parameter("season", float(ns))
-		mat.set_shader_parameter("bloom", Catalog.season_value(crop, "bloom", ns))
-		mat.set_shader_parameter("fruit", Catalog.season_value(crop, "fruit", ns))
-		mat.set_shader_parameter("ripe", Catalog.season_value(crop, "ripe", ns))
+	_apply_crop_season()
 	_update_ground_state()
 	if field != null:
 		_update_field_counts()
 		_last_center = Vector2(1.0e9, 1.0e9)
+
+## 把当前季节写进每个作物材质；水稻按 区域×播种方式 取自己的花/穗/成熟度。
+func _apply_crop_season() -> void:
+	var ns := clampi(_season, 0, 3)
+	for key in _crop_nodes.keys():
+		var k := String(key)
+		var mat: ShaderMaterial = _crop_mats.get(k, null)
+		if mat == null:
+			continue
+		var cid := String(_node_crop.get(k, ""))
+		var crop: Dictionary = Catalog.by_id(cid)
+		var bloom_v := 0.0
+		var fruit_v := 0.0
+		var ripe_v := 0.0
+		if cid == "rice":
+			var method := String(_node_method.get(k, "transplant"))
+			bloom_v = Catalog.rice_phase(region, method, ns, "bloom")
+			fruit_v = Catalog.rice_phase(region, method, ns, "fruit")
+			ripe_v = Catalog.rice_phase(region, method, ns, "ripe")
+		else:
+			bloom_v = Catalog.season_value(crop, "bloom", ns)
+			fruit_v = Catalog.season_value(crop, "fruit", ns)
+			ripe_v = Catalog.season_value(crop, "ripe", ns)
+		mat.set_shader_parameter("season", float(ns))
+		mat.set_shader_parameter("bloom", bloom_v)
+		mat.set_shader_parameter("fruit", fruit_v)
+		mat.set_shader_parameter("ripe", ripe_v)
 
 ## 相机移动后按阈值重建近景；无位置变化时直接返回。
 func update_streaming(center_pos: Vector3, force: bool = false) -> void:
@@ -205,6 +251,9 @@ func get_stats() -> Dictionary:
 		"instance_ms": _last_instance_ms,
 		"ground_ms": _last_ground_ms,
 		"crop_names": Array(crop_names),
+		"region": region,
+		"terrace_hills": _terrace_sites.size(),
+		"terrace_verts": _terrace_verts,
 	}
 
 func mask_at(x: float, z: float) -> float:
@@ -295,26 +344,36 @@ func _generate_fields() -> void:
 			var v := rng.randf_range(0.84, 1.14)
 			soil_c = Color(soil_c.r * v, soil_c.g * v, soil_c.b * v)
 			var fallow: bool = rng.randf() < float(crop.get("winter_fallow", 0.0))
+			# 水稻统一按 区域×播种方式 排程；这里定下每块稻田是移栽还是直播。
+			var rice_method := ""
+			if cid == "rice":
+				rice_method = "transplant" if rng.randf() < 0.62 else "direct"
 			fields.append({
 				"x": x, "z": z, "crop_idx": ci, "row_angle": row_angle,
-				"soil": soil_c, "winter_fallow": fallow,
+				"soil": soil_c, "winter_fallow": fallow, "rice_method": rice_method,
 			})
 	_update_field_counts()
 
 func _field_stage(idx: int) -> float:
 	var f: Dictionary = fields[idx]
 	var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+	if String(crop["id"]) == "rice":
+		# 水稻：区域（华北一季 / 华南双季）× 播种方式（移栽 / 直播）决定当季长势；冬季未播种 = 0。
+		return Catalog.rice_phase(region, String(f.get("rice_method", "transplant")), maxi(_season, 0), "stages")
 	var st := Catalog.season_value(crop, "stages", maxi(_season, 0))
 	if _season == 3 and bool(f.get("winter_fallow", false)):
 		st = 0.0
 	return st
 
 func _field_state(idx: int) -> float:
+	# 0=收割裸地/留茬，1=旱作，2=水稻/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
 	var st := _field_stage(idx)
-	if st <= 0.02:
-		return 0.0
 	var f: Dictionary = fields[idx]
 	var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]
+	if st <= 0.02:
+		if Catalog.is_paddy(crop):
+			return 4.0
+		return 0.0
 	if Catalog.is_paddy(crop):
 		return 2.0
 	if String(crop.get("group", "")) == "蔬菜" or String(crop.get("group", "")).begins_with("水生蔬菜"):
@@ -473,6 +532,198 @@ func _apply_ground_static_uniforms() -> void:
 	_ground_mat.set_shader_parameter("field_row_spacing", spacings)
 	_update_ground_state()
 
+## ---- 山地稻田梯田：在选中的稻田上叠加参数化等高梯级（椭圆/起伏轮廓的梯级山包） ----
+## 轮廓 = 带扰动的椭圆等高线；每级台面等高，外沿一道田埂唇边，梯壁/田埂用顶点色标出（不反光）。
+## 只有台面抬升（始终高于原地形），不会挖穿地形；半径取整块落在本田内的最大值，不越界。
+func _build_terrace_sites() -> void:
+	_terrace_sites.clear()
+	if field == null or _mask_bytes.is_empty():
+		return
+	var chips: Array = []
+	for i in fields.size():
+		var fd: Dictionary = fields[i]
+		var crop: Dictionary = Catalog.CROPS[int(fd["crop_idx"])]
+		if String(crop["id"]) != "rice":
+			continue
+		var x := float(fd["x"])
+		var z := float(fd["z"])
+		if mask_at(x, z) < 0.76:
+			continue
+		var elong := 0.80 + 0.14 * _hash01(i, 13, 211)
+		var best_r := 0.0
+		for r_v in [34.0, 29.0, 24.0, 19.0, 16.0]:
+			var r := float(r_v)
+			var fits := true
+			for k in 16:
+				var a := TAU * float(k) / 16.0
+				var px := x + cos(a) * r * 1.30
+				var pz := z + sin(a) * r * elong * 1.30
+				var cl: Array = classify_at(px, pz)
+				if int(cl[0]) != i or float(cl[1]) < 6.0:
+					fits = false
+					break
+			if fits:
+				best_r = r
+				break
+		if best_r < 15.0:
+			continue
+		# 有意选地势偏高的稻田（高程 + 哈希扰动打分）。
+		var score := field.mesh_height_at(x, z) + _hash01(i, 73, 919) * 1.35
+		chips.append({"idx": i, "x": x, "z": z, "r": best_r, "elong": elong, "score": score})
+	chips.sort_custom(func(a, b): return float(a["score"]) > float(b["score"]))
+	# 至少给地图留一块普通稻田（不把全部稻田都做成梯田）。
+	var cap := 3 if region == "south" else 2
+	var want := clampi(chips.size() - 1, 0, cap)
+	for k in want:
+		var c: Dictionary = chips[k]
+		var idx := int(c["idx"])
+		var step := 0.9
+		var tiers := 4 + int(_hash01(idx, 11, 303) * 2.0)     # 4~5 级台面
+		var r := float(c["r"])
+		var ang := _hash01(idx, 17, 131) * PI
+		var sa_sub := _hash01(idx, 29, 191) * TAU
+		_terrace_sites.append({
+			"owner": idx, "x": float(c["x"]), "z": float(c["z"]), "r": r,
+			"elong": float(c["elong"]), "ang": ang,
+			"h": step * (float(tiers) + 0.95), "step": step,
+			"w1": 0.07 + 0.05 * _hash01(idx, 3, 71), "w2": 0.045 + 0.04 * _hash01(idx, 5, 83),
+			"w3": 0.025 + 0.03 * _hash01(idx, 19, 151),
+			"p1": _hash01(idx, 7, 97) * TAU, "p2": _hash01(idx, 9, 109) * TAU, "p3": _hash01(idx, 23, 173) * TAU,
+			# 次峰：与主峰连成一个花生形山包，等高线不对称、更自然
+			"x2": float(c["x"]) + cos(sa_sub) * r * 0.52, "z2": float(c["z"]) + sin(sa_sub) * r * 0.52,
+			"r2": r * (0.52 + 0.12 * _hash01(idx, 31, 197)),
+			"h2": step * (float(tiers) * 0.72 + 0.80), "ang2": ang + 0.6 * (_hash01(idx, 37, 213) - 0.5),
+			"elong2": float(c["elong"]) * 0.9,
+		})
+
+## 单峰归一化高度：椭圆（长轴 r，短轴 r*elong）+ 角度扰动 → dn ∈ [0,1)，raw = h*(1-dn)。
+func _terrace_bump(x: float, z: float, cx: float, cz: float, r: float, elong: float, ang: float, h: float, w1: float, w2: float, w3: float, p1: float, p2: float, p3: float) -> float:
+	var dx := x - cx
+	var dz := z - cz
+	if dx * dx + dz * dz > r * r * (1.0 + w1 + w2 + w3) * (1.0 + w1 + w2 + w3):
+		return 0.0
+	var ca := cos(ang)
+	var sa := sin(ang)
+	var u := dx * ca + dz * sa
+	var v := (-dx * sa + dz * ca) / elong
+	var dn := sqrt(u * u + v * v) / r
+	if dn >= 1.0:
+		return 0.0
+	var a := atan2(v, u)
+	dn *= 1.0 + w1 * sin(a * 2.0 + p1) + w2 * sin(a * 3.0 + p2) + w3 * sin(a * 5.0 + p3)
+	if dn >= 1.0:
+		return 0.0
+	return h * (1.0 - dn)
+
+## 返回 [梯田相对原地形的抬升高度, 田埂唇边系数]；owner 给定时只有该田块能命中梯田。
+func _terrace_eval(x: float, z: float, owner: int = -1) -> Vector2:
+	for s in _terrace_sites:
+		if owner >= 0 and int(s["owner"]) != owner:
+			continue
+		var raw := _terrace_bump(x, z, float(s["x"]), float(s["z"]), float(s["r"]), float(s["elong"]), float(s["ang"]), float(s["h"]),
+			float(s["w1"]), float(s["w2"]), float(s["w3"]), float(s["p1"]), float(s["p2"]), float(s["p3"]))
+		var raw2 := _terrace_bump(x, z, float(s["x2"]), float(s["z2"]), float(s["r2"]), float(s["elong2"]), float(s["ang2"]), float(s["h2"]),
+			float(s["w1"]) * 0.8, float(s["w2"]) * 0.8, float(s["w3"]) * 0.8, float(s["p1"]) + 1.3, float(s["p2"]) + 2.1, float(s["p3"]) + 0.7)
+		raw = maxf(raw, raw2)
+		if raw <= 0.02:
+			continue
+		var step := float(s["step"])
+		var q := floorf(raw / step) * step
+		var frac := raw - q
+		# 每级外沿（frac 小的一侧）一道隆起田埂：约 0.25 m 高、2 m 宽的土埂/草埂。
+		var lip := (1.0 - smoothstep(0.0, 0.42, frac)) * smoothstep(0.0, 0.045, frac)
+		return Vector2(q + lip * step * 0.28, lip)
+	return Vector2.ZERO
+
+func terrace_height_at(x: float, z: float, owner: int = -1) -> float:
+	return _terrace_eval(x, z, owner).x
+
+## 农田可见地表高度（含梯田抬升）：作物落脚与梯田网格共用同一函数。
+func ground_height_at(x: float, z: float, owner: int = -1) -> float:
+	var h := field.mesh_height_at(x, z) if field != null else 0.0
+	var th := terrace_height_at(x, z, owner)
+	return h + maxf(th, 0.0)
+
+func _build_terraces() -> void:
+	_build_terrace_sites()
+	for n in _terrace_nodes:
+		if n != null and is_instance_valid(n):
+			remove_child(n)
+			n.queue_free()
+	_terrace_nodes.clear()
+	_terrace_verts = 0
+	if _terrace_sites.is_empty() or _ground_mat == null or field == null:
+		return
+	var cell := 1.0
+	for s in _terrace_sites:
+		var rr := float(s["r"]) * 1.36 + 1.0
+		var n := int(ceil(2.0 * rr / cell)) + 1
+		var x0 := float(s["x"]) - rr
+		var z0 := float(s["z"]) - rr
+		var owner := int(s["owner"])
+		var verts := PackedVector3Array()
+		var norms := PackedVector3Array()
+		var cols := PackedColorArray()
+		var idxs := PackedInt32Array()
+		var raised := PackedByteArray()
+		verts.resize(n * n)
+		norms.resize(n * n)
+		cols.resize(n * n)
+		raised.resize(n * n)
+		var e := 0.55
+		for iz in n:
+			var z := z0 + float(iz) * cell
+			for ix in n:
+				var x := x0 + float(ix) * cell
+				var k := iz * n + ix
+				var ev := _terrace_eval(x, z, owner)
+				var th := ev.x
+				var base := field.mesh_height_at(x, z)
+				verts[k] = Vector3(x, base + 0.045 + th + (0.035 if th > 0.0 else 0.0), z)
+				raised[k] = 1 if th > 0.0 else 0
+				var hx := field.mesh_height_at(x + e, z) + _terrace_eval(x + e, z, owner).x
+				var hxm := field.mesh_height_at(x - e, z) + _terrace_eval(x - e, z, owner).x
+				var hz := field.mesh_height_at(x, z + e) + _terrace_eval(x, z + e, owner).x
+				var hzm := field.mesh_height_at(x, z - e) + _terrace_eval(x, z - e, owner).x
+				norms[k] = Vector3(-(hx - hxm) / (2.0 * e), 1.0, -(hz - hzm) / (2.0 * e)).normalized()
+				# 顶点色：1=普通台面（画水/土纹理），0=梯壁/田埂（不反光的湿土草皮）。
+				var thx1 := _terrace_eval(x + 0.7, z, owner).x
+				var thx0 := _terrace_eval(x - 0.7, z, owner).x
+				var thz1 := _terrace_eval(x, z + 0.7, owner).x
+				var thz0 := _terrace_eval(x, z - 0.7, owner).x
+				var tslope := sqrt((thx1 - thx0) * (thx1 - thx0) + (thz1 - thz0) * (thz1 - thz0)) / 1.4
+				var riser := clampf((tslope - 0.22) / 0.30, 0.0, 1.0)
+				var bund := clampf(maxf(riser * 1.15, ev.y), 0.0, 1.0)
+				cols[k] = Color(1.0 - bund, 1.0 - bund, 1.0 - bund, 1.0)
+		for iz in n - 1:
+			for ix in n - 1:
+				var a := iz * n + ix
+				var b := a + 1
+				var c := a + n
+				var d := c + 1
+				if raised[a] == 0 and raised[b] == 0 and raised[c] == 0 and raised[d] == 0:
+					continue
+				idxs.append(a); idxs.append(b); idxs.append(c)
+				idxs.append(b); idxs.append(d); idxs.append(c)
+		if idxs.is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = norms
+		arrays[Mesh.ARRAY_COLOR] = cols
+		arrays[Mesh.ARRAY_INDEX] = idxs
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mi := MeshInstance3D.new()
+		mi.name = "TerraceHill_%d" % owner
+		mi.mesh = mesh
+		mi.material_override = _ground_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		_terrace_nodes.append(mi)
+		_terrace_verts += n * n
+
 func _build_crop_nodes() -> void:
 	for n in _crop_nodes.values():
 		if n != null and is_instance_valid(n):
@@ -481,36 +732,48 @@ func _build_crop_nodes() -> void:
 	_crop_nodes.clear()
 	_crop_mats.clear()
 	_crop_meshes.clear()
+	_node_crop.clear()
+	_node_method.clear()
 	for ci in Catalog.CROPS.size():
 		var crop: Dictionary = Catalog.CROPS[ci]
 		var id := String(crop["id"])
-		var mesh := CropMeshes.build(crop)
-		_crop_meshes[id] = mesh
-		var mat := ShaderMaterial.new()
-		mat.shader = CROP_SHADER
-		mat.set_shader_parameter("leaf_color", Catalog.color3(crop.get("leaf")))
-		mat.set_shader_parameter("mature_color", Catalog.color3(crop.get("mature")))
-		mat.set_shader_parameter("fruit_color", Catalog.color3(crop.get("fruit_color")))
-		mat.set_shader_parameter("flower_color", Catalog.color3(crop.get("flower")))
-		mat.set_shader_parameter("stem_color", Catalog.color3(crop.get("leaf")).darkened(0.28))
-		mat.set_shader_parameter("wetness", _wet)
-		mat.set_shader_parameter("snow_cover", _snow)
-		mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
-		mat.set_shader_parameter("wind_strength", maxf(_wind_strength, 0.0))
-		mat.set_shader_parameter("wind_dir", _wind_dir if _wind_dir.length_squared() > 0.1 else Vector2(1, 0.3))
-		_crop_mats[id] = mat
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
-		mm.instance_count = 0
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "Crop_" + id
-		mmi.multimesh = mm
-		mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi.visible = false
-		add_child(mmi)
-		_crop_nodes[id] = mmi
+		# 水稻分「移栽」「直播」两套材质实例：两套株位/长势不同，同一块田里不会混。
+		var suffixes: Array = [""]
+		if id == "rice":
+			suffixes = ["@transplant", "@direct"]
+		for suf_v in suffixes:
+			var suf := String(suf_v)
+			var key := id + suf
+			var mesh := CropMeshes.build(crop)
+			_crop_meshes[key] = mesh
+			var mat := ShaderMaterial.new()
+			mat.shader = CROP_SHADER
+			mat.set_shader_parameter("leaf_color", Catalog.color3(crop.get("leaf")))
+			mat.set_shader_parameter("mature_color", Catalog.color3(crop.get("mature")))
+			mat.set_shader_parameter("fruit_color", Catalog.color3(crop.get("fruit_color")))
+			mat.set_shader_parameter("flower_color", Catalog.color3(crop.get("flower")))
+			mat.set_shader_parameter("stem_color", Catalog.color3(crop.get("leaf")).darkened(0.28))
+			mat.set_shader_parameter("wetness", _wet)
+			mat.set_shader_parameter("snow_cover", _snow)
+			mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+			mat.set_shader_parameter("wind_strength", maxf(_wind_strength, 0.0))
+			mat.set_shader_parameter("wind_dir", _wind_dir if _wind_dir.length_squared() > 0.1 else Vector2(1, 0.3))
+			_crop_mats[key] = mat
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = 0
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "Crop_" + key
+			mmi.multimesh = mm
+			mmi.material_override = mat
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mmi.visible = false
+			add_child(mmi)
+			_crop_nodes[key] = mmi
+			_node_crop[key] = id
+			_node_method[key] = suf.trim_prefix("@")
+	_apply_crop_season()
 
 func _hash01(a: int, b: int, salt: int = 0) -> float:
 	var n: int = (a * 374761393 + b * 668265263 + salt * 1442695041 + base_seed * 1274126177) & 0x7fffffff
@@ -548,7 +811,8 @@ func _rebuild_instances(center: Vector2) -> void:
 				continue
 			if mask_at(bx + jx0, bz + jz0) < 0.66:
 				continue
-			var crop0: Dictionary = Catalog.CROPS[int((fields[oi0] as Dictionary)["crop_idx"])]
+			var crop0_fd: Dictionary = fields[oi0]
+			var crop0: Dictionary = Catalog.CROPS[int(crop0_fd["crop_idx"])]
 			var spacing0 := maxf(float(crop0.get("spacing", 1.8)), 0.25)
 			var max_copies := maxi(int(crop0.get("max_copies", 3)), 1)
 			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale, 0.0, float(max_copies))
@@ -566,6 +830,19 @@ func _rebuild_instances(center: Vector2) -> void:
 					continue
 				var px := bx + (_hash01(gx, gz, 47 + cpy * 7) - 0.5) * spread
 				var pz := bz + (_hash01(gx, gz, 59 + cpy * 7) - 0.5) * spread
+				if String(crop0["id"]) == "rice" and String(crop0_fd.get("rice_method", "transplant")) == "transplant":
+					# 育秧移栽：穴位按行距×穴距对齐，成行成穴只留很小抖动；直播则保持散撒随机。
+					var ang0 := float(crop0_fd["row_angle"])
+					var vdir := Vector2(cos(ang0), sin(ang0))
+					var vperp := Vector2(-vdir.y, vdir.x)
+					var rel := Vector2(px - float(crop0_fd["x"]), pz - float(crop0_fd["z"]))
+					var rs := maxf(float(crop0.get("row_spacing", 0.55)), 0.30)
+					var cs := maxf(spacing0, 0.30)
+					var al := roundf(rel.dot(vdir) / cs) * cs + (_hash01(gx, gz, 131 + cpy) - 0.5) * 0.06
+					var ac := roundf(rel.dot(vperp) / rs) * rs + (_hash01(gx, gz, 137 + cpy) - 0.5) * 0.06
+					var np := Vector2(float(crop0_fd["x"]), float(crop0_fd["z"])) + vdir * al + vperp * ac
+					px = np.x
+					pz = np.y
 				var dx := px - center.x
 				var dz := pz - center.y
 				if dx * dx + dz * dz > r2:
@@ -583,26 +860,30 @@ func _rebuild_instances(center: Vector2) -> void:
 				var ci := int(fd["crop_idx"])
 				var crop: Dictionary = Catalog.CROPS[ci]
 				var cid := String(crop["id"])
+				var node_key := cid
+				var rice_method := String(fd.get("rice_method", "transplant")) if cid == "rice" else ""
+				if cid == "rice":
+					node_key = "rice@" + rice_method
 				var grow := 0.48 + 0.52 * stage
 				var rv := _hash01(gx * 3 + cpy, gz * 5 + cpy, 71)
 				var s := grow * (0.86 + 0.28 * rv)
 				var yaw := _hash01(gx + cpy * 13, gz - cpy * 17, 83) * TAU
-				if bool(crop.get("row", false)):
-					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * 0.42
-				var py := field.mesh_height_at(px, pz) + 0.025
+				if bool(crop.get("row", false)) and not (cid == "rice" and rice_method == "direct"):
+					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * (0.20 if cid == "rice" else 0.42)
+				# 贴地：普通田用原地形高度；梯田稻田用梯级高度（与梯田网格同一函数）。
+				var py := ground_height_at(px, pz, oi) + 0.025
 				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s), Vector3(px, py, pz))
-				if not bins.has(cid):
-					bins[cid] = []
-				(bins[cid] as Array).append(xf)
+				if not bins.has(node_key):
+					bins[node_key] = []
+				(bins[node_key] as Array).append(xf)
 				total += 1
 	var kinds := 0
-	for ci in Catalog.CROPS.size():
-		var crop: Dictionary = Catalog.CROPS[ci]
-		var cid := String(crop["id"])
-		var mmi: MultiMeshInstance3D = _crop_nodes.get(cid, null)
+	for key in _crop_nodes.keys():
+		var nk := String(key)
+		var mmi: MultiMeshInstance3D = _crop_nodes.get(nk, null)
 		if mmi == null:
 			continue
-		var arr: Array = bins.get(cid, [])
+		var arr: Array = bins.get(nk, [])
 		var mm := mmi.multimesh
 		mm.instance_count = arr.size()
 		for k in arr.size():
@@ -610,7 +891,7 @@ func _rebuild_instances(center: Vector2) -> void:
 		mmi.visible = arr.size() > 0
 		if arr.size() > 0:
 			kinds += 1
-			mmi.custom_aabb = AABB(Vector3(center.x - radius - 3.0, -8.0, center.y - radius - 3.0), Vector3(radius * 2.0 + 6.0, 28.0, radius * 2.0 + 6.0))
+			mmi.custom_aabb = AABB(Vector3(center.x - radius - 3.0, -10.0, center.y - radius - 3.0), Vector3(radius * 2.0 + 6.0, 34.0, radius * 2.0 + 6.0))
 	_active_instances = total
 	_active_crop_kinds = kinds
 	_last_instance_ms = float(Time.get_ticks_msec() - t0)

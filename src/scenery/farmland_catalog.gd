@@ -115,6 +115,39 @@ const CROPS := [
 		"stages": [0.34, 0.90, 0.95, 0.0], "bloom": [0.1, 0.9, 0.25, 0.0], "fruit": [0.0, 0.35, 0.9, 0.0], "ripe": [0.0, 0.0, 0.8, 0.0], "geom": {"leaves": 6, "height": 1.12}},
 ]
 
+## 水稻是唯一按「区域 × 播种方式 × 季节」排程的作物（其余作物仍用自身 stages）：
+## - north 华北/东北一季稻：春 分蘖青绿 → 夏 抽穗灌浆挂穗 → 秋 金黄成熟 → 冬 收割后泡田（未播种即水面）；
+## - south 华南双季稻：春 早稻青绿 → 夏 早稻金黄挂穗 → 秋 晚稻抽穗挂穗（青黄） → 冬 泡田水面；
+## - transplant 育秧移栽（成行成穴、整齐） / direct 直播撒播（株位散乱、分蘖略晚）。
+const RICE_REGIONS := {
+	"north": {
+		"name": "华北一季稻",
+		"stages": [0.40, 0.90, 1.0, 0.0],
+		"bloom": [0.0, 0.0, 0.0, 0.0],
+		"fruit": [0.05, 1.0, 1.0, 0.0],
+		"ripe": [0.0, 0.24, 1.0, 0.0],
+	},
+	"south": {
+		"name": "华南双季稻",
+		"stages": [0.46, 1.0, 0.86, 0.0],
+		"bloom": [0.0, 0.0, 0.0, 0.0],
+		"fruit": [0.08, 1.0, 1.0, 0.0],
+		"ripe": [0.0, 0.94, 0.26, 0.0],
+	},
+}
+
+const RICE_METHODS := ["transplant", "direct"]
+
+static func rice_region(region: String) -> Dictionary:
+	return RICE_REGIONS.get(region, RICE_REGIONS["north"])
+
+static func rice_phase(region: String, method: String, season: int, key: String) -> float:
+	var reg := rice_region(region)
+	var v := season_value(reg, key, season)
+	if key == "stages" and method == "direct" and v > 0.02 and clampi(season, 0, 3) != 3:
+		v = clampf(v * 0.94 + 0.015, 0.0, 1.0)
+	return v
+
 static func count() -> int:
 	return CROPS.size()
 

@@ -58,6 +58,8 @@ void fragment() {
 	if (uv != clamp(uv, vec2(0.0), vec2(1.0))) { discard; }
 	float mask = texture(farm_mask, uv).r;
 	if (mask < 0.01) { discard; }
+	// 梯田网格顶点色：1=台面，<1=梯壁/田埂（普通地表网格无顶点色 → COLOR=白 → bund_v=0）。
+	float bund_v = clamp(1.0 - COLOR.r, 0.0, 1.0);
 
 	vec2 q = p + field_warp(p);
 	float d1 = 1.0e9;
@@ -92,9 +94,10 @@ void fragment() {
 	wave = mix(wave, 0.5, lod);
 	float ridge = smoothstep(0.32, 0.68, wave);
 
-	// field_state: 0=收割裸地/留茬，1=旱作，2=水田/藕田，3=精耕菜地。
+	// field_state: 0=收割裸地/留茬，1=旱作，2=水田/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
 	float paddy = step(1.5, state) * step(state, 2.5);
-	float veg = step(2.5, state);
+	float veg = step(2.5, state) * step(state, 3.5);
+	float flood = step(3.5, state);
 	float bare = 1.0 - smoothstep(0.45, 1.45, state);
 	// 基础土色统一压深到湿润深褐土（原目录土色过亮会晒成白沙）
 	vec3 soil = field_colors[owner] * vec3(0.095, 0.100, 0.140);
@@ -110,8 +113,11 @@ void fragment() {
 	// 水田：泥面 + 浅水反射。
 	vec3 mud = dry_soil * vec3(0.85, 0.92, 0.78);
 	float water_l = smoothstep(0.30, 0.84, wave + (mid - 0.5) * 0.32);
-	vec3 water_col = mix(vec3(0.045, 0.072, 0.055), vec3(0.095, 0.145, 0.110), mid);
-	vec3 paddy_col = mix(mud, water_col, 0.34 + water_l * 0.34);
+	vec3 water_col = mix(vec3(0.040, 0.066, 0.052), vec3(0.100, 0.150, 0.120), mid);
+	// 有苗稻田：浅水只从垄沟露出来；未播种的泡田：整片水面，只在垄沟底透一点泥。
+	float rice_w = 0.30 + water_l * 0.34;
+	float flood_w = mix(0.86, 0.985, water_l);
+	vec3 paddy_col = mix(mud, water_col, mix(rice_w, flood_w, flood));
 
 	vec3 col = mix(dry_soil, paddy_col, paddy);
 
@@ -119,9 +125,15 @@ void fragment() {
 	float bund_w = 1.10 + 0.34 * vnoise(p * 0.16 + 4.0);
 	float bund = 1.0 - smoothstep(bund_w * 0.50, bund_w, boundary);
 	vec3 bund_col = vec3(0.052, 0.042, 0.028) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
-	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - paddy * 0.75);
+	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - max(paddy, flood * 0.65) * 0.75);
 	bund_col = mix(bund_col, vec3(0.050, 0.085, 0.032), grass * 0.50);
 	col = mix(col, bund_col, bund * 0.90);
+
+	// 梯田梯壁 / 田埂唇边：湿土夹草的压实面，不画水纹、不反光。
+	vec3 terr_bund = vec3(0.050, 0.040, 0.024) * (0.80 + 0.42 * broad + 0.20 * (micro - 0.5));
+	float tgrass = smoothstep(0.42, 0.76, fbm(p * 0.55 + 17.0));
+	terr_bund = mix(terr_bund, vec3(0.050, 0.088, 0.030), tgrass * 0.62);
+	col = mix(col, terr_bund, bund_v * 0.92);
 
 	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
 	float w = clamp(wetness, 0.0, 1.0);
@@ -131,7 +143,10 @@ void fragment() {
 	col = mix(col, vec3(0.68, 0.74, 0.82), clamp(frost, 0.0, 1.0) * 0.18);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.80, 0.56, w), 0.36, paddy * water_l * 0.82);
-	SPECULAR = mix(mix(0.30, 0.42, w), 0.38, paddy * water_l);
+	// 水面（有苗稻田浅水 / 未播种泡田）：低粗糙度 + 高镜面反射天空；泡田水面最平滑。
+	float water_mix = max(paddy * water_l * 0.86, flood) * (1.0 - bund_v);
+	float water_rough = mix(0.36, 0.13, flood * (0.35 + 0.65 * water_l));
+	ROUGHNESS = mix(mix(0.80, 0.56, w), water_rough, water_mix);
+	SPECULAR = mix(mix(0.30, 0.42, w), mix(0.38, 0.52, flood), water_mix);
 	ALPHA = clamp(mask, 0.0, 1.0);
 }
