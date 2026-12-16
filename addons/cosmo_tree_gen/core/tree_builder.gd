@@ -52,6 +52,16 @@ static func _generate_branches(
 	# terminal branches are meshed inside the tube of the branch they continue
 	var params := tree.trunk_params
 	var uv_density := tree.get_uv_density()
+	# Wood-only shoots share the bark surface without adding foliage or collision branches.
+	if params.has_meta("wood_twigs"):
+		var shoots := params.get_meta("wood_twigs") as CosmoBranchLevel
+		for tip in branches:
+			if tip.level < parents.back().level - 1:
+				continue
+			for shoot in BranchGen.grow_branches(tip, shoots):
+				for j in shoot.radii.size():
+					shoot.radii[j] = maxf(shoot.radii[j], lerpf(0.009, 0.002, float(j) / (shoot.radii.size() - 1)))
+				_append_branch_tube(vertices, indices, uvs, shoot, 3, params, uv_density)
 	for trunk in trunks:
 		_append_branch_tube(vertices, indices, uvs, trunk, trunk_radial, params, uv_density)
 	for branch in branches:
