@@ -134,9 +134,15 @@ func _build_signal_nodes() -> void:
 
 		var dwarf := i == 0
 		if dwarf:
-			_add_box(group, Vector3(.56,.91,.56), Vector3(0,ground_local+.405,0), base_mat, "Footing")
-			_add_box(group, Vector3(.48,.77,.21), Vector3(0,.47,-.06), board_mat, "Backboard")
-			_add_box(group, Vector3(.34,.18,.03), Vector3(0,-.08,.29), plate_mat, "NumberPlate")
+			_add_box(group, Vector3(.55,.76,.52), Vector3(0,ground_local+.33,0), base_mat, "Footing")
+			_add_box(group, Vector3(.44,.36,.24), Vector3(0,.47,-.07), board_mat, "Backboard")
+			_add_box(group,Vector3(.41,.05,.39),Vector3(0,-.035,0),mast_mat,"Anchor")
+			_add_cylinder(group,.084,.112,.18,Vector3(0,.06,0),mast_mat,"Neck")
+			for y in [.29,.65]:
+				_add_cylinder(group,.22,.22,.24,Vector3(0,y,-.07),board_mat,"RoundedBack",true)
+			for x in [-.16,.16]:
+				_add_cylinder(group,.019,.019,.032,Vector3(x,0,.145),mast_mat,"Bolt")
+			_add_box(group, Vector3(.34,.18,.03), Vector3(0,-.21,.275), plate_mat, "NumberPlate")
 		else:
 			_add_cylinder(group, 0.29, 0.33, 0.38, Vector3(0.0, ground_local + 0.19, 0.0), base_mat, "Footing")
 			_add_cylinder(group, 0.085, 0.125, 4.42, Vector3(0.0, ground_local + 2.21, 0.0), mast_mat, "Mast")
@@ -152,7 +158,7 @@ func _build_signal_nodes() -> void:
 		label.outline_size = 0
 		label.position = Vector3(0.0, 1.46, 0.160)
 		if dwarf:
-			label.position = Vector3(0,-.08,.31)
+			label.position = Vector3(0,-.21,.30)
 		group.add_child(label)
 
 		var mats: Array = []
@@ -163,7 +169,7 @@ func _build_signal_nodes() -> void:
 				_add_cylinder(group,.178,.178,.29,Vector3(0,y,-.03),board_mat,"Housing%d" % lamp,true)
 				for j in 11:
 					var angle := (j-5)*PI/11
-					var hood := _add_box(group,Vector3(.052,.013,.29),Vector3(.164*sin(angle),y+.164*cos(angle),.24),rim_mat)
+					var hood := _add_box(group,Vector3(.052,.013,.135+.16*cos(angle)),Vector3(.169*sin(angle),y+.169*cos(angle),.173+.08*cos(angle)),rim_mat)
 					hood.rotation.z = -angle
 			if not dwarf or lamp != 1:
 				_add_cylinder(group, 0.155, 0.155, 0.065, Vector3(0.0, y, 0.082), rim_mat, "LampRim_%d" % lamp, true)
