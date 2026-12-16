@@ -96,12 +96,13 @@ static func build_shop(batch: CityBatch, mats: Dictionary, field: TerrainField, 
 		var acol: Color = awn_cols[rng.randi() % awn_cols.size()]
 		acol = acol.lerp(Color(0.52, 0.50, 0.45), rng.randf_range(0.05, 0.35))
 		var tilt := side * 0.26
-		_lbox(batch, "plain", plain, xf, uc, v_front - side * 0.66, base_y + 2.94, ow + 0.55, 1.26, 0.055, acol, 1.0, Basis(Vector3.RIGHT, tilt))
-		_lbox(batch, "plain", plain, xf, uc, v_front - side * 1.26, base_y + 2.94 - 0.165, ow + 0.55, 0.05, 0.19, acol.darkened(0.18))
+		# 雨棚整体压低 0.12 m，贴墙一侧最高点 2.98 m，避免从街面低机位遮住招牌最下一行小字（招牌底 3.08 m）。
+		_lbox(batch, "plain", plain, xf, uc, v_front - side * 0.66, base_y + 2.82, ow + 0.55, 1.26, 0.055, acol, 1.0, Basis(Vector3.RIGHT, tilt))
+		_lbox(batch, "plain", plain, xf, uc, v_front - side * 1.26, base_y + 2.82 - 0.165, ow + 0.55, 0.05, 0.19, acol.darkened(0.18))
 		var ns := maxi(2, int(round((ow + 0.55) / 1.4)))
 		for k in ns:
 			var pu := uc - (ow + 0.55) * 0.5 + 0.08 + float(k) * ((ow + 0.55) - 0.16) / float(maxi(ns - 1, 1))
-			batch.beam("metal", metal, CityLayout.to_world3(xf, pu, v_front - side * 0.06, base_y + 2.72), CityLayout.to_world3(xf, pu, v_front - side * 1.22, base_y + 2.78), 0.035, 0.035, Color(0.26, 0.26, 0.26))
+			batch.beam("metal", metal, CityLayout.to_world3(xf, pu, v_front - side * 0.06, base_y + 2.60), CityLayout.to_world3(xf, pu, v_front - side * 1.22, base_y + 2.66), 0.035, 0.035, Color(0.26, 0.26, 0.26))
 
 	# ---- 招牌：参数化随机生成（CitySignFactory）
 	var sign_h := rng.randf_range(0.78, 1.04)
