@@ -84,3 +84,38 @@ func _build(yard: Node3D, rng: RandomNumberGenerator) -> void:
 			car.position = Vector3(3.35 if rng.randf()<0.5 else -3.35,0,6.05)
 			car.rotation.y = (PI/2 if rng.randf()<0.5 else -PI/2) + rng.randf_range(-0.065,0.065)
 			yard.add_child(car)
+	_build_clutter(yard, rng)
+
+## 农家院落杂物：全部程序化几何 + 顶点色做旧；按院落原点切 LOD0/LOD1。
+func _build_clutter(yard: Node3D, rng: RandomNumberGenerator) -> void:
+	var mats := CityClutterFactory.create_materials()
+	var b0 := CityBatch.new()
+	var b1 := CityBatch.new()
+	var stats: Dictionary = {}
+	var side := 1.0 if rng.randf() < 0.5 else -1.0
+	var spots: Array = [
+		{"kind": "straw_stack", "x": side * 4.55, "z": -4.9, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "vat", "x": -side * 5.2, "z": -5.6, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "coal_stove", "x": side * 3.9, "z": 2.7, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "bicycle", "x": -side * 6.0, "z": -1.7, "yaw": (PI * 0.5 if rng.randf() < 0.5 else -PI * 0.5) + rng.randf_range(-0.06, 0.06)},
+		{"kind": "stool", "x": -0.80, "z": 2.80, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "stool", "x": -1.32, "z": 3.05, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "maza", "x": 0.55, "z": 3.20, "yaw": rng.randf_range(0.0, TAU)},
+		{"kind": "trash_bin", "x": -1.60, "z": 4.50, "yaw": rng.randf_range(0.0, TAU)},
+	]
+	if rng.randf() < 0.55:
+		spots.append({"kind": "bicycle", "x": side * 6.0, "z": 0.8, "yaw": (PI * 0.5 if rng.randf() < 0.5 else -PI * 0.5) + rng.randf_range(-0.06, 0.06)})
+	for raw in spots:
+		var sp: Dictionary = raw as Dictionary
+		var pos := Vector3(float(sp["x"]), 0.0, float(sp["z"]))
+		var xf := Transform3D(Basis(Vector3.UP, float(sp["yaw"])), pos)
+		CityClutterFactory.build_lod(b0, b1, mats, xf, String(sp["kind"]), rng, stats)
+	var before := yard.get_child_count()
+	var n0 := b0.commit(yard, "YardClutter_LOD0")
+	var n1 := b1.commit(yard, "YardClutter_LOD1")
+	for i in range(before, yard.get_child_count()):
+		var mi := yard.get_child(i) as MeshInstance3D
+		if mi == null:
+			continue
+		CityClutterFactory.apply_lod_ranges(mi, 0 if i < before + n0 else 1, 58.0, 360.0)
+	yard.set_meta("clutter_stats", stats)

@@ -409,6 +409,7 @@ func _create_materials() -> Dictionary:
 	lamp.roughness = 0.5
 	lamp.metallic = 0.5
 	_prim_meshes["lamp_mat"] = lamp
+	mats["clutter"] = CityClutterFactory.create_materials()
 	return mats
 
 func _ensure_materials() -> void:
@@ -436,6 +437,9 @@ func build(field: TerrainField) -> void:
 		"sites": 0, "fence_panels": 0, "piles": 0, "workers": 0, "excavators": 0, "cranes": 0,
 		"rubble_heaps": 0, "brick_stacks": 0, "trees": 0, "poles": 0, "lamps": 0,
 		"content_bounds": [], "area_bounds_from_rects": [],
+		"clutter_total": 0, "clutter_stool": 0, "clutter_umbrella": 0, "clutter_bicycle": 0,
+		"clutter_maza": 0, "clutter_coal_stove": 0, "clutter_bollard": 0, "clutter_vat": 0,
+		"clutter_straw_stack": 0, "clutter_trash_bin": 0,
 	}
 	var area_reports: Array = []
 	for plan in _plans:
@@ -466,6 +470,10 @@ func build(field: TerrainField) -> void:
 		for site in plan["sites"]:
 			CityConstructionFactory.build_site(batch, materials, field, xf, site as Dictionary, rng, sign_holder, stats)
 		_build_furniture(batch, materials, field, xf, plan, rng, stats)
+		var clutter0 := CityBatch.new()
+		var clutter1 := CityBatch.new()
+		var clutter_pivot := _build_clutter(clutter0, clutter1, materials, field, xf, plan, rng, stats)
+		_commit_clutter(clutter0, clutter1, clutter_pivot, area_root, "Area_" + String(a["id"]))
 		batch.commit(area_root, "Area_" + String(a["id"]))
 		# 网格 AABB 并集 → 严格边界证据
 		var have := false
@@ -476,7 +484,7 @@ func build(field: TerrainField) -> void:
 				var mi := ch as MeshInstance3D
 				if mi.mesh == null:
 					continue
-				var ab := mi.get_aabb()
+				var ab := _world_aabb(mi)
 				if not have:
 					bmin = ab.position
 					bmax = ab.end
@@ -500,11 +508,148 @@ func build(field: TerrainField) -> void:
 	total["build_ms"] = Time.get_ticks_msec() - t0
 	last_stats = total
 	_built = true
-	print("[city] 区域 %d | 商铺 %d | 招牌 %d（竖 %d）| 地砖 %d（缺 %d 翘 %d 裂 %d 沉 %d）| 工地 %d（围挡 %d 桩 %d 工人 %d 挖机 %d 塔吊 %d）| 树 %d 杆 %d 灯 %d | 用时 %d ms" % [
+	print("[city] 区域 %d | 商铺 %d | 招牌 %d（竖 %d）| 地砖 %d（缺 %d 翘 %d 裂 %d 沉 %d）| 工地 %d（围挡 %d 桩 %d 工人 %d 挖机 %d 塔吊 %d）| 树 %d 杆 %d 灯 %d | 杂物 %d | 用时 %d ms" % [
 		int(total["areas"]), int(total["buildings"]), int(total["signs"]), int(total["signs_vertical"]),
 		int(total["tiles"]), int(total["tiles_missing"]), int(total["tiles_lifted"]), int(total["tiles_cracked"]), int(total["tiles_sunken"]),
 		int(total["sites"]), int(total["fence_panels"]), int(total["piles"]), int(total["workers"]), int(total["excavators"]), int(total["cranes"]),
-		int(total["trees"]), int(total["poles"]), int(total["lamps"]), int(total["build_ms"])])
+		int(total["trees"]), int(total["poles"]), int(total["lamps"]), int(total["clutter_total"]), int(total["build_ms"])])
+
+func _world_aabb(mi: MeshInstance3D) -> AABB:
+	var ab := mi.get_aabb()
+	if mi.transform.is_equal_approx(Transform3D.IDENTITY):
+		return ab
+	var mn := Vector3(1e9, 1e9, 1e9)
+	var mx := Vector3(-1e9, -1e9, -1e9)
+	for i in 8:
+		var c := ab.position + Vector3(ab.size.x * float(i & 1), ab.size.y * float((i >> 1) & 1), ab.size.z * float((i >> 2) & 1))
+		var w := mi.transform * c
+		mn = mn.min(w)
+		mx = mx.max(w)
+	return AABB(mn, mx - mn)
+
+func _clutter_spot_ok(plan: Dictionary, u: float, v: float, hu: float, hv: float) -> bool:
+	var u0 := float(plan["u0"])
+	var u1 := float(plan["u1"])
+	if u - hu < u0 + 0.25 or u + hu > u1 - 0.25:
+		return false
+	var av := absf(v)
+	if av - hv < CityPavingBuilder.SIDEWALK_IN - 0.06:
+		return false
+	if av + hv > CityPavingBuilder.SIDEWALK_OUT + 0.14:
+		return false
+	for raw in plan["sites"]:
+		var site: Dictionary = raw as Dictionary
+		if is_equal_approx(signf(v), float(site["side"])) and u + hu > float(site["u0"]) - 0.45 and u - hu < float(site["u1"]) + 0.45:
+			return false
+	for raw in plan["furniture"]:
+		var f: Dictionary = raw as Dictionary
+		var fu := float(f["u"])
+		var fv := float(f["v"])
+		if absf(fv - v) < hv + 0.45 and absf(fu - u) < hu + 0.45:
+			return false
+	return true
+
+func _clutter_overlaps(placed: Array, u: float, v: float, hu: float, hv: float) -> bool:
+	for raw in placed:
+		var it: Dictionary = raw as Dictionary
+		if absf(float(it["u"]) - u) < float(it["hu"]) + hu + 0.12 and absf(float(it["v"]) - v) < float(it["hv"]) + hv + 0.12:
+			return true
+	return false
+
+func _try_place_clutter(b0: CityBatch, b1: CityBatch, cmats: Dictionary, xf: Dictionary, field: TerrainField, pivot: Vector3, fb: Basis, plan: Dictionary, placed: Array, stats: Dictionary, rng: RandomNumberGenerator, kind: String, u: float, v: float, yaw: float, hu: float, hv: float) -> bool:
+	if not _clutter_spot_ok(plan, u, v, hu, hv):
+		return false
+	if _clutter_overlaps(placed, u, v, hu, hv):
+		return false
+	var w := CityLayout.to_world(xf, u, v)
+	var gy := field.height_at(w.x, w.y)
+	var xf_obj := Transform3D(fb * Basis(Vector3.UP, yaw), Vector3(w.x - pivot.x, gy + CityPavingBuilder.TILE_Y - pivot.y, w.y - pivot.z))
+	CityClutterFactory.build_lod(b0, b1, cmats, xf_obj, kind, rng, stats)
+	placed.append({"u": u, "v": v, "hu": hu, "hv": hv})
+	return true
+
+## 人行道上的 2000s 城乡杂物。几何以区域中心为原点构建，提交后按区域原点切 LOD0/LOD1。
+func _build_clutter(b0: CityBatch, b1: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> Vector3:
+	var u0 := float(plan["u0"])
+	var u1 := float(plan["u1"])
+	var cw := CityLayout.to_world(xf, (u0 + u1) * 0.5, 0.0)
+	var pivot := Vector3(cw.x, field.height_at(cw.x, cw.y) + CityPavingBuilder.TILE_Y, cw.y)
+	if not bool(plan["has_sidewalk"]):
+		return pivot
+	var style := String((plan["area"] as Dictionary)["style"])
+	var cmats: Dictionary = mats["clutter"] as Dictionary
+	var fb := CityLayout.basis_yaw(xf)
+	var placed: Array = []
+	for sd in [1.0, -1.0]:
+		var side: float = float(sd)
+		# 遮阳伞：每侧最多 2 把，避开工地
+		if style != "construction":
+			var u := u0 + rng.randf_range(4.5, 9.0)
+			var cnt := 0
+			while u < u1 - 4.0 and cnt < 2:
+				if rng.randf() < 0.62:
+					if _try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "umbrella", u, side * 4.52, rng.randf_range(-0.25, 0.25), 1.45, 1.34):
+						cnt += 1
+				u += rng.randf_range(13.0, 21.0)
+		# 二八大杠：靠店墙顺街停放
+		var ub := u0 + rng.randf_range(2.5, 5.5)
+		while ub < u1 - 2.5:
+			if rng.randf() < (0.58 if style != "construction" else 0.34):
+				var vb := side * rng.randf_range(4.88, 5.12)
+				var yaw := (0.0 if rng.randf() < 0.5 else PI) + rng.randf_range(-0.08, 0.08)
+				if _try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "bicycle", ub, vb, yaw, 0.98, 0.36):
+					if rng.randf() < 0.25:
+						_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "bicycle", ub + 0.55, vb + side * 0.34, yaw + rng.randf_range(-0.10, 0.10), 0.98, 0.36)
+			ub += rng.randf_range(8.0, 13.0)
+		# 塑料凳（1~2 张一组）
+		var us := u0 + rng.randf_range(3.0, 6.0)
+		while us < u1 - 2.5:
+			if rng.randf() < 0.44:
+				var vs := side * rng.randf_range(4.50, 5.24)
+				var sy := rng.randf_range(0.0, TAU)
+				if _try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "stool", us, vs, sy, 0.27, 0.27):
+					if rng.randf() < 0.45:
+						_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "stool", us + 0.50, vs + side * 0.08, rng.randf_range(0.0, TAU), 0.27, 0.27)
+			us += rng.randf_range(5.5, 9.5)
+		# 马扎
+		var um := u0 + rng.randf_range(4.0, 8.0)
+		while um < u1 - 2.5:
+			if rng.randf() < 0.38:
+				_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "maza", um, side * rng.randf_range(4.65, 5.25), rng.randf_range(0.0, TAU), 0.34, 0.28)
+			um += rng.randf_range(8.0, 13.0)
+		# 绿漆铁皮垃圾桶：靠店墙
+		var ut := u0 + rng.randf_range(4.0, 8.0)
+		while ut < u1 - 2.0:
+			if rng.randf() < 0.70:
+				_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "trash_bin", ut, side * rng.randf_range(5.05, 5.30), rng.randf_range(0.0, TAU), 0.25, 0.25)
+			ut += rng.randf_range(11.0, 17.0)
+		# 蜂窝煤炉：老城居民自用，工地不摆
+		if style != "construction":
+			var uc := u0 + rng.randf_range(5.0, 10.0)
+			while uc < u1 - 3.0:
+				if rng.randf() < 0.62:
+					_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "coal_stove", uc, side * rng.randf_range(4.60, 5.05), rng.randf_range(0.0, TAU), 0.62, 0.55)
+				uc += rng.randf_range(14.0, 23.0)
+		# 石墩：靠路缘
+		var ul := u0 + rng.randf_range(5.0, 9.0)
+		while ul < u1 - 2.0:
+			if rng.randf() < 0.75:
+				_try_place_clutter(b0, b1, cmats, xf, field, pivot, fb, plan, placed, stats, rng, "bollard", ul, side * 3.42, rng.randf_range(0.0, TAU), 0.24, 0.24)
+			ul += rng.randf_range(15.0, 25.0)
+	return pivot
+
+func _commit_clutter(b0: CityBatch, b1: CityBatch, pivot: Vector3, area_root: Node3D, prefix: String) -> void:
+	var before := area_root.get_child_count()
+	var n0 := b0.commit(area_root, prefix + "_Clutter_LOD0")
+	var n1 := b1.commit(area_root, prefix + "_Clutter_LOD1")
+	if n0 + n1 == 0:
+		return
+	for i in range(before, area_root.get_child_count()):
+		var mi := area_root.get_child(i) as MeshInstance3D
+		if mi == null:
+			continue
+		mi.position = pivot
+		CityClutterFactory.apply_lod_ranges(mi, 0 if i < before + n0 else 1)
 
 func _build_furniture(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> void:
 	var earth: Material = mats["earth"]

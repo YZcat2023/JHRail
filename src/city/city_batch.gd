@@ -31,6 +31,20 @@ func quad_double(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vecto
 	quad(key, mat, p0, p1, p2, p3, color, uv0, uv1, uv2, uv3)
 	quad(key, mat, p1, p0, p3, p2, color, uv1, uv0, uv3, uv2)
 
+## 凹入式四边形：四个顶点各自带颜色，用于程序化做旧（污渍/锈斑/褪色渐变）。
+func quad4(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, c0: Color, c1: Color, c2: Color, c3: Color, uv0: Vector2 = Vector2.ZERO, uv1: Vector2 = Vector2(1.0, 0.0), uv2: Vector2 = Vector2(1.0, 1.0), uv3: Vector2 = Vector2(0.0, 1.0)) -> void:
+	var n := (p1 - p0).cross(p3 - p0)
+	if n.length_squared() < 1e-10:
+		return
+	n = n.normalized()
+	var st := stream(key, mat, true)
+	st.set_normal(n); st.set_color(c0); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_color(c2); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_color(c1); st.set_uv(uv1); st.add_vertex(p1)
+	st.set_normal(n); st.set_color(c0); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_color(c3); st.set_uv(uv3); st.add_vertex(p3)
+	st.set_normal(n); st.set_color(c2); st.set_uv(uv2); st.add_vertex(p2)
+
 func tri(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vector3, color: Color = Color.WHITE, uv0: Vector2 = Vector2.ZERO, uv1: Vector2 = Vector2(1.0, 0.0), uv2: Vector2 = Vector2(1.0, 1.0)) -> void:
 	var n := (p1 - p0).cross(p2 - p0)
 	if n.length_squared() < 1e-10:
@@ -40,6 +54,18 @@ func tri(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vector3, colo
 	st.set_normal(n); st.set_color(color); st.set_uv(uv0); st.add_vertex(p0)
 	st.set_normal(n); st.set_color(color); st.set_uv(uv2); st.add_vertex(p2)
 	st.set_normal(n); st.set_color(color); st.set_uv(uv1); st.add_vertex(p1)
+
+
+## 三角形，三个顶点各自带颜色（程序化做旧用）。
+func tri3(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vector3, c0: Color, c1: Color, c2: Color) -> void:
+	var n := (p1 - p0).cross(p2 - p0)
+	if n.length_squared() < 1e-10:
+		return
+	n = n.normalized()
+	var st := stream(key, mat, true)
+	st.set_normal(n); st.set_color(c0); st.set_uv(Vector2.ZERO); st.add_vertex(p0)
+	st.set_normal(n); st.set_color(c2); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
+	st.set_normal(n); st.set_color(c1); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
 
 func box(key: String, mat: Material, center: Vector3, size: Vector3, basis: Basis = Basis.IDENTITY, color: Color = Color.WHITE, uv_scale: float = 1.0) -> void:
 	var hx := size.x * 0.5
