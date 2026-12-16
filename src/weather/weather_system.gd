@@ -585,8 +585,6 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	mist.global_position = Vector3(cp.x, rail_y, cp.z)
 	mist_mat.set_shader_parameter("rail_y", rail_y)
 	mist_mat.set_shader_parameter("cam_pos", cp)
-	if fog_soft_mat != null:
-		fog_soft_mat.set_shader_parameter("inv_projection", cam.get_camera_projection().inverse())
 	if rain_particles != null:
 		# 雨滴只在相机 4 m 内可见：发射盒贴着相机上方，滴子在离开可见球之前就落进来，
 		# 否则高速行进时滴子降下来时早已被甩在身后 10 多米外。
@@ -825,9 +823,9 @@ func _apply() -> void:
 		if soften_on:
 			var fb: float = env.fog_depth_begin
 			var fe: float = env.fog_depth_end
-			fog_soft_mat.set_shader_parameter("blur_begin", fb + 2.0)
-			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.43)
-			fog_soft_mat.set_shader_parameter("max_radius_px", 46.0 * fog_k)
+			fog_soft_mat.set_shader_parameter("blur_begin", fb + 4.0)
+			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.72)
+			fog_soft_mat.set_shader_parameter("max_radius_px", 18.0 * fog_k)
 
 	_apply_clouds3(cloud, precip_k, snow, overcast_k, storm, flash, low, day, wv, wind, fog_k)
 

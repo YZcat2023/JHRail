@@ -1193,8 +1193,8 @@ func _test_weather_controls() -> void:
 	var msh := load("res://src/weather/mist.gdshader") as Shader
 	ok(msh != null and msh.code.contains("cam_pos") and msh.code.contains("near_fade") and msh.code.contains("noise3"), "mist.gdshader 使用 3D 噪声雾团并按相机距离近景清零")
 	var fsoft := load("res://src/weather/fog_soften.gdshader") as Shader
-	ok(fsoft != null and fsoft.code.contains("max_radius_px") and fsoft.code.contains("view_dist") and fsoft.code.contains("near_guard_m"), "fog_soften.gdshader 可按深度做雾中轮廓柔化并剔除更近的前景采样")
-	ok(wf.fog_soft_quad != null and wf.fog_soft_quad.visible and wf.fog_soft_mat != null and float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")) > 20.0, "雾天启用轮廓柔化 pass（最大模糊半径 %.0fpx）" % float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")))
+	ok(fsoft != null and fsoft.code.contains("max_radius_px") and fsoft.code.contains("view_dist") and fsoft.code.contains("near_guard_m") and fsoft.code.contains("INV_PROJECTION_MATRIX") and not fsoft.code.contains("uniform mat4 inv_projection"), "fog_soften.gdshader 用内建 INV_PROJECTION_MATRIX 还原视距（自定义 mat4 传参会变成恒近距、整 pass 失效），并可剔除更近的前景采样")
+	ok(wf.fog_soft_quad != null and wf.fog_soft_quad.visible and wf.fog_soft_mat != null and float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")) > 10.0, "雾天启用轮廓柔化 pass（最大模糊半径 %.0fpx）" % float(wf.fog_soft_mat.get_shader_parameter("max_radius_px")))
 	wf.model.snap_to(WeatherModel.Type.CLEAR)
 	wf.model.set_time(12.5)
 	wf._apply()

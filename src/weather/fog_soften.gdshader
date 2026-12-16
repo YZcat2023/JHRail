@@ -14,17 +14,18 @@ uniform float blur_begin = 22.0;
 uniform float blur_end = 76.0;
 uniform float max_radius_px = 22.0;
 uniform float near_guard_m = 3.0;
-uniform mat4 inv_projection;
-const int TAPS = 16;
+const int TAPS = 48;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
-float view_dist(vec2 uv) {
+// 注意：INV_PROJECTION_MATRIX / SCREEN_UV 等内建量只能在 fragment() 内读取，
+// 不能直接在辅助函数里引用；由 fragment() 作为参数传进来。
+float view_dist(vec2 uv, mat4 inv_proj) {
 	float d = texture(depth_tex, uv).r;
 	vec4 ndc = vec4(uv * 2.0 - 1.0, d, 1.0);
-	vec4 v = inv_projection * ndc;
+	vec4 v = inv_proj * ndc;
 	v.xyz /= v.w;
 	return length(v.xyz);
 }
@@ -38,7 +39,8 @@ float hash12(vec2 p) {
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec3 base = texture(screen_tex, uv).rgb;
-	float dc = view_dist(uv);
+	mat4 inv_proj = INV_PROJECTION_MATRIX;
+	float dc = view_dist(uv, inv_proj);
 	float k = smoothstep(blur_begin, blur_end, dc);
 	float radius = max_radius_px * k * (VIEWPORT_SIZE.y / 900.0);
 	if (radius < 0.75) {
@@ -56,7 +58,7 @@ void fragment() {
 			float a = fi * 2.39996323 + rot;
 			vec2 off = vec2(cos(a), sin(a)) * r * radius / VIEWPORT_SIZE;
 			vec2 suv = clamp(uv + off, vec2(0.001), vec2(0.999));
-			float ds = view_dist(suv);
+			float ds = view_dist(suv, inv_proj);
 			if (ds < guard_z) {
 				continue;
 			}
