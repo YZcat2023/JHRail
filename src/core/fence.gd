@@ -65,6 +65,8 @@ func _materials(c: StandardMaterial3D, s: StandardMaterial3D) -> void:
 	var zinc := s.duplicate() as StandardMaterial3D
 	zinc.albedo_color = Color("777978")
 	materials = {"Cast": c, "Lime": lime, "Frame": s, "Wire": s, "Zinc": zinc}
+	for mat in materials.values():
+		PropMeshFactory.attach_snow_coat_auto(mat)
 
 func _refresh(_stats := {}) -> void:
 	if is_queued_for_deletion():

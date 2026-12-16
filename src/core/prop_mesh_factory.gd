@@ -9,6 +9,10 @@ const TEX_BUILDINGS := "res://assets/textures/buildings/"
 
 ## 全局积雪叠加材质（next_pass）：屋顶/岩石随雪量与厚度档位覆雪，不改源模型。
 static var _snow_coat_mats: Array[ShaderMaterial] = []
+const SNOW_COAT_META := "jhrail_snow_coat"
+const SNOW_IN_SHADER_META := "jhrail_snow_in_shader"
+const NO_SNOW_COAT_META := "jhrail_no_snow_coat"
+const SNOW_COAT_SHADER_PATH := "res://src/weather/snow_coat.gdshader"
 ## 仅近景增加细流；干燥时从材质链摘下，避免额外绘制。
 const RUNOFF_RANGE := Vector2(12.0, 20.0)
 static var _runoff: ShaderMaterial
@@ -77,6 +81,16 @@ static func _is_shader_path(m: Material, suffix: String) -> bool:
 		return false
 	var sh := (m as ShaderMaterial).shader
 	return sh != null and sh.resource_path.ends_with(suffix)
+
+static func _chain_has_shader(mat: Material, suffix: String) -> bool:
+	var cur := mat
+	var guard := 0
+	while cur != null and guard < 32:
+		if _is_shader_path(cur, suffix):
+			return true
+		cur = cur.next_pass
+		guard += 1
+	return false
 
 static func attach_runoff(base: Material) -> void:
 	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
@@ -149,10 +163,19 @@ static func update_wet_surfaces(w: float) -> void:
 		mat.metallic_specular = lerpf(dry[2], maxf(dry[2], 0.52), w)
 
 static func register_snow_material(sm: ShaderMaterial) -> void:
-	_snow_coat_mats.append(sm)
+	if sm == null:
+		return
+	if not _snow_coat_mats.has(sm):
+		_snow_coat_mats.append(sm)
+	# 着色器自己在内部画积雪（如树叶）的材质，不再叠全局 snow_coat next_pass。
+	sm.set_meta(SNOW_IN_SHADER_META, true)
 
 static func unregister_snow_material(sm: ShaderMaterial) -> void:
+	if sm == null:
+		return
 	_snow_coat_mats.erase(sm)
+	if sm.has_meta(SNOW_IN_SHADER_META):
+		sm.remove_meta(SNOW_IN_SHADER_META)
 
 ## 季节材质（落叶树叶片 + 树下落叶层）：秋 2 显示枯黄/落叶，冬 3 让落叶树全部落叶。
 static var _season_mats: Array[ShaderMaterial] = []
@@ -252,23 +275,47 @@ static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2
 		re[0] = weakref(coat)
 		_runoff_tails[coat.get_instance_id()] = re
 
+## 全局自动覆雪入口：所有建筑、插件建筑与设施的任意不透明硬表面默认生效，
+## 不需要各 builder/plugin 单独调用 _attach_snow_coat；树叶等在着色器内积雪的材质、
+## 透明/无光照材质以及显式豁免的材质保持原样。
+static func attach_snow_coat_auto(mat: Material, vehicle_beads: bool = false) -> void:
+	if mat == null or mat.has_meta(SNOW_COAT_META) or mat.has_meta(SNOW_IN_SHADER_META) or mat.has_meta(NO_SNOW_COAT_META):
+		return
+	if mat.has_meta("flora_flower"):
+		return
+	if mat is BaseMaterial3D:
+		var bm := mat as BaseMaterial3D
+		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or bm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+			return
+	if _chain_has_shader(mat, "snow_coat.gdshader"):
+		mat.set_meta(SNOW_COAT_META, true)
+		return
+	_insert_snow_coat(mat, vehicle_beads)
+
 static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
-	if mat == null or mat.has_meta("jhrail_snow_coat"):
+	if mat == null or mat.has_meta(SNOW_COAT_META):
 		return
 	if mat is BaseMaterial3D and (mat as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 		return
 	if mat.next_pass != null:
 		return
-	var path := "res://src/weather/snow_coat.gdshader"
-	if not ResourceLoader.exists(path):
+	_insert_snow_coat(mat, vehicle_beads)
+
+static func _insert_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
+	if not ResourceLoader.exists(SNOW_COAT_SHADER_PATH):
 		return
 	var sm := ShaderMaterial.new()
-	sm.shader = load(path)
+	sm.shader = load(SNOW_COAT_SHADER_PATH)
 	sm.set_shader_parameter("snow_cover", 0.0)
 	sm.set_shader_parameter("snow_thickness_m", 0.13)
 	sm.set_shader_parameter("wind_dir", Vector2(1.0, 0.0))
-	mat.next_pass = sm
-	mat.set_meta("jhrail_snow_coat", true)
+	# 若基材质已带旧化层，雪层插在旧化之后，并保留原有 next_pass 链。
+	var insert_after: Material = mat
+	if insert_after.next_pass is ShaderMaterial and insert_after.next_pass.shader == GRIME:
+		insert_after = insert_after.next_pass
+	sm.next_pass = insert_after.next_pass
+	insert_after.next_pass = sm
+	mat.set_meta(SNOW_COAT_META, true)
 	_snow_coat_mats.append(sm)
 	_attach_surface_wet_after(sm)
 	var paint_beads := vehicle_beads and is_vehicle_paint_material(mat)
@@ -279,7 +326,9 @@ static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 		attach_runoff(mat)
 
 static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
-	if sm == null or sm.next_pass != null:
+	if sm == null:
+		return
+	if _chain_has_shader(sm.next_pass, "surface_puddle.gdshader"):
 		return
 	var path := "res://src/weather/surface_puddle.gdshader"
 	if not ResourceLoader.exists(path):
@@ -293,6 +342,7 @@ static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
 	wm.set_shader_parameter("snow_cover", 0.0)
 	wm.set_shader_parameter("time_s", 0.0)
 	wm.set_shader_parameter("noise_seed", 3.17)
+	wm.next_pass = sm.next_pass
 	sm.next_pass = wm
 	_surface_wet_mats.append(wm)
 

@@ -169,8 +169,11 @@ func _ensure_meshes() -> void:
 			e["_mesh"] = mesh
 			SurfaceNormalManager.apply_to_mesh(mesh, e, String(e.get("plugin_id", "builtin")))
 			for surface in mesh.get_surface_count():
-				PropMeshFactory.attach_grime(mesh.surface_get_material(surface))
-				PropMeshFactory.attach_runoff(mesh.surface_get_material(surface))
+				var surface_mat: Material = mesh.surface_get_material(surface)
+				# 全局天气层：所有建筑/景物默认自动覆雪，无需各 builder/plugin 额外接入。
+				PropMeshFactory.attach_snow_coat_auto(surface_mat)
+				PropMeshFactory.attach_grime(surface_mat)
+				PropMeshFactory.attach_runoff(surface_mat)
 			PropMeshFactory.set_runoff_bounds(mesh)
 		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
 			var far_mesh = (e["builder_far"] as Callable).call()

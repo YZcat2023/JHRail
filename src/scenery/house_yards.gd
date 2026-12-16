@@ -68,6 +68,7 @@ func _build(yard: Node3D, rng: RandomNumberGenerator) -> void:
 		var mat := ShaderMaterial.new()
 		mat.shader = SURFACE
 		mat.set_shader_parameter("whitewash", white)
+		PropMeshFactory.attach_snow_coat_auto(mat)
 		materials[white] = mat
 	mesh.mesh = st.commit()
 	mesh.material_override = materials[white]
