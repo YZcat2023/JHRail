@@ -30,6 +30,9 @@ var quality := DEFAULT_QUALITY
 var open_grass: OpenGrass3D
 var pads: Array = []
 
+## 主程序注入 (x, z) -> 0..1 密度系数；公路路面与路肩为 0。
+var road_mask_query: Callable = Callable()
+
 var _height_tex: ImageTexture
 var _mask_tex: ImageTexture
 var _height_min := 0.0
@@ -267,6 +270,8 @@ func _rebuild_mask() -> void:
 			var x := ox + (float(ix) + 0.5) * sx
 			var d := field.distance_to_track(x, z)
 			var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
+			if m > 0.0 and road_mask_query.is_valid():
+				m *= clampf(float(road_mask_query.call(x, z)), 0.0, 1.0)
 			if m > 0.0 and not pads.is_empty():
 				for pad in pads:
 					var pd: Dictionary = pad

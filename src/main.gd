@@ -16,11 +16,13 @@ var time_scale_override := -1.0
 var consist_preset := "passenger"
 var snow_thickness_cli := -1
 var grass_preset := "medium"
+var traffic_count := 34
 
 var track: TrackPath
 var field: TerrainField
 var grass: GrassField
 var terrain: Terrain
+var road_system: RoadSystem
 var snow_field
 var track_nodes: Dictionary
 var scenery: SceneryGenerator
@@ -111,6 +113,9 @@ func _parse_args() -> void:
 	consist_preset = String(args.get("consist", "passenger"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
 	grass_preset = String(args.get("grass", str(_prefs.get("grass_preset", GrassField.DEFAULT_QUALITY)))).to_lower()
+	traffic_count = int(args.get("traffic", "34"))
+	if args.has("no-traffic"):
+		traffic_count = 0
 	if not GrassField.QUALITIES.has(grass_preset):
 		grass_preset = GrassField.DEFAULT_QUALITY
 
@@ -129,6 +134,7 @@ func _build_world() -> void:
 	terrain.name = "Terrain"
 	add_child(terrain)
 	terrain.build(field)
+	_build_roads()
 	var hr := field.height_range()
 	print("[world] 地形: %d 三角形, 栅格 %dx%d, 自然起伏 %.2f..%.2f m, 距开始 %.2fs" % [terrain.triangle_count, field.cols, field.rows, hr.x, hr.y, float(Time.get_ticks_msec() - t0) / 1000.0])
 	track_nodes = TrackBuilder.build(track)
@@ -136,6 +142,7 @@ func _build_world() -> void:
 	grass = GrassField.new()
 	grass.name = "GrassField"
 	add_child(grass)
+	grass.road_mask_query = Callable(self, "_road_grass_mask")
 	grass.setup(field, track, grass_preset)
 	var gs := grass.get_stats()
 	print("[grass] 第三方 OpenGrass 预设 %s | 质量 %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f | 草高 %.2f m / 宽 %.3f m | 高度图 %.2f..%.2f m | 纹理 %.0f ms" % [String(gs["preset"]), String(gs["quality"]), float(gs["radius"]), float(gs["density"]), float(gs["density_scale"]), float(gs["blade_height"]), float(gs["blade_width"]), float(gs["height_min"]), float(gs["height_min"]) + float(gs["height_scale"]), float(gs["tex_ms"])])
@@ -148,6 +155,7 @@ func _build_world() -> void:
 	scenery = SceneryGenerator.new()
 	scenery.name = "Scenery"
 	add_child(scenery)
+	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
 
 	train_sim = TrainSim.new(Consist.by_preset(consist_preset))
 	var cls := train_sim.classification()
@@ -220,6 +228,23 @@ func _choose_scenery_seed() -> int:
 	if config_seed != 0:
 		return config_seed
 	return int(Time.get_ticks_usec() & 0x7fffffff)
+
+func _build_roads() -> void:
+	if road_system != null and is_instance_valid(road_system):
+		road_system.queue_free()
+	road_system = RoadSystem.new()
+	road_system.name = "Roads"
+	add_child(road_system)
+	var traffic_seed := int(args.get("traffic-seed", str(track_seed + 31)))
+	road_system.setup(field, traffic_count, traffic_seed)
+
+func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
+	return road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance)
+
+func _road_grass_mask(x: float, z: float) -> float:
+	if road_system == null or not is_instance_valid(road_system):
+		return 1.0
+	return road_system.grass_mask_at(x, z)
 
 func _generate_scenery(seed: int) -> void:
 	current_scenery_seed = seed
@@ -332,7 +357,9 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	terrain.build(field, track)
 	track_nodes = TrackBuilder.build(track)
 	add_child(track_nodes["root"])
+	_build_roads()
 	if grass != null:
+		grass.road_mask_query = Callable(self, "_road_grass_mask")
 		grass.setup(field, track, grass_preset)
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
@@ -750,6 +777,8 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	terrain.material.albedo_color = PropMeshFactory.wet_color(terrain.season_base_color, w, 0.23).lerp(Color(1.52,1.62,1.78),fr*0.80)
 	terrain.material.roughness = lerpf(0.95, 0.80, w)
 	terrain.material.metallic_specular = lerpf(0.22, 0.34, w)
+	if road_system != null:
+		road_system.update_weather(w, fr)
 	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:

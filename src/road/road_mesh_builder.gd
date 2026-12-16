@@ -1,0 +1,308 @@
+class_name RoadMeshBuilder
+extends RefCounted
+## 将 RoadNetwork 扫掠成带 UV 的路面网格、碎石路肩、车道标线、交叉口铺面、示廓桩与断头路挡板。
+
+const ROAD_LIFT := RoadNetwork.ROAD_LIFT
+const MARK_LIFT := 0.014
+const PAD_LIFT := 0.026
+const SHOULDER_ASPHALT := 0.95
+const SHOULDER_GRAVEL := 0.72
+
+static func build_meshes(net: RoadNetwork) -> Dictionary:
+	var asphalt_st := SurfaceTool.new()
+	var gravel_st := SurfaceTool.new()
+	var mark_st := SurfaceTool.new()
+	asphalt_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	gravel_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	mark_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var counts := {"asphalt": 0, "gravel": 0, "mark": 0}
+	for ei in net.edges.size():
+		_emit_edge(net, ei, asphalt_st, gravel_st, mark_st, counts)
+	for nid in net.nodes.keys():
+		_emit_junction_pad(net, String(nid), asphalt_st, gravel_st, counts)
+	var meshes := {}
+	for key in ["asphalt", "gravel", "mark"]:
+		if int(counts[key]) <= 0:
+			meshes[key] = null
+			continue
+		var st: SurfaceTool = asphalt_st if key == "asphalt" else (gravel_st if key == "gravel" else mark_st)
+		st.generate_tangents()
+		meshes[key] = st.commit()
+	return meshes
+
+static func _edge_tangent_right(c3: PackedVector3Array, i: int) -> Array:
+	var n := c3.size()
+	var im := maxi(i - 1, 0)
+	var ip := mini(i + 1, n - 1)
+	var tan := c3[ip] - c3[im]
+	tan.y = 0.0
+	tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
+	return [tan, Vector3(-tan.z, 0.0, tan.x)]
+
+static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, mark_st: SurfaceTool, counts: Dictionary) -> void:
+	var e: Dictionary = net.edges[ei]
+	var c3: PackedVector3Array = e["center"] as PackedVector3Array
+	var cum: PackedFloat32Array = e["cum"] as PackedFloat32Array
+	var n := c3.size()
+	if n < 2:
+		return
+	var is_gravel := String(e["surface"]) == "gravel"
+	var road_st := gravel_st if is_gravel else asphalt_st
+	var road_key := "gravel" if is_gravel else "asphalt"
+	var tile := RoadSurfaceFactory.GRAVEL_TILE_M if is_gravel else RoadSurfaceFactory.ASPHALT_TILE_M
+	var halfw := float(e["half_width"])
+	var cols := [-1.0, -0.5, 0.0, 0.5, 1.0]
+	var nc := cols.size()
+	var base := int(counts[road_key])
+	for i in n:
+		var tr := _edge_tangent_right(c3, i)
+		var right: Vector3 = tr[1]
+		var p := c3[i]
+		for f in cols:
+			var q := p + right * (float(f) * halfw)
+			road_st.set_normal(Vector3.UP)
+			road_st.set_uv(Vector2((float(f) * halfw + halfw) / tile, cum[i] / tile))
+			road_st.add_vertex(q)
+	for i in n - 1:
+		for c in nc - 1:
+			var a := base + i * nc + c
+			var b := a + 1
+			var cc := a + nc
+			var d := cc + 1
+			for idx in [a, cc, b, b, cc, d]:
+				road_st.add_index(idx)
+	counts[road_key] = base + n * nc
+	# 碎石路肩：让路面边缘自然压入地形，避免像悬浮贴片。
+	var sh_w := SHOULDER_GRAVEL if is_gravel else SHOULDER_ASPHALT
+	var tile_g := RoadSurfaceFactory.GRAVEL_TILE_M
+	var gbase := int(counts["gravel"])
+	for side in [-1.0, 1.0]:
+		for i in n:
+			var tr := _edge_tangent_right(c3, i)
+			var right: Vector3 = tr[1]
+			var p := c3[i]
+			# 列方向始终沿 +right 递增：左侧从外沿到内沿，右侧从内沿到外沿。
+			var lats: Array = [-halfw - sh_w, -halfw] if side < 0.0 else [halfw, halfw + sh_w]
+			var drops: Array = [-0.075, -0.018] if side < 0.0 else [-0.018, -0.075]
+			for k in 2:
+				var q := p + right * float(lats[k]) + Vector3(0.0, float(drops[k]), 0.0)
+				gravel_st.set_normal(Vector3.UP)
+				gravel_st.set_uv(Vector2((float(lats[k]) + halfw + sh_w) / tile_g, cum[i] / tile_g))
+				gravel_st.add_vertex(q)
+		for i in n - 1:
+			for c in 1:
+				var a := gbase + i * 2 + c
+				var b := a + 1
+				var cc := a + 2
+				var d := cc + 1
+				for idx in [a, cc, b, b, cc, d]:
+					gravel_st.add_index(idx)
+		gbase += n * 2
+	counts["gravel"] = gbase
+	if not is_gravel and float(e["length"]) > 12.0:
+		_emit_markings(net, ei, mark_st, counts)
+
+static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, lateral: float, half_w: float, color: Color, s0: float, s1: float, step: float = 2.0) -> int:
+	var length := float(net.edges[ei]["length"])
+	var a := clampf(s0, 0.0, length)
+	var b := clampf(s1, 0.0, length)
+	if b - a < 0.3:
+		return base
+	var segs := maxi(1, int(ceil((b - a) / maxf(step, 0.5))))
+	for i in segs + 1:
+		var s := lerpf(a, b, float(i) / float(segs))
+		var cs := net.sample_edge_center(ei, s)
+		var pos: Vector3 = cs["pos"]
+		var tan: Vector3 = cs["tangent"]
+		tan.y = 0.0
+		tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
+		var right := Vector3(-tan.z, 0.0, tan.x)
+		var center := pos + right * lateral + Vector3(0.0, MARK_LIFT, 0.0)
+		for side in [-1.0, 1.0]:
+			st.set_normal(Vector3.UP)
+			st.set_color(color)
+			st.set_uv(Vector2(0.0 if side < 0.0 else 1.0, s))
+			st.add_vertex(center + right * (side * half_w))
+	for i in segs:
+		var k := base + i * 2
+		for idx in [k, k + 2, k + 1, k + 1, k + 2, k + 3]:
+			st.add_index(idx)
+	return base + (segs + 1) * 2
+
+static func _emit_markings(net: RoadNetwork, ei: int, st: SurfaceTool, counts: Dictionary) -> void:
+	var e: Dictionary = net.edges[ei]
+	var length := float(e["length"])
+	var halfw := float(e["half_width"])
+	var trim := 2.2
+	var base := int(counts["mark"])
+	var white := Color(0.80, 0.80, 0.75, 1.0)
+	var yellow := Color(0.78, 0.59, 0.16, 1.0)
+	# 两侧白色实线边线
+	for side in [-1.0, 1.0]:
+		base = _emit_ribbon(net, ei, st, base, side * (halfw - 0.36), 0.060, white, trim, length - trim, 2.4)
+	# 黄色中心虚线：3.2 m 线段 + 5.2 m 间隔
+	if float(e["width"]) >= 6.0:
+		var s := trim + 1.6
+		while s + 3.2 < length - trim:
+			base = _emit_ribbon(net, ei, st, base, 0.0, 0.070, yellow, s, s + 3.2, 1.6)
+			s += 3.2 + 5.2
+	counts["mark"] = base
+
+static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, counts: Dictionary) -> void:
+	var node: Dictionary = net.nodes[nid]
+	var incident: Array = node["edges"] as Array
+	if incident.size() < 2:
+		return
+	var all_gravel := true
+	var max_half := 0.0
+	for ei in incident:
+		var e: Dictionary = net.edges[int(ei)]
+		if String(e["surface"]) != "gravel":
+			all_gravel = false
+		max_half = maxf(max_half, float(e["half_width"]))
+	var is_gravel := all_gravel
+	var st := gravel_st if is_gravel else asphalt_st
+	var key := "gravel" if is_gravel else "asphalt"
+	var tile := RoadSurfaceFactory.GRAVEL_TILE_M if is_gravel else RoadSurfaceFactory.ASPHALT_TILE_M
+	var p2: Vector2 = node["pos"]
+	var center := Vector3(p2.x, net._field.height_at(p2.x, p2.y) + ROAD_LIFT + PAD_LIFT, p2.y)
+	var radius := max_half + 0.62
+	var seg := 20
+	var base := int(counts[key])
+	st.set_normal(Vector3.UP)
+	st.set_uv(Vector2(0.5, 0.5))
+	st.add_vertex(center)
+	for k in seg + 1:
+		var ang := TAU * float(k) / float(seg)
+		var rp := center + Vector3(cos(ang), 0.0, sin(ang)) * radius
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(0.5 + cos(ang) * radius / tile, 0.5 + sin(ang) * radius / tile))
+		st.add_vertex(rp)
+	for k in seg:
+		for idx in [base, base + 2 + k, base + 1 + k]:
+			st.add_index(idx)
+	counts[key] = base + seg + 2
+
+static func build_roadside_posts(net: RoadNetwork) -> Node3D:
+	var root := Node3D.new()
+	root.name = "RoadDelineators"
+	var xfs: Array = []
+	for ei in net.edges.size():
+		var e: Dictionary = net.edges[ei]
+		if String(e["surface"]) == "gravel":
+			continue
+		var length := float(e["length"])
+		var s := 13.0
+		while s < length - 12.0:
+			var cs := net.sample_edge_center(ei, s)
+			var pos: Vector3 = cs["pos"]
+			var tan: Vector3 = cs["tangent"]
+			tan.y = 0.0
+			tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
+			var right := Vector3(-tan.z, 0.0, tan.x)
+			for side in [-1.0, 1.0]:
+				var p: Vector3 = pos + right * float(side) * (float(e["half_width"]) + 1.28)
+				p.y = pos.y - ROAD_LIFT + 0.01
+				var b := Basis.looking_at(tan, Vector3.UP)
+				xfs.append(Transform3D(b, p))
+			s += 24.0
+	var white := StandardMaterial3D.new()
+	white.resource_name = "DelineatorWhitePlastic"
+	white.albedo_color = Color(0.80, 0.81, 0.78)
+	white.roughness = 0.64
+	white.metallic_specular = 0.35
+	var black := StandardMaterial3D.new()
+	black.resource_name = "DelineatorDarkBand"
+	black.albedo_color = Color(0.045, 0.048, 0.052)
+	black.roughness = 0.58
+	var amber := StandardMaterial3D.new()
+	amber.resource_name = "DelineatorAmberReflector"
+	amber.albedo_color = Color(0.92, 0.30, 0.025)
+	amber.roughness = 0.34
+	amber.emission_enabled = true
+	amber.emission = Color(0.92, 0.26, 0.02)
+	amber.emission_energy_multiplier = 0.28
+	var post_mesh := BoxMesh.new(); post_mesh.size = Vector3(0.10, 0.86, 0.10); post_mesh.material = white
+	var band_mesh := BoxMesh.new(); band_mesh.size = Vector3(0.108, 0.16, 0.108); band_mesh.material = black
+	var refl_mesh := BoxMesh.new(); refl_mesh.size = Vector3(0.116, 0.105, 0.022); refl_mesh.material = amber
+	var post_xfs: Array = []
+	var band_xfs: Array = []
+	var refl_xfs: Array = []
+	for xf in xfs:
+		var t: Transform3D = xf
+		post_xfs.append(Transform3D(t.basis, t.origin + Vector3(0.0, 0.43, 0.0)))
+		band_xfs.append(Transform3D(t.basis, t.origin + Vector3(0.0, 0.63, 0.0)))
+		for side_z in [-0.056, 0.056]:
+			refl_xfs.append(Transform3D(t.basis, t.origin + Vector3(0.0, 0.63, float(side_z))))
+	_add_mmi(root, "Posts", post_mesh, post_xfs, true)
+	_add_mmi(root, "Bands", band_mesh, band_xfs, false)
+	_add_mmi(root, "Reflectors", refl_mesh, refl_xfs, false)
+	return root
+
+static func _add_mmi(root: Node3D, name: String, mesh: Mesh, xfs: Array, shadow: bool) -> void:
+	if xfs.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = name
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mmi)
+
+static func build_dead_end_barrier(width: float) -> Node3D:
+	## 红白反光挡板：放在断头路终点前约 1 m，提示车辆路线到此终止。
+	var root := Node3D.new()
+	root.name = "DeadEndBarrier"
+	var red := StandardMaterial3D.new()
+	red.resource_name = "BarrierRedReflective"
+	red.albedo_color = Color(0.72, 0.055, 0.035)
+	red.roughness = 0.55
+	red.metallic_specular = 0.40
+	var white := StandardMaterial3D.new()
+	white.resource_name = "BarrierWhiteReflective"
+	white.albedo_color = Color(0.83, 0.82, 0.76)
+	white.roughness = 0.62
+	var steel := StandardMaterial3D.new()
+	steel.resource_name = "BarrierSteelPost"
+	steel.albedo_color = Color(0.20, 0.22, 0.24)
+	steel.roughness = 0.46
+	steel.metallic = 0.55
+	var span := maxf(width - 0.35, 2.2)
+	var half := span * 0.5
+	for sx in [-1.0, 1.0]:
+		var post := MeshInstance3D.new()
+		var pm := BoxMesh.new(); pm.size = Vector3(0.12, 1.18, 0.14); pm.material = steel
+		post.mesh = pm
+		post.position = Vector3(sx * (half - 0.08), 0.59, 0.0)
+		root.add_child(post)
+	var stripe := 0.34
+	var count := maxi(3, int(round(span / stripe)))
+	var actual := span / float(count)
+	for k in count:
+		var bm := BoxMesh.new()
+		bm.size = Vector3(actual + 0.006, 0.30, 0.10)
+		bm.material = red if k % 2 == 0 else white
+		var mi := MeshInstance3D.new()
+		mi.name = "Stripe_%02d" % k
+		mi.mesh = bm
+		mi.position = Vector3(-half + actual * (float(k) + 0.5), 0.80, 0.0)
+		root.add_child(mi)
+	# 顶部两枚小反光块
+	var lamp_mat := StandardMaterial3D.new()
+	lamp_mat.albedo_color = Color(1.0, 0.58, 0.10)
+	lamp_mat.roughness = 0.28
+	lamp_mat.emission_enabled = true
+	lamp_mat.emission = Color(1.0, 0.42, 0.06)
+	lamp_mat.emission_energy_multiplier = 0.55
+	for sx in [-1.0, 1.0]:
+		var lm := BoxMesh.new(); lm.size = Vector3(0.16, 0.08, 0.115); lm.material = lamp_mat
+		var li := MeshInstance3D.new()
+		li.mesh = lm
+		li.position = Vector3(sx * (half - 0.25), 1.16, 0.0)
+		root.add_child(li)
+	return root

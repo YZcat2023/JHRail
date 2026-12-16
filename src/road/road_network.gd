@@ -1,0 +1,432 @@
+class_name RoadNetwork
+extends RefCounted
+## 公路网络 / 车道图：节点、边、双向右侧通行车道、交叉口选择、断头路与草地避让遮罩。
+## 坐标系与 JHRail 一致：XZ 平面为地面，+Y 向上，单位米。
+
+const ROAD_LIFT := 0.10
+const SAMPLE_STEP := 3.2
+const GRID_CELL := 24.0
+const GRID_EXTENT := 512.0
+const MASK_SIZE := 512
+const GRASS_BLOCK_RADIUS := 5.2
+const GRASS_FEATHER := 5.5
+const SCENERY_BASE_CLEARANCE := 4.2
+
+var nodes: Dictionary = {}
+var edges: Array = []
+var lanes: Array = []
+var _edge_by_id: Dictionary = {}
+var _lane_by_id: Dictionary = {}
+var _grid: Dictionary = {}
+var _field: TerrainField
+var _mask_bytes := PackedByteArray()
+var _mask_size := 0
+var _built := false
+
+func clear() -> void:
+	nodes.clear()
+	edges.clear()
+	lanes.clear()
+	_edge_by_id.clear()
+	_lane_by_id.clear()
+	_grid.clear()
+	_mask_bytes = PackedByteArray()
+	_mask_size = 0
+	_built = false
+	_field = null
+
+func add_node(id: String, p: Vector2) -> int:
+	assert(not nodes.has(id), "duplicate road node: " + id)
+	var idx := nodes.size()
+	nodes[id] = {"id": id, "pos": p, "edges": [], "idx": idx}
+	return idx
+
+func add_edge(id: String, a: String, b: String, via: Array = [], surface: String = "asphalt", width: float = 7.0, speed: float = 12.0, label: String = "") -> int:
+	assert(nodes.has(a) and nodes.has(b), "missing road node for edge " + id)
+	assert(not _edge_by_id.has(id), "duplicate road edge: " + id)
+	var ctrl: Array = [nodes[a]["pos"]]
+	ctrl.append_array(via)
+	ctrl.append(nodes[b]["pos"])
+	var idx := edges.size()
+	var edge := {
+		"id": id, "a": a, "b": b, "control": ctrl, "surface": surface,
+		"width": maxf(width, 2.4), "half_width": maxf(width, 2.4) * 0.5,
+		"speed_limit": maxf(speed, 4.0), "label": label,
+		"center2d": PackedVector2Array(), "center": PackedVector3Array(),
+		"cum": PackedFloat32Array(), "length": 0.0, "lanes": [],
+		"idx": idx,
+	}
+	edges.append(edge)
+	_edge_by_id[id] = idx
+	(nodes[a]["edges"] as Array).append(idx)
+	(nodes[b]["edges"] as Array).append(idx)
+	return idx
+
+func node_pos(id: String) -> Vector2:
+	return nodes[id]["pos"] as Vector2
+
+func edge_by_id(id: String) -> Dictionary:
+	return edges[int(_edge_by_id[id])]
+
+func lane_by_id(id: String) -> Dictionary:
+	return lanes[int(_lane_by_id[id])]
+
+func build_demo() -> void:
+	## JHRail 1 km 地形上的默认公路网：外环 + 内环 + 8 条放射干道 + 12 条断头支路。
+	clear()
+	const INNER_R := 270.0
+	const OUTER := 320.0
+	for i in 16:
+		var ang := -TAU * float(i) / 16.0
+		add_node("inner_%02d" % i, Vector2(cos(ang), sin(ang)) * INNER_R)
+	var outer_names := ["E", "NE", "N", "NW", "W", "SW", "S", "SE"]
+	for j in 8:
+		var p := Vector2.ZERO
+		if j % 2 == 0:
+			var ang := -TAU * float(j) / 8.0
+			p = Vector2(cos(ang), sin(ang)) * OUTER
+		else:
+			match j:
+				1: p = Vector2(OUTER, -OUTER)
+				3: p = Vector2(-OUTER, -OUTER)
+				5: p = Vector2(-OUTER, OUTER)
+				_: p = Vector2(OUTER, OUTER)
+		add_node("outer_%s" % outer_names[j], p)
+	# 内环：16 段沥青弧线，每段都过半径 270 m 的弧中点。
+	for i in 16:
+		var ni := i
+		var nj := (i + 1) % 16
+		var mid_ang := -TAU * (float(i) + 0.5) / 16.0
+		var mid := Vector2(cos(mid_ang), sin(mid_ang)) * INNER_R
+		add_edge("ring_%02d" % i, "inner_%02d" % ni, "inner_%02d" % nj, [mid], "asphalt", 7.0, 11.5, "内环公路")
+	# 外环：8 段沥青干线，略向外鼓，避免死板直线。
+	for j in 8:
+		var nj := (j + 1) % 8
+		var a := node_pos("outer_%s" % outer_names[j])
+		var b := node_pos("outer_%s" % outer_names[nj])
+		var mid := (a + b) * 0.5
+		var out := mid.normalized()
+		add_edge("outer_%02d" % j, "outer_%s" % outer_names[j], "outer_%s" % outer_names[nj], [mid + out * 4.2], "asphalt", 7.6, 14.0, "外环干线")
+	# 8 条放射干道：内环偶数节点 -> 外环节点；对角方向通向外环四角。
+	for j in 8:
+		var a := node_pos("inner_%02d" % (j * 2))
+		var b := node_pos("outer_%s" % outer_names[j])
+		var mid := (a + b) * 0.5
+		var d := (b - a).normalized()
+		var side := Vector2(-d.y, d.x)
+		add_edge("spoke_%s" % outer_names[j], "inner_%02d" % (j * 2), "outer_%s" % outer_names[j], [mid + side * 2.2], "asphalt", 7.2, 12.0, "放射公路")
+	# 四个正向出口：伸出世界边缘，均以断头路结束。
+	for j in [0, 2, 4, 6]:
+		var a := node_pos("outer_%s" % outer_names[j])
+		var out := (Vector2(a.x, 0.0) if absf(a.x) > 1.0 else Vector2(0.0, a.y)).normalized()
+		var end_p := a + out * 146.0
+		var end_id := "exit_end_%s" % outer_names[j]
+		add_node(end_id, end_p)
+		add_edge("exit_%s" % outer_names[j], "outer_%s" % outer_names[j], end_id, [a + out * 68.0 + Vector2(-out.y, out.x) * 1.8], "asphalt", 6.4, 12.5, "环外出口")
+	# 四个外环角部的碎石支路：折回内侧，不接内环，形成断头路。
+	for j in [1, 3, 5, 7]:
+		var a := node_pos("outer_%s" % outer_names[j])
+		var end_p := a * 0.78
+		var end_id := "corner_end_%s" % outer_names[j]
+		add_node(end_id, end_p)
+		add_edge("corner_spur_%s" % outer_names[j], "outer_%s" % outer_names[j], end_id, [(a + end_p) * 0.5 + Vector2(-a.y, a.x).normalized() * 4.5], "gravel", 4.4, 8.5, "田埂碎石路")
+	# 四条内环碎石支路：向外伸入田间，末端无连接。
+	for i in [1, 5, 9, 13]:
+		var a := node_pos("inner_%02d" % i)
+		var out := a.normalized()
+		var end_p := a + out * 54.0
+		var end_id := "field_end_%02d" % i
+		add_node(end_id, end_p)
+		add_edge("field_spur_%02d" % i, "inner_%02d" % i, end_id, [a + out * 27.0 + Vector2(-out.y, out.x) * 2.5], "gravel", 4.2, 8.0, "田间碎石路")
+
+func finalize(field: TerrainField) -> void:
+	_field = field
+	lanes.clear()
+	_lane_by_id.clear()
+	_grid.clear()
+	for ei in edges.size():
+		var edge: Dictionary = edges[ei]
+		var c2 := _catmull_rom(edge["control"] as Array, SAMPLE_STEP)
+		var n := c2.size()
+		var c3 := PackedVector3Array()
+		var cum := PackedFloat32Array()
+		c3.resize(n)
+		cum.resize(n)
+		var acc := 0.0
+		for i in n:
+			if i > 0:
+				acc += c2[i].distance_to(c2[i - 1])
+			cum[i] = acc
+			var y: float = field.height_at(c2[i].x, c2[i].y) + ROAD_LIFT
+			c3[i] = Vector3(c2[i].x, y, c2[i].y)
+		edge["center2d"] = c2
+		edge["center"] = c3
+		edge["cum"] = cum
+		edge["length"] = acc
+		var weight := float(edge["width"])
+		edge["lane_offset"] = weight * 0.25
+		var lane_list: Array = []
+		for rev in 2:
+			var lane := _make_lane(edge, ei, rev == 1, field)
+			var li := lanes.size()
+			lanes.append(lane)
+			_lane_by_id[lane["id"]] = li
+			lane_list.append(li)
+		edge["lanes"] = lane_list
+	_build_grid()
+	_rebuild_grass_mask()
+	_built = true
+
+func _make_lane(edge: Dictionary, ei: int, reverse: bool, field: TerrainField) -> Dictionary:
+	var c2: PackedVector2Array = edge["center2d"]
+	var n := c2.size()
+	var pts := PackedVector3Array()
+	var cum := PackedFloat32Array()
+	pts.resize(n)
+	cum.resize(n)
+	var off := float(edge["lane_offset"])
+	var acc := 0.0
+	for k in n:
+		var i := (n - 1 - k) if reverse else k
+		var ip := mini(i + 1, n - 1)
+		var im := maxi(i - 1, 0)
+		var tan2 := (c2[ip] - c2[im]).normalized()
+		if reverse:
+			tan2 = -tan2
+		var right2 := Vector2(-tan2.y, tan2.x)
+		var p2 := c2[i] + right2 * off
+		var y: float = field.height_at(p2.x, p2.y) + ROAD_LIFT + 0.026
+		pts[k] = Vector3(p2.x, y, p2.y)
+		if k > 0:
+			acc += pts[k].distance_to(pts[k - 1])
+		cum[k] = acc
+	return {
+		"id": "%s:%s" % [String(edge["id"]), "ba" if reverse else "ab"],
+		"edge": ei, "from_node": edge["b"] if reverse else edge["a"],
+		"to_node": edge["a"] if reverse else edge["b"],
+		"surface": edge["surface"], "speed_limit": edge["speed_limit"],
+		"width": edge["width"], "lane_width": float(edge["width"]) * 0.5,
+		"reverse": reverse, "points": pts, "cum": cum, "length": acc,
+	}
+
+func _catmull_rom(ctrl: Array, step: float) -> PackedVector2Array:
+	var n := ctrl.size()
+	var out := PackedVector2Array()
+	if n < 2:
+		return out
+	for i in range(n - 1):
+		var p1: Vector2 = ctrl[i]
+		var p2: Vector2 = ctrl[i + 1]
+		var p0: Vector2 = (p1 * 2.0 - p2) if i == 0 else (ctrl[i - 1] as Vector2)
+		var p3: Vector2 = (p2 * 2.0 - p1) if i + 2 >= n else (ctrl[i + 2] as Vector2)
+		var seg_len := p1.distance_to(p2)
+		var sub := maxi(2, int(ceil(seg_len / maxf(step, 0.5))))
+		for j in sub:
+			var t := float(j) / float(sub)
+			var t2 := t * t
+			var t3 := t2 * t
+			var q := 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+			if out.is_empty() or out[out.size() - 1].distance_to(q) > 0.04:
+				out.append(q)
+	var last: Vector2 = ctrl[n - 1]
+	if out.is_empty() or out[out.size() - 1].distance_to(last) > 0.04:
+		out.append(last)
+	else:
+		out[out.size() - 1] = last
+	return out
+
+func _build_grid() -> void:
+	_grid.clear()
+	for ei in edges.size():
+		var c2: PackedVector2Array = edges[ei]["center2d"]
+		for i in c2.size() - 1:
+			var a := c2[i]
+			var b := c2[i + 1]
+			var x0 := int(floor((minf(a.x, b.x) + GRID_EXTENT) / GRID_CELL))
+			var x1 := int(floor((maxf(a.x, b.x) + GRID_EXTENT) / GRID_CELL))
+			var z0 := int(floor((minf(a.y, b.y) + GRID_EXTENT) / GRID_CELL))
+			var z1 := int(floor((maxf(a.y, b.y) + GRID_EXTENT) / GRID_CELL))
+			for z in range(z0, z1 + 1):
+				for x in range(x0, x1 + 1):
+					var key := Vector2i(x, z)
+					if not _grid.has(key):
+						_grid[key] = []
+					(_grid[key] as Array).append(Vector2i(ei, i))
+
+func distance_to_center(x: float, z: float) -> float:
+	var cx := int(floor((x + GRID_EXTENT) / GRID_CELL))
+	var cz := int(floor((z + GRID_EXTENT) / GRID_CELL))
+	var p := Vector2(x, z)
+	var best := 1e9
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var arr = _grid.get(Vector2i(cx + dx, cz + dz))
+			if arr == null:
+				continue
+			for pack in (arr as Array):
+				var vi: Vector2i = pack
+				var c2: PackedVector2Array = edges[vi.x]["center2d"]
+				var a := c2[vi.y]
+				var b := c2[vi.y + 1]
+				var ab := b - a
+				var l2 := ab.length_squared()
+				var t := 0.0 if l2 < 1e-8 else clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+				var d := p.distance_to(a + ab * t)
+				if d < best:
+					best = d
+	return best
+
+func blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
+	if not _built:
+		return false
+	return distance_to_center(x, z) < SCENERY_BASE_CLEARANCE + clearance
+
+func _rebuild_grass_mask() -> void:
+	_mask_size = MASK_SIZE
+	_mask_bytes.resize(_mask_size * _mask_size)
+	var inv := 1.0 / float(_mask_size)
+	for iz in _mask_size:
+		var z := -TerrainField.HALF + (float(iz) + 0.5) * TerrainField.WORLD_SIZE * inv
+		var row := iz * _mask_size
+		for ix in _mask_size:
+			var x := -TerrainField.HALF + (float(ix) + 0.5) * TerrainField.WORLD_SIZE * inv
+			var d := distance_to_center(x, z)
+			var v := smoothstep(GRASS_BLOCK_RADIUS, GRASS_BLOCK_RADIUS + GRASS_FEATHER, d)
+			_mask_bytes[row + ix] = int(round(clampf(v, 0.0, 1.0) * 255.0))
+
+func grass_mask_at(x: float, z: float) -> float:
+	if _mask_size <= 0:
+		return 1.0
+	var fx := clampf((x + TerrainField.HALF) / TerrainField.WORLD_SIZE * float(_mask_size) - 0.5, 0.0, float(_mask_size - 1))
+	var fz := clampf((z + TerrainField.HALF) / TerrainField.WORLD_SIZE * float(_mask_size) - 0.5, 0.0, float(_mask_size - 1))
+	var ix := mini(int(floor(fx)), _mask_size - 2)
+	var iz := mini(int(floor(fz)), _mask_size - 2)
+	var tx := fx - float(ix)
+	var tz := fz - float(iz)
+	var i00 := iz * _mask_size + ix
+	var v00 := float(_mask_bytes[i00])
+	var v10 := float(_mask_bytes[i00 + 1])
+	var v01 := float(_mask_bytes[i00 + _mask_size])
+	var v11 := float(_mask_bytes[i00 + _mask_size + 1])
+	return lerpf(lerpf(v00, v10, tx), lerpf(v01, v11, tx), tz) / 255.0
+
+func sample_polyline(points: PackedVector3Array, cum: PackedFloat32Array, s: float) -> Dictionary:
+	var total := cum[cum.size() - 1] if cum.size() > 0 else 0.0
+	var u := clampf(s, 0.0, total)
+	var lo := 0
+	var hi := cum.size() - 1
+	while hi - lo > 1:
+		var mid := (lo + hi) / 2
+		if cum[mid] <= u:
+			lo = mid
+		else:
+			hi = mid
+	var span := maxf(cum[hi] - cum[lo], 1e-6)
+	var t := clampf((u - cum[lo]) / span, 0.0, 1.0)
+	var pos := points[lo].lerp(points[hi], t)
+	var tan := (points[hi] - points[lo])
+	if tan.length_squared() < 1e-8:
+		tan = Vector3.FORWARD
+	tan = tan.normalized()
+	# 端部切线使用相邻线段平滑，避免最后一帧方向跳变。
+	if lo == 0 and points.size() > 2:
+		tan = (points[hi] - points[0] + (points[hi] - points[lo])).normalized()
+	elif hi == points.size() - 1 and points.size() > 2:
+		tan = ((points[hi] - points[lo]) + (points[hi] - points[lo])).normalized()
+	return {"pos": pos, "tangent": tan}
+
+func sample_edge_center(ei: int, s: float) -> Dictionary:
+	var e: Dictionary = edges[ei]
+	return sample_polyline(e["center"] as PackedVector3Array, e["cum"] as PackedFloat32Array, s)
+
+func sample_lane(lane_idx: int, s: float) -> Dictionary:
+	var l: Dictionary = lanes[lane_idx]
+	return sample_polyline(l["points"] as PackedVector3Array, l["cum"] as PackedFloat32Array, s)
+
+func outgoing_lanes(node_id: String, exclude_lane: int = -1) -> Array:
+	var out: Array = []
+	for ei in (nodes[node_id]["edges"] as Array):
+		var edge: Dictionary = edges[int(ei)]
+		for li in (edge["lanes"] as Array):
+			var lane: Dictionary = lanes[int(li)]
+			if String(lane["from_node"]) == node_id and int(li) != exclude_lane:
+				out.append(int(li))
+	return out
+
+func is_dead_end_node(node_id: String) -> bool:
+	return (nodes[node_id]["edges"] as Array).size() == 1
+
+func choose_next_lane(current_lane: int, rng: RandomNumberGenerator, dead_end_bias: float = 0.30) -> int:
+	var node_id := String(lanes[current_lane]["to_node"])
+	if is_dead_end_node(node_id):
+		return -1
+	var cands := outgoing_lanes(node_id, current_lane)
+	if cands.is_empty():
+		return -1
+	var terminal: Array = []
+	for li in cands:
+		if is_dead_end_node(String(lanes[li]["to_node"])):
+			terminal.append(li)
+	if not terminal.is_empty() and rng.randf() < clampf(dead_end_bias, 0.0, 1.0):
+		return int(terminal[rng.randi() % terminal.size()])
+	return int(cands[rng.randi() % cands.size()])
+
+func random_walk(start_lane: int, rng: RandomNumberGenerator, max_steps: int = 24, dead_end_bias: float = 0.30) -> Array:
+	var route: Array = [start_lane]
+	var cur := start_lane
+	for _i in max_steps:
+		var nxt := choose_next_lane(cur, rng, dead_end_bias)
+		if nxt < 0:
+			break
+		route.append(nxt)
+		cur = nxt
+	return route
+
+func dead_end_count() -> int:
+	var c := 0
+	for id in nodes.keys():
+		if is_dead_end_node(String(id)):
+			c += 1
+	return c
+
+func get_stats() -> Dictionary:
+	var asphalt_m := 0.0
+	var gravel_m := 0.0
+	for e in edges:
+		if String(e["surface"]) == "gravel":
+			gravel_m += float(e["length"])
+		else:
+			asphalt_m += float(e["length"])
+	return {
+		"nodes": nodes.size(), "edges": edges.size(), "lanes": lanes.size(),
+		"dead_ends": dead_end_count(), "asphalt_m": asphalt_m, "gravel_m": gravel_m,
+		"total_m": asphalt_m + gravel_m,
+	}
+
+func connectivity_report() -> Dictionary:
+	if nodes.is_empty():
+		return {"connected": false, "visited": 0, "total": 0}
+	var start := String(nodes.keys()[0])
+	var seen := {start: true}
+	var stack: Array = [start]
+	while not stack.is_empty():
+		var cur := String(stack.pop_back())
+		for ei in (nodes[cur]["edges"] as Array):
+			var e: Dictionary = edges[int(ei)]
+			for nid in [String(e["a"]), String(e["b"])]:
+				if not seen.has(nid):
+					seen[nid] = true
+					stack.append(nid)
+	var lanes_ok := true
+	var lane_seen := {}
+	if not lanes.is_empty():
+		var stk: Array = [0]
+		lane_seen[0] = true
+		while not stk.is_empty():
+			var cur := int(stk.pop_back())
+			for nxt in outgoing_lanes(String(lanes[cur]["to_node"]), cur):
+				if not lane_seen.has(nxt):
+					lane_seen[nxt] = true
+					stk.append(nxt)
+		lanes_ok = lane_seen.size() == lanes.size()
+	return {"connected": seen.size() == nodes.size(), "visited": seen.size(), "total": nodes.size(), "directed_lanes_reachable": lane_seen.size(), "lanes_total": lanes.size(), "lanes_connected": lanes_ok}

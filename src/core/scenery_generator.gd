@@ -33,6 +33,9 @@ var catalog_fingerprint: String = ""
 var _builtin_ids: PackedStringArray = PackedStringArray()
 var _pending_catalog_rebuild := false
 
+## 主程序可注入 (x, z, clearance) -> bool；返回 true 时不放置该景物（用于公路避让）。
+var road_clearance_query: Callable = Callable()
+
 func _init() -> void:
 	reset_catalog()
 
@@ -172,7 +175,12 @@ func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
 	var sr: Vector2 = catalog[id]["scale"]
 	return rng.randf_range(sr.x, sr.y)
 
-func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D) -> void:
+func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_road: bool = false) -> void:
+	if not ignore_road and road_clearance_query.is_valid():
+		var cat := String((catalog.get(type_id, {}) as Dictionary).get("category", ""))
+		var clr := 13.0 if cat == "building" else (7.5 if cat == "tree" else 3.0)
+		if bool(road_clearance_query.call(xf.origin.x, xf.origin.z, clr)):
+			return
 	if not item_map.has(type_id):
 		item_map[type_id] = []
 	item_map[type_id].append(xf)
@@ -196,7 +204,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		var sc := float(d.get("scale", 1.0))
 		var rot := float(d.get("rot", 0.0))
 		var xf := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc)), pos)
-		_add_item(item_map, t, xf)
+		_add_item(item_map, t, xf, true)
 		if String(catalog[t]["category"]) == "building":
 			houses.append(Vector2(pos.x, pos.z))
 	# 2) 建筑（低概率，随机位置，避开既有建筑）
