@@ -650,14 +650,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_reseed_scenery_requested()
 			KEY_F12:
 				_save_screenshot_user()
-			KEY_1: weather_model.force(WeatherModel.Type.CLEAR, false)
-			KEY_2: weather_model.force(WeatherModel.Type.PARTLY_CLOUDY, false)
-			KEY_3: weather_model.force(WeatherModel.Type.OVERCAST, false)
-			KEY_4: weather_model.force(WeatherModel.Type.RAIN, false)
-			KEY_5: weather_model.force(WeatherModel.Type.THUNDER_RAIN, false)
-			KEY_6: weather_model.force(WeatherModel.Type.THUNDERSTORM, false)
-			KEY_7: weather_model.force(WeatherModel.Type.SNOW, false)
-			KEY_8: weather_model.force(WeatherModel.Type.FOG, false)
+			KEY_1: weather_model.force(WeatherModel.Type.CLEAR, false, true)
+			KEY_2: weather_model.force(WeatherModel.Type.PARTLY_CLOUDY, false, true)
+			KEY_3: weather_model.force(WeatherModel.Type.OVERCAST, false, true)
+			KEY_4: weather_model.force(WeatherModel.Type.RAIN, false, true)
+			KEY_5: weather_model.force(WeatherModel.Type.THUNDER_RAIN, false, true)
+			KEY_6: weather_model.force(WeatherModel.Type.THUNDERSTORM, false, true)
+			KEY_7: weather_model.force(WeatherModel.Type.SNOW, false, true)
+			KEY_8: weather_model.force(WeatherModel.Type.FOG, false, true)
 
 func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
@@ -745,12 +745,15 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	rail_mat.albedo_color = PropMeshFactory.wet_color(Color(0.76,0.78,0.82), w, 0.07).lerp(frost_tint, fr*0.45)
 	sleeper_mat.albedo_color = PropMeshFactory.wet_color(Color(0.52,0.50,0.46), w, 0.25).lerp(frost_tint, fr*0.5)
 	sleeper_mat.roughness = lerpf(0.9, 0.72, w)
-	terrain.material.albedo_color = PropMeshFactory.wet_color(Color(0.86,0.93,0.78), w, 0.23).lerp(Color(1.52,1.62,1.78),fr*0.80)
+	if terrain != null:
+		terrain.set_season(int(weather_model.season))
+	terrain.material.albedo_color = PropMeshFactory.wet_color(terrain.season_base_color, w, 0.23).lerp(Color(1.52,1.62,1.78),fr*0.80)
 	terrain.material.roughness = lerpf(0.95, 0.80, w)
 	terrain.material.metallic_specular = lerpf(0.22, 0.34, w)
 	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
+		grass.set_season(int(weather_model.season))
 		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 
 func _save_screenshot_user() -> void:

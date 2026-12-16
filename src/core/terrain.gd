@@ -14,9 +14,15 @@ var field: TerrainField
 var mesh_instance: MeshInstance3D
 var material: StandardMaterial3D
 var meadow_texture: Texture2D
+var autumn_texture: Texture2D
+var winter_texture: Texture2D
 var snow_texture: Texture2D
 var mid_normal_texture: Texture2D
 var triangle_count: int = 0
+var season: int = 1
+var season_base_color := Color(0.86, 0.93, 0.78)
+var _verts := PackedVector3Array()
+var _arrays: Array = []
 
 func _load_tex(path: String) -> Texture2D:
 	if ResourceLoader.exists(path):
@@ -73,6 +79,9 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 		mesh_instance.queue_free()
 	mesh_instance = null
 	meadow_texture = _load_tex(TEX_DIR + "meadow_ground_Diffuse_2k.jpg")
+	# 秋季：落叶/枯草地表；冬季：枯枝干草地表（均乘顶点色与季节色调，保持写实明暗）
+	autumn_texture = _load_tex(TEX_DIR + "leafy_grass_Diffuse_2k.jpg")
+	winter_texture = _load_tex(TEX_DIR + "forrest_ground_01_Diffuse_2k.jpg")
 	snow_texture = _load_tex(TEX_DIR + "snow_ground_Diffuse_2k.jpg")
 	mid_normal_texture = _load_tex(NORMAL_DIR + "ground_mid_nor_gl.png")
 	material = StandardMaterial3D.new()
@@ -109,6 +118,8 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	material.uv1_scale = Vector3(1, 1, 1)
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mesh.surface_set_material(0, material)
+	_verts = verts
+	_arrays = arrays
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "Ground_1kmx1km"
 	mesh_instance.mesh = mesh
@@ -118,6 +129,48 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 
 func rebuild(p_field: TerrainField) -> void:
 	build(p_field)
+
+static func season_base_color_for(s: int) -> Color:
+	match s:
+		2:
+			return Color(0.70, 0.63, 0.47)   # 秋：落叶/枯草地表压暖压暗，避免亮成荧光黄
+		3:
+			return Color(0.78, 0.78, 0.74)   # 冬：枯枝干草偏冷灰
+		_:
+			return Color(0.86, 0.93, 0.78)
+
+## 季节驱动地表贴图与顶点色：秋换落叶/枯草地表并转暖黄，冬换枯枝干草偏冷灰，春夏回草甸绿。
+func set_season(s: int) -> void:
+	var ns := clampi(s, 0, 3)
+	if ns == season:
+		return
+	season = ns
+	season_base_color = season_base_color_for(ns)
+	if material != null:
+		if ns == 2 and autumn_texture != null:
+			material.albedo_texture = autumn_texture
+		elif ns == 3 and winter_texture != null:
+			material.albedo_texture = winter_texture
+		else:
+			material.albedo_texture = meadow_texture
+		material.albedo_color = season_base_color
+	_refresh_season_colors()
+
+func _refresh_season_colors() -> void:
+	if mesh_instance == null or _arrays.is_empty() or field == null:
+		return
+	var vc := PackedColorArray()
+	vc.resize(_verts.size())
+	for i in _verts.size():
+		var v := _verts[i]
+		vc[i] = field.ground_color(v.x, v.z, season)
+	_arrays[Mesh.ARRAY_COLOR] = vc
+	var m := mesh_instance.mesh as ArrayMesh
+	if m == null:
+		return
+	m.clear_surfaces()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+	m.surface_set_material(0, material)
 
 func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	var layer := ShaderMaterial.new()

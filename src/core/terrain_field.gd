@@ -244,13 +244,21 @@ func height_range() -> Vector2:
 		hi = maxf(hi, h)
 	return Vector2(lo, hi)
 
-func ground_color(x: float, z: float) -> Color:
+func ground_color(x: float, z: float, season: int = 1) -> Color:
 	# 写实林地贴图自带绿苔/枯枝/土壤色：顶点色乘上去，只做宏观冷暖明暗与近轨土色过渡。
+	# 秋季转枯黄底调、冬季转冷灰枯草，避免地表贴图还是春夏的绿。
 	var n1 := _color_noise.get_noise_2d(x, z)
 	var n2 := _detail_noise.get_noise_2d(x, z)
 	var t := clampf(n1 * 0.5 + 0.5, 0.0, 1.0)
+	var d2 := clampf(n2 * 0.5 + 0.5, 0.0, 1.0)
 	var c := Color(0.82, 0.94, 0.80).lerp(Color(1.0, 1.0, 0.92), t)
-	c = c.lerp(Color(0.90, 0.98, 0.86), clampf(n2 * 0.5 + 0.5, 0.0, 1.0) * 0.35)
+	c = c.lerp(Color(0.90, 0.98, 0.86), d2 * 0.35)
+	if season == 2:
+		c = Color(1.00, 0.86, 0.62).lerp(Color(1.14, 1.00, 0.78), t)
+		c = c.lerp(Color(1.06, 0.90, 0.66), d2 * 0.35)
+	elif season == 3:
+		c = Color(0.88, 0.86, 0.80).lerp(Color(1.04, 1.01, 0.94), t)
+		c = c.lerp(Color(0.95, 0.93, 0.88), d2 * 0.35)
 	var d := distance_to_track(x, z)
 	if d < 18.0:
 		var k := clampf(1.0 - (d - 5.2) / 12.8, 0.0, 1.0)
