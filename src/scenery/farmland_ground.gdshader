@@ -5,6 +5,7 @@ uniform sampler2D farm_mask : filter_linear, repeat_disable;
 uniform vec4 mask_rect = vec4(-500.0, -500.0, 1000.0, 1000.0);
 uniform vec2 warp_phase = vec2(0.0, 0.0);
 uniform int field_count = 0;
+uniform ivec2 field_grid = ivec2(9, 10);
 uniform vec2 field_centers[96];
 uniform vec2 field_rows[96];
 uniform vec3 field_colors[96];
@@ -65,15 +66,26 @@ void fragment() {
 	float d1 = 1.0e9;
 	float d2 = 1.0e9;
 	int owner = 0;
-	for (int i = 0; i < field_count; i++) {
-		vec2 v = q - field_centers[i];
-		float d = dot(v, v);
-		if (d < d1) {
-			d2 = d1;
-			d1 = d;
-			owner = i;
-		} else if (d < d2) {
-			d2 = d;
+	// 田块按 9x10 抖动格排布；最近田心与次近田心都在 q 所在格子的 3x3 邻域内（已用 30 万点核验）。
+	int cx = clamp(int(round((q.x + 448.0) / 112.0)), 0, field_grid.x - 1);
+	int cz = clamp(int(round((q.y + 450.0) / 100.0)), 0, field_grid.y - 1);
+	for (int oz = -1; oz <= 1; oz++) {
+		int zz = cz + oz;
+		if (zz < 0 || zz >= field_grid.y) { continue; }
+		for (int ox = -1; ox <= 1; ox++) {
+			int xx = cx + ox;
+			if (xx < 0 || xx >= field_grid.x) { continue; }
+			int i = zz * field_grid.x + xx;
+			if (i >= field_count) { continue; }
+			vec2 v = q - field_centers[i];
+			float d = dot(v, v);
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				owner = i;
+			} else if (d < d2) {
+				d2 = d;
+			}
 		}
 	}
 	float boundary = sqrt(d2) - sqrt(d1);

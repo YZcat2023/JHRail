@@ -262,19 +262,28 @@ func _test_farmland() -> void:
 	var src_g: String = sh_ground.code
 	ok(src_g.contains("field_warp") and src_g.contains("sin(p.y * 0.0105 + p.x * 0.0031") and src_g.contains("cos(p.x * 0.0112 - p.y * 0.0038"), "GPU 地表分田使用带相位扭曲的共享 Voronoi 曲边")
 	var total_tris := 0
+	var lod_tris := [0, 0, 0]
 	var all_mesh_ok := true
+	var lod_mesh_ok := true
 	for crop in C.CROPS:
-		var m: ArrayMesh = GM.build(crop)
-		if m == null or m.get_surface_count() != 1:
-			all_mesh_ok = false
-			continue
-		var arrs := m.surface_get_arrays(0)
-		var vi: PackedInt32Array = arrs[Mesh.ARRAY_INDEX]
-		var uv2: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV2]
-		total_tris += vi.size() / 3
-		if vi.size() < 60 or uv2.size() != (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
-			all_mesh_ok = false
+		for lod in 3:
+			var m: ArrayMesh = GM.build(crop, lod)
+			if m == null or m.get_surface_count() != 1:
+				all_mesh_ok = false
+				lod_mesh_ok = false
+				continue
+			var arrs := m.surface_get_arrays(0)
+			var vi: PackedInt32Array = arrs[Mesh.ARRAY_INDEX]
+			var uv2: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV2]
+			lod_tris[lod] += vi.size() / 3
+			if lod == 0:
+				total_tris += vi.size() / 3
+				if vi.size() < 60:
+					all_mesh_ok = false
+			if vi.size() < 6 or uv2.size() != (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+				lod_mesh_ok = false
 	ok(all_mesh_ok and total_tris > 10000, "35 种作物均生成非空 3D 植株网格（合计 %d 三角形，含部件 UV2 标记）" % total_tris)
+	ok(lod_mesh_ok and int(lod_tris[1]) > 0 and int(lod_tris[2]) > 0 and int(lod_tris[1]) < total_tris and int(lod_tris[2]) < int(lod_tris[1]), "作物网格三层 LOD 逐级减面（L0 %d → L1 %d → L2 %d 三角形）" % [int(lod_tris[0]), int(lod_tris[1]), int(lod_tris[2])])
 
 	var track := TrackPath.new()
 	track.generate(20261215)
@@ -355,6 +364,8 @@ func _test_farmland() -> void:
 	farm.update_streaming(Vector3(probe.x, 0.0, probe.y), true)
 	var live := farm.get_stats()
 	ok(int(live["active_instances"]) > 100 and int(live["active_crop_kinds"]) >= 2, "近景流式生成 %d 个 3D 作物实例 / %d 类作物（%.0f ms）" % [int(live["active_instances"]), int(live["active_crop_kinds"]), float(live["instance_ms"])])
+	var lc: Array = live["lod_counts"]
+	ok(lc.size() == 3 and int(lc[0]) + int(lc[1]) + int(lc[2]) == int(live["active_instances"]) and int(live["active_triangles"]) > 0, "LOD 近/中/远实例分桶与总数一致（L0 %d / L1 %d / L2 %d，三角 %d）" % [int(lc[0]), int(lc[1]), int(lc[2]), int(live["active_triangles"])])
 	var blocked_inside := farm.block_scenery_at(probe.x, probe.y, 7.5)
 	ok(blocked_inside and farm.grass_mask_at(probe.x, probe.y) < 0.1, "田内同时禁止随机树/灌木与 OpenGrass 草层穿生")
 	farm.set_weather(0.85, 0.7, 0.3, 0.26)

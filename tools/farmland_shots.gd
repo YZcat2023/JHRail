@@ -142,7 +142,7 @@ func _take(job: Dictionary) -> void:
 	var path := OUT.path_join(String(job["name"]) + ".png")
 	img.save_png(path)
 	var st: Dictionary = _main.farmland.get_stats()
-	print("[farmland_shot] %s.png | crop=%s region=%s season=%d instances=%d kinds=%d fields_active=%d" % [String(job["name"]), String(job.get("crop", "terrace")), String(st["region"]), int(job["season"]), int(st["active_instances"]), int(st["active_crop_kinds"]), int(st["active_fields"])])
+	print("[farmland_shot] %s.png | crop=%s region=%s season=%d instances=%d kinds=%d tris=%d lod=%s fields_active=%d" % [String(job["name"]), String(job.get("crop", "terrace")), String(st["region"]), int(job["season"]), int(st["active_instances"]), int(st["active_crop_kinds"]), int(st["active_triangles"]), str(st["lod_counts"]), int(st["active_fields"])])
 	_main.set_process(true)
 
 func _run() -> void:

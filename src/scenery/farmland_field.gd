@@ -19,9 +19,16 @@ const FIELDS_Z := 10
 const STEP_X := 112.0
 const STEP_Z := 100.0
 const QUALITIES: Array[String] = ["off", "low", "medium", "high"]
-const QUALITY_RADIUS := {"low": 66.0, "medium": 104.0, "high": 142.0}
+const QUALITY_RADIUS := {"low": 62.0, "medium": 92.0, "high": 118.0}
 const QUALITY_SPACING := {"low": 2.85, "medium": 2.35, "high": 2.15}
 const QUALITY_DENSITY := {"low": 0.58, "medium": 0.86, "high": 1.0}
+const QUALITY_LOD_NEAR := {"low": 12.0, "medium": 18.0, "high": 24.0}
+const QUALITY_LOD_MID := {"low": 32.0, "medium": 46.0, "high": 60.0}
+# [近, 中, 远]：密植作物（水稻）在远处大幅减密，普通作物适度减密；远景网格略放大补轮廓。
+const LOD_DENSITY_DENSE := [1.0, 0.30, 0.085]
+const LOD_DENSITY_NORMAL := [1.0, 0.72, 0.46]
+const LOD_SCALE := [1.0, 1.10, 1.25]
+const CROP_LODS := 3
 
 var field: TerrainField
 var quality := "medium"
@@ -38,13 +45,19 @@ var _coverage_noise: FastNoiseLite
 var _ground_mesh_instance: MeshInstance3D
 var _ground_mat: ShaderMaterial
 var _snow_mat: ShaderMaterial
-var _crop_nodes: Dictionary = {}
-var _crop_mats: Dictionary = {}
-var _crop_meshes: Dictionary = {}
+var _crop_nodes: Dictionary = {}    # key → [LOD0节点, LOD1节点, LOD2节点]
+var _crop_mats: Dictionary = {}     # key → 共享材质（三层 LOD 共用）
+var _crop_meshes: Dictionary = {}   # key → [LOD0网格, LOD1网格, LOD2网格]
+var _crop_tris: Dictionary = {}     # key → [LOD0三角数, LOD1三角数, LOD2三角数]
 var _node_crop: Dictionary = {}     # 节点 key → 目录作物 id（水稻拆成 @transplant / @direct 两种）
 var _node_method: Dictionary = {}   # 节点 key → 水稻播种方式（其它作物为空）
 var _terrace_sites: Array = []      # 山地稻田梯田：参数化等高梯级
+var _terrace_owner: Dictionary = {} # 梯田 owner 田块索引集合（非梯田作物免走梯田求值）
 var _terrace_nodes: Array = []
+var _field_x := PackedFloat32Array()
+var _field_z := PackedFloat32Array()
+var _cell_info: Dictionary = {}     # 作物格缓存：key → (owner, 边界间距, 遮罩)，跨重建复用
+var _cell_quality := ""
 var _terrace_verts := 0
 var _season := -1
 var _weather_key := ""
@@ -57,6 +70,8 @@ var _wind_dir := Vector2.ZERO
 var _last_center := Vector2(1.0e9, 1.0e9)
 var _active_instances := 0
 var _active_crop_kinds := 0
+var _active_triangles := 0
+var _lod_counts: Array = [0, 0, 0]
 var _last_instance_ms := 0.0
 var _last_mask_ms := 0.0
 var _last_ground_ms := 0.0
@@ -112,6 +127,7 @@ func refresh_pads(p_pads: Array = []) -> void:
 	var keep_center := _last_center
 	pads = p_pads if p_pads != null else []
 	_rebuild_mask()
+	_cell_info.clear()
 	if _ground_mat != null:
 		_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
 	_last_center = keep_center
@@ -125,16 +141,25 @@ func set_quality(q: String) -> void:
 	quality = q
 	_apply_quality()
 
+func _all_crop_nodes() -> Array:
+	var out: Array = []
+	for arr_v in _crop_nodes.values():
+		for node in (arr_v as Array):
+			if node != null and is_instance_valid(node):
+				out.append(node)
+	return out
+
 func _apply_quality() -> void:
+	var nodes := _all_crop_nodes()
 	if quality == "off":
-		for node in _crop_nodes.values():
-			var mmi := node as MultiMeshInstance3D
-			if mmi != null:
-				mmi.visible = false
+		for node in nodes:
+			(node as MultiMeshInstance3D).visible = false
 		_active_instances = 0
 		_active_crop_kinds = 0
+		_active_triangles = 0
+		_lod_counts = [0, 0, 0]
 		return
-	for node in _crop_nodes.values():
+	for node in nodes:
 		var mmi := node as MultiMeshInstance3D
 		if mmi != null:
 			mmi.visible = mmi.multimesh != null and mmi.multimesh.instance_count > 0
@@ -195,7 +220,7 @@ func set_season(s: int) -> void:
 ## 把当前季节写进每个作物材质；水稻按 区域×播种方式 取自己的花/穗/成熟度。
 func _apply_crop_season() -> void:
 	var ns := clampi(_season, 0, 3)
-	for key in _crop_nodes.keys():
+	for key in _crop_mats.keys():
 		var k := String(key)
 		var mat: ShaderMaterial = _crop_mats.get(k, null)
 		if mat == null:
@@ -224,7 +249,7 @@ func update_streaming(center_pos: Vector3, force: bool = false) -> void:
 	if field == null or quality == "off":
 		return
 	var c := Vector2(center_pos.x, center_pos.z)
-	var threshold := 13.0 if quality == "medium" else (18.0 if quality == "high" else 9.0)
+	var threshold := 16.0 if quality == "medium" else (21.0 if quality == "high" else 11.0)
 	if not force and c.distance_squared_to(_last_center) < threshold * threshold:
 		return
 	_last_center = c
@@ -244,6 +269,10 @@ func get_stats() -> Dictionary:
 		"active_fields": _field_active_current,
 		"active_instances": _active_instances,
 		"active_crop_kinds": _active_crop_kinds,
+		"active_triangles": _active_triangles,
+		"lod_counts": Array(_lod_counts),
+		"lod_near_m": float(QUALITY_LOD_NEAR.get(quality, 0.0)) if quality != "off" else 0.0,
+		"lod_mid_m": float(QUALITY_LOD_MID.get(quality, 0.0)) if quality != "off" else 0.0,
 		"quality": quality,
 		"radius": float(QUALITY_RADIUS.get(quality, 0.0)) if quality != "off" else 0.0,
 		"season": _season,
@@ -293,21 +322,35 @@ func classify_at(x: float, z: float) -> Array:
 	var d1 := 1.0e20
 	var d2 := 1.0e20
 	var bi := -1
-	for i in fields.size():
-		var f: Dictionary = fields[i]
-		var dx: float = qx - float(f["x"])
-		var dz: float = qz - float(f["z"])
-		var d := dx * dx + dz * dz
-		if d < d1:
-			d2 = d1
-			d1 = d
-			bi = i
-		elif d < d2:
-			d2 = d
+	if _field_x.is_empty():
+		return [-1, 1.0e20]
+	# 田心按 9x10 抖动格排布；最近和次近田心都在 q 对应格子的 3x3 邻域内（与着色器同法）。
+	var cx := clampi(int(round((qx + 448.0) / STEP_X)), 0, FIELDS_X - 1)
+	var cz := clampi(int(round((qz + 450.0) / STEP_Z)), 0, FIELDS_Z - 1)
+	for oz in range(-1, 2):
+		var iz := cz + oz
+		if iz < 0 or iz >= FIELDS_Z:
+			continue
+		for ox in range(-1, 2):
+			var ix := cx + ox
+			if ix < 0 or ix >= FIELDS_X:
+				continue
+			var i := iz * FIELDS_X + ix
+			var dx: float = qx - _field_x[i]
+			var dz: float = qz - _field_z[i]
+			var d := dx * dx + dz * dz
+			if d < d1:
+				d2 = d1
+				d1 = d
+				bi = i
+			elif d < d2:
+				d2 = d
 	return [bi, sqrt(maxf(d2, 0.0)) - sqrt(maxf(d1, 0.0))]
 
 func _generate_fields() -> void:
 	fields.clear()
+	_cell_info.clear()
+	_cell_quality = ""
 	var rng := RandomNumberGenerator.new()
 	rng.seed = base_seed * 7919 + 3107
 	# 先保证目录里每一种作物至少出现一次，再按权重补足到 90 块。
@@ -352,6 +395,11 @@ func _generate_fields() -> void:
 				"x": x, "z": z, "crop_idx": ci, "row_angle": row_angle,
 				"soil": soil_c, "winter_fallow": fallow, "rice_method": rice_method,
 			})
+	_field_x.resize(fields.size())
+	_field_z.resize(fields.size())
+	for i in fields.size():
+		_field_x[i] = float(fields[i]["x"])
+		_field_z[i] = float(fields[i]["z"])
 	_update_field_counts()
 
 func _field_stage(idx: int) -> float:
@@ -482,6 +530,7 @@ func _build_ground() -> void:
 	_ground_mat.set_shader_parameter("mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))
 	_ground_mat.set_shader_parameter("warp_phase", _warp_phase)
 	_ground_mat.set_shader_parameter("field_count", fields.size())
+	_ground_mat.set_shader_parameter("field_grid", Vector2i(FIELDS_X, FIELDS_Z))
 	_ground_mat.set_shader_parameter("season", float(maxi(_season, 0)))
 	_ground_mat.set_shader_parameter("mask_height_bias", 0.045)
 	_apply_ground_static_uniforms()
@@ -617,6 +666,8 @@ func _terrace_bump(x: float, z: float, cx: float, cz: float, r: float, elong: fl
 
 ## 返回 [梯田相对原地形的抬升高度, 田埂唇边系数]；owner 给定时只有该田块能命中梯田。
 func _terrace_eval(x: float, z: float, owner: int = -1) -> Vector2:
+	if owner >= 0 and not _terrace_owner.has(owner):
+		return Vector2.ZERO
 	for s in _terrace_sites:
 		if owner >= 0 and int(s["owner"]) != owner:
 			continue
@@ -646,6 +697,9 @@ func ground_height_at(x: float, z: float, owner: int = -1) -> float:
 
 func _build_terraces() -> void:
 	_build_terrace_sites()
+	_terrace_owner.clear()
+	for ts in _terrace_sites:
+		_terrace_owner[int(ts["owner"])] = true
 	for n in _terrace_nodes:
 		if n != null and is_instance_valid(n):
 			remove_child(n)
@@ -725,13 +779,15 @@ func _build_terraces() -> void:
 		_terrace_verts += n * n
 
 func _build_crop_nodes() -> void:
-	for n in _crop_nodes.values():
-		if n != null and is_instance_valid(n):
-			remove_child(n)
-			n.queue_free()
+	for arr_v in _crop_nodes.values():
+		for n in (arr_v as Array):
+			if n != null and is_instance_valid(n):
+				remove_child(n)
+				n.queue_free()
 	_crop_nodes.clear()
 	_crop_mats.clear()
 	_crop_meshes.clear()
+	_crop_tris.clear()
 	_node_crop.clear()
 	_node_method.clear()
 	for ci in Catalog.CROPS.size():
@@ -744,8 +800,6 @@ func _build_crop_nodes() -> void:
 		for suf_v in suffixes:
 			var suf := String(suf_v)
 			var key := id + suf
-			var mesh := CropMeshes.build(crop)
-			_crop_meshes[key] = mesh
 			var mat := ShaderMaterial.new()
 			mat.shader = CROP_SHADER
 			mat.set_shader_parameter("leaf_color", Catalog.color3(crop.get("leaf")))
@@ -759,18 +813,30 @@ func _build_crop_nodes() -> void:
 			mat.set_shader_parameter("wind_strength", maxf(_wind_strength, 0.0))
 			mat.set_shader_parameter("wind_dir", _wind_dir if _wind_dir.length_squared() > 0.1 else Vector2(1, 0.3))
 			_crop_mats[key] = mat
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = mesh
-			mm.instance_count = 0
-			var mmi := MultiMeshInstance3D.new()
-			mmi.name = "Crop_" + key
-			mmi.multimesh = mm
-			mmi.material_override = mat
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			mmi.visible = false
-			add_child(mmi)
-			_crop_nodes[key] = mmi
+			var lods: Array = []
+			var tris: Array = []
+			var nodes: Array = []
+			for lod in CROP_LODS:
+				var mesh := CropMeshes.build(crop, lod)
+				lods.append(mesh)
+				var idxs: PackedInt32Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+				tris.append(idxs.size() / 3)
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.mesh = mesh
+				mm.instance_count = 0
+				var mmi := MultiMeshInstance3D.new()
+				mmi.name = "Crop_%s_L%d" % [key, lod]
+				mmi.multimesh = mm
+				mmi.material_override = mat
+				# 只有近景全模投影；中远景靠地表阴影渐变，避免多打一遍几十万三角的阴影。
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lod == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mmi.visible = false
+				add_child(mmi)
+				nodes.append(mmi)
+			_crop_meshes[key] = lods
+			_crop_tris[key] = tris
+			_crop_nodes[key] = nodes
 			_node_crop[key] = id
 			_node_method[key] = suf.trim_prefix("@")
 	_apply_crop_season()
@@ -785,17 +851,30 @@ func _rebuild_instances(center: Vector2) -> void:
 	if field == null or quality == "off":
 		return
 	var t0 := Time.get_ticks_msec()
-	var radius := float(QUALITY_RADIUS.get(quality, 104.0))
+	var radius := float(QUALITY_RADIUS.get(quality, 92.0))
 	var spacing := float(QUALITY_SPACING.get(quality, 2.35))
 	var dens_scale := float(QUALITY_DENSITY.get(quality, 0.86))
+	var near_r := float(QUALITY_LOD_NEAR.get(quality, 18.0))
+	var mid_r := float(QUALITY_LOD_MID.get(quality, 46.0))
+	var near_r2 := near_r * near_r
+	var mid_r2 := mid_r * mid_r
+	var r2 := radius * radius
+	# 一次重建里每块田的长势只算一遍（密植作物会有上万实例复用同一个值）。
+	var stages := PackedFloat32Array()
+	stages.resize(fields.size())
+	for i in fields.size():
+		stages[i] = _field_stage(i)
+	if _cell_quality != quality:
+		_cell_info.clear()
+		_cell_quality = quality
 	var bins: Dictionary = {}
 	var total := 0
-	var radius_cells := int(ceil(radius / spacing)) + 1
-	var gx0 := int(floor(center.x / spacing)) - radius_cells
-	var gz0 := int(floor(center.y / spacing)) - radius_cells
-	var r2 := radius * radius
-	for gz in range(gz0, gz0 + radius_cells * 2 + 1):
-		for gx in range(gx0, gx0 + radius_cells * 2 + 1):
+	var gx0 := int(floor((center.x - radius) / spacing))
+	var gx1 := int(floor((center.x + radius) / spacing))
+	var gz0 := int(floor((center.y - radius) / spacing))
+	var gz1 := int(floor((center.y + radius) / spacing))
+	for gz in range(gz0, gz1 + 1):
+		for gx in range(gx0, gx1 + 1):
 			var bx := float(gx) * spacing
 			var bz := float(gz) * spacing
 			# 先用首采样点判断格子是否落在近景圆内，省掉圆外的分类。
@@ -803,27 +882,35 @@ func _rebuild_instances(center: Vector2) -> void:
 			var jz0 := (_hash01(gx, gz, 23) - 0.5) * spacing * 0.80
 			var dxc := bx + jx0 - center.x
 			var dzc := bz + jz0 - center.y
-			if dxc * dxc + dzc * dzc > r2:
+			var cell_d2 := dxc * dxc + dzc * dzc
+			if cell_d2 > r2:
 				continue
-			var cls0 := classify_at(bx + jx0, bz + jz0)
-			var oi0 := int(cls0[0])
-			if oi0 < 0 or float(cls0[1]) < 1.8:
+			# 世界固定的作物格：owner / 边界间距 / 遮罩只算一次，随相机移动跨重建复用。
+			var ck := (gx + 32768) * 65536 + (gz + 32768)
+			var info: Vector3
+			if _cell_info.has(ck):
+				info = _cell_info[ck]
+			else:
+				var cls0 := classify_at(bx + jx0, bz + jz0)
+				info = Vector3(float(int(cls0[0])), float(cls0[1]), mask_at(bx + jx0, bz + jz0))
+				_cell_info[ck] = info
+			var oi0 := int(info.x)
+			var bnd0 := info.y
+			if oi0 < 0 or bnd0 < 1.8:
 				continue
-			if mask_at(bx + jx0, bz + jz0) < 0.66:
+			if info.z < 0.66:
 				continue
 			var crop0_fd: Dictionary = fields[oi0]
 			var crop0: Dictionary = Catalog.CROPS[int(crop0_fd["crop_idx"])]
 			var spacing0 := maxf(float(crop0.get("spacing", 1.8)), 0.25)
 			var max_copies := maxi(int(crop0.get("max_copies", 3)), 1)
-			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale, 0.0, float(max_copies))
 			var dense := max_copies > 3
-			if dense:
-				# 密植作物（水稻）：近景全密度，远处按距离降到稀疏，兼顾写实与帧率。
-				var dc := sqrt(dxc * dxc + dzc * dzc) / radius
-				prob *= lerpf(1.0, float(crop0.get("far_density", 0.2)), smoothstep(0.28, 0.76, dc))
+			var cell_lod := 0 if cell_d2 <= near_r2 else (1 if cell_d2 <= mid_r2 else 2)
+			var ring_mult := float((LOD_DENSITY_DENSE if dense else LOD_DENSITY_NORMAL)[cell_lod])
+			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale * ring_mult, 0.0, float(max_copies))
 			var copies := int(ceil(prob))
 			var spread := spacing * (0.98 if dense else 0.86)
-			var reuse_owner := dense and float(cls0[1]) > spacing * 3.0
+			var reuse_owner := bnd0 > (spacing * 1.65 if dense else spacing * 1.25)
 			for cpy in copies:
 				var is_extra := cpy >= int(floor(prob))
 				if is_extra and _hash01(gx, gz, 31 + cpy) > (prob - floor(prob)):
@@ -845,13 +932,18 @@ func _rebuild_instances(center: Vector2) -> void:
 					pz = np.y
 				var dx := px - center.x
 				var dz := pz - center.y
-				if dx * dx + dz * dz > r2:
+				var d2 := dx * dx + dz * dz
+				if d2 > r2:
 					continue
-				var cls := cls0 if (cpy == 0 or reuse_owner) else classify_at(px, pz)
-				var oi := int(cls[0])
-				if oi < 0 or float(cls[1]) < 1.75:
+				var oi := oi0
+				var bnd_i := bnd0
+				if cpy > 0 and not reuse_owner:
+					var clsp := classify_at(px, pz)
+					oi = int(clsp[0])
+					bnd_i = float(clsp[1])
+				if oi < 0 or bnd_i < 1.75:
 					continue
-				var stage := _field_stage(oi)
+				var stage := stages[oi]
 				if stage <= 0.02:
 					continue
 				if mask_at(px, pz) < 0.68:
@@ -864,36 +956,51 @@ func _rebuild_instances(center: Vector2) -> void:
 				var rice_method := String(fd.get("rice_method", "transplant")) if cid == "rice" else ""
 				if cid == "rice":
 					node_key = "rice@" + rice_method
+				var lod_i := 0 if d2 <= near_r2 else (1 if d2 <= mid_r2 else 2)
 				var grow := 0.48 + 0.52 * stage
 				var rv := _hash01(gx * 3 + cpy, gz * 5 + cpy, 71)
-				var s := grow * (0.86 + 0.28 * rv)
+				var s := grow * (0.86 + 0.28 * rv) * float(LOD_SCALE[lod_i])
 				var yaw := _hash01(gx + cpy * 13, gz - cpy * 17, 83) * TAU
 				if bool(crop.get("row", false)) and not (cid == "rice" and rice_method == "direct"):
 					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * (0.20 if cid == "rice" else 0.42)
-				# 贴地：普通田用原地形高度；梯田稻田用梯级高度（与梯田网格同一函数）。
-				var py := ground_height_at(px, pz, oi) + 0.025
+				# 贴地：普通田用原地形高度；只有真正的梯田田块才走梯级高度求值。
+				var py := (ground_height_at(px, pz, oi) if _terrace_owner.has(oi) else field.mesh_height_at(px, pz)) + 0.025
 				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s), Vector3(px, py, pz))
 				if not bins.has(node_key):
-					bins[node_key] = []
-				(bins[node_key] as Array).append(xf)
+					bins[node_key] = [[], [], []]
+				var lod_bins: Array = bins[node_key]
+				(lod_bins[lod_i] as Array).append(xf)
 				total += 1
 	var kinds := 0
+	var tri_total := 0
+	var lod_totals: Array = [0, 0, 0]
 	for key in _crop_nodes.keys():
 		var nk := String(key)
-		var mmi: MultiMeshInstance3D = _crop_nodes.get(nk, null)
-		if mmi == null:
-			continue
-		var arr: Array = bins.get(nk, [])
-		var mm := mmi.multimesh
-		mm.instance_count = arr.size()
-		for k in arr.size():
-			mm.set_instance_transform(k, arr[k])
-		mmi.visible = arr.size() > 0
-		if arr.size() > 0:
+		var node_lods: Array = _crop_nodes[nk]
+		var tri_lods: Array = _crop_tris.get(nk, [0, 0, 0])
+		var any := false
+		var lod_bins: Array = bins.get(nk, [[], [], []])
+		for lod in CROP_LODS:
+			var mmi: MultiMeshInstance3D = node_lods[lod]
+			var arr: Array = lod_bins[lod]
+			var count := arr.size()
+			var mm := mmi.multimesh
+			mm.instance_count = count
+			for k in count:
+				mm.set_instance_transform(k, arr[k])
+			mmi.visible = count > 0
+			if count > 0:
+				any = true
+				lod_totals[lod] += count
+				tri_total += count * int(tri_lods[lod])
+				var ring_r := near_r if lod == 0 else (mid_r if lod == 1 else radius)
+				mmi.custom_aabb = AABB(
+					Vector3(center.x - ring_r - 3.0, -10.0, center.y - ring_r - 3.0),
+					Vector3(ring_r * 2.0 + 6.0, 36.0, ring_r * 2.0 + 6.0))
+		if any:
 			kinds += 1
-			mmi.custom_aabb = AABB(Vector3(center.x - radius - 3.0, -10.0, center.y - radius - 3.0), Vector3(radius * 2.0 + 6.0, 34.0, radius * 2.0 + 6.0))
 	_active_instances = total
 	_active_crop_kinds = kinds
+	_active_triangles = tri_total
+	_lod_counts = lod_totals
 	_last_instance_ms = float(Time.get_ticks_msec() - t0)
-
-
