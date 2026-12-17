@@ -87,8 +87,12 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 				paint.clearcoat_roughness = 0.24
 				paint.set_meta("jhrail_vehicle_paint", true)
 				mi.set_surface_override_material(surface, paint)
+			if str(mi.name).begins_with(SS1_HULL_PREFIX) or "主灯直筒" in mi.name:
+				mi.set_meta("solid_snow", true)
 	PropMeshFactory.attach_snow_coat_to_tree(model_root, true)
 	PropMeshFactory.attach_snow_coat_to_tree(trailer_visual, true)
+	if model_loaded:
+		_build_roof_snow()
 	_setup_plugin_parts()
 	if model_loaded:
 		_build_exterior_window_rain()

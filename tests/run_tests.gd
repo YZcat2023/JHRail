@@ -408,7 +408,7 @@ func _finish_with_runoff() -> void:
 	PropMeshFactory.attach_runoff(metal)
 	ok(metal.next_pass != null, "降雨中新增硬表面自动挂细流")
 	probe.step(0.016, 0.9, 1.0, 0.0, Vector2.ZERO, cam, Vector3.ZERO)
-	ok(metal.next_pass == null, "大雪时摘下细流绘制层")
+	ok(metal.next_pass != null, "雨 0.9 + 雪 1.0 可叠加：近景细流绘制层保持挂载")
 	tilt_root.queue_free()
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -800,8 +800,9 @@ func _test_weather() -> void:
 		m.update(0.1)
 	ok(float(m.current["cloud"]) < 0.2, "雨→晴 云量下降 cloud=%.2f" % float(m.current["cloud"]))
 	ok(m.wetness < wet_before and m.wetness > 0.3, "放晴后湿轨缓慢消退 wetness=%.2f" % m.wetness)
+	m.set_season(WeatherModel.Season.WINTER)
 	m.snap_to(WeatherModel.Type.SNOW)
-	ok(m.snow_cover > 0.8, "雪天积雪覆盖 snow_cover=%.2f" % m.snow_cover)
+	ok(m.snow_cover > 0.8, "冬季雪天积雪覆盖 snow_cover=%.2f" % m.snow_cover)
 	m.force(WeatherModel.Type.THUNDERSTORM, true)
 	m.lightning_timer = 999.0
 	m.trigger_lightning()
@@ -839,6 +840,7 @@ func _test_weather() -> void:
 	ok(q.blend >= 1.0 and float(q.current["rain"]) < 0.02 and float(q.current["cloud"]) < 0.1 and q.wetness < 0.05 and q.standing_water < 0.05, "用户切晴 6s 内雨停云散且湿轨/水洼收尾 rain=%.2f cloud=%.2f wet=%.2f puddle=%.2f" % [float(q.current["rain"]), float(q.current["cloud"]), q.wetness, q.standing_water])
 	var qs := WeatherModel.new(19, 15.0)
 	qs.auto_weather = false
+	qs.set_season(WeatherModel.Season.WINTER)
 	qs.snap_to(WeatherModel.Type.SNOW)
 	qs.force(WeatherModel.Type.CLEAR, false, true)
 	for i in 60:
@@ -894,8 +896,9 @@ func _test_puddles() -> void:
 	ok(m.standing_water == 0.0, "晴天无水洼 standing=%.2f" % m.standing_water)
 	m.snap_to(WeatherModel.Type.RAIN)
 	ok(m.standing_water > 0.5 and approx(float(m.snapshot()["standing_water"]), m.standing_water, 1e-6), "雨天预设自带水洼 standing=%.2f 并写入快照" % m.standing_water)
+	m.set_season(WeatherModel.Season.WINTER)
 	m.snap_to(WeatherModel.Type.SNOW)
-	ok(m.standing_water == 0.0, "雪天地面不积水 standing=%.2f" % m.standing_water)
+	ok(m.standing_water == 0.0, "冬季雪天地面不积水 standing=%.2f" % m.standing_water)
 	# 动态累积：从 0 开始，持续降雨逐步上涨并饱和
 	var d := WeatherModel.new(21, 14.0)
 	d.auto_weather = false
@@ -928,16 +931,18 @@ func _test_puddles() -> void:
 	for i in 1800:
 		d.update(0.1)
 	ok(d.standing_water == 0.0, "最终完全干透 standing=%.3f" % d.standing_water)
-	# 雨夹雪/大雪：液态水少，不积水
+	# 雨雪可叠加：冬季同时开雨 0.9 与雪 0.9，雪不再把液态降水乘成 0（温度允许时水洼照常形成）
 	var sn := WeatherModel.new(22, 14.0)
 	sn.auto_weather = false
+	sn.set_season(WeatherModel.Season.WINTER)
 	sn.snap_to(WeatherModel.Type.SNOW)
+	sn.set_manual("temp", 10.0)
 	sn.set_manual("rain", 0.9)
 	sn.set_manual("snow", 0.9)
 	sn.standing_water = 0.0
 	for i in 50:
 		sn.update(0.1)
-	ok(sn.standing_water == 0.0, "雨 0.9 + 雪 0.9 不形成液态积水 standing=%.3f" % sn.standing_water)
+	ok(sn.standing_water > 0.10 and float(sn.snapshot()["snow"]) > 0.85 and float(sn.snapshot()["rain"]) > 0.85, "雨 0.9 + 雪 0.9 可叠加：雨雪同时生效且形成水洼 standing=%.3f" % sn.standing_water)
 	# 同种子/相同操作完全可复现
 	var a := WeatherModel.new(5, 14.0)
 	var b := WeatherModel.new(5, 14.0)
@@ -1837,11 +1842,64 @@ func _test_weather_controls() -> void:
 	for i in 40:
 		m.update(0.1)
 	ok(approx(float(m.snapshot()["rain"]), 0.7, 0.0001) and m.wetness > 0.01, "晴天手动降雨生效并开始湿轨 rain=%.2f wetness=%.2f" % [float(m.snapshot()["rain"]), m.wetness])
-	# 雪
+	# 雪（仅冬季）
+	m.set_season(WeatherModel.Season.WINTER)
 	m.set_manual("snow", 0.9)
 	for i in 60:
 		m.update(0.1)
-	ok(approx(float(m.snapshot()["snow"]), 0.9, 0.0001) and m.snow_cover > 0.01, "手动降雪生效并开始积雪 snow=%.2f snow_cover=%.2f" % [float(m.snapshot()["snow"]), m.snow_cover])
+	ok(approx(float(m.snapshot()["snow"]), 0.9, 0.0001) and m.snow_cover > 0.01, "冬季手动降雪生效并开始积雪 snow=%.2f snow_cover=%.2f" % [float(m.snapshot()["snow"]), m.snow_cover])
+	# 雾雪共存（冬季）：雾预设自带降雪，手动雾+雪也可叠加；非冬季一律禁雪
+	var fw := WeatherModel.new(33, 12.0)
+	fw.auto_weather = false
+	fw.set_season(WeatherModel.Season.WINTER)
+	fw.snap_to(WeatherModel.Type.FOG)
+	fw.update(0.1)
+	ok(float(fw.snapshot()["snow"]) > 0.5 and fw.snow_cover > 0.8 and float(fw.snapshot()["fog"]) > 0.02, "冬季雾天可降雪积雪 snow=%.2f cover=%.2f fog=%.3f" % [float(fw.snapshot()["snow"]), fw.snow_cover, float(fw.snapshot()["fog"])])
+	var fs := WeatherModel.new(34, 12.0)
+	fs.auto_weather = false
+	fs.set_season(WeatherModel.Season.WINTER)
+	fs.snap_to(WeatherModel.Type.CLEAR)
+	fs.set_manual("fog", 0.85)
+	fs.set_manual("snow", 0.8)
+	fs.update(0.1)
+	ok(float(fs.snapshot()["snow"]) > 0.79 and float(fs.snapshot()["fog"]) > 0.03, "冬季手动雾 0.85 + 雪 0.80 可叠加 snow=%.2f fog=%.3f" % [float(fs.snapshot()["snow"]), float(fs.snapshot()["fog"])])
+	var ns := WeatherModel.new(35, 12.0)
+	ns.auto_weather = false
+	ns.set_season(WeatherModel.Season.SUMMER)
+	ns.snap_to(WeatherModel.Type.FOG)
+	ns.set_manual("snow", 0.9)
+	for _i in 20:
+		ns.update(0.1)
+	ok(float(ns.snapshot()["snow"]) == 0.0 and ns.snow_cover == 0.0, "非冬季（夏季）雾天与手动雪均不降雪不积雪 snow=%.2f cover=%.2f" % [float(ns.snapshot()["snow"]), ns.snow_cover])
+	ok(RainImpacts.liquid_amount(0.9, 0.9) > 0.85, "雨雪叠加：liquid_amount(0.9, 0.9)=%.2f 不被雪归零" % RainImpacts.liquid_amount(0.9, 0.9))
+	# 云量耦合：下雨/下雪时等量拉动云量；雨雪减弱后自动云量回落，手动云量也不能低于雨雪
+	var cl := WeatherModel.new(36, 12.0)
+	cl.auto_weather = false
+	cl.set_season(WeatherModel.Season.WINTER)
+	cl.snap_to(WeatherModel.Type.CLEAR)
+	cl.set_manual("rain", 0.65)
+	cl.update(0.1)
+	ok(float(cl.snapshot()["cloud"]) >= 0.649, "手动雨 0.65 等量拉起云量 cloud=%.2f" % float(cl.snapshot()["cloud"]))
+	cl.set_manual("snow", 0.85)
+	cl.update(0.1)
+	ok(float(cl.snapshot()["cloud"]) >= 0.849, "手动雪 0.85 等量拉起云量 cloud=%.2f" % float(cl.snapshot()["cloud"]))
+	cl.set_manual("cloud", 0.10)
+	cl.update(0.1)
+	ok(float(cl.snapshot()["cloud"]) <= 0.11 and cl.is_manual("cloud"), "手动云量可单独调低 cloud=%.2f" % float(cl.snapshot()["cloud"]))
+	cl.set_manual("rain", 0.70)
+	cl.update(0.1)
+	ok(float(cl.snapshot()["cloud"]) >= 0.699, "已有手动云量在重新拉动雨时被等量抬升 cloud=%.2f" % float(cl.snapshot()["cloud"]))
+	var cl2 := WeatherModel.new(37, 12.0)
+	cl2.auto_weather = false
+	cl2.set_season(WeatherModel.Season.WINTER)
+	cl2.snap_to(WeatherModel.Type.CLEAR)
+	cl2.set_manual("snow", 0.70)
+	cl2.update(0.1)
+	var cloud_hi := float(cl2.snapshot()["cloud"])
+	cl2.set_manual("snow", 0.0)
+	for _i in 60:
+		cl2.update(0.1)
+	ok(cloud_hi >= 0.69 and float(cl2.snapshot()["cloud"]) < 0.2, "自动云量随雪量回落 %.2f→%.2f" % [cloud_hi, float(cl2.snapshot()["cloud"])])
 	# 恢复自动
 	m.clear_manual()
 	m.update(0.1)
@@ -2045,7 +2103,7 @@ func _test_weather_impacts() -> void:
 	var s0 := ri.spawned_splashes
 	for i in 120:
 		ri.step(1.0 / 60.0, 0.9, 0.9, 0.2, Vector2(1, 0), null, Vector3.ZERO)
-	ok(ri.spawned_splashes - s0 < 6, "大雪时液态水花被抑制（雨 0.9 + 雪 0.9 共 2s 仅新增 %d 个）" % (ri.spawned_splashes - s0))
+	ok(ri.spawned_splashes - s0 > 6, "雨 0.9 + 雪 0.9 可叠加：液态水花照常出现（2s 新增 %d 个）" % (ri.spawned_splashes - s0))
 	# 涟漪平面/水花向上轴跟随受雨面法线，而不是固定水平面
 	# （MultiMesh 实例缓冲在 headless 下不可回读，这里直接验证定向函数）
 	var slope_pt := track.point_at(300.0, 2.35, 0.0)

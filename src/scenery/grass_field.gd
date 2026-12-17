@@ -30,6 +30,8 @@ var field: TerrainField
 var track: TrackPath
 var preset_name := OPEN_GRASS_PRESET
 var quality := DEFAULT_QUALITY
+## >0 时覆盖 OpenGrass 画质自带的加载半径（米）；<=0 跟随画质档。
+var load_radius_override := -1.0
 var open_grass: OpenGrass3D
 var pads: Array = []
 
@@ -92,6 +94,18 @@ func set_quality(p_quality: String) -> void:
 	if not QUALITIES.has(p_quality):
 		return
 	_set_quality(p_quality)
+
+## 近景草丛加载半径（米）；传入 <=0 恢复跟随草地质量档的默认半径。
+func set_load_radius(m: float) -> void:
+	load_radius_override = clampf(m, 20.0, 220.0) if m > 0.0 else -1.0
+	_set_quality(quality)
+
+func current_load_radius() -> float:
+	if load_radius_override > 0.0:
+		return load_radius_override
+	if open_grass != null:
+		return float(open_grass.radius)
+	return 65.0
 
 func get_stats() -> Dictionary:
 	_ensure_layer_nodes()
@@ -362,21 +376,26 @@ func _process(_delta: float) -> void:
 	if _snow_dirty:
 		_push_snow_uniforms()
 
+func _apply_node_quality(node: OpenGrass3D) -> void:
+	if node == null:
+		return
+	if quality == "off":
+		node.visible = false
+		node.set_process(false)
+	else:
+		node.visible = true
+		node.set_process(true)
+		node.apply_quality(quality)
+		if load_radius_override > 0.0:
+			node.radius = load_radius_override
+
 func _set_quality(p_quality: String) -> void:
 	quality = p_quality
 	if open_grass == null:
 		return
 	_ensure_layer_nodes()
 	for node in _layer_nodes:
-		if node == null:
-			continue
-		if quality == "off":
-			node.visible = false
-			node.set_process(false)
-		else:
-			node.visible = true
-			node.set_process(true)
-			node.apply_quality(quality)
+		_apply_node_quality(node)
 
 func _rebuild_textures() -> void:
 	if field == null or open_grass == null:

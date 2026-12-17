@@ -169,16 +169,13 @@ func _test_hud_and_mods() -> void:
 	ok(hud.is_menu_open() and hud.menu_panel.visible and hud.menu_catcher.visible, "点击菜单按钮弹出菜单并显示点击遮罩")
 	ok(hud.menu_panel is JHRailHomeWidgets.GlassPanel and menu_shader == load("res://src/ui/home_glass.gdshader"), "菜单弹层引用首页同一液态玻璃面板与着色器")
 	ok(hud.menu_panel.size.x >= 340.0 and hud.menu_panel.size.y >= 260.0, "菜单弹层按内容展开到可用尺寸 (%.0fx%.0f)" % [hud.menu_panel.size.x, hud.menu_panel.size.y])
-	ok(hud._menu_buttons.size() == 4 and hud._menu_buttons["control_center"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons["plugins"] is JHRailHomeWidgets.GlassButton, "菜单项复用首页液态玻璃按钮且包含控制中心/插件/快捷键/首页")
+	ok(hud._menu_buttons.size() == 4 and hud._menu_buttons["control_center"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons["weather_panel"] is JHRailHomeWidgets.GlassButton and not hud._menu_buttons.has("plugins"), "菜单项复用首页液态玻璃按钮且包含控制中心/环境调节/快捷键/首页（插件管理已替换）")
 	ok(hud.is_overlay_open(), "菜单展开时视为遮罩打开并暂停触屏驾驶")
 	hud._menu_buttons["control_center"].pressed.emit()
 	await process_frame
 	ok(not hud.is_menu_open() and hud.overlay.visible and hud.current_page == "routes", "菜单“控制中心”打开当前页并收起菜单")
 	hud.set_overlay_visible(false)
-	hud.toggle_menu()
-	hud._menu_buttons["plugins"].pressed.emit()
-	ok(not hud.is_menu_open() and hud.overlay.visible and hud.current_page == "plugins", "菜单“插件管理”直达插件页")
-	hud.set_overlay_visible(false)
+	ok(hud._menu_buttons["weather_panel"].label.text.contains("环境调节") and hud._menu_buttons["weather_panel"].label.text.contains(hud.key_bindings.key_name("weather_panel")), "驾驶菜单环境调节按钮显示当前天气面板快捷键 (%s)" % hud._menu_buttons["weather_panel"].label.text)
 	var home_reqs: Array = []
 	hud.home_page_requested.connect(func(pid: String) -> void: home_reqs.append(pid))
 	hud.toggle_menu()
@@ -387,6 +384,19 @@ func _test_hud_and_mods() -> void:
 	ok(approx(wm.snow_thickness_m(), 0.20, 0.0001) and wm.snow_thickness_level == 2 and wp._thickness_value_label.text.contains("20.0") and wp._thickness_value_label.text.contains("大"), "拖动积雪条到 20cm → 连续厚度 0.20m / 大档")
 	wp.thickness_slider.value = 8.0
 	ok(approx(wm.snow_thickness_m(), 0.08, 0.0001) and wm.snow_thickness_level == 0 and wp._thickness_value_label.text.contains("小"), "拖动积雪条到 8cm → 连续厚度 0.08m / 小档")
+	# 拖动雨/风等滑杆时提示文字随量级变化
+	var rain_slider: HSlider = wp._sliders["rain"]
+	rain_slider.value = 10.0
+	var rain_hint_low: String = (wp._hint_by_key["rain"] as Label).text
+	rain_slider.value = 100.0
+	var rain_hint_full: String = (wp._hint_by_key["rain"] as Label).text
+	ok(rain_hint_low.contains("小雨") and rain_hint_full.contains("雷暴雨"), "拖动雨强滑杆：低值提示小雨、拉满提示雷暴雨 (%s / %s)" % [rain_hint_low, rain_hint_full])
+	var wind_slider: HSlider = wp._sliders["wind"]
+	wind_slider.value = 10.0
+	var wind_hint_low: String = (wp._hint_by_key["wind"] as Label).text
+	wind_slider.value = 100.0
+	var wind_hint_full: String = (wp._hint_by_key["wind"] as Label).text
+	ok(wind_hint_low.contains("微风") and wind_hint_full.contains("狂风"), "拖动风速滑杆：低值提示微风、拉满提示狂风 (%s / %s)" % [wind_hint_low, wind_hint_full])
 	# 云量 / 温度 / 地面积水手动覆盖与恢复自动
 	var cloud_slider: HSlider = wp._sliders["cloud"]
 	cloud_slider.value = 42.0
@@ -401,6 +411,28 @@ func _test_hud_and_mods() -> void:
 	ok(not wm.is_manual("temp") and wp._auto_buttons["temp"].disabled, "温度恢复自动后回到季节自动温度")
 	wp._seasons[3].pressed.emit()
 	ok(wm.season == WeatherModel.Season.WINTER and wm.effective_temp() < 0.0 and wp._value_labels["temp"].text.contains("自动") and wp._value_labels["temp"].text.contains("°C"), "点击冬季后季节生效且自动温度 <0°C (%s)" % wp._value_labels["temp"].text)
+	# 积雪厚度独立于降雪与积雪覆盖：拖动厚度条只改厚度，不会改动降雪量或积雪覆盖
+	(wp._sliders["snow"] as HSlider).value = 0.0
+	wm.set_snow_cover(-1.0)
+	var cover_before := wm.snow_cover
+	wp.thickness_slider.value = 22.0
+	wp.refresh()
+	ok(approx(wm.snow_thickness_m(), 0.22, 0.0001) and approx(wm.snow_cover, cover_before, 0.0001), "积雪厚度条只改厚度，不联动降雪量/积雪覆盖 (cover %.2f→%.2f)" % [cover_before, wm.snow_cover])
+	# 已有积雪时把降雪拉回 0：积雪按慢速融化保留，厚度仍可独立调整
+	wm.set_manual("snow", 0.8)
+	for _i in 60:
+		wm.update(0.1)
+	var packed := wm.snow_cover
+	wm.set_manual("snow", 0.0)
+	for _i in 20:
+		wm.update(0.1)
+	wp.thickness_slider.value = 18.0
+	ok(packed > 0.1 and wm.snow_cover > packed * 0.7 and approx(wm.snow_thickness_m(), 0.18, 0.0001), "雪停后积雪不瞬间消失且厚度可继续独立调整 (cover %.2f→%.2f thick %.2f)" % [packed, wm.snow_cover, wm.snow_thickness_m()])
+	ok(wp.thickness_slider.tooltip_text.contains("调整积雪厚度") and (wp._sliders["snow"] as HSlider).tooltip_text.contains("调整降雪"), "冬季雪相关控件悬停提示正常")
+	wp._seasons[1].pressed.emit()
+	wp.refresh()
+	ok(wm.snow_cover == 0.0 and (wp._sliders["snow"] as HSlider).tooltip_text.contains("当前不在冬天") and wp.thickness_slider.tooltip_text.contains("当前不在冬天") and (wp._hint_by_key["snow"] as Label).text.contains("非冬季"), "非冬季禁止降雪积雪且雪相关控件悬停提示当前不在冬天")
+	wp._seasons[3].pressed.emit()
 	var water_slider: HSlider = wp._sliders["standing_water"]
 	water_slider.value = 37.0
 	wm.update(0.05)
@@ -661,6 +693,61 @@ func _test_main_integration() -> void:
 	await process_frame
 	ok(main.home.current_page() == "settings" and main.home._shortcut_buttons.size() == JHRailKeyBindings.ACTIONS.size(), "毛玻璃设置页显示 14 项可改键操作")
 	ok(main.home._shortcut_buttons.has("throttle_up") and main.home._shortcut_buttons.has("direction_reverse") and main.home._shortcut_buttons.has("control_center"), "设置页包含牵引、换向与控制中心等常见操作键位按钮")
+	# 画质设置：预设、抗锯齿、渲染缩放、后处理、近景/物体加载距离、草地/农田质量均可实时调整并持久化
+	ok(main.home.find_child("QualitySettingsCard", true, false) != null, "设置页新增画质设置卡片")
+	var q_high := main.home.find_child("QualityPreset_high", true, false) as Button
+	ok(q_high != null, "画质预设按钮存在")
+	q_high.pressed.emit()
+	await process_frame
+	ok(main.quality_preset == "high" and main.grass_preset == "high" and main.farmland_quality == "high" and approx(main.object_load_distance, 620.0, 0.1) and approx(main.scenery.load_distance, 620.0, 0.1) and approx(main.grass.current_load_radius(), 90.0, 0.1), "画质预设“高”同步草地/农田/加载距离 (obj=%.0f grass_r=%.0f)" % [main.scenery.load_distance, main.grass.current_load_radius()])
+	var q_aa_off := main.home.find_child("QualityAA_off", true, false) as Button
+	q_aa_off.pressed.emit()
+	await process_frame
+	ok(main.aa_mode == "off" and main.get_viewport().msaa_3d == Viewport.MSAA_DISABLED and main.quality_preset == "custom", "抗锯齿可切到关闭且记为自定义")
+	var q_aa_taa := main.home.find_child("QualityAA_taa", true, false) as Button
+	q_aa_taa.pressed.emit()
+	await process_frame
+	ok(main.aa_mode == "taa" and main.get_viewport().use_taa, "抗锯齿可切到 TAA")
+	var q_scale_85 := main.home.find_child("QualityScale_85", true, false) as Button
+	q_scale_85.pressed.emit()
+	await process_frame
+	ok(absf(main.get_viewport().scaling_3d_scale - 0.85) < 0.001, "渲染缩放可切到 85%%")
+	var q_post_ssr := main.home.find_child("QualityPost_ssr", true, false) as Button
+	q_post_ssr.pressed.emit()
+	await process_frame
+	ok(not main.quality_post_ssr and not main.weather.quality_ssr, "后处理 SSR 可独立关闭")
+	var q_gr := main.home.find_child("QualityGrassRadius_130", true, false) as Button
+	q_gr.pressed.emit()
+	await process_frame
+	ok(approx(main.grass.current_load_radius(), 130.0, 0.1) and approx(main.quality_grass_load_radius, 130.0, 0.1), "近景加载距离可切到 130 m")
+	var q_od := main.home.find_child("QualityObjectDistance_350", true, false) as Button
+	q_od.pressed.emit()
+	await process_frame
+	ok(approx(main.object_load_distance, 350.0, 0.1) and approx(main.scenery.load_distance, 350.0, 0.1) and approx(main.scenery._far_lod_end(), 350.0 * 620.0 / 470.0, 0.5), "物体加载距离可切到 350 m 并联动 LOD 可见距离")
+	var q_fq := main.home.find_child("QualityFarmland_low", true, false) as Button
+	q_fq.pressed.emit()
+	await process_frame
+	ok(main.farmland_quality == "low" and main.farmland.quality == "low", "农田质量可独立切到低")
+	var q_med := main.home.find_child("QualityPreset_medium", true, false) as Button
+	q_med.pressed.emit()
+	await process_frame
+	ok(main.quality_preset == "medium" and main.aa_mode == "msaa4" and main.get_viewport().msaa_3d == Viewport.MSAA_4X and main.quality_post_ssr and main.weather.quality_ssr and approx(main.get_viewport().scaling_3d_scale, 1.0, 0.001) and approx(main.object_load_distance, 470.0, 0.1), "画质预设“中”恢复默认 MSAA4×/100%%/后处理全开/470 m")
+	# 首页线路页长描述换行修复：内容宽度不得跑出滚动区被横向截断
+	main.home.show_page("routes")
+	await process_frame
+	await process_frame
+	var pscroll := main.home.page_host.find_child("PageScroll", true, false) as ScrollContainer
+	var pbody := pscroll.find_child("PageBody", true, false) as Control if pscroll != null else null
+	ok(pscroll != null and pbody != null and pbody.size.x <= pscroll.size.x + 1.0, "首页线路页内容不超出滚动区域 (body=%.0f scroll=%.0f)" % [pbody.size.x if pbody != null else -1.0, pscroll.size.x if pscroll != null else -1.0])
+	main.home.show_page("settings")
+	await process_frame
+	# 首页四块统一向右消失点透视
+	var tile_persp_ok := true
+	for tid in main.home.tiles.keys():
+		var tile_obj = main.home.tiles[tid]
+		if tile_obj == null or float(tile_obj.base_yaw) <= 0.05 or float(tile_obj.total_yaw()) <= 0.05:
+			tile_persp_ok = false
+	ok(tile_persp_ok, "首页四个方块统一使用向右消失点的静态透视")
 	main.home._on_shortcut_button_pressed("horn")
 	var key_j := InputEventKey.new()
 	key_j.pressed = true
@@ -712,6 +799,11 @@ func _test_main_integration() -> void:
 	await process_frame
 	ok(main.home.is_open() and main.home.current_page() == "settings" and not main.hud.is_menu_open(), "驾驶菜单“快捷键设置”打开毛玻璃设置页")
 	main.home.close_home()
+	main.hud.toggle_menu()
+	main.hud._menu_buttons["weather_panel"].pressed.emit()
+	await process_frame
+	ok(main.hud.weather_panel != null and main.hud.weather_panel.visible and not main.hud.is_menu_open(), "驾驶菜单“环境调节”在真实场景打开天气面板并收起菜单")
+	main.hud.set_weather_panel_visible(false)
 	main.hud.toggle_menu()
 	main.hud._menu_buttons["home"].pressed.emit()
 	await process_frame

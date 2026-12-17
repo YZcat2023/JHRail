@@ -22,8 +22,9 @@ const SPLASH_HALF := 13.5
 const FLUX := 12500.0 / (RAIN_LIFETIME * EMITTER_WIDTH * EMITTER_WIDTH)
 const GROUND_SPAWN_RATE := FLUX * 4.0 * SPLASH_HALF * SPLASH_HALF
 
-static func liquid_amount(rain: float, snow: float) -> float:
-	return clampf(rain,0.0,1.0) * clampf(1.0-snow*1.1,0.0,1.0)
+static func liquid_amount(rain: float, _snow: float) -> float:
+	# 面板各天气项可叠加：雨与雪同时开启时各自生效，雪不再把雨量乘成 0。
+	return clampf(rain, 0.0, 1.0)
 
 const FOCUS_DIST := 9.0
 const GRAVITY := 9.81
@@ -671,7 +672,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 
 	_runoff_time += dt
 	var cover := model.snow_cover if model != null else 0.0
-	var gate := (1.0 - smoothstep(0.03, 0.16, cover)) * (1.0 - smoothstep(0.1, 0.8, snow))
+	var gate := 1.0 - smoothstep(0.03, 0.16, cover)
 	var runoff := maxf(liquid, _roof_wetness) * gate
 	PropMeshFactory.update_runoff(runoff, _runoff_time)
 	_building_drips(dt, _roof_wetness * gate)

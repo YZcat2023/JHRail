@@ -139,6 +139,7 @@ func _normalize_model(scene: Node3D, entry: Dictionary) -> Node3D:
 	wrapper.set_meta("vehicle_width", maxf(aabb.size.x * s, 1.5))
 	wrapper.set_meta("vehicle_height", maxf(aabb.size.y * s, 1.1))
 	wrapper.set_meta("vehicle_fallback", false)
+	_attach_vehicle_snow(wrapper)
 	return wrapper
 
 func _collect_scene_aabb(scene: Node3D) -> AABB:
@@ -271,7 +272,15 @@ func build_fallback(rng: RandomNumberGenerator, kind: String = "") -> Node3D:
 	root.set_meta("vehicle_width", width)
 	root.set_meta("vehicle_height", 1.6 if k != "truck" else 2.8)
 	root.set_meta("vehicle_fallback", true)
+	_attach_vehicle_snow(root)
 	return root
+
+## 公路车辆（车流与院落停放车共用）统一接入全局天气层：下雪时车顶/引擎盖按全局雪量与雪厚覆雪，
+## 与房屋、铁路车辆共用同一个 snow_coat 材质链，不需要任何单车单独配置。
+func _attach_vehicle_snow(root: Node3D) -> void:
+	if root == null:
+		return
+	PropMeshFactory.attach_snow_coat_to_tree(root)
 
 static func _add_box(parent: Node3D, name: String, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
 	var bm := BoxMesh.new()

@@ -25,7 +25,8 @@ const PROFILES := [
 	{"cloud": 0.97, "rain": 0.86, "snow": 0.0, "fog": 0.0044, "vol_fog": 0.0072, "wind": 0.72, "sun": 0.21, "temp": 7.0, "wet": 1.0, "snow_cover": 0.0, "standing": 0.78},
 	{"cloud": 1.00, "rain": 1.0, "snow": 0.0, "fog": 0.0052, "vol_fog": 0.0085, "wind": 0.95, "sun": 0.17, "temp": 6.0, "wet": 1.0, "snow_cover": 0.0, "standing": 0.95},
 	{"cloud": 0.90, "rain": 0.0, "snow": 0.88, "fog": 0.0048, "vol_fog": 0.0070, "wind": 0.45, "sun": 0.40, "temp": -5.0, "wet": 0.3, "snow_cover": 1.0, "standing": 0.0},
-	{"cloud": 0.62, "rain": 0.0, "snow": 0.0, "fog": 0.024, "vol_fog": 0.032, "wind": 0.10, "sun": 0.48, "temp": 4.0, "wet": 0.5, "snow_cover": 0.0, "standing": 0.0},
+	# 雾天不再禁用降雪：冬季的雾可与雪叠加（雾 0.024 + 中雪 + 积雪 0.85）；非冬季在 update 中自动禁雪。
+	{"cloud": 0.66, "rain": 0.0, "snow": 0.60, "fog": 0.024, "vol_fog": 0.032, "wind": 0.25, "sun": 0.42, "temp": 4.0, "wet": 0.3, "snow_cover": 0.85, "standing": 0.0},
 ]
 const PARAM_KEYS := ["cloud", "rain", "snow", "fog", "vol_fog", "wind", "sun", "temp", "wet", "snow_cover"]
 
@@ -140,6 +141,23 @@ func snow_thickness_name() -> String:
 
 func set_season(s: int) -> void:
 	season = clampi(s, 0, 3)
+	if not is_winter():
+		# 非冬季禁止降雪与积雪：清掉手动积雪覆盖，避免切到夏季后屋顶仍白。
+		snow_cover_manual = -1.0
+		snow_cover = 0.0
+		if current.has("snow"):
+			current["snow"] = 0.0
+		if target_type == Type.SNOW or current_type == Type.SNOW:
+			force(Type.OVERCAST, false, false)
+
+func is_winter() -> bool:
+	return season == Season.WINTER
+
+## 非冬季不降雪：选中「雪」预设时退回阴天，避免 HUD 显示雪却不下雪。
+func _season_adjusted_type(t: int) -> int:
+	if t == Type.SNOW and not is_winter():
+		return Type.OVERCAST
+	return t
 
 ## 季节自动温度（°C）：春季基准，夏季 +5，秋季 -4，冬季压到 0°C 以下（保证冬季自动温度 < 0）。
 func season_temp_c(raw_temp: float) -> float:
@@ -177,7 +195,7 @@ func _auto_frost(rain_v: float, snow_v: float, temp_v: float) -> float:
 	return f
 
 func snap_to(t: int) -> void:
-	current_type = clampi(t, 0, TYPE_COUNT - 1)
+	current_type = _season_adjusted_type(clampi(t, 0, TYPE_COUNT - 1))
 	target_type = current_type
 	blend = 1.0
 	from_params = profile(current_type).duplicate()
@@ -185,6 +203,10 @@ func snap_to(t: int) -> void:
 	wetness = float(current["wet"])
 	standing_water = clampf(float(current.get("standing", 0.0)), 0.0, 1.0)
 	snow_cover = float(current["snow_cover"])
+	if not is_winter():
+		current["snow"] = 0.0
+		if snow_cover_manual < 0.0:
+			snow_cover = 0.0
 	frost = _auto_frost(float(current["rain"]), float(current["snow"]), effective_temp())
 	flash = 0.0
 	var snap_interval := _storm_interval(current_type)
@@ -208,7 +230,7 @@ func _clear_weather_overrides() -> void:
 	standing_water_manual = -1.0
 
 func force(t: int, immediate: bool = false, user_switch: bool = false) -> void:
-	t = clampi(t, 0, TYPE_COUNT - 1)
+	t = _season_adjusted_type(clampi(t, 0, TYPE_COUNT - 1))
 	if immediate:
 		if user_switch:
 			_clear_weather_overrides()
@@ -245,12 +267,20 @@ func set_manual(key: String, value: float) -> void:
 	# key: cloud / temp / fog / wind / frost / rain / snow / standing_water
 	# 除温度外 value < 0 表示恢复自动；温度直接传摄氏度（NAN 或 < -900 表示恢复自动）。
 	# 手动调整后让湿轨/水洼/积雪/霜等二次状态也进入“限时收尾”，避免调晴后还阴着/湿着很久。
-	_start_fast_settle(MANUAL_SETTLE_SECONDS, 1.0 / MANUAL_SETTLE_SECONDS)
+	# 降雪量滑杆不触发快速收尾：雪停后已有积雪按原来的慢速融化，期间可继续独立调整积雪厚度。
+	if key != "snow":
+		_start_fast_settle(MANUAL_SETTLE_SECONDS, 1.0 / MANUAL_SETTLE_SECONDS)
 	match key:
 		"fog": fog_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
 		"wind": wind_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
-		"rain": rain_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
-		"snow": snow_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
+		"rain":
+			rain_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
+			if cloud_manual >= 0.0 and rain_manual >= 0.0:
+				cloud_manual = maxf(cloud_manual, rain_manual)
+		"snow":
+			snow_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
+			if cloud_manual >= 0.0 and snow_manual >= 0.0 and is_winter():
+				cloud_manual = maxf(cloud_manual, snow_manual)
 		"frost": frost_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
 		"cloud": cloud_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
 		"standing_water": standing_water_manual = -1.0 if value < 0.0 else clampf(value, 0.0, 1.0)
@@ -331,6 +361,7 @@ func update(dt: float) -> void:
 			current[key] = lerpf(float(from_params.get(key, 0.0)), float(to[key]), k)
 		if blend >= 1.0:
 			current_type = target_type
+			_user_transition = false
 	else:
 		var to_full := profile(target_type)
 		for key in PARAM_KEYS:
@@ -360,10 +391,19 @@ func update(dt: float) -> void:
 		current["snow"] = clampf(snow_manual, 0.0, 1.0)
 	if cloud_manual >= 0.0:
 		current["cloud"] = cloud_manual
+	# 非冬季禁止降雪：无论自动/预设/手动雪量多高，都不下雪也不新增积雪（手动积雪覆盖 snow_cover_manual 除外）。
+	if not is_winter():
+		current["snow"] = 0.0
 
 	# --- 湿轨 / 积雪 / 霜 累积与消退 ---
 	var rain_now := float(current.get("rain", 0.0))
 	var snow_now := float(current.get("snow", 0.0))
+	# 云量耦合（自动云量）：下雨/下雪时等量把云量拉起（至少等于当前雨量、雪量中的较大者）；
+	# 原本更高的云量不被压低，雨雪减弱后自动云量自然回落。手动云量由 set_manual("rain"/"snow") 上行联动。
+	if cloud_manual < 0.0:
+		var cloud_floor := clampf(maxf(rain_now, snow_now), 0.0, 1.0)
+		if cloud_floor > float(current.get("cloud", 0.0)):
+			current["cloud"] = cloud_floor
 	var temp_now := effective_temp()
 	# 手动雨量是“替换”而不是“取最大值”：自动天气还是雨时把雨滑杆拉到 0，湿轨必须能降下来。
 	var wet_target: float
@@ -378,7 +418,7 @@ func update(dt: float) -> void:
 	else:
 		wetness = maxf(wetness - dt / 150.0, wet_target)
 	# --- 地面积水（水洼）：持续降雨先在低洼/轨旁裸土汇水，雨停后按阳光与温度缓慢蒸发 ---
-	var puddle_rain := clampf(rain_now * clampf(1.0 - clampf(snow_now, 0.0, 1.0) * 1.1, 0.0, 1.0), 0.0, 1.0)
+	var puddle_rain := clampf(rain_now, 0.0, 1.0)
 	var puddle_target := clampf((puddle_rain - 0.06) / 0.78, 0.0, 1.0)
 	# 气温低于 0°C：降水不能形成液态积水（转而结霜，见下方 frost_target）。
 	if temp_now < 0.0:
@@ -402,11 +442,14 @@ func update(dt: float) -> void:
 		snow_cover = snow_cover_manual
 	else:
 		var snow_target: float
-		if snow_manual >= 0.0:
-			snow_target = clampf(snow_manual * 1.15, 0.0, 1.0)
+		if not is_winter():
+			snow_target = 0.0
 		else:
+			# 与旧版一致：降雪量只把积雪目标向上拉（max），不会因雪停把已有积雪目标瞬间抹成 0。
 			snow_target = float(profile(target_type)["snow_cover"])
-		if fast_settle:
+			if snow_manual >= 0.0:
+				snow_target = maxf(snow_target, clampf(snow_manual * 1.15, 0.0, 1.0))
+		if fast_settle and _user_transition:
 			snow_cover = clampf(move_toward(snow_cover, snow_target, dt * settle_rate), 0.0, 1.0)
 		elif snow_target > snow_cover:
 			snow_cover = minf(snow_cover + dt / 35.0, snow_target)
@@ -467,8 +510,10 @@ func _pick_next_type() -> int:
 		Type.THUNDER_RAIN: options = [Type.RAIN, Type.THUNDERSTORM, Type.OVERCAST, Type.PARTLY_CLOUDY]
 		Type.THUNDERSTORM: options = [Type.THUNDER_RAIN, Type.RAIN, Type.OVERCAST, Type.PARTLY_CLOUDY]
 		Type.SNOW: options = [Type.OVERCAST, Type.OVERCAST, Type.PARTLY_CLOUDY, Type.FOG]
-		Type.FOG: options = [Type.CLEAR, Type.PARTLY_CLOUDY, Type.OVERCAST, Type.RAIN]
+		Type.FOG: options = [Type.CLEAR, Type.PARTLY_CLOUDY, Type.OVERCAST, Type.RAIN, Type.SNOW]
 		_: options = [Type.PARTLY_CLOUDY]
+	if not is_winter():
+		options = options.filter(func(o: int) -> bool: return o != Type.SNOW)
 	var pick: int = options[rng.randi() % options.size()]
 	if pick == target_type:
 		pick = Type.PARTLY_CLOUDY if base != Type.PARTLY_CLOUDY else Type.CLEAR

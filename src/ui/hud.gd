@@ -882,14 +882,14 @@ func _build_hud_menu() -> void:
 	head.add_theme_constant_override("separation", 2)
 	menu_v.add_child(head)
 	head.add_child(_make_glass_label("驾驶菜单", 20, JHRailHome.COL_TEXT, true))
-	head.add_child(_make_glass_label("控制中心、插件、设置与首页", 12, JHRailHome.COL_MUTED))
+	head.add_child(_make_glass_label("控制中心、环境调节、设置与首页", 12, JHRailHome.COL_MUTED))
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0.0, 4.0)
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_v.add_child(gap)
 
 	_add_menu_item(menu_v, "control_center", "控制中心", "gear", true)
-	_add_menu_item(menu_v, "plugins", "插件管理   P", "plug", false)
+	_add_menu_item(menu_v, "weather_panel", "环境调节", "env", false)
 	_add_menu_item(menu_v, "shortcuts", "快捷键设置", "menu", false)
 	_add_menu_item(menu_v, "home", "返回首页   F8", "home", false)
 	_refresh_menu_labels()
@@ -911,6 +911,8 @@ func _refresh_menu_labels() -> void:
 	var bk := key_bindings if key_bindings != null else JHRailKeyBindings.new()
 	if _menu_buttons.has("control_center"):
 		(_menu_buttons["control_center"] as JHRailHomeWidgets.GlassButton).set_label_text("控制中心   " + bk.key_name("control_center"))
+	if _menu_buttons.has("weather_panel"):
+		(_menu_buttons["weather_panel"] as JHRailHomeWidgets.GlassButton).set_label_text("环境调节   " + bk.key_name("weather_panel"))
 
 func is_menu_open() -> bool:
 	return _menu_open
@@ -940,8 +942,8 @@ func _on_menu_item_pressed(id: String) -> void:
 	match id:
 		"control_center":
 			open_settings_page(current_page)
-		"plugins":
-			toggle_plugin_panel()
+		"weather_panel":
+			toggle_weather_panel()
 		"shortcuts":
 			home_page_requested.emit("settings")
 		"home":

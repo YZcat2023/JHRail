@@ -309,6 +309,13 @@ class IconView extends Control:
 				for i in 3:
 					var y := c.y + (float(i) - 1.0) * u * 0.46
 					ci.draw_line(Vector2(c.x - u * 0.68, y), Vector2(c.x + u * 0.68, y), col, w * 1.05, true)
+			"env":
+				var knob_x := [-0.34, 0.30, -0.06]
+				for i in 3:
+					var y := c.y + (float(i) - 1.0) * u * 0.46
+					ci.draw_line(Vector2(c.x - u * 0.72, y), Vector2(c.x + u * 0.72, y), col, w * 0.95, true)
+					var kx := c.x + float(knob_x[i]) * u
+					ci.draw_circle(Vector2(kx, y), u * 0.19, col, true, -1.0, true)
 			"home":
 				ci.draw_polyline(PackedVector2Array([
 					Vector2(c.x - u * 0.74, c.y - u * 0.04),
@@ -465,6 +472,8 @@ class HomeTile extends Control:
 	var hovered := false
 	var yaw := 0.0
 	var pitch := 0.0
+	var base_yaw := 0.0
+	var base_pitch := 0.0
 	var perspective_dist := 520.0
 	var swing_sign := -1.0
 	var _hover_tween: Tween
@@ -503,6 +512,18 @@ class HomeTile extends Control:
 		active = v
 		_apply_visual()
 
+	## 首页四块的整体静态透视：统一朝向同一方向（正 yaw = 右侧远去，消失点在右）。
+	func set_base_tilt(p_yaw: float, p_pitch: float) -> void:
+		base_yaw = p_yaw
+		base_pitch = p_pitch
+		_push_tilt()
+
+	func total_yaw() -> float:
+		return base_yaw + yaw
+
+	func total_pitch() -> float:
+		return base_pitch + pitch
+
 	func _apply_visual() -> void:
 		var e := 0.0
 		if active:
@@ -522,17 +543,17 @@ class HomeTile extends Control:
 		_push_tilt()
 		content.queue_redraw()
 
-	func _fit_for_tilt() -> float:
+	func _fit_for_angles(ty: float, tp: float) -> float:
 		# 投影后四角的最大外扩量 → 反推收缩系数，确保旋转中的方块不会超出控件矩形被裁切。
-		if abs(yaw) < 0.0001 and abs(pitch) < 0.0001:
+		if abs(ty) < 0.0001 and abs(tp) < 0.0001:
 			return 1.0
 		var half := size * 0.5
 		if half.x < 1.0 or half.y < 1.0:
 			return 1.0
-		var cy := cos(yaw)
-		var sy := sin(yaw)
-		var cp := cos(pitch)
-		var sp := sin(pitch)
+		var cy := cos(ty)
+		var sy := sin(ty)
+		var cp := cos(tp)
+		var sp := sin(tp)
 		var mx := 0.001
 		var my := 0.001
 		for sx in [-1.0, 1.0]:
@@ -545,18 +566,24 @@ class HomeTile extends Control:
 				my = maxf(my, absf(v2.y * w))
 		return clampf(minf(half.x / mx, half.y / my), 0.30, 1.0)
 
+	func _fit_for_tilt() -> float:
+		return _fit_for_angles(total_yaw(), total_pitch())
+
 	func _push_tilt() -> void:
 		var f := _fit_for_tilt()
+		var ty := total_yaw()
+		var tp := total_pitch()
 		glass.set_fit(f)
-		glass.set_tilt(yaw, pitch)
-		content_mat.set_shader_parameter("yaw", yaw)
-		content_mat.set_shader_parameter("pitch", pitch)
+		glass.set_tilt(ty, tp)
+		content_mat.set_shader_parameter("yaw", ty)
+		content_mat.set_shader_parameter("pitch", tp)
 		content_mat.set_shader_parameter("perspective_dist", perspective_dist)
 		content_mat.set_shader_parameter("rect_size", size)
 		content_mat.set_shader_parameter("fit", f)
 		if _tilt_animating:
-			# 抵消 fit 的收缩：视觉大小保持与原方块一致，且始终不超出控件矩形。
-			scale = Vector2.ONE * (0.985 / maxf(f, 0.30)) * _hover_scale
+			# 抵消 fit 的收缩：以静态基础透视的 fit 为基准，视觉大小保持不变且不超出控件矩形。
+			var base_f := _fit_for_angles(base_yaw, base_pitch)
+			scale = Vector2.ONE * (0.985 * base_f / maxf(f, 0.30)) * _hover_scale
 
 	func _click_running() -> bool:
 		return _click_tween != null and _click_tween.is_valid() and _click_tween.is_running()

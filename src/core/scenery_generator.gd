@@ -14,6 +14,9 @@ signal generated(stats)
 const CHUNK_LEN := 120.0
 const ACTIVE_METERS := 470.0
 const MAX_LATERAL := 88.0
+## 物体加载距离（米）：默认等于 ACTIVE_METERS；可由画质设置实时调整，分块激活与各 LOD 可见距离按比例联动。
+var load_distance := ACTIVE_METERS
+var _last_stream_s := 0.0
 
 var track: TrackPath
 var field: TerrainField
@@ -448,12 +451,12 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				mmi.set_instance_shader_parameter("grime_eave", Vector3(absf(edges[0].x), edges[0].y, absf(edges[0].z)))
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(entry["shadow"]) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if has_far:
-			mmi.visibility_range_end = 250.0
-			mmi.visibility_range_end_margin = 32.0
+			mmi.visibility_range_end = _near_lod_end()
+			mmi.visibility_range_end_margin = _lod_margin(32.0)
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		else:
-			mmi.visibility_range_end = 620.0
-			mmi.visibility_range_end_margin = 60.0
+			mmi.visibility_range_end = _far_lod_end()
+			mmi.visibility_range_end_margin = _lod_margin(60.0)
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		root.add_child(mmi)
 		# 建筑插件也可在 Mesh 上声明成对的 rain_eaves 局部端点。
@@ -467,10 +470,10 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			mmi_far.name = "MM_%s_LOD1" % String(t)
 			mmi_far.multimesh = mm_far
 			mmi_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mmi_far.visibility_range_begin = 218.0
-			mmi_far.visibility_range_begin_margin = 32.0
-			mmi_far.visibility_range_end = 620.0
-			mmi_far.visibility_range_end_margin = 60.0
+			mmi_far.visibility_range_begin = _far_lod_begin()
+			mmi_far.visibility_range_begin_margin = _lod_margin(32.0)
+			mmi_far.visibility_range_end = _far_lod_end()
+			mmi_far.visibility_range_end_margin = _lod_margin(60.0)
 			mmi_far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			root.add_child(mmi_far)
 		count += list.size()
@@ -515,6 +518,52 @@ func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGener
 		out_xf.append(Transform3D(b, Vector3(x, y, z)))
 		out_custom.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
+func _lod_margin(base_margin: float) -> float:
+	return clampf(base_margin * load_distance / ACTIVE_METERS, 10.0, 90.0)
+
+func _near_lod_end() -> float:
+	return load_distance * (250.0 / ACTIVE_METERS)
+
+func _far_lod_begin() -> float:
+	return load_distance * (218.0 / ACTIVE_METERS)
+
+func _far_lod_end() -> float:
+	return load_distance * (620.0 / ACTIVE_METERS)
+
+func _litter_end() -> float:
+	return load_distance * (320.0 / ACTIVE_METERS)
+
+## 调整物体加载距离并按比例更新所有分块的可见范围；不重建景物。
+func set_load_distance(m: float) -> void:
+	load_distance = clampf(m, 220.0, 900.0)
+	for c in chunks:
+		var root := c["root"] as Node3D
+		if root == null:
+			continue
+		for child in root.get_children():
+			var mmi := child as MultiMeshInstance3D
+			if mmi == null:
+				continue
+			var nm := String(mmi.name)
+			if nm == "LeafLitter":
+				mmi.visibility_range_end = _litter_end()
+				mmi.visibility_range_end_margin = _lod_margin(36.0)
+			elif nm.ends_with("_LOD1"):
+				mmi.visibility_range_begin = _far_lod_begin()
+				mmi.visibility_range_begin_margin = _lod_margin(32.0)
+				mmi.visibility_range_end = _far_lod_end()
+				mmi.visibility_range_end_margin = _lod_margin(60.0)
+			elif nm.begins_with("MM_"):
+				var tid := nm.substr(3)
+				var has_far := catalog.has(tid) and (catalog[tid] as Dictionary).has("_mesh_far")
+				if has_far:
+					mmi.visibility_range_end = _near_lod_end()
+					mmi.visibility_range_end_margin = _lod_margin(32.0)
+				else:
+					mmi.visibility_range_end = _far_lod_end()
+					mmi.visibility_range_end_margin = _lod_margin(60.0)
+	update_streaming(_last_stream_s)
+
 func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMaterial:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -534,8 +583,8 @@ func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMater
 	mmi.multimesh = mm
 	mmi.material_override = sm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = 320.0
-	mmi.visibility_range_end_margin = 36.0
+	mmi.visibility_range_end = _litter_end()
+	mmi.visibility_range_end_margin = _lod_margin(36.0)
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	root.add_child(mmi)
 	return sm
@@ -543,13 +592,14 @@ func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMater
 func update_streaming(ref_s: float) -> void:
 	if track == null or chunks.is_empty():
 		return
+	_last_stream_s = ref_s
 	var half := track.length * 0.5
 	var ac := 0
 	var ai := 0
 	for c in chunks:
 		var center := float(c["start_s"]) + chunk_len * 0.5
 		var dist := absf(wrapf(center - ref_s, -half, half))
-		var vis := dist < ACTIVE_METERS + chunk_len * 0.5
+		var vis := dist < load_distance + chunk_len * 0.5
 		if bool(c["active"]) != vis:
 			c["active"] = vis
 			(c["root"] as Node3D).visible = vis

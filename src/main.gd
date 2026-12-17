@@ -2,6 +2,14 @@ extends Node3D
 ## JHRail 主控：程序化轨道/地形 + 随机景物 + 韶山1型驾驶 + 真实天气 + 插件管理器 + HUD/捕获模式。
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
+const QUALITY_PRESETS := {
+	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": false, "volfog": false, "grass": "low", "farmland": "low", "grass_radius": 40.0, "object_distance": 300.0},
+	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "grass_radius": 65.0, "object_distance": 470.0},
+	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "grass_radius": 90.0, "object_distance": 620.0},
+	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "grass_radius": 130.0, "object_distance": 760.0},
+}
+const QUALITY_AA_MODES := ["off", "fxaa", "msaa2", "msaa4", "msaa8", "taa"]
+const QUALITY_AA_NAMES := {"off": "关闭", "fxaa": "FXAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
 
 var args: Dictionary = {}
 var capture_mode := false
@@ -17,6 +25,15 @@ var consist_preset := "passenger"
 var snow_thickness_cli := -1
 var grass_preset := "medium"
 var farmland_quality := "medium"
+var aa_mode := "msaa4"
+var render_scale := 1.0
+var quality_post_ssao := true
+var quality_post_ssr := true
+var quality_post_glow := true
+var quality_post_volfog := true
+var quality_grass_load_radius := -1.0
+var object_load_distance := 470.0
+var quality_preset := "medium"
 var traffic_count := 34
 var pedestrians_enabled := true
 
@@ -29,12 +46,12 @@ var slope_protection: SlopeProtection
 var road_system: RoadSystem
 var city_system: CitySystem
 var birds: BirdSystem
-var rural_utilities: RuralUtilitySystem
 var pedestrians: PedestrianSystem
 var snow_field
 var track_nodes: Dictionary
 var tunnels: Node3D = null
 var scenery: SceneryGenerator
+var rural_utilities: RuralUtilitySystem
 var train_sim: TrainSim
 var train_node: TrainNode
 var signal_system: SignalSystem
@@ -96,6 +113,7 @@ func _ready() -> void:
 		set_physics_process(false)
 		get_tree().quit.call_deferred(2)
 		return
+	_apply_quality_settings()
 	_setup_plugins()
 	_build_ui()
 	_mouse_screen_pos = get_viewport().get_mouse_position()
@@ -147,9 +165,23 @@ func _parse_args() -> void:
 	pedestrians_enabled = not args.has("no-pedestrians")
 	if not GrassField.QUALITIES.has(grass_preset):
 		grass_preset = GrassField.DEFAULT_QUALITY
-	farmland_quality = String(args.get("farmland", "medium")).to_lower()
+	farmland_quality = String(args.get("farmland", str(_prefs.get("farmland_quality", "medium")))).to_lower()
 	if not FarmlandField.QUALITIES.has(farmland_quality):
 		farmland_quality = "medium"
+	# 画质设置（设置页可调，改动即时生效并保存）
+	aa_mode = String(_prefs.get("quality_aa", "msaa4")).to_lower()
+	if not QUALITY_AA_MODES.has(aa_mode):
+		aa_mode = "msaa4"
+	render_scale = clampf(float(_prefs.get("render_scale", 1.0)), 0.5, 1.0)
+	quality_post_ssao = bool(_prefs.get("post_ssao", true))
+	quality_post_ssr = bool(_prefs.get("post_ssr", true))
+	quality_post_glow = bool(_prefs.get("post_glow", true))
+	quality_post_volfog = bool(_prefs.get("post_volfog", true))
+	quality_grass_load_radius = float(_prefs.get("grass_load_radius", -1.0))
+	object_load_distance = clampf(float(_prefs.get("object_load_distance", 470.0)), 220.0, 900.0)
+	quality_preset = String(_prefs.get("quality_preset", "medium"))
+	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
+		quality_preset = "custom"
 
 func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
@@ -221,6 +253,9 @@ func _build_world() -> void:
 
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
+	# 非冬季不降雪：显式 --weather=snow 启动时同步切到冬季，避免雪天预设被季节门控成阴天。
+	if initial_weather.to_lower() == "snow":
+		weather_model.set_season(WeatherModel.Season.WINTER)
 	if time_scale_override >= 0.0:
 		weather_model.time_scale = time_scale_override
 	weather_model.snap_to(_weather_index(initial_weather))
@@ -604,8 +639,10 @@ func _set_grass_preset(p_name: String) -> void:
 	if not GrassField.QUALITIES.has(p_name):
 		return
 	grass_preset = p_name
+	quality_preset = "custom"
 	_prefs["grass_preset"] = p_name
-	JHRailPrefs.save_patch({"grass_preset": p_name})
+	_prefs["quality_preset"] = "custom"
+	JHRailPrefs.save_patch({"grass_preset": p_name, "quality_preset": "custom"})
 	if grass == null:
 		return
 	grass.set_quality(p_name)
@@ -613,6 +650,152 @@ func _set_grass_preset(p_name: String) -> void:
 	print("[grass] 画质 → %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f" % [p_name, float(gs["radius"]), float(gs["density"]), float(gs["density_scale"])])
 	if hud != null:
 		hud.show_toast("草地画质：%s（F1 关 / F2 低 / F3 中 / F4 高 / F5 极高）" % p_name, "info")
+
+# ---------------------------------------------------------------- 画质设置
+func _apply_aa_mode(mode: String) -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	match mode:
+		"fxaa":
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			vp.use_taa = false
+		"msaa2":
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
+		"msaa4":
+			vp.msaa_3d = Viewport.MSAA_4X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
+		"msaa8":
+			vp.msaa_3d = Viewport.MSAA_8X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
+		"taa":
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = true
+		_:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
+
+func _save_quality_prefs() -> void:
+	_prefs["quality_preset"] = quality_preset
+	_prefs["quality_aa"] = aa_mode
+	_prefs["render_scale"] = render_scale
+	_prefs["post_ssao"] = quality_post_ssao
+	_prefs["post_ssr"] = quality_post_ssr
+	_prefs["post_glow"] = quality_post_glow
+	_prefs["post_volfog"] = quality_post_volfog
+	_prefs["grass_preset"] = grass_preset
+	_prefs["farmland_quality"] = farmland_quality
+	_prefs["grass_load_radius"] = quality_grass_load_radius
+	_prefs["object_load_distance"] = object_load_distance
+	JHRailPrefs.save_patch({
+		"quality_preset": quality_preset, "quality_aa": aa_mode, "render_scale": render_scale,
+		"post_ssao": quality_post_ssao, "post_ssr": quality_post_ssr,
+		"post_glow": quality_post_glow, "post_volfog": quality_post_volfog,
+		"grass_preset": grass_preset, "farmland_quality": farmland_quality,
+		"grass_load_radius": quality_grass_load_radius, "object_load_distance": object_load_distance,
+	})
+
+func _apply_quality_settings() -> void:
+	_apply_aa_mode(aa_mode)
+	var vp := get_viewport()
+	if vp != null:
+		vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
+	if weather != null:
+		weather.quality_ssao = quality_post_ssao
+		weather.quality_ssr = quality_post_ssr
+		weather.quality_glow = quality_post_glow
+		weather.quality_volumetric_fog = quality_post_volfog
+		weather._apply()
+	if grass != null:
+		grass.set_load_radius(quality_grass_load_radius)
+	if scenery != null:
+		scenery.set_load_distance(object_load_distance)
+
+func apply_quality_preset(preset_id: String) -> void:
+	var p: Dictionary = QUALITY_PRESETS.get(preset_id, {})
+	if p.is_empty():
+		return
+	quality_preset = preset_id
+	aa_mode = String(p["aa"])
+	render_scale = float(p["scale"])
+	quality_post_ssao = bool(p["ssao"])
+	quality_post_ssr = bool(p["ssr"])
+	quality_post_glow = bool(p["glow"])
+	quality_post_volfog = bool(p["volfog"])
+	grass_preset = String(p["grass"])
+	farmland_quality = String(p["farmland"])
+	quality_grass_load_radius = float(p["grass_radius"])
+	object_load_distance = float(p["object_distance"])
+	if grass != null:
+		grass.set_quality(grass_preset)
+	if farmland != null:
+		farmland.set_quality(farmland_quality)
+	_apply_quality_settings()
+	_save_quality_prefs()
+	if hud != null:
+		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
+
+func set_quality_aa(mode: String) -> void:
+	if not QUALITY_AA_MODES.has(mode):
+		return
+	aa_mode = mode
+	quality_preset = "custom"
+	_apply_aa_mode(mode)
+	_save_quality_prefs()
+
+func set_render_scale(v: float) -> void:
+	render_scale = clampf(v, 0.5, 1.0)
+	quality_preset = "custom"
+	var vp := get_viewport()
+	if vp != null:
+		vp.scaling_3d_scale = render_scale
+	_save_quality_prefs()
+
+func set_post_effect(key: String, enabled: bool) -> void:
+	match key:
+		"ssao": quality_post_ssao = enabled
+		"ssr": quality_post_ssr = enabled
+		"glow": quality_post_glow = enabled
+		"volfog": quality_post_volfog = enabled
+		_: return
+	quality_preset = "custom"
+	if weather != null:
+		weather.quality_ssao = quality_post_ssao
+		weather.quality_ssr = quality_post_ssr
+		weather.quality_glow = quality_post_glow
+		weather.quality_volumetric_fog = quality_post_volfog
+		weather._apply()
+	_save_quality_prefs()
+
+func set_grass_load_radius(m: float) -> void:
+	quality_grass_load_radius = clampf(m, 20.0, 220.0) if m > 0.0 else -1.0
+	quality_preset = "custom"
+	if grass != null:
+		grass.set_load_radius(quality_grass_load_radius)
+	_save_quality_prefs()
+
+func set_object_load_distance(m: float) -> void:
+	object_load_distance = clampf(m, 220.0, 900.0)
+	quality_preset = "custom"
+	if scenery != null:
+		scenery.set_load_distance(object_load_distance)
+	_save_quality_prefs()
+
+func set_farmland_quality(q: String) -> void:
+	if not FarmlandField.QUALITIES.has(q):
+		return
+	farmland_quality = q
+	quality_preset = "custom"
+	if farmland != null:
+		farmland.set_quality(q)
+	_save_quality_prefs()
 
 func _on_reseed_scenery_requested() -> void:
 	var new_seed := int(Time.get_ticks_usec() & 0x7fffffff)
@@ -1433,9 +1616,9 @@ func _wait_frames(count: int) -> void:
 		await get_tree().process_frame
 
 func _set_capture_shot_state(sd: Dictionary) -> void:
-	weather_model.force(int(sd["weather"]), true)
 	weather_model.clear_manual()
 	weather_model.set_season(int(sd.get("season", WeatherModel.Season.SUMMER)))
+	weather_model.force(int(sd["weather"]), true)
 	var ovr = sd.get("overrides", {})
 	if ovr is Dictionary:
 		for k in (ovr as Dictionary).keys():
@@ -1511,7 +1694,7 @@ func _run_capture() -> void:
 		{"name": "04_overcast", "weather": WeatherModel.Type.OVERCAST, "time": 14.0, "s": 600.0, "speed": 12.0, "throttle": 0.4, "brake": 0.0, "cam": 0},
 		{"name": "05_rain", "weather": WeatherModel.Type.RAIN, "time": 15.0, "s": 780.0, "speed": 14.0, "throttle": 0.45, "brake": 0.0, "cam": 0},
 		{"name": "06_thunderstorm", "weather": WeatherModel.Type.THUNDERSTORM, "time": 18.6, "s": 900.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0, "flash": true},
-		{"name": "07_snow", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0},
+		{"name": "07_snow", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0, "season": WeatherModel.Season.WINTER},
 		{"name": "08_fog", "weather": WeatherModel.Type.FOG, "time": 8.2, "s": 1140.0, "speed": 8.0, "throttle": 0.3, "brake": 0.0, "cam": 0},
 		{"name": "09_clear_dusk", "weather": WeatherModel.Type.CLEAR, "time": 18.1, "s": 1260.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0},
 		{"name": "10_clear_night", "weather": WeatherModel.Type.CLEAR, "time": 22.0, "s": 240.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0},
@@ -1524,9 +1707,9 @@ func _run_capture() -> void:
 		{"name": "18_rain_cab_windshield", "weather": WeatherModel.Type.RAIN, "time": 15.0, "s": 300.0, "speed": 15.0, "throttle": 0.5, "brake": 0.0, "cam": 1, "prime_rain": true},
 		{"name": "19_frost_dawn", "weather": WeatherModel.Type.CLEAR, "time": 7.2, "s": 600.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 0, "overrides": {"frost": 0.85}},
 		{"name": "20_weather_panel", "weather": WeatherModel.Type.RAIN, "time": 15.3, "s": 240.0, "speed": 10.0, "throttle": 0.35, "brake": 0.0, "cam": 1, "prime_rain": true, "weather_panel": true, "overrides": {"wind": 0.7, "rain": 0.8, "snow": 0.2}},
-		{"name": "21_snow_thin", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "snow_thickness": 0},
-		{"name": "22_snow_medium", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "snow_thickness": 1},
-		{"name": "23_snow_heavy", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "snow_thickness": 2},
+		{"name": "21_snow_thin", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "season": WeatherModel.Season.WINTER, "snow_thickness": 0},
+		{"name": "22_snow_medium", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "season": WeatherModel.Season.WINTER, "snow_thickness": 1},
+		{"name": "23_snow_heavy", "weather": WeatherModel.Type.SNOW, "time": 10.5, "s": 1020.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 2, "season": WeatherModel.Season.WINTER, "snow_thickness": 2},
 		{"name": "24_signal_hud_yellow", "weather": WeatherModel.Type.CLEAR, "time": 15.2, "s": 280.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 0, "signal_test": "yellow"},
 		{"name": "25_signal_panel_red", "weather": WeatherModel.Type.PARTLY_CLOUDY, "time": 11.5, "s": 280.0, "speed": 0.0, "throttle": 0.0, "brake": 1.0, "cam": 0, "overlay_open": true, "overlay_page": "signals", "signal_test": "red"},
 		{"name": "26_train_diagram", "weather": WeatherModel.Type.CLEAR, "time": 15.4, "s": 420.0, "speed": 42.0, "throttle": 0.45, "brake": 0.0, "cam": 0, "overlay_open": true, "overlay_page": "diagram"},

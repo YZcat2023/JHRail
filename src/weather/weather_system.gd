@@ -42,6 +42,11 @@ var fog_soft_mat: ShaderMaterial
 var drift := Vector2.ZERO
 var mist_factor := 0.0
 var beam_scatter := 0.0
+## 画质设置：后处理开关由主程序写入；_apply 每帧遵守，不被天气逻辑覆盖。
+var quality_ssao := true
+var quality_ssr := true
+var quality_glow := true
+var quality_volumetric_fog := true
 
 # Independent stream: gusts must not change weather events or rotate the cloud map.
 var _gust_rng := RandomNumberGenerator.new()
@@ -520,8 +525,7 @@ func _update_train_velocity(dt: float) -> void:
 
 func _update_windshield(dt: float) -> void:
 	var rain_now := float(model.current.get("rain", 0.0))
-	var snow_now := float(model.current.get("snow", 0.0))
-	var liquid := clampf(rain_now * clampf(1.0 - clampf(snow_now, 0.0, 1.0) * 1.1, 0.0, 1.0), 0.0, 1.0)
+	var liquid := clampf(rain_now, 0.0, 1.0)
 	_ws_wet = move_toward(_ws_wet, clampf(liquid * 1.4, 0.0, 1.0), dt / (3.0 if liquid > 0.05 else 9.0))
 
 	var wi := {
@@ -768,8 +772,11 @@ func _apply() -> void:
 	env.ambient_light_sky_contribution = clampf(lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day, 0.0, 1.0)
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
+	env.glow_enabled = quality_glow
 	env.glow_intensity = lerpf(0.10, 0.15, day) + golden * 0.22
 	env.glow_bloom = lerpf(0.006, 0.017, day) + flash * 0.02
+	env.ssao_enabled = quality_ssao
+	env.ssr_enabled = quality_ssr
 
 	# --- 深度雾 + 原生体积雾（Forward+）---
 	# 深度雾统一用 FOG_MODE_DEPTH：fog_depth_begin 之前完全无雾（近景清晰），
@@ -800,7 +807,7 @@ func _apply() -> void:
 	# 体积雾的散射色比深度雾的 fog_light_color 偏暗，且随路径长度累积：密度若到 0.002/m，
 	# 400m 外背景会被压暗十几级，而 165m 处已到深度雾饱和色的树只被压暗几级，
 	# 于是树反而比背后的雾更白（轮廓倒置）。压到 0.015 倍后两者差 ≤1 灰阶。
-	env.volumetric_fog_enabled = true
+	env.volumetric_fog_enabled = quality_volumetric_fog
 	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.015, mist_mix)
 	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
 	env.volumetric_fog_detail_spread = 2.0
@@ -817,7 +824,7 @@ func _apply() -> void:
 	# 不能直接用 mist_factor 驱动：它含 (1 - max(rain, snow))，雨夜归零，旧写法反而把散射开到满值 1.0。
 	var beam_raw := 0.93 * mist_factor * (1.0 - 0.6 * precip) + 0.09 * precip
 	beam_scatter = clampf((0.02 + beam_raw) * lerpf(0.15, 1.0, 1.0 - day), 0.0, 0.45)
-	mist.visible = mist_factor > 0.01
+	mist.visible = mist_factor > 0.01 and quality_volumetric_fog
 	if mist.visible:
 		# 雾团只补充贴近地面的雾带层次；主要远距消隐交给深度雾，避免 ~90m 以上整片漂成白色。
 		mist_mat.set_shader_parameter("strength", vf * mist_factor * 0.40)

@@ -10,9 +10,10 @@ const PAGE_META := {
 	"vehicles": {"title": "车辆", "subtitle": "查看本务机车与编组；车辆控制采用圆角灰色磨砂玻璃控件。"},
 	"plugins": {"title": "插件管理", "subtitle": "启停内容插件与界面修改器，改动立即生效并保存。"},
 	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
-	"settings": {"title": "设置", "subtitle": "机车操作快捷键、首页展示、触屏面板与快捷入口。"},
+	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
 }
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
+const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
 const ROUTE_NOTES := {
 	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
@@ -216,8 +217,8 @@ func _build_ui() -> void:
 	tile_grid = GridContainer.new()
 	tile_grid.name = "HomeTiles"
 	tile_grid.columns = 2
-	tile_grid.add_theme_constant_override("h_separation", 22)
-	tile_grid.add_theme_constant_override("v_separation", 22)
+	tile_grid.add_theme_constant_override("h_separation", 14)
+	tile_grid.add_theme_constant_override("v_separation", 14)
 	tile_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile_center.add_child(tile_grid)
 
@@ -232,6 +233,8 @@ func _build_ui() -> void:
 		tile.name = "Tile_" + String(d["id"])
 		tile.custom_minimum_size = Vector2(300.0, 300.0)
 		tile.configure(String(d["icon"]), String(d["label"]), float(d["swing"]), LOOK_TILE)
+		# 四块统一静态透视：消失点在右侧（正 yaw 使右边远去、左边放大）。
+		tile.set_base_tilt(deg_to_rad(18.0), deg_to_rad(0.0))
 		tile.activated.connect(_on_tile_activated.bind(String(d["id"])))
 		tile_grid.add_child(tile)
 		tiles[String(d["id"])] = tile
@@ -632,7 +635,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	etv2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	erow2.add_child(etv2)
 	etv2.add_child(_make_label("线路与任务编辑", 17, COL_TEXT, true))
-	etv2.add_child(_make_label("顶部重磨砂书签 + 分类面板：铁路线形、地表类型、景物搜索、绿植、信号、水系、环境基线；任务侧含多列车、AI 列车、时刻表、独立环境、目标与评分。", 12, COL_MUTED, false, true))
+	etv2.add_child(_make_label("顶部重磨砂书签 + 分类面板：铁路线形、地表类型、景物搜索、绿植、信号、水系、环境基线；任务侧含多列车、AI 列车、时刻表、独立环境、目标与评分。", 12, COL_MUTED, false, false, true))
 	var edit_btn := _make_glass_button("打开线路编辑", "route", 150.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
 	edit_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	edit_btn.pressed.connect(_on_open_route_editor)
@@ -759,7 +762,7 @@ func _build_vehicles_page(body: VBoxContainer) -> void:
 	tc_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tc_row.add_child(tc_v)
 	tc_v.add_child(_make_label("任务编辑", 17, COL_TEXT, true))
-	tc_v.add_child(_make_label("编辑玩家列车 + 最多 8 列 AI 列车、时刻表、季节/气温/天气/积雪（互相独立）、任务目标、失败条件与评分；与驾驶模式分开。", 12, COL_MUTED, false, true))
+	tc_v.add_child(_make_label("编辑玩家列车 + 最多 8 列 AI 列车、时刻表、季节/气温/天气/积雪（互相独立）、任务目标、失败条件与评分；与驾驶模式分开。", 12, COL_MUTED, false, false, true))
 	var veh_task_btn := _make_glass_button("打开任务编辑", "mission", 150.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
 	veh_task_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	veh_task_btn.pressed.connect(_on_open_task_editor)
@@ -1055,6 +1058,7 @@ func _build_network_page(body: VBoxContainer) -> void:
 # ---------------- 设置页 ----------------
 
 func _build_settings_page(body: VBoxContainer) -> void:
+	_build_quality_card(body)
 	_build_shortcut_group(body, JHRailKeyBindings.GROUP_DRIVE)
 	_build_shortcut_group(body, JHRailKeyBindings.GROUP_UI)
 
@@ -1115,6 +1119,172 @@ func _build_settings_page(body: VBoxContainer) -> void:
 	tv2.add_child(_make_label("当前驾驶键位：%s 牵引 · %s 制动 · %s/%s 换向 · %s 紧急 · %s 喇叭。" % [b.key_name("throttle_up") + "/" + b.key_name("throttle_down"), b.key_name("brake_up") + "/" + b.key_name("brake_down"), b.key_name("direction_forward"), b.key_name("direction_reverse"), b.key_name("emergency"), b.key_name("horn")], 13, COL_TEXT, false, false, true))
 	tv2.add_child(_make_label("驾驶中：F8 返回毛玻璃首页；控制中心里可继续调线路、车辆、信号与插件。", 13, COL_MUTED, false, false, true))
 	tv2.add_child(_make_label("Esc：未改键时关闭当前子页并回到首页；改键等待中则取消本次修改。", 13, COL_MUTED, false, false, true))
+
+func _quality_main_val(key: String, fallback: Variant) -> Variant:
+	if main_ref == null:
+		return fallback
+	var v: Variant = main_ref.get(key)
+	return fallback if v == null else v
+
+func _quality_btn(text: String, active: bool, w: float, cb: Callable) -> JHRailHomeWidgets.GlassButton:
+	var b := _make_glass_button(text, "", w, 38.0, LOOK_BTN_PRIMARY if active else LOOK_BTN, 12, 15, 9.0, active)
+	b.pressed.connect(cb)
+	return b
+
+func _quality_section(v: VBoxContainer, title: String, hint: String = "") -> HFlowContainer:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	v.add_child(row)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	row.add_child(head)
+	var tl := _make_label(title, 13, COL_TEXT, true)
+	tl.custom_minimum_size = Vector2(92.0, 0.0)
+	head.add_child(tl)
+	if hint != "":
+		var hl := _make_label(hint, 12, COL_MUTED)
+		hl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		head.add_child(hl)
+	var flow := _make_flow(8.0, 6.0)
+	row.add_child(flow)
+	return flow
+
+func _build_quality_card(body: VBoxContainer) -> void:
+	var card := _make_card(LOOK_CARD, 18.0, 13.0)
+	card.name = "QualitySettingsCard"
+	body.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 9)
+	card.add_child(v)
+	var qp := String(_quality_main_val("quality_preset", "medium"))
+	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
+	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
+	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	var post_bits: Array[String] = []
+	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
+		if bool(_quality_main_val("quality_post_" + String(pb[0]), true)):
+			post_bits.append(String(pb[1]))
+	var post_summary := "全开" if post_bits.size() == 4 else ("全关" if post_bits.is_empty() else " · ".join(PackedStringArray(post_bits)))
+	var header := VBoxContainer.new()
+	header.add_theme_constant_override("separation", 2)
+	v.add_child(header)
+	header.add_child(_make_label("画质设置", 16, COL_TEXT, true))
+	header.add_child(_make_label("当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), post_summary], 12, COL_MUTED, false, false, true))
+
+	# 预设
+	var fp := _quality_section(v, "画质预设", "一键设置下方全部项目；单项调整后记为自定义")
+	for pid in ["low", "medium", "high", "ultra"]:
+		var b := _quality_btn(String(preset_names[pid]), qp == pid, 92.0, _on_quality_preset.bind(pid))
+		b.name = "QualityPreset_" + pid
+		fp.add_child(b)
+	# 抗锯齿
+	var faa := _quality_section(v, "抗锯齿", "MSAA / FXAA / TAA 三选一即时切换")
+	for am in [["off", "关闭"], ["fxaa", "FXAA"], ["msaa2", "MSAA 2×"], ["msaa4", "MSAA 4×"], ["msaa8", "MSAA 8×"], ["taa", "TAA"]]:
+		var mid := String(am[0])
+		var b := _quality_btn(String(am[1]), aa_m == mid, 92.0, _on_quality_aa.bind(mid))
+		b.name = "QualityAA_" + mid
+		faa.add_child(b)
+	# 渲染缩放
+	var fsc := _quality_section(v, "渲染缩放", "降低 3D 内部渲染分辨率，再缩放回窗口")
+	for sv in [[0.5, "50%"], [0.67, "67%"], [0.85, "85%"], [1.0, "100%"]]:
+		var vv := float(sv[0])
+		var b := _quality_btn(String(sv[1]), absf(sc_v - vv) < 0.02, 92.0, _on_quality_scale.bind(vv))
+		b.name = "QualityScale_%d" % int(round(vv * 100.0))
+		fsc.add_child(b)
+	# 后处理
+	var fpost := _quality_section(v, "后处理", "独立开关，立即生效")
+	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
+		var pk := String(pb[0])
+		var on := bool(_quality_main_val("quality_post_" + pk, true))
+		var b := _quality_btn("%s · %s" % [String(pb[1]), "开" if on else "关"], on, 112.0, _on_quality_post.bind(pk))
+		b.name = "QualityPost_" + pk
+		fpost.add_child(b)
+	# 近景加载距离（草丛）
+	var cur_gr := float(_quality_main_val("quality_grass_load_radius", -1.0))
+	if cur_gr <= 0.0 and main_ref != null and main_ref.grass != null:
+		cur_gr = float(main_ref.grass.current_load_radius())
+	if cur_gr <= 0.0:
+		cur_gr = 65.0
+	var fgr := _quality_section(v, "近景加载距离", "决定近景草丛的加载半径（当前 %.0f m）" % cur_gr)
+	for gm in [[40.0, "40 m"], [65.0, "65 m"], [90.0, "90 m"], [130.0, "130 m"]]:
+		var mv := float(gm[0])
+		var b := _quality_btn(String(gm[1]), absf(cur_gr - mv) < 4.0, 92.0, _on_quality_grass_radius.bind(mv))
+		b.name = "QualityGrassRadius_%d" % int(mv)
+		fgr.add_child(b)
+	# 物体加载距离（景物分块 / LOD）
+	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
+	var fod := _quality_section(v, "物体加载距离", "决定房屋、树木、岩石等景物的加载范围（当前 %.0f m）" % cur_od)
+	for om in [[250.0, "250 m"], [350.0, "350 m"], [470.0, "470 m"], [620.0, "620 m"], [760.0, "760 m"]]:
+		var mv := float(om[0])
+		var b := _quality_btn(String(om[1]), absf(cur_od - mv) < 5.0, 92.0, _on_quality_object_distance.bind(mv))
+		b.name = "QualityObjectDistance_%d" % int(mv)
+		fod.add_child(b)
+	# 草地质量
+	var cur_gp := String(_quality_main_val("grass_preset", "medium"))
+	var fgq := _quality_section(v, "草地质量", "草丛密度、半径与 LOD（F1–F5 快捷切换）")
+	for gq in [["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"], ["ultra", "极致"]]:
+		var qid := String(gq[0])
+		var b := _quality_btn(String(gq[1]), cur_gp == qid, 92.0, _on_quality_grass_preset.bind(qid))
+		b.name = "QualityGrass_" + qid
+		fgq.add_child(b)
+	# 农田质量
+	var cur_fq := String(_quality_main_val("farmland_quality", "medium"))
+	var ffq := _quality_section(v, "农田质量", "作物密度与近中景 LOD")
+	for fq in [["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"]]:
+		var qid := String(fq[0])
+		var b := _quality_btn(String(fq[1]), cur_fq == qid, 92.0, _on_quality_farmland.bind(qid))
+		b.name = "QualityFarmland_" + qid
+		ffq.add_child(b)
+	v.add_child(_make_label("改动即时生效并保存；不同项目可独立调整，预设仅作为一键组合。", 12, COL_MUTED, false, false, true))
+
+func _quality_after_change(msg: String) -> void:
+	notice = msg
+	_build_page(true)
+	if main_ref != null and main_ref.hud != null:
+		main_ref.hud.show_toast(msg, "info")
+
+func _on_quality_preset(id: String) -> void:
+	if main_ref != null and main_ref.has_method("apply_quality_preset"):
+		main_ref.apply_quality_preset(id)
+	var pn := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
+	_quality_after_change("画质预设：%s" % String(pn.get(id, id)))
+
+func _on_quality_aa(mode: String) -> void:
+	if main_ref != null and main_ref.has_method("set_quality_aa"):
+		main_ref.set_quality_aa(mode)
+	_quality_after_change("抗锯齿：%s" % String(QUALITY_AA_LABELS.get(mode, mode)))
+
+func _on_quality_scale(v: float) -> void:
+	if main_ref != null and main_ref.has_method("set_render_scale"):
+		main_ref.set_render_scale(v)
+	_quality_after_change("渲染缩放：%d%%" % int(round(v * 100.0)))
+
+func _on_quality_post(key: String) -> void:
+	var names := {"ssao": "SSAO", "ssr": "SSR", "glow": "辉光", "volfog": "体积雾"}
+	var cur := bool(_quality_main_val("quality_post_" + key, true))
+	if main_ref != null and main_ref.has_method("set_post_effect"):
+		main_ref.set_post_effect(key, not cur)
+	_quality_after_change("后处理 %s：%s" % [String(names.get(key, key)), "开" if not cur else "关"])
+
+func _on_quality_grass_radius(m: float) -> void:
+	if main_ref != null and main_ref.has_method("set_grass_load_radius"):
+		main_ref.set_grass_load_radius(m)
+	_quality_after_change("近景加载距离：%.0f m" % m)
+
+func _on_quality_object_distance(m: float) -> void:
+	if main_ref != null and main_ref.has_method("set_object_load_distance"):
+		main_ref.set_object_load_distance(m)
+	_quality_after_change("物体加载距离：%.0f m" % m)
+
+func _on_quality_grass_preset(q: String) -> void:
+	if main_ref != null and main_ref.has_method("_set_grass_preset"):
+		main_ref._set_grass_preset(q)
+	_quality_after_change("草地质量：%s" % q)
+
+func _on_quality_farmland(q: String) -> void:
+	if main_ref != null and main_ref.has_method("set_farmland_quality"):
+		main_ref.set_farmland_quality(q)
+	_quality_after_change("农田质量：%s" % q)
 
 func _key_bindings() -> JHRailKeyBindings:
 	if main_ref != null and main_ref.key_bindings != null:

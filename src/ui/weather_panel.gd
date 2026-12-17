@@ -13,13 +13,13 @@ const AUTO_W := 70.0
 const ROW_H := 34.0
 
 const ROWS := [
-	{"key": "fog", "name": "雾", "hint": "0% 无雾 · 60% 雾天 · 100% 浓雾，可与雨共存"},
+	{"key": "fog", "name": "雾", "hint": "0% 无雾 · 60% 雾天 · 100% 浓雾，可与雨、雪共存"},
 	{"key": "cloud", "name": "云量", "hint": "天空云量覆盖；自动跟随天气，可手动覆盖"},
 	{"key": "wind", "name": "风", "hint": "影响雨丝斜度、雪飘、云速与落叶刮起"},
 	{"key": "frost", "name": "霜", "hint": "结霜程度；低于 0°C 时降水转为结霜"},
 	{"key": "temp", "name": "温度", "hint": "-20–40°C；低于 0°C 不积水而结霜"},
 	{"key": "rain", "name": "雨", "hint": "雨强：驱动雨丝、水花涟漪与车窗雨滴"},
-	{"key": "snow", "name": "雪", "hint": "雪量：驱动雪花与积雪，大雪压制水花"},
+	{"key": "snow", "name": "雪", "hint": "雪量：驱动雪花与积雪（雾天也可降雪）"},
 	{"key": "standing_water", "name": "积水", "hint": "地面积水水位；低于 0°C 自动归零并结霜"},
 ]
 
@@ -43,6 +43,7 @@ var _title: Label
 var _cards: Array = []
 var _name_labels: Array = []
 var _hint_labels: Array = []
+var _hint_by_key: Dictionary = {}
 var _reset_btn: Button
 var _close_btn: Button
 var _toggle_key_name := "K"
@@ -93,6 +94,7 @@ func _build() -> void:
 	_cards.clear()
 	_name_labels.clear()
 	_hint_labels.clear()
+	_hint_by_key.clear()
 	_sliders.clear()
 	_value_labels.clear()
 	_auto_buttons.clear()
@@ -235,6 +237,12 @@ func _build() -> void:
 		_cards.append(card)
 		_name_labels.append(name_label)
 		_hint_labels.append(hint)
+		_hint_by_key[key] = hint
+		if key == "snow":
+			slider.tooltip_text = "拖动调整降雪强度"
+			btn.tooltip_text = "恢复为当前天气的自动降雪量"
+			hint.mouse_filter = Control.MOUSE_FILTER_PASS
+			name_label.mouse_filter = Control.MOUSE_FILTER_PASS
 		grid.add_child(card)
 
 	# 积雪厚度：小 / 中 / 大三档合并成一根连续拖动条（5–26 cm）。
@@ -277,6 +285,10 @@ func _build() -> void:
 		marks.add_child(ml)
 		_thickness_marks.append(ml)
 	_thickness_hint = _lbl("连续 5–26 cm：薄雪只在低洼/漂移带连片，厚雪填平浅沟并抬高雪面", 12, Color(0.95, 0.97, 1.0, 0.90), false, false, true)
+	_thickness_hint.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thickness_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thickness_value_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	thickness_slider.tooltip_text = "拖动调整积雪厚度"
 	tv.add_child(_thickness_hint)
 	thickness_slider.value_changed.connect(_on_thickness_slider)
 	_cards.append(_thickness_card)
@@ -496,6 +508,8 @@ func refresh() -> void:
 		var cm := clampf(model.snow_thickness_m() * 100.0, WeatherModel.SNOW_THICKNESS_MIN_M * 100.0, WeatherModel.SNOW_THICKNESS_MAX_M * 100.0)
 		thickness_slider.set_value_no_signal(cm)
 		_update_thickness_label()
+	_refresh_hints(snap)
+	_refresh_snow_tooltips()
 	_building = false
 
 func _update_thickness_label() -> void:
@@ -503,6 +517,135 @@ func _update_thickness_label() -> void:
 		return
 	var cm := model.snow_thickness_m() * 100.0
 	_thickness_value_label.text = "%.1f cm · %s" % [cm, model.snow_thickness_name()]
+	if _thickness_hint != null:
+		if cm < 9.0:
+			_thickness_hint.text = "薄雪：只在低洼/漂移带连片，雪层较薄"
+		elif cm < 19.5:
+			_thickness_hint.text = "中雪：雪面连片，雪包起伏可见"
+		else:
+			_thickness_hint.text = "厚雪：抬高雪面，形成明显雪包与雪沟"
+
+func _refresh_snow_tooltips() -> void:
+	if model == null:
+		return
+	var in_winter := model.season == WeatherModel.Season.WINTER
+	var tip := "拖动调整降雪强度" if in_winter else "当前不在冬天，不能下雪"
+	var snow_slider_v: Variant = _sliders.get("snow")
+	if snow_slider_v is Control:
+		(snow_slider_v as Control).tooltip_text = tip
+	var snow_btn_v: Variant = _auto_buttons.get("snow")
+	if snow_btn_v is Control:
+		(snow_btn_v as Control).tooltip_text = "恢复为当前天气的自动降雪量" if in_winter else "当前不在冬天，不能下雪"
+	var snow_hint_v: Variant = _hint_by_key.get("snow")
+	if snow_hint_v is Control:
+		(snow_hint_v as Control).tooltip_text = tip
+	if thickness_slider != null:
+		thickness_slider.tooltip_text = "拖动调整积雪厚度" if in_winter else "当前不在冬天，不能下雪"
+	if _thickness_hint != null:
+		_thickness_hint.tooltip_text = ("拖动上方滑杆调整积雪厚度，不需要同时降雪" if in_winter else "当前不在冬天，不能下雪")
+	if _thickness_label != null:
+		_thickness_label.tooltip_text = ("积雪厚度" if in_winter else "当前不在冬天，不能下雪")
+	if _thickness_value_label != null:
+		_thickness_value_label.tooltip_text = ("拖动上方滑杆调整积雪厚度" if in_winter else "当前不在冬天，不能下雪")
+
+func _refresh_hints(snap: Dictionary) -> void:
+	for row in ROWS:
+		var key := String((row as Dictionary)["key"])
+		var hint_v: Variant = _hint_by_key.get(key)
+		if not (hint_v is Label):
+			continue
+		var hint := hint_v as Label
+		if key == "temp":
+			var tman := model.is_manual("temp")
+			var tc := float(model.manual_value("temp")) if tman else float(snap.get("temp", 0.0))
+			hint.text = _hint_for(key, 0, tc)
+			continue
+		var manual := model.manual_value(key) >= 0.0
+		var cur := float(model.manual_value(key)) if manual else float(snap.get(key, 0.0))
+		if key == "fog" and not manual:
+			cur /= WeatherModel.FOG_MAX
+		var pct := int(round(clampf(cur, 0.0, 1.0) * 100.0))
+		hint.text = _hint_for(key, pct, 0.0)
+
+func _hint_for(key: String, pct: int, tc: float = 0.0) -> String:
+	match key:
+		"fog":
+			if pct <= 0:
+				return "无雾：空气通透，远景清晰"
+			if pct <= 35:
+				return "薄雾：近地轻雾，远景仍清晰"
+			if pct <= 70:
+				return "雾天：中远景柔化，可与雨雪叠加"
+			return "浓雾：远景隐没，可与雨雪叠加"
+		"cloud":
+			if pct <= 0:
+				return "无云：晴空通透，阳光直射"
+			if pct <= 30:
+				return "少云：零星云朵，日光充足"
+			if pct <= 60:
+				return "多云：云层成片，光照柔和"
+			if pct <= 85:
+				return "阴天：厚云蔽日，天空偏灰"
+			return "满云：天空几乎被厚云盖满"
+		"wind":
+			if pct <= 0:
+				return "无风：雨丝垂直，雪飘与云层几乎静止"
+			if pct <= 25:
+				return "微风：轻斜雨丝，雪花缓飘，落叶偶起"
+			if pct <= 50:
+				return "和风：雨丝斜落，雪飘加快，云速提升"
+			if pct <= 80:
+				return "强风：斜雨明显，雪片横飞，落叶成片"
+			return "狂风：暴雨横扫，雪雾翻卷，云与落叶疾走"
+		"frost":
+			if pct <= 0:
+				return "无霜：地表与轨面无霜"
+			if pct <= 35:
+				return "轻霜：草叶轨面泛白，黏着略降"
+			if pct <= 75:
+				return "明显霜冻：地表泛白，钢轨黏着下降"
+			return "重度霜冻：白霜覆盖，钢轨明显打滑"
+		"temp":
+			if tc < 0.0:
+				return "零下：降水结霜，积水自动归零"
+			if tc < 10.0:
+				return "偏冷：雨雪易附着，注意轨面湿滑"
+			if tc < 25.0:
+				return "温和：适合降雨与湿轨"
+			return "炎热：水洼蒸发快，地面易干"
+		"rain":
+			if pct <= 0:
+				return "无雨：雨丝、水花与车窗雨滴关闭"
+			if pct <= 20:
+				return "小雨：细雨丝、稀疏水花与少量车窗雨滴"
+			if pct <= 45:
+				return "中雨：雨丝渐密，水花涟漪与雨痕增强"
+			if pct <= 70:
+				return "大雨：密集雨幕、明显水花与车窗雨痕"
+			if pct <= 99:
+				return "暴雨：强雨幕、密集水花与快速车窗雨痕"
+			return "雷暴雨：最强雨幕、密集水花与车窗雨帘"
+		"snow":
+			if model != null and model.season != WeatherModel.Season.WINTER:
+				return "非冬季：当前不降雪，切到冬季生效"
+			if pct <= 0:
+				return "无雪：无雪花与屋顶积雪"
+			if pct <= 20:
+				return "小雪：稀疏雪花，屋顶与地面初积"
+			if pct <= 50:
+				return "中雪：雪花渐密，屋顶积雪增厚"
+			if pct <= 80:
+				return "大雪：密集雪幕，积雪明显抬厚"
+			return "暴雪：漫天飞雪，厚雪覆盖屋顶与地面"
+		"standing_water":
+			if pct <= 0:
+				return "干燥：路面无积水"
+			if pct <= 30:
+				return "潮湿：低洼处出现浅水"
+			if pct <= 65:
+				return "积水：路面水洼连片"
+			return "内涝：水面倒影明显，车轮溅水"
+	return String((ROWS.filter(func(r: Dictionary) -> bool: return String(r["key"]) == key)[0] as Dictionary).get("hint", ""))
 
 func _on_season(i: int) -> void:
 	if _building or model == null:
@@ -545,6 +688,7 @@ func _on_time_drag_ended(_value_changed: bool) -> void:
 func _on_thickness_slider(val_cm: float) -> void:
 	if _building or model == null:
 		return
+	# 与旧版积雪厚度控件一致：这里只改积雪厚度，不联动降雪量或积雪覆盖。
 	model.set_snow_thickness_m(val_cm / 100.0)
 	_update_thickness_label()
 	changed.emit()
