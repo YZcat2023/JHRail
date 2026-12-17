@@ -23,31 +23,117 @@ const CANOPY_COLORS := [
 	Color(0.68, 0.63, 0.52), Color(0.12, 0.34, 0.20),
 ]
 const BIKE_FRAMES := [
-	Color(0.055, 0.06, 0.065), Color(0.055, 0.06, 0.065), Color(0.05, 0.13, 0.09),
-	Color(0.24, 0.055, 0.045), Color(0.075, 0.10, 0.16),
+	Color(0.035, 0.04, 0.045), Color(0.04, 0.045, 0.05), Color(0.04, 0.045, 0.05),
+	Color(0.045, 0.115, 0.08), Color(0.055, 0.085, 0.145),
 ]
 const MAZA_CLOTH := [Color(0.16, 0.22, 0.32), Color(0.46, 0.40, 0.26), Color(0.30, 0.12, 0.10)]
 
+static var _detail_shader: Shader
+
 static func create_materials() -> Dictionary:
 	var mats: Dictionary = {}
-	mats["plain"] = _mat("Clutter_Plain", 0.86, 0.0, 0.22, false)
-	mats["plastic"] = _mat("Clutter_Plastic", 0.40, 0.0, 0.55, false)
-	mats["metal"] = _mat("Clutter_Metal", 0.46, 0.55, 0.50, false)
-	mats["cloth"] = _mat("Clutter_Cloth", 0.95, 0.0, 0.12, true)
+	mats["plain"] = _mat("Clutter_Plain", 0.88, 0.0, 0.22, false, 42.0, 0.22, 6.5, 0.18, 0.10, 0.0, 0.10, 0.0)
+	mats["plastic"] = _mat("Clutter_Plastic", 0.38, 0.0, 0.55, false, 56.0, 0.07, 7.0, 0.22, 0.045, 0.0, 0.10, 0.0)
+	mats["metal"] = _mat("Clutter_Metal", 0.44, 0.55, 0.55, false, 46.0, 0.14, 8.5, 0.26, 0.07, 0.0, 0.20, 0.10)
+	mats["cloth"] = _mat("Clutter_Cloth", 0.95, 0.0, 0.10, true, 76.0, 0.18, 9.0, 0.20, 0.05, 0.0, 0.04, 0.0)
+	mats["ceramic"] = _mat("Clutter_Ceramic", 0.32, 0.0, 0.65, false, 64.0, 0.06, 5.0, 0.18, 0.035, 0.0, 0.14, 0.0)
 	return mats
 
-static func _mat(nm: String, rough: float, metal: float, spec: float, double_sided: bool) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
+static func _get_detail_shader() -> Shader:
+	if _detail_shader != null:
+		return _detail_shader
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx, cull_back;
+uniform float grain_scale = 46.0;
+uniform float grain_amount = 0.16;
+uniform float mottle_scale = 7.0;
+uniform float mottle_amount = 0.20;
+uniform float speckle_amount = 0.06;
+uniform float roughness_base = 0.8;
+uniform float roughness_var = 0.12;
+uniform float metallic_base = 0.0;
+uniform float metallic_var = 0.0;
+uniform float specular_base = 0.4;
+uniform float rust_amount = 0.0;
+uniform float weave_strength = 0.0;
+varying vec3 obj_pos;
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+float vnoise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash31(i + vec3(0.0, 0.0, 0.0));
+	float b = hash31(i + vec3(1.0, 0.0, 0.0));
+	float c = hash31(i + vec3(0.0, 1.0, 0.0));
+	float d = hash31(i + vec3(1.0, 1.0, 0.0));
+	float e = hash31(i + vec3(0.0, 0.0, 1.0));
+	float g = hash31(i + vec3(1.0, 0.0, 1.0));
+	float h = hash31(i + vec3(0.0, 1.0, 1.0));
+	float k = hash31(i + vec3(1.0, 1.0, 1.0));
+	return mix(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(mix(e, g, f.x), mix(h, k, f.x), f.y), f.z);
+}
+void vertex() { obj_pos = VERTEX; }
+void fragment() {
+	vec3 base = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
+	float n1 = vnoise(obj_pos * grain_scale);
+	float n2 = vnoise(obj_pos * mottle_scale + vec3(13.1, 4.7, 8.3));
+	float micro = (n1 - 0.5) * grain_amount + (n2 - 0.5) * mottle_amount;
+	base *= 1.0 + micro;
+	float sp = step(1.0 - speckle_amount * 0.45, hash31(floor(obj_pos * grain_scale * 2.4) + 3.1));
+	base *= 1.0 - sp * speckle_amount * 1.9;
+	if (weave_strength > 0.0) {
+		float wx = sin(obj_pos.x * 165.0 + sin(obj_pos.y * 41.0) * 1.4);
+		float wy = sin(obj_pos.y * 165.0 + sin(obj_pos.x * 37.0) * 1.4);
+		base *= 1.0 + (wx * wy) * weave_strength;
+	}
+	if (rust_amount > 0.0) {
+		float rn = smoothstep(1.0 - rust_amount, 1.0 - rust_amount + 0.10, vnoise(obj_pos * vec3(17.0, 5.0, 17.0) + vec3(1.7, 9.1, 4.3)));
+		float streak = vnoise(obj_pos * vec3(5.0, 1.0, 5.0) + vec3(3.3, 1.1, 7.7));
+		rn = clamp(rn + smoothstep(0.72, 0.92, streak) * 0.35, 0.0, 1.0);
+		base = mix(base, vec3(0.24, 0.085, 0.022), rn * 0.62);
+	}
+	ALBEDO = base;
+	ROUGHNESS = clamp(roughness_base + (0.5 - n1) * roughness_var + (n2 - 0.5) * 0.22, 0.06, 1.0);
+	METALLIC = clamp(metallic_base + (n2 - 0.55) * metallic_var, 0.0, 1.0);
+	SPECULAR = specular_base;
+}"""
+	_detail_shader = sh
+	return sh
+
+static func _mat(nm: String, rough: float, metal: float, spec: float, double_sided: bool, grain_scale: float = 46.0, grain_amount: float = 0.16, mottle_scale: float = 7.0, mottle_amount: float = 0.20, speckle_amount: float = 0.06, weave_strength: float = 0.0, roughness_var: float = 0.12, rust_amount: float = 0.0) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
 	m.resource_name = nm
-	m.albedo_color = Color(1.0, 1.0, 1.0)
-	m.vertex_color_use_as_albedo = true
-	m.vertex_color_is_srgb = true
-	m.roughness = rough
-	m.metallic = metal
-	m.metallic_specular = spec
+	m.shader = _get_detail_shader()
+	m.set_shader_parameter("grain_scale", grain_scale)
+	m.set_shader_parameter("grain_amount", grain_amount)
+	m.set_shader_parameter("mottle_scale", mottle_scale)
+	m.set_shader_parameter("mottle_amount", mottle_amount)
+	m.set_shader_parameter("speckle_amount", speckle_amount)
+	m.set_shader_parameter("roughness_base", rough)
+	m.set_shader_parameter("roughness_var", roughness_var)
+	m.set_shader_parameter("metallic_base", metal)
+	m.set_shader_parameter("metallic_var", 0.18 if metal > 0.0 else 0.0)
+	m.set_shader_parameter("specular_base", spec)
+	m.set_shader_parameter("rust_amount", rust_amount)
+	m.set_shader_parameter("weave_strength", weave_strength)
 	if double_sided:
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.shader = _get_detail_shader_double()
 	return m
+
+static var _detail_shader_double: Shader
+
+static func _get_detail_shader_double() -> Shader:
+	if _detail_shader_double != null:
+		return _detail_shader_double
+	var sh := Shader.new()
+	sh.code = _get_detail_shader().code.replace("cull_back", "cull_disabled")
+	_detail_shader_double = sh
+	return sh
 
 ## 给一组已提交的杂物网格设置可见距离：LOD0 近景带阴影，LOD1 远景关闭投影。
 static func apply_lod_ranges(mi: GeometryInstance3D, lod: int, near_end: float = LOD0_END, far_end: float = LOD1_END) -> void:
@@ -327,29 +413,33 @@ static func _stool(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: fl
 		_stool_one(batch, mat, key, xf2, seed + float(si) * 3.1, c2, lod)
 
 static func _stool_one(batch: CityBatch, mat: Material, key: String, xf: Transform3D, seed: float, col: Color, lod: int) -> void:
-	var H := 0.45
-	var slab := 0.030
-	var top := 0.165
-	var bot := 0.195
-	var s_top := top - 0.012
-	var yt := H - slab
-	var leg_inset := 0.026
+	# 2000s 珠江式红色方凳：座高约 30 cm、座面 35 cm，厚卷边 + 内凹座面 + 拱形围板 + 厚腿。
+	var H := 0.305
+	var top := 0.175
+	var bot := 0.205
+	var yt := H - 0.036
+	var leg_inset := 0.040
 	if lod == 1:
-		_q(batch, key, mat, xf, Vector3(-top, H, top), Vector3(top, H, top), Vector3(top, H, -top), Vector3(-top, H, -top), col, seed, 0.30, 0.0, 0.20, 0.0)
-		_boxc(batch, key, mat, xf, Vector3(0.0, yt - 0.05, 0.0), Vector3(top * 2.0 - 0.02, 0.10, top * 2.0 - 0.02), Basis.IDENTITY, col, seed, 0.25, 0.0, 0.40, 0.12)
+		_boxc(batch, key, mat, xf, Vector3(0.0, H - 0.018, 0.0), Vector3(top * 2.0, 0.036, top * 2.0), Basis.IDENTITY, col, seed, 0.30, 0.0, 0.20, 0.0)
+		_boxc(batch, key, mat, xf, Vector3(0.0, yt - 0.048, 0.0), Vector3(top * 2.0 - 0.025, 0.096, top * 2.0 - 0.025), Basis.IDENTITY, col, seed, 0.25, 0.0, 0.40, 0.16)
 		for sx in [-1.0, 1.0]:
 			for sz in [-1.0, 1.0]:
-				_beamc(batch, key, mat, xf, Vector3(float(sx) * bot, 0.0, float(sz) * bot), Vector3(float(sx) * (top - leg_inset), yt, float(sz) * (top - leg_inset)), 0.05, 0.05, col.darkened(0.04), seed, 0.22, 0.0, 0.60, 0.10)
+				_beamc(batch, key, mat, xf, Vector3(float(sx) * bot, 0.0, float(sz) * bot), Vector3(float(sx) * (top - leg_inset), yt, float(sz) * (top - leg_inset)), 0.056, 0.056, col.darkened(0.04), seed, 0.22, 0.0, 0.58, 0.10)
 		return
-	# LOD0：座面细分 3×3，顶点色噪声能表现污渍和褪色；四周倒角、底缘与腿间横撑。
-	var xs := [-s_top, -s_top / 3.0, s_top / 3.0, s_top]
-	for ix in 3:
-		for iz in 3:
-			var x0 := float(xs[ix])
-			var x1 := float(xs[ix + 1])
-			var z0 := float(xs[iz])
-			var z1 := float(xs[iz + 1])
-			_q(batch, key, mat, xf, Vector3(x0, H, z1), Vector3(x1, H, z1), Vector3(x1, H, z0), Vector3(x0, H, z0), col * 1.04, seed, 0.38, 0.0, 0.20, 0.0)
+	# 座面 5×5 细分：外圈为厚边框，中间内凹 7 mm，倒角处自然过渡。
+	var inset := 0.032
+	var mid := 0.070
+	var coords: Array = [-top, -inset, -mid, mid, inset, top]
+	for ix in 5:
+		for iz in 5:
+			var x0 := float(coords[ix])
+			var x1 := float(coords[ix + 1])
+			var z0 := float(coords[iz])
+			var z1 := float(coords[iz + 1])
+			var inner := ix > 0 and ix < 4 and iz > 0 and iz < 4
+			var yy := H - (0.0075 if inner else 0.0)
+			var cc := col * (0.94 if inner else 1.05)
+			_q(batch, key, mat, xf, Vector3(x0, yy, z1), Vector3(x1, yy, z1), Vector3(x1, yy, z0), Vector3(x0, yy, z0), cc, seed, 0.42, 0.0, 0.18, 0.0)
 	var sides := [
 		[Vector3(0, 0, 1), Vector3(1, 0, 0)], [Vector3(0, 0, -1), Vector3(-1, 0, 0)],
 		[Vector3(1, 0, 0), Vector3(0, 0, -1)], [Vector3(-1, 0, 0), Vector3(0, 0, 1)],
@@ -357,26 +447,34 @@ static func _stool_one(batch: CityBatch, mat: Material, key: String, xf: Transfo
 	for sd in sides:
 		var n: Vector3 = sd[0] as Vector3
 		var t: Vector3 = sd[1] as Vector3
-		_q(batch, key, mat, xf, n * top + t * (-s_top) + Vector3(0, H - 0.012, 0), n * top + t * s_top + Vector3(0, H - 0.012, 0), n * s_top + t * s_top + Vector3(0, H, 0), n * s_top + t * (-s_top) + Vector3(0, H, 0), col * 1.03, seed, 0.35, 0.0, 0.15, 0.0)
-		_q(batch, key, mat, xf, n * top + t * (-top) + Vector3(0, yt, 0), n * top + t * top + Vector3(0, yt, 0), n * top + t * top + Vector3(0, H - 0.012, 0), n * top + t * (-top) + Vector3(0, H - 0.012, 0), col, seed, 0.35, 0.0, 0.15, 0.0)
-	# 四条外八字腿 + 脚垫
+		# 座面四周倒角（外向绕序）与座面下沿立面。
+		_q(batch, key, mat, xf, n * (top - 0.012) + t * (-top) + Vector3(0, H - 0.012, 0), n * (top - 0.012) + t * top + Vector3(0, H - 0.012, 0), n * top + t * top + Vector3(0, H, 0), n * top + t * (-top) + Vector3(0, H, 0), col * 1.03, seed, 0.35, 0.0, 0.15, 0.0)
+		_q(batch, key, mat, xf, n * top + t * (-top) + Vector3(0, yt, 0), n * top + t * top + Vector3(0, yt, 0), n * top + t * top + Vector3(0, H - 0.012, 0), n * top + t * (-top) + Vector3(0, H - 0.012, 0), col, seed, 0.38, 0.0, 0.20, 0.0)
+		# 座面下卷边内收，避免侧壁一根直筒。
+		_q(batch, key, mat, xf, n * (top - 0.018) + t * (-top + 0.008) + Vector3(0, yt - 0.018, 0), n * (top - 0.018) + t * (top - 0.008) + Vector3(0, yt - 0.018, 0), n * top + t * top + Vector3(0, yt, 0), n * top + t * (-top) + Vector3(0, yt, 0), col.darkened(0.10), seed, 0.30, 0.0, 0.25, 0.0)
+	# 四条外八字厚腿 + 防滑脚垫
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			var lp_a := Vector3(float(sx) * bot, 0.0, float(sz) * bot)
-			var lp_b := Vector3(float(sx) * (top - leg_inset), yt, float(sz) * (top - leg_inset))
-			_beamc(batch, key, mat, xf, lp_a, lp_b, 0.048, 0.048, col.darkened(0.03), seed, 0.30, 0.0, 0.65, 0.11)
-			_boxc(batch, key, mat, xf, Vector3(float(sx) * (bot + 0.004), 0.010, float(sz) * (bot + 0.004)), Vector3(0.064, 0.020, 0.064), Basis.IDENTITY, col.darkened(0.08), seed, 0.25, 0.0, 0.75, 0.08)
-	# 座面下加强圈（四条横撑）
-	var lw := top - leg_inset - 0.012
-	var ly := yt - 0.032
+			var lp_b := Vector3(float(sx) * (top - leg_inset), yt - 0.004, float(sz) * (top - leg_inset))
+			_beamc(batch, key, mat, xf, lp_a, lp_b, 0.058, 0.058, col.darkened(0.035), seed, 0.34, 0.0, 0.68, 0.11)
+			_boxc(batch, key, mat, xf, Vector3(float(sx) * (bot + 0.004), 0.011, float(sz) * (bot + 0.004)), Vector3(0.074, 0.022, 0.074), Basis.IDENTITY, col.darkened(0.11), seed, 0.28, 0.0, 0.80, 0.08)
+	# 座面下加强圈 + 四侧低位拉梁（真实方凳注塑结构）
+	var lw := top - leg_inset - 0.014
+	var ly := yt - 0.042
 	for sz in [-1.0, 1.0]:
-		_beamc(batch, key, mat, xf, Vector3(-lw, ly, float(sz) * lw), Vector3(lw, ly, float(sz) * lw), 0.030, 0.034, col.darkened(0.04), seed, 0.26, 0.0, 0.45, 0.18)
-		_beamc(batch, key, mat, xf, Vector3(float(sz) * lw, ly, -lw), Vector3(float(sz) * lw, ly, lw), 0.030, 0.034, col.darkened(0.04), seed, 0.26, 0.0, 0.45, 0.18)
-	# 四侧拱形镂空围板（参考 2000s 珠江红色方凳）
-	var r_h := 0.104
-	var y_c := 0.262
-	var w_s := top - 0.030
-	var ss: Array = [-w_s, -r_h, -r_h * 0.93, -r_h * 0.72, -r_h * 0.38, 0.0, r_h * 0.38, r_h * 0.72, r_h * 0.93, r_h, w_s]
+		_beamc(batch, key, mat, xf, Vector3(-lw, ly, float(sz) * lw), Vector3(lw, ly, float(sz) * lw), 0.034, 0.038, col.darkened(0.05), seed, 0.28, 0.0, 0.45, 0.20)
+		_beamc(batch, key, mat, xf, Vector3(float(sz) * lw, ly, -lw), Vector3(float(sz) * lw, ly, lw), 0.034, 0.038, col.darkened(0.05), seed, 0.28, 0.0, 0.45, 0.20)
+	var yb_low := 0.070
+	var fb := lerpf(bot, top - leg_inset, yb_low / yt)
+	for sz in [-1.0, 1.0]:
+		_beamc(batch, key, mat, xf, Vector3(-fb, yb_low, float(sz) * fb), Vector3(fb, yb_low, float(sz) * fb), 0.032, 0.024, col.darkened(0.08), seed + 1.2, 0.32, 0.0, 0.62, 0.22)
+		_beamc(batch, key, mat, xf, Vector3(float(sz) * fb, yb_low, -fb), Vector3(float(sz) * fb, yb_low, fb), 0.032, 0.024, col.darkened(0.08), seed + 1.2, 0.32, 0.0, 0.62, 0.22)
+	# 四侧拱形镂空围板：拱顶约 0.248 m，脚口保留足够通透感。
+	var r_h := 0.098
+	var y_c := 0.154
+	var w_s := top - 0.034
+	var ss: Array = [-w_s, -r_h, -r_h * 0.92, -r_h * 0.70, -r_h * 0.36, 0.0, r_h * 0.36, r_h * 0.70, r_h * 0.92, r_h, w_s]
 	for sd in sides:
 		var n: Vector3 = sd[0] as Vector3
 		var t: Vector3 = sd[1] as Vector3
@@ -385,14 +483,14 @@ static func _stool_one(batch: CityBatch, mat: Material, key: String, xf: Transfo
 			var s1 := float(ss[i + 1])
 			var yb0 := y_c + sqrt(maxf(0.0, r_h * r_h - s0 * s0)) if absf(s0) < r_h else y_c
 			var yb1 := y_c + sqrt(maxf(0.0, r_h * r_h - s1 * s1)) if absf(s1) < r_h else y_c
-			var d0 := lerpf(bot, top - leg_inset, clampf(yb0 / yt, 0.0, 1.0)) + 0.022
-			var d1 := lerpf(bot, top - leg_inset, clampf(yb1 / yt, 0.0, 1.0)) + 0.022
-			var d2 := top - 0.002
+			var d0 := lerpf(bot, top - leg_inset, clampf(yb0 / yt, 0.0, 1.0)) + 0.027
+			var d1 := lerpf(bot, top - leg_inset, clampf(yb1 / yt, 0.0, 1.0)) + 0.027
+			var d2 := top - 0.001
 			var p0 := n * d0 + t * s0 + Vector3(0.0, yb0, 0.0)
 			var p1 := n * d1 + t * s1 + Vector3(0.0, yb1, 0.0)
 			var p2 := n * d2 + t * s1 + Vector3(0.0, yt, 0.0)
 			var p3 := n * d2 + t * s0 + Vector3(0.0, yt, 0.0)
-			_qd(batch, key, mat, xf, p0, p1, p2, p3, col, seed, 0.30, 0.0, 0.50, 0.12)
+			_qd(batch, key, mat, xf, p0, p1, p2, p3, col, seed, 0.34, 0.0, 0.52, 0.14)
 
 # ============================================================ 大遮阳伞 + 塑料凳
 static func _umbrella(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, stats: Dictionary, lod: int) -> void:
@@ -476,9 +574,9 @@ static func _bike_wheel(batch: CityBatch, mat_rubber: Material, mat_metal: Mater
 	var R := 0.35
 	var segs := 28 if lod == 0 else 12
 	if lod == 0:
-		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R, R - 0.020, 0.022, TIRE, seed, segs, 0.16, 0.0, 0.55, 0.0)
-		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R - 0.020, R - 0.048, 0.016, TIRE * 1.18, seed + 0.4, segs, 0.16, 0.0, 0.55, 0.0)
-		_ring_xy(batch, "clutter_metal", mat_metal, xf, c, R - 0.047, R - 0.060, 0.010, CHROME * 0.82, seed + 1.3, segs, 0.25, 0.55, 0.3, 0.0)
+		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R, R - 0.028, 0.028, TIRE, seed, segs, 0.18, 0.0, 0.52, 0.0)
+		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R - 0.028, R - 0.056, 0.020, TIRE * 1.16, seed + 0.4, segs, 0.18, 0.0, 0.52, 0.0)
+		_ring_xy(batch, "clutter_metal", mat_metal, xf, c, R - 0.055, R - 0.067, 0.012, CHROME * 0.94, seed + 1.3, segs, 0.22, 0.46, 0.26, 0.0)
 		_tube(batch, "clutter_metal", mat_metal, xf, c + Vector3(0.0, 0.0, -0.055), c + Vector3(0.0, 0.0, 0.055), 0.024, 0.024, CHROME * 0.8, seed + 2.1, 8, 0.2, 0.5, 0.2, 0.0, true, true, 1)
 		for sz in [-1.0, 1.0]:
 			_tube(batch, "clutter_metal", mat_metal, xf, c + Vector3(0.0, 0.0, float(sz) * 0.032), c + Vector3(0.0, 0.0, float(sz) * 0.040), 0.038, 0.038, CHROME * 0.72, seed + 2.6, 10, 0.2, 0.45, 0.2, 0.0, true, true, 1)
@@ -493,8 +591,8 @@ static func _bike_wheel(batch: CityBatch, mat_rubber: Material, mat_metal: Mater
 		# 气门嘴
 		_tube(batch, "clutter_metal", mat_metal, xf, c + Vector3(0.0, R - 0.065, 0.0), c + Vector3(0.0, R + 0.010, 0.0), 0.006, 0.005, CHROME * 0.9, seed, 5, 0.15, 0.3, 0.2, 0.0, true, true)
 	else:
-		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R, R - 0.050, 0.020, TIRE, seed, segs, 0.15, 0.0, 0.55, 0.0)
-		_ring_xy(batch, "clutter_metal", mat_metal, xf, c, R - 0.050, R - 0.060, 0.009, CHROME * 0.80, seed + 1.3, segs, 0.22, 0.5, 0.3, 0.0)
+		_ring_xy(batch, "clutter_plain", mat_rubber, xf, c, R, R - 0.056, 0.026, TIRE, seed, segs, 0.16, 0.0, 0.52, 0.0)
+		_ring_xy(batch, "clutter_metal", mat_metal, xf, c, R - 0.056, R - 0.067, 0.011, CHROME * 0.90, seed + 1.3, segs, 0.22, 0.46, 0.26, 0.0)
 		_tube(batch, "clutter_metal", mat_metal, xf, c + Vector3(0.0, 0.0, -0.045), c + Vector3(0.0, 0.0, 0.045), 0.026, 0.026, CHROME * 0.8, seed + 2.1, 6, 0.2, 0.5, 0.2, 0.0, true, true)
 		for i in 8:
 			var a := TAU * float(i) / 8.0
@@ -502,7 +600,7 @@ static func _bike_wheel(batch: CityBatch, mat_rubber: Material, mat_metal: Mater
 			_tube(batch, "clutter_metal", mat_metal, xf, c + dir * 0.025, c + dir * (R - 0.060), 0.004, 0.004, CHROME, seed, 2, 0.15, 0.35, 0.2, 0.0)
 
 static func _frame_tube(batch: CityBatch, metal: Material, xf: Transform3D, a: Vector3, b: Vector3, r: float, col: Color, seed: float, lod: int) -> void:
-	var segs := 8 if lod == 0 else 5
+	var segs := 10 if lod == 0 else 5
 	var rings := (2 if (b - a).length() > 0.32 else 1) if lod == 0 else 1
 	_tube(batch, "clutter_metal", metal, xf, a, b, r, r, col, seed, segs, 0.28, 0.42, 0.22, 0.16, false, false, rings)
 
@@ -521,10 +619,10 @@ static func _bicycle(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: 
 	var HT := Vector3(0.40, 0.95, 0.0)
 	var HL := Vector3(0.44, 0.76, 0.0)
 	# 车架主三角
-	_frame_tube(batch, metal, xf, BB, SC, 0.021, frame_col, seed, lod)
-	_frame_tube(batch, metal, xf, SC, HT, 0.019, frame_col, seed, lod)
-	_frame_tube(batch, metal, xf, HL, BB, 0.022, frame_col, seed, lod)
-	_frame_tube(batch, metal, xf, HL, HT, 0.028, frame_col, seed, lod)
+	_frame_tube(batch, metal, xf, BB, SC, 0.024, frame_col, seed, lod)
+	_frame_tube(batch, metal, xf, SC, HT, 0.022, frame_col, seed, lod)
+	_frame_tube(batch, metal, xf, HL, BB, 0.025, frame_col, seed, lod)
+	_frame_tube(batch, metal, xf, HL, HT, 0.032, frame_col, seed, lod)
 	if lod == 0:
 		# 五通壳与立管、头管碗组
 		_tube(batch, "clutter_metal", metal, xf, BB + Vector3(0.0, 0.0, -0.050), BB + Vector3(0.0, 0.0, 0.050), 0.034, 0.034, frame_col.darkened(0.15), seed, 10, 0.25, 0.45, 0.25, 0.16, true, true, 1)
@@ -579,8 +677,8 @@ static func _bicycle(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: 
 				prev = nxt
 			_tube(batch, "clutter_metal", metal, xf, Vector3(-0.325, 0.900, s3 * 0.060), Vector3(-0.335, 0.985, s3 * 0.070), 0.007, 0.006, CHROME * 0.75, seed, 5, 0.2, 0.5, 0.15, 0.0)
 	else:
-		_boxc(batch, "clutter_plain", rubber, xf, Vector3(-0.255, 0.995, 0.0), Vector3(0.23, 0.05, 0.17), Basis.IDENTITY, Color(0.075, 0.055, 0.04), seed, 0.35, 0.0, 0.20, 0.0)
-		_boxc(batch, "clutter_plain", rubber, xf, Vector3(-0.135, 0.988, 0.0), Vector3(0.12, 0.038, 0.075), Basis.IDENTITY, Color(0.075, 0.055, 0.04), seed, 0.35, 0.0, 0.20, 0.0)
+		_boxc(batch, "clutter_plain", rubber, xf, Vector3(-0.255, 0.995, 0.0), Vector3(0.23, 0.05, 0.17), Basis.IDENTITY, Color(0.060, 0.045, 0.038), seed, 0.35, 0.0, 0.20, 0.0)
+		_boxc(batch, "clutter_plain", rubber, xf, Vector3(-0.135, 0.988, 0.0), Vector3(0.12, 0.038, 0.075), Basis.IDENTITY, Color(0.060, 0.045, 0.038), seed, 0.35, 0.0, 0.20, 0.0)
 	# 后货架
 	var rack_y := 0.705
 	var rack_col := Color(0.17, 0.17, 0.18)
@@ -599,10 +697,15 @@ static func _bicycle(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: 
 		_tube(batch, "clutter_metal", metal, xf, Vector3(-0.42, rack_y + 0.012, -0.055), Vector3(-0.42, rack_y + 0.075, -0.055), 0.005, 0.005, clip_col, seed, 4, 0.2, 0.5, 0.2, 0.0)
 		_tube(batch, "clutter_metal", metal, xf, Vector3(-0.42, rack_y + 0.075, -0.055), Vector3(-0.82, rack_y + 0.075, -0.055), 0.005, 0.005, clip_col, seed, 4, 0.2, 0.5, 0.2, 0.0)
 		_tube(batch, "clutter_metal", metal, xf, Vector3(-0.82, rack_y + 0.075, -0.055), Vector3(-0.82, rack_y + 0.012, -0.055), 0.005, 0.005, clip_col, seed, 4, 0.2, 0.5, 0.2, 0.0)
-	# 挡泥板 + 支撑
-	var fsegs := 18 if lod == 0 else 6
-	_arc_strip(batch, "clutter_metal", metal, xf, RA, R + 0.032, 0.030, deg_to_rad(28.0), deg_to_rad(220.0), fsegs, frame_col, seed, 0.25, 0.40, 0.2, 0.0)
-	_arc_strip(batch, "clutter_metal", metal, xf, FA, R + 0.032, 0.030, deg_to_rad(12.0), deg_to_rad(168.0), fsegs, frame_col, seed, 0.25, 0.40, 0.2, 0.0)
+	# 加宽挡泥板 + 镀铬压边条 + 支撑
+	var fsegs := 20 if lod == 0 else 6
+	_arc_strip(batch, "clutter_metal", metal, xf, RA, R + 0.036, 0.044, deg_to_rad(24.0), deg_to_rad(226.0), fsegs, frame_col.lightened(0.05), seed, 0.28, 0.44, 0.2, 0.0)
+	_arc_strip(batch, "clutter_metal", metal, xf, FA, R + 0.036, 0.044, deg_to_rad(10.0), deg_to_rad(174.0), fsegs, frame_col.lightened(0.05), seed, 0.28, 0.44, 0.2, 0.0)
+	if lod == 0:
+		for szf in [-1.0, 1.0]:
+			var sff: float = float(szf)
+			_arc_strip(batch, "clutter_metal", metal, xf, RA + Vector3(0.0, 0.0, sff * 0.042), R + 0.036, 0.006, deg_to_rad(24.0), deg_to_rad(226.0), fsegs, CHROME * 0.72, seed + 1.1, 0.24, 0.48, 0.2, 0.0)
+			_arc_strip(batch, "clutter_metal", metal, xf, FA + Vector3(0.0, 0.0, sff * 0.042), R + 0.036, 0.006, deg_to_rad(10.0), deg_to_rad(174.0), fsegs, CHROME * 0.72, seed + 1.3, 0.24, 0.48, 0.2, 0.0)
 	if lod == 0:
 		for ang in [150.0, 48.0]:
 			var d := Vector3(cos(deg_to_rad(float(ang))), sin(deg_to_rad(float(ang))), 0.0)
@@ -644,7 +747,7 @@ static func _saddle(batch: CityBatch, rubber: Material, xf: Transform3D, seed: f
 	var xs: Array = [-0.350, -0.270, -0.160, -0.070, -0.015]
 	var ws: Array = [0.070, 0.090, 0.078, 0.040, 0.020]
 	var ys: Array = [1.000, 0.994, 0.985, 0.980, 0.978]
-	var col := Color(0.075, 0.052, 0.038)
+	var col := Color(0.060, 0.045, 0.038)
 	var th := 0.030
 	for k in xs.size() - 1:
 		var x0 := float(xs[k])
@@ -664,11 +767,12 @@ static func _saddle(batch: CityBatch, rubber: Material, xf: Transform3D, seed: f
 static func _chain_case(batch: CityBatch, metal: Material, xf: Transform3D, col: Color, seed: float) -> void:
 	# 全长链罩：沿 X 轴取 5 个截面，外轮廓圆滑收口
 	var stations: Array = [
-		[-0.690, 0.300, 0.398, 0.034],
-		[-0.560, 0.282, 0.418, 0.046],
-		[-0.360, 0.255, 0.438, 0.052],
-		[-0.150, 0.205, 0.455, 0.056],
-		[0.020, 0.225, 0.440, 0.048],
+		[-0.705, 0.328, 0.374, 0.026],
+		[-0.610, 0.305, 0.397, 0.039],
+		[-0.465, 0.279, 0.417, 0.047],
+		[-0.300, 0.249, 0.431, 0.052],
+		[-0.120, 0.207, 0.434, 0.054],
+		[0.015, 0.228, 0.418, 0.046],
 	]
 	for k in stations.size() - 1:
 		var a: Array = stations[k] as Array
@@ -693,206 +797,439 @@ static func _chain_case(batch: CityBatch, metal: Material, xf: Transform3D, col:
 		var yt := float(q[2])
 		var hw := float(q[3])
 		_qd(batch, "clutter_metal", metal, xf, Vector3(xx, yb, -hw), Vector3(xx, yb, hw), Vector3(xx, yt, hw), Vector3(xx, yt, -hw), col.darkened(0.1), seed, 0.30, 0.46, 0.28, 0.20)
+	# 镀铬压边线与链罩侧面的固定螺栓
+	for szc in [-1.0, 1.0]:
+		var sc: float = float(szc)
+		for k in stations.size() - 1:
+			var ca: Array = stations[k] as Array
+			var cb: Array = stations[k + 1] as Array
+			_tube(batch, "clutter_metal", metal, xf, Vector3(float(ca[0]), float(ca[2]) - 0.006, sc * (float(ca[3]) + 0.002)), Vector3(float(cb[0]), float(cb[2]) - 0.006, sc * (float(cb[3]) + 0.002)), 0.005, 0.005, CHROME * 0.72, seed, 5, 0.20, 0.45, 0.18, 0.16, true, true)
 	for bx in [-0.54, -0.28, -0.06]:
-		_tube(batch, "clutter_metal", metal, xf, Vector3(float(bx), 0.335, 0.053), Vector3(float(bx), 0.335, 0.062), 0.010, 0.008, CHROME * 0.7, seed, 6, 0.2, 0.45, 0.2, 0.16, true, true)
+		var bxc: float = float(bx)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(bxc, 0.340, 0.050), Vector3(bxc, 0.340, 0.061), 0.010, 0.008, CHROME * 0.78, seed, 8, 0.2, 0.45, 0.2, 0.16, true, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(bxc, 0.340, -0.050), Vector3(bxc, 0.340, -0.061), 0.010, 0.008, CHROME * 0.78, seed, 8, 0.2, 0.45, 0.2, 0.16, true, true)
 
 # ============================================================ 马扎（折叠凳）
 static func _maza(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+	# 2000s 折叠马扎：加宽木条 X 架、下垂编织座布、两端圆木横档、铆钉和布带包边。
 	var wood: Material = mats["plain"] as Material
 	var cloth: Material = mats["cloth"] as Material
-	var wood_col := Color(0.42, 0.29, 0.17)
+	var metal: Material = mats["metal"] as Material
+	var wood_col := Color(0.47, 0.305, 0.165).lerp(Color(0.38, 0.24, 0.13), rng.randf())
 	var cloth_col: Color = MAZA_CLOTH[rng.randi() % MAZA_CLOTH.size()]
-	cloth_col = cloth_col.lerp(Color(0.55, 0.52, 0.45), rng.randf_range(0.0, 0.35))
+	cloth_col = cloth_col.lerp(Color(0.53, 0.49, 0.40), rng.randf_range(0.0, 0.26))
 	for sz in [-1.0, 1.0]:
 		var s: float = float(sz)
-		_beamc(batch, "clutter_plain", wood, xf, Vector3(-0.21, 0.0, s * 0.155), Vector3(0.18, 0.45, s * 0.155), 0.040, 0.016, wood_col, seed, 0.30, 0.0, 0.55, 0.10)
-		_beamc(batch, "clutter_plain", wood, xf, Vector3(0.21, 0.0, s * 0.155), Vector3(-0.18, 0.45, s * 0.155), 0.040, 0.016, wood_col, seed + 1.7, 0.30, 0.0, 0.55, 0.10)
 		if lod == 0:
-			_tube(batch, "clutter_metal", mats["metal"] as Material, xf, Vector3(0.0, 0.235, s * 0.146), Vector3(0.0, 0.235, s * 0.180), 0.014, 0.014, CHROME * 0.68, seed, 8, 0.2, 0.5, 0.15, 0.0, true, true)
-	# 座面布带
-	var nseg := 8 if lod == 0 else 1
-	for i in nseg:
-		var t0 := float(i) / float(nseg)
-		var t1 := float(i + 1) / float(nseg)
-		var x0 := lerpf(0.18, -0.18, t0)
-		var x1 := lerpf(0.18, -0.18, t1)
-		var y0 := 0.452 - 0.030 * sin(t0 * PI)
-		var y1 := 0.452 - 0.030 * sin(t1 * PI)
-		_q(batch, "clutter_cloth", cloth, xf, Vector3(x0, y0, -0.16), Vector3(x1, y1, -0.16), Vector3(x1, y1, 0.16), Vector3(x0, y0, 0.16), cloth_col, seed, 0.30, 0.0, 0.35, 0.0)
-	# 两端横档（木棍）
-	_tube(batch, "clutter_plain", wood, xf, Vector3(0.18, 0.452, -0.175), Vector3(0.18, 0.452, 0.175), 0.014, 0.014, wood_col.darkened(0.1), seed, 8 if lod == 0 else 5, 0.30, 0.0, 0.25, 0.0, true, true, 2 if lod == 0 else 1)
-	_tube(batch, "clutter_plain", wood, xf, Vector3(-0.18, 0.452, -0.175), Vector3(-0.18, 0.452, 0.175), 0.014, 0.014, wood_col.darkened(0.1), seed, 8 if lod == 0 else 5, 0.30, 0.0, 0.25, 0.0, true, true, 2 if lod == 0 else 1)
+			# 木条断面约 26×50 mm：从侧面看应是有厚度的木板，而非细木棍。
+			_beamc(batch, "clutter_plain", wood, xf, Vector3(-0.215, 0.0, s * 0.150), Vector3(0.185, 0.430, s * 0.150), 0.026, 0.050, wood_col, seed, 0.42, 0.0, 0.62, 0.10)
+			_beamc(batch, "clutter_plain", wood, xf, Vector3(0.215, 0.0, s * 0.150), Vector3(-0.185, 0.430, s * 0.150), 0.026, 0.050, wood_col.darkened(0.06), seed + 1.7, 0.42, 0.0, 0.62, 0.10)
+			# 脚口磨圆包铁片与磨白端面
+			_boxc(batch, "clutter_plain", wood, xf, Vector3(-0.212, 0.020, s * 0.150), Vector3(0.040, 0.038, 0.031), Basis.IDENTITY, wood_col.darkened(0.15), seed, 0.36, 0.0, 0.72, 0.08)
+			_boxc(batch, "clutter_plain", wood, xf, Vector3(0.212, 0.020, s * 0.150), Vector3(0.040, 0.038, 0.031), Basis.IDENTITY, wood_col.darkened(0.15), seed, 0.36, 0.0, 0.72, 0.08)
+			# 交叉轴与铆钉帽
+			_tube(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.214, s * 0.142), Vector3(0.0, 0.214, s * 0.184), 0.019, 0.015, Color(0.22, 0.19, 0.16), seed, 10, 0.28, 0.55, 0.22, 0.0, true, true)
+			_tube(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.214, s * 0.176), Vector3(0.0, 0.214, s * 0.188), 0.026, 0.018, CHROME * 0.78, seed, 10, 0.25, 0.5, 0.18, 0.0, true, true)
+		else:
+			_beamc(batch, "clutter_plain", wood, xf, Vector3(-0.215, 0.0, s * 0.150), Vector3(0.185, 0.430, s * 0.150), 0.040, 0.045, wood_col, seed, 0.36, 0.0, 0.58, 0.10)
+			_beamc(batch, "clutter_plain", wood, xf, Vector3(0.215, 0.0, s * 0.150), Vector3(-0.185, 0.430, s * 0.150), 0.040, 0.045, wood_col.darkened(0.06), seed + 1.7, 0.36, 0.0, 0.58, 0.10)
+	# 座面布带：8×4 网格，中部自然下垂，横向稍内收；交替色带表现织纹。
+	var nx := 8 if lod == 0 else 1
+	var nz := 4 if lod == 0 else 1
+	for ix in nx:
+		for iz in nz:
+			var t00 := float(ix) / float(nx)
+			var t10 := float(ix + 1) / float(nx)
+			var u0 := float(iz) / float(nz)
+			var u1 := float(iz + 1) / float(nz)
+			var x0 := lerpf(-0.186, 0.186, t00)
+			var x1 := lerpf(-0.186, 0.186, t10)
+			var s00 := sin(t00 * PI)
+			var s10 := sin(t10 * PI)
+			var y00 := 0.442 - 0.032 * s00 - 0.006 * s00 * (1.0 - pow(u0 * 2.0 - 1.0, 2.0))
+			var y10 := 0.442 - 0.032 * s10 - 0.006 * s10 * (1.0 - pow(u0 * 2.0 - 1.0, 2.0))
+			var y01 := 0.442 - 0.032 * s00 - 0.006 * s00 * (1.0 - pow(u1 * 2.0 - 1.0, 2.0))
+			var y11 := 0.442 - 0.032 * s10 - 0.006 * s10 * (1.0 - pow(u1 * 2.0 - 1.0, 2.0))
+			var w0 := 0.174 - 0.007 * s00
+			var w1 := 0.174 - 0.007 * s10
+			var z00 := lerpf(-w0, w0, u0)
+			var z01 := lerpf(-w0, w0, u1)
+			var z10 := lerpf(-w1, w1, u0)
+			var z11 := lerpf(-w1, w1, u1)
+			var stripe := 1.0
+			if lod == 0:
+				stripe = 1.10 if ix % 2 == 0 else 0.88
+				if iz == 0 or iz == nz - 1:
+					stripe *= 0.84
+			var cc := cloth_col * stripe
+			_qd(batch, "clutter_cloth", cloth, xf, Vector3(x0, y00, z00), Vector3(x0, y01, z01), Vector3(x1, y11, z11), Vector3(x1, y10, z10), cc, seed + float(ix) * 0.31, 0.32, 0.0, 0.40, 0.0)
 	if lod == 0:
-		for bx in [0.165, -0.165]:
-			_boxc(batch, "clutter_plain", wood, xf, Vector3(float(bx), 0.455, 0.0), Vector3(0.024, 0.018, 0.335), Basis.IDENTITY, wood_col.darkened(0.06), seed, 0.30, 0.0, 0.28, 0.0)
-			for bz in [-0.13, 0.0, 0.13]:
-				_tube(batch, "clutter_metal", mats["metal"] as Material, xf, Vector3(float(bx), 0.464, float(bz)), Vector3(float(bx), 0.472, float(bz)), 0.007, 0.006, CHROME * 0.7, seed, 6, 0.2, 0.45, 0.15, 0.0, true, true)
+		# 两侧布边包条（跟随下垂曲线）
+		for sz in [-1.0, 1.0]:
+			var se: float = float(sz)
+			var prev := Vector3(-0.186, 0.443, se * 0.174)
+			for k in 8:
+				var tt := float(k + 1) / 8.0
+				var sag := sin(tt * PI) * 0.032
+				var nxt := Vector3(lerpf(-0.186, 0.186, tt), 0.443 - sag, se * (0.174 - 0.007 * sin(tt * PI)))
+				_tube(batch, "clutter_cloth", cloth, xf, prev, nxt, 0.010, 0.010, cloth_col.darkened(0.28), seed, 5, 0.30, 0.0, 0.42, 0.0, true, true)
+				prev = nxt
+	# 两端圆木横档
+	for ex in [-0.190, 0.190]:
+		var exf: float = float(ex)
+		_tube(batch, "clutter_plain", wood, xf, Vector3(exf, 0.448, -0.195), Vector3(exf, 0.448, 0.195), 0.019, 0.019, wood_col.darkened(0.08), seed + exf * 2.0, 10 if lod == 0 else 6, 0.38, 0.0, 0.30, 0.0, true, true, 2 if lod == 0 else 1)
+		if lod == 0:
+			# 布带绕过横档的两道包箍与端头木塞
+			for ez in [-0.128, 0.128]:
+				_tube(batch, "clutter_cloth", cloth, xf, Vector3(exf, 0.448, float(ez) - 0.022), Vector3(exf, 0.448, float(ez) + 0.022), 0.024, 0.024, cloth_col.darkened(0.20), seed, 10, 0.25, 0.0, 0.35, 0.0, true, true)
+			for ez2 in [-0.200, 0.200]:
+				_tube(batch, "clutter_metal", metal, xf, Vector3(exf, 0.448, float(ez2)), Vector3(exf, 0.448, float(ez2) + signf(float(ez2)) * 0.008), 0.014, 0.010, wood_col.lightened(0.20), seed, 8, 0.28, 0.0, 0.50, 0.0, true, true)
 
 # ============================================================ 蜂窝煤炉 + 蜂窝煤
+static func _honeycomb_face(batch: CityBatch, key: String, mat: Material, xf: Transform3D, cy: float, rr: float, seed: float, segs: int = 8) -> void:
+	# 蜂窝煤顶面：中心 1 孔 + 两圈各 6 孔
+	var holes: Array = [Vector2.ZERO]
+	for i in 6:
+		var a := TAU * float(i) / 6.0
+		holes.append(Vector2(cos(a) * rr * 0.34, sin(a) * rr * 0.34))
+	for i in 6:
+		var a2 := TAU * (float(i) + 0.5) / 6.0
+		holes.append(Vector2(cos(a2) * rr * 0.68, sin(a2) * rr * 0.68))
+	for h in holes:
+		var hv: Vector2 = h as Vector2
+		_disc_y(batch, key, mat, xf, Vector3(hv.x, cy, hv.y), rr * 0.115, Color(0.012, 0.011, 0.010), seed, segs, 0.0, 0.0, 0.0, 0.0)
+
 static func _coal_stove(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+	# 2000s 家用蜂窝煤炉：搪瓷铁皮炉身、铸铁炉口/锅支脚、耐火泥内胆、下炉门与蜂窝煤摞。
 	var plain: Material = mats["plain"] as Material
 	var metal: Material = mats["metal"] as Material
-	var body_col := Color(0.34, 0.34, 0.32) if rng.randf() < 0.5 else Color(0.48, 0.46, 0.42)
-	var band_col := Color(0.58, 0.28, 0.07) if rng.randf() < 0.5 else Color(0.60, 0.44, 0.10)
+	var body_col := Color(0.53, 0.51, 0.45).lerp(Color(0.39, 0.44, 0.43), rng.randf())
+	if rng.randf() < 0.28:
+		body_col = Color(0.42, 0.46, 0.38)
+	var band_col := Color(0.43, 0.145, 0.085) if rng.randf() < 0.55 else Color(0.49, 0.32, 0.11)
+	var soot := Color(0.105, 0.095, 0.085)
+	var iron := Color(0.135, 0.125, 0.115)
 	var cols := rng.randi_range(2, 3)
 	var hgts: Array = []
 	for ci in cols:
 		hgts.append(rng.randi_range(3, 4))
-	var sides := 16 if lod == 0 else 10
+	var sides := 22 if lod == 0 else 8
 	if lod == 0:
-		# 三段铁皮炉身：下段 + 烤漆色带 + 上段，全部带锈蚀与近地积灰
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.145, 0.0), Vector2(0.158, 0.045), Vector2(0.158, 0.20)], sides, body_col, seed, 0.30, 0.58, 0.58, 0.16, false, false)
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.158, 0.20), Vector2(0.159, 0.265), Vector2(0.159, 0.335)], sides, band_col, seed + 0.6, 0.42, 0.55, 0.35, 0.22, false, false)
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.159, 0.335), Vector2(0.160, 0.39), Vector2(0.172, 0.42), Vector2(0.172, 0.452)], sides, body_col, seed + 1.1, 0.32, 0.58, 0.45, 0.22, false, false)
+		# 炉身分五段：圈足、下段奶白/灰绿搪瓷、窄色带、熏黑上段、外翻炉口。
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.142, 0.0), Vector2(0.160, 0.018), Vector2(0.160, 0.042)], sides, body_col.darkened(0.24), seed, 0.32, 0.62, 0.62, 0.12, true, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.158, 0.042), Vector2(0.156, 0.12), Vector2(0.154, 0.222)], sides, body_col, seed + 0.3, 0.32, 0.55, 0.50, 0.16, false, false)
+		# 炉身中部浅加强筋
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.153, 0.112), Vector2(0.160, 0.122), Vector2(0.153, 0.132)], sides, body_col.darkened(0.10), seed + 0.5, 0.28, 0.58, 0.44, 0.16, false, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.154, 0.222), Vector2(0.155, 0.287)], sides, band_col, seed + 0.7, 0.42, 0.52, 0.34, 0.20, false, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.155, 0.287), Vector2(0.157, 0.345), Vector2(0.169, 0.378), Vector2(0.178, 0.390), Vector2(0.178, 0.410)], sides, body_col.lerp(soot, 0.46), seed + 1.0, 0.34, 0.60, 0.42, 0.20, false, false)
+		# 上下两道压边钢丝
+		for ry in [0.222, 0.287]:
+			var ryf: float = float(ry)
+			_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.152, ryf - 0.008), Vector2(0.161, ryf), Vector2(0.152, ryf + 0.008)], sides, body_col.darkened(0.22), seed + ryf, 0.28, 0.60, 0.40, 0.20, false, false)
 	else:
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.145, 0.0), Vector2(0.158, 0.05), Vector2(0.158, 0.40), Vector2(0.170, 0.42), Vector2(0.170, 0.45)], sides, body_col, seed, 0.30, 0.55, 0.55, 0.16, false, false)
-	# 炉口顶圈（铸铁）
-	_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.172, 0.452), Vector2(0.172, 0.470), Vector2(0.100, 0.470), Vector2(0.100, 0.448)], sides, Color(0.16, 0.15, 0.14), seed + 1.3, 0.25, 0.52, 0.20, 0.0, false, false)
-	# 内壁耐火泥
-	_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.100, 0.448), Vector2(0.098, 0.34), Vector2(0.092, 0.27)], sides, Color(0.56, 0.44, 0.32), seed + 2.2, 0.30, 0.0, 0.25, 0.30, false, false)
-	# 炉膛里的蜂窝煤（上表面 + 7 个孔）
-	var cy := 0.402
-	var coal_segs := 14 if lod == 0 else 9
-	_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.092, 0.30), Vector2(0.092, cy), Vector2(0.090, cy + 0.004)], coal_segs, Color(0.075, 0.07, 0.068), seed + 3.1, 0.25, 0.0, 0.15, 0.0, false, true)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.142, 0.0), Vector2(0.160, 0.035), Vector2(0.156, 0.22)], sides, body_col, seed, 0.32, 0.56, 0.56, 0.16, true, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.156, 0.22), Vector2(0.156, 0.287)], sides, band_col, seed + 0.7, 0.38, 0.52, 0.40, 0.20, false, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.156, 0.287), Vector2(0.170, 0.378), Vector2(0.178, 0.410)], sides, body_col.lerp(soot, 0.40), seed + 1.0, 0.34, 0.58, 0.44, 0.20, false, false)
+	# 铸铁炉口圈：外沿厚、内口下收，顶面略高于炉身
+	_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.180, 0.408), Vector2(0.184, 0.424), Vector2(0.176, 0.438), Vector2(0.104, 0.438), Vector2(0.098, 0.420), Vector2(0.098, 0.386)], sides, iron, seed + 1.4, 0.32, 0.48, 0.32, 0.0, false, false)
+	# 耐火泥内胆（上口熏黑、下段土黄）
+	_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.098, 0.398), Vector2(0.096, 0.365)], sides, Color(0.34, 0.26, 0.19), seed + 2.0, 0.38, 0.0, 0.42, 0.0, false, false)
+	_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.096, 0.365), Vector2(0.090, 0.275)], sides, Color(0.53, 0.39, 0.27), seed + 2.2, 0.36, 0.0, 0.30, 0.0, false, false)
+	# 炉膛上沿露出的正在烧的蜂窝煤顶面
+	var cy := 0.368
+	var coal_segs := 14 if lod == 0 else 6
+	_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.090, 0.275), Vector2(0.090, cy), Vector2(0.086, cy + 0.005)], coal_segs, Color(0.075, 0.070, 0.067), seed + 3.1, 0.30, 0.0, 0.18, 0.0, false, true)
 	if lod == 0:
-		for hi in 7:
-			var ha := TAU * float(hi) / 6.0
-			var hr := 0.0 if hi == 6 else 0.043
-			var hc := Vector3(cos(ha) * hr, cy + 0.006, sin(ha) * hr)
-			_disc_y(batch, "clutter_plain", plain, xf, hc, 0.013, Color(0.012, 0.012, 0.011), seed, 8, 0.0, 0.0, 0.0, 0.0)
-		# 锅支脚（三个铸铁凸耳）
+		_honeycomb_face(batch, "clutter_plain", plain, xf, cy + 0.007, 0.088, seed, 8)
+		# 三个铸铁锅支脚（宽底凸耳）
 		for li in 3:
-			var la := TAU * float(li) / 3.0 + 0.4
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(cos(la) * 0.128, 0.477, sin(la) * 0.128), Vector3(0.060, 0.022, 0.045), Basis(Vector3.UP, -la), Color(0.17, 0.16, 0.15), seed, 0.25, 0.55, 0.15, 0.0)
-		# 两侧提手
+			var la := TAU * float(li) / 3.0 + 0.35
+			var lp := Vector3(cos(la) * 0.136, 0.450, sin(la) * 0.136)
+			_boxc(batch, "clutter_metal", metal, xf, lp, Vector3(0.064, 0.028, 0.056), Basis(Vector3.UP, -la), Color(0.16, 0.15, 0.14), seed + 3.6, 0.30, 0.52, 0.24, 0.0)
+			_boxc(batch, "clutter_metal", metal, xf, lp + Vector3(0.0, 0.012, 0.0), Vector3(0.044, 0.018, 0.034), Basis(Vector3.UP, -la), Color(0.19, 0.18, 0.17), seed + 3.8, 0.28, 0.50, 0.20, 0.0)
+		# 两侧提手：两个立耳 + 横提梁
 		for sz in [-1.0, 1.0]:
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.40, float(sz) * 0.180), Vector3(0.12, 0.035, 0.022), Basis.IDENTITY, Color(0.16, 0.15, 0.14), seed, 0.25, 0.55, 0.2, 0.0)
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.40, float(sz) * 0.197), Vector3(0.09, 0.070, 0.016), Basis.IDENTITY, Color(0.14, 0.13, 0.12), seed, 0.25, 0.55, 0.2, 0.0)
-	# 底部进风口 + 炉门
-	_boxc(batch, "clutter_plain", plain, xf, Vector3(0.159, 0.075, 0.0), Vector3(0.012, 0.080, 0.105), Basis.IDENTITY, Color(0.025, 0.025, 0.025), seed, 0.0, 0.0, 0.0, 0.0)
+			var s: float = float(sz)
+			for hx in [-0.055, 0.055]:
+				_boxc(batch, "clutter_metal", metal, xf, Vector3(float(hx), 0.385, s * 0.168), Vector3(0.020, 0.070, 0.022), Basis.IDENTITY, iron, seed + 4.0, 0.30, 0.55, 0.30, 0.0)
+			_tube(batch, "clutter_metal", metal, xf, Vector3(-0.075, 0.405, s * 0.184), Vector3(0.075, 0.405, s * 0.184), 0.011, 0.011, iron.lightened(0.10), seed + 4.2, 8, 0.30, 0.55, 0.25, 0.0, true, true)
+	# 下部炉门：门框、门板、通风缝、铰链和插销
+	var door_y := 0.102
+	_boxc(batch, "clutter_plain", plain, xf, Vector3(0.154, door_y, 0.0), Vector3(0.012, 0.102, 0.126), Basis.IDENTITY, Color(0.025, 0.023, 0.021), seed, 0.0, 0.0, 0.0, 0.0)
 	if lod == 0:
-		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.169, 0.095, 0.0), Vector3(0.010, 0.105, 0.13), Basis.IDENTITY, Color(0.18, 0.17, 0.16), seed, 0.25, 0.6, 0.25, 0.12)
-		_tube(batch, "clutter_metal", metal, xf, Vector3(0.176, 0.095, -0.040), Vector3(0.176, 0.095, 0.040), 0.008, 0.008, Color(0.12, 0.11, 0.10), seed, 6, 0.2, 0.5, 0.2, 0.1, true, true)
-	# 炉旁叠放的蜂窝煤（2~3 摞，放在 +X/+Z 可见侧）
-	var stacks := [
-		Vector2(0.285, -0.13), Vector2(0.455, 0.015), Vector2(0.290, 0.150),
-	]
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.166, door_y, 0.0), Vector3(0.014, 0.112, 0.142), Basis.IDENTITY, body_col.darkened(0.24), seed + 5.0, 0.32, 0.62, 0.48, 0.10)
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.175, door_y + 0.005, 0.0), Vector3(0.008, 0.078, 0.104), Basis.IDENTITY, body_col.darkened(0.36), seed + 5.2, 0.30, 0.62, 0.42, 0.10)
+		for vi in 3:
+			_boxc(batch, "clutter_plain", plain, xf, Vector3(0.1805, door_y + 0.004, -0.028 + float(vi) * 0.028), Vector3(0.004, 0.052, 0.008), Basis.IDENTITY, Color(0.018, 0.016, 0.015), seed, 0.0, 0.0, 0.0, 0.0)
+		for hy in [door_y - 0.052, door_y + 0.052]:
+			_tube(batch, "clutter_metal", metal, xf, Vector3(0.176, float(hy), -0.058), Vector3(0.176, float(hy), -0.034), 0.007, 0.007, iron, seed, 6, 0.30, 0.55, 0.30, 0.0, true, true)
+		# 炉门插销与把手
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.184, door_y + 0.004, 0.040), Vector3(0.205, door_y + 0.004, 0.040), 0.006, 0.006, CHROME * 0.55, seed, 6, 0.28, 0.50, 0.26, 0.0, true, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.204, door_y + 0.004, 0.040), Vector3(0.204, door_y + 0.030, 0.052), 0.006, 0.006, CHROME * 0.50, seed, 6, 0.28, 0.50, 0.26, 0.0, true, true)
+	else:
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.164, door_y, 0.0), Vector3(0.012, 0.110, 0.130), Basis.IDENTITY, body_col.darkened(0.28), seed + 5.0, 0.32, 0.58, 0.48, 0.10)
+	# 炉底进风口栅条
+	for gi in 4:
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.151, 0.028, -0.036 + float(gi) * 0.024), Vector3(0.008, 0.018, 0.007), Basis.IDENTITY, iron, seed, 0.28, 0.58, 0.42, 0.08)
+	# 旁边叠放的蜂窝煤摞：每块 12 孔、边缘略掉渣、顶面有灰白 ash 高光。
+	var stacks := [Vector2(0.285, -0.145), Vector2(0.455, 0.030), Vector2(0.292, 0.152)]
 	for ci in cols:
 		var sp: Vector2 = stacks[ci % stacks.size()] as Vector2
 		var xf_stack := xf * Transform3D(Basis.IDENTITY, Vector3(sp.x, 0.0, sp.y))
 		for h in int(hgts[ci]):
-			var py := 0.044 + float(h) * 0.084
-			_lathe(batch, "clutter_plain", plain, xf_stack, [Vector2(0.064, py - 0.040), Vector2(0.064, py + 0.038), Vector2(0.048, py + 0.044)], 12 if lod == 0 else 8, Color(0.070, 0.068, 0.066), seed + float(ci) * 2.7 + float(h) * 0.9, 0.28, 0.0, 0.30, 0.14, true, true)
-		if lod == 0 and int(hgts[ci]) > 0:
-			var top_y := 0.044 + float(int(hgts[ci]) - 1) * 0.084 + 0.045
-			for hi in 7:
-				var ha := TAU * float(hi) / 6.0
-				var hr := 0.0 if hi == 6 else 0.030
-				_disc_y(batch, "clutter_plain", plain, xf, Vector3(sp.x + cos(ha) * hr, top_y + 0.002, sp.y + sin(ha) * hr), 0.010, Color(0.014, 0.014, 0.013), seed, 7, 0.0, 0.0, 0.0, 0.0)
+			var py := 0.040 + float(h) * 0.078
+			var bcol := Color(0.085, 0.080, 0.076).lerp(Color(0.115, 0.105, 0.095), rng.randf() * 0.6)
+			_lathe(batch, "clutter_plain", plain, xf_stack, [Vector2(0.079, py - 0.038), Vector2(0.081, py - 0.030), Vector2(0.080, py + 0.030), Vector2(0.074, py + 0.038)], 16 if lod == 0 else 6, bcol, seed + float(ci) * 2.7 + float(h) * 0.9, 0.48, 0.0, 0.42, 0.08, true, true)
+			if lod == 0 and h == int(hgts[ci]) - 1:
+				_honeycomb_face(batch, "clutter_plain", plain, xf_stack, py + 0.0405, 0.071, seed + float(ci), 7)
 	if lod == 0:
-		# 火钳（两根交叉细铁条）
-		var tc := Color(0.22, 0.20, 0.19)
-		_tube(batch, "clutter_metal", metal, xf, Vector3(0.10, 0.0, 0.34), Vector3(0.20, 0.56, 0.26), 0.007, 0.006, tc, seed, 5, 0.25, 0.58, 0.35, 0.25, true, true)
-		_tube(batch, "clutter_metal", metal, xf, Vector3(0.17, 0.0, 0.32), Vector3(0.13, 0.56, 0.24), 0.007, 0.006, tc, seed, 5, 0.25, 0.58, 0.35, 0.25, true, true)
+		# 铁火钳：两片扁铁铆接成夹钳，平放在炉旁地面，不遮挡炉身主体。
+		var tc := Color(0.20, 0.135, 0.085)
+		var cx := 0.180
+		for sgn in [-1.0, 1.0]:
+			var s: float = float(sgn)
+			var tip := Vector3(cx + 0.010 * s, 0.020, 0.020)
+			var elbow := Vector3(cx + 0.010 * s, 0.030, 0.180)
+			var grip0 := Vector3(cx + 0.030 * s, 0.028, 0.300)
+			var grip1 := Vector3(cx + 0.042 * s, 0.025, 0.435)
+			_beamc(batch, "clutter_metal", metal, xf, tip, elbow, 0.014, 0.010, tc, seed + s * 0.7, 0.36, 0.72, 0.55, 0.10)
+			_beamc(batch, "clutter_metal", metal, xf, elbow, grip0, 0.015, 0.011, tc.darkened(0.08), seed + s * 0.8, 0.34, 0.68, 0.45, 0.10)
+			_tube(batch, "clutter_plain", plain, xf, grip0, grip1, 0.010, 0.008, Color(0.075, 0.055, 0.040), seed + s, 7, 0.34, 0.0, 0.52, 0.06, true, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(cx, 0.020, 0.180), Vector3(cx, 0.044, 0.180), 0.011, 0.008, CHROME * 0.55, seed, 8, 0.28, 0.55, 0.28, 0.08, true, true)
 
 # ============================================================ 石墩 / 水泥墩
 static func _bollard(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+	# 2000s 人行道石墩/水泥墩：低矮粗壮、圆帽倒角、红漆带大块磨掉并露水泥，底部积灰。
 	var plain: Material = mats["plain"] as Material
-	var col := Color(0.42, 0.41, 0.38).lerp(Color(0.52, 0.50, 0.45), rng.randf())
-	var band := Color(0.56, 0.14, 0.10).lerp(col, rng.randf_range(0.25, 0.55))
+	var col := Color(0.41, 0.40, 0.37).lerp(Color(0.49, 0.48, 0.44), rng.randf())
+	col = col.lerp(Color(0.35, 0.36, 0.33), rng.randf_range(0.0, 0.35))
+	var band := Color(0.47, 0.105, 0.070).lerp(Color(0.34, 0.18, 0.12), rng.randf_range(0.0, 0.22))
+	var sides := 18 if lod == 0 else 9
 	if lod == 0:
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.195, 0.0), Vector2(0.205, 0.035), Vector2(0.200, 0.075), Vector2(0.168, 0.105), Vector2(0.162, 0.335)], 14, col, seed, 0.44, 0.0, 0.58, 0.22, true, false)
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.162, 0.335), Vector2(0.163, 0.375), Vector2(0.161, 0.430)], 14, band, seed + 1.1, 0.55, 0.0, 0.35, 0.25, false, false)
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.161, 0.430), Vector2(0.184, 0.455), Vector2(0.186, 0.495), Vector2(0.166, 0.520), Vector2(0.108, 0.550), Vector2(0.050, 0.566), Vector2(0.0, 0.572)], 14, col, seed + 2.0, 0.44, 0.0, 0.55, 0.25, false, false)
+		# 宽底座 + 直筒身 + 圆肩帽
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.198, 0.0), Vector2(0.210, 0.022), Vector2(0.214, 0.046), Vector2(0.204, 0.069), Vector2(0.184, 0.083)], sides, col.darkened(0.08), seed, 0.50, 0.0, 0.72, 0.14, true, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.184, 0.083), Vector2(0.179, 0.125), Vector2(0.174, 0.312)], sides, col, seed + 0.4, 0.48, 0.0, 0.62, 0.22, false, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.174, 0.312), Vector2(0.178, 0.386)], sides, band, seed + 1.1, 0.62, 0.0, 0.42, 0.20, false, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.178, 0.386), Vector2(0.181, 0.410), Vector2(0.194, 0.430), Vector2(0.190, 0.456), Vector2(0.168, 0.478), Vector2(0.118, 0.493), Vector2(0.056, 0.502), Vector2(0.0, 0.505)], sides, col, seed + 2.0, 0.52, 0.0, 0.66, 0.22, false, false)
+		# 红漆带脱落处：随机 8 块水泥露底，边缘参差。
+		for ci in 8:
+			var ang := rng.randf_range(0.0, TAU)
+			var t := Vector3(-sin(ang), 0.0, cos(ang))
+			var d := Vector3(cos(ang), 0.0, sin(ang))
+			var y0c := rng.randf_range(0.316, 0.345)
+			var y1c := rng.randf_range(0.355, 0.386)
+			var da := rng.randf_range(0.012, 0.035)
+			var r := 0.1795
+			var p0 := d * r + t * da + Vector3(0.0, y0c, 0.0)
+			var p1 := d * r - t * da + Vector3(0.0, y0c - rng.randf_range(0.0, 0.012), 0.0)
+			var p2 := d * r - t * (da * 0.7) + Vector3(0.0, y1c, 0.0)
+			var p3 := d * r + t * (da * 0.8) + Vector3(0.0, y1c - rng.randf_range(0.0, 0.010), 0.0)
+			_q(batch, "clutter_plain", plain, xf, p0, p1, p2, p3, col * 1.03, seed + float(ci) * 1.3, 0.55, 0.0, 0.42, 0.20)
+		# 顶部与腰线细裂痕：用暗色窄片贴在石面上
+		for ci in 3:
+			var ang2 := rng.randf_range(0.0, TAU)
+			var d2 := Vector3(cos(ang2), 0.0, sin(ang2))
+			var t2 := Vector3(-sin(ang2), 0.0, cos(ang2))
+			var rr2 := 0.195 if ci == 0 else 0.176
+			var yy2 := 0.425 if ci == 0 else rng.randf_range(0.15, 0.27)
+			var p0b := d2 * rr2 + t2 * 0.004 + Vector3(0.0, yy2, 0.0)
+			var p1b := d2 * rr2 - t2 * 0.004 + Vector3(0.0, yy2 - 0.012, 0.0)
+			var p2b := d2 * rr2 - t2 * 0.002 + Vector3(0.0, yy2 + 0.045, 0.0)
+			var p3b := d2 * rr2 + t2 * 0.002 + Vector3(0.0, yy2 + 0.038, 0.0)
+			_q(batch, "clutter_plain", plain, xf, p0b, p1b, p2b, p3b, Color(0.16, 0.15, 0.14), seed + float(ci), 0.10, 0.0, 0.20, 0.10)
 	else:
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.195, 0.0), Vector2(0.195, 0.09), Vector2(0.162, 0.42), Vector2(0.180, 0.49), Vector2(0.0, 0.565)], 8, col, seed, 0.42, 0.0, 0.55, 0.22, true, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.200, 0.0), Vector2(0.214, 0.045), Vector2(0.184, 0.083), Vector2(0.176, 0.386)], sides, col, seed, 0.48, 0.0, 0.66, 0.20, true, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.176, 0.312), Vector2(0.178, 0.386)], sides, band, seed + 1.1, 0.60, 0.0, 0.42, 0.20, false, false)
+		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.178, 0.386), Vector2(0.194, 0.430), Vector2(0.168, 0.478), Vector2(0.056, 0.502), Vector2(0.0, 0.505)], sides, col, seed + 2.0, 0.50, 0.0, 0.64, 0.22, false, false)
 
 # ============================================================ 水缸 + 木盖 + 葫芦瓢
 static func _vat(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
 	var plain: Material = mats["plain"] as Material
-	var glaze := Color(0.19, 0.11, 0.065).lerp(Color(0.26, 0.17, 0.10), rng.randf())
-	var sides := 20 if lod == 0 else 10
+	var ceramic: Material = mats["ceramic"] as Material
+	var key := "clutter_ceramic"
+	var glaze := Color(0.36, 0.19, 0.105).lerp(Color(0.43, 0.24, 0.13), rng.randf())
+	var sides := 22 if lod == 0 else 10
 	if lod == 0:
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.150, 0.0), Vector2(0.185, 0.035), Vector2(0.250, 0.10), Vector2(0.292, 0.22), Vector2(0.312, 0.36), Vector2(0.305, 0.52), Vector2(0.278, 0.64), Vector2(0.282, 0.69), Vector2(0.302, 0.715), Vector2(0.288, 0.735), Vector2(0.258, 0.725), Vector2(0.245, 0.67), Vector2(0.246, 0.615)], sides, glaze, seed, 0.34, 0.0, 0.48, 0.24, true, false)
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.246, 0.620), Vector2(0.210, 0.616), Vector2(0.150, 0.613), Vector2(0.0, 0.612)], 16, Color(0.06, 0.085, 0.075), seed + 1.5, 0.15, 0.0, 0.0, 0.0, false, false)
-		# 木盖（5 块木板 + 2 根横撑）
-		var wood_col := Color(0.36, 0.30, 0.22)
-		for i in 5:
-			var px := -0.170 + float(i) * 0.085
-			_boxc(batch, "clutter_plain", plain, xf, Vector3(px, 0.748, 0.0), Vector3(0.078, 0.022, 0.460 - absf(px) * 0.30), Basis(Vector3.UP, (float(i) - 2.0) * 0.015), wood_col, seed + float(i) * 1.3, 0.34, 0.0, 0.38, 0.0)
-		for bz in [-0.14, 0.14]:
-			_boxc(batch, "clutter_plain", plain, xf, Vector3(0.0, 0.764, float(bz)), Vector3(0.40, 0.016, 0.036), Basis.IDENTITY, wood_col.darkened(0.12), seed, 0.30, 0.0, 0.32, 0.0)
-		# 葫芦瓢
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.0, 0.770), Vector2(0.045, 0.772), Vector2(0.070, 0.800), Vector2(0.066, 0.832), Vector2(0.058, 0.835), Vector2(0.056, 0.806), Vector2(0.036, 0.786), Vector2(0.0, 0.782)], 12, Color(0.68, 0.56, 0.32), seed + 5.0, 0.26, 0.0, 0.15, 0.0, false, false)
-		_boxc(batch, "clutter_plain", plain, xf, Vector3(0.112, 0.824, 0.012), Vector3(0.150, 0.022, 0.024), Basis(Vector3(0.0, 0.0, 1.0), 0.24), Color(0.62, 0.50, 0.28), seed, 0.26, 0.0, 0.15, 0.0)
+		# 陶缸口沿下加厚、鼓腹、圈足，外壁带拉坯弦纹；釉色保留红褐陶的层次而非一团黑。
+		_lathe(batch, key, ceramic, xf, [Vector2(0.245, 0.0), Vector2(0.258, 0.022), Vector2(0.292, 0.065), Vector2(0.300, 0.08)], sides, Color(0.46, 0.32, 0.21), seed, 0.42, 0.0, 0.58, 0.14, true, false)
+		_lathe(batch, key, ceramic, xf, [Vector2(0.300, 0.08), Vector2(0.336, 0.14), Vector2(0.364, 0.25), Vector2(0.374, 0.37), Vector2(0.366, 0.49), Vector2(0.340, 0.60), Vector2(0.316, 0.672), Vector2(0.326, 0.700), Vector2(0.342, 0.712), Vector2(0.342, 0.730), Vector2(0.320, 0.742), Vector2(0.286, 0.734), Vector2(0.278, 0.690), Vector2(0.274, 0.64)], sides, glaze, seed + 0.4, 0.38, 0.0, 0.46, 0.25, false, false)
+		# 拉坯弦纹：四道细凸棱，在釉面形成可读的明暗层次。
+		for ring in [[0.19, 0.326], [0.31, 0.358], [0.43, 0.369], [0.55, 0.352]]:
+			var rr := float((ring as Array)[1])
+			var yy := float((ring as Array)[0])
+			_lathe(batch, key, ceramic, xf, [Vector2(rr - 0.010, yy - 0.010), Vector2(rr + 0.009, yy), Vector2(rr - 0.010, yy + 0.010)], sides, glaze.lightened(0.08), seed + yy * 2.0, 0.32, 0.0, 0.36, 0.25, false, false)
+		# 缸内水面：留出前半圈，能从木盖缺口看到暗绿水面与一点反光。
+		_disc_y(batch, key, ceramic, xf, Vector3(0.0, 0.642, 0.0), 0.274, Color(0.085, 0.125, 0.105), seed + 1.5, 20, 0.0, 0.0, 0.0, 0.0)
+		# 后半圈木盖（4 块木板留缝 + 2 条横撑 + 提手），前半圈敞口。
+		var wood_col := Color(0.43, 0.34, 0.22)
+		for i in 4:
+			var px := -0.165 + float(i) * 0.110
+			var wlen := 2.0 * sqrt(maxf(0.01, 0.292 * 0.292 - px * px)) * 0.62
+			_boxc(batch, key, plain, xf, Vector3(px, 0.754, -0.135), Vector3(0.095, 0.026, wlen), Basis(Vector3.UP, (float(i) - 1.5) * 0.012), wood_col.lerp(Color(0.52, 0.42, 0.28), 0.25 * float(i % 2)), seed + float(i) * 1.3, 0.40, 0.0, 0.42, 0.0)
+			# 板缝暗线
+			if i < 3:
+				_boxc(batch, key, plain, xf, Vector3(px + 0.055, 0.740, -0.135), Vector3(0.012, 0.010, wlen * 0.92), Basis.IDENTITY, Color(0.12, 0.09, 0.06), seed, 0.15, 0.0, 0.25, 0.0)
+		for bz in [-0.245, -0.035]:
+			_boxc(batch, key, plain, xf, Vector3(0.0, 0.772, float(bz)), Vector3(0.48, 0.020, 0.042), Basis.IDENTITY, wood_col.darkened(0.18), seed + 2.2, 0.34, 0.0, 0.40, 0.0)
+			for hx in [-0.19, 0.19]:
+				_tube(batch, key, plain, xf, Vector3(float(hx), 0.755, float(bz)), Vector3(float(hx), 0.765, float(bz)), 0.007, 0.007, Color(0.19, 0.18, 0.17), seed, 6, 0.25, 0.55, 0.30, 0.0, true, true)
+		# 木盖提手
+		_boxc(batch, key, plain, xf, Vector3(0.0, 0.802, -0.135), Vector3(0.18, 0.032, 0.042), Basis.IDENTITY, wood_col.darkened(0.10), seed, 0.34, 0.0, 0.32, 0.0)
+		for hx in [-0.060, 0.060]:
+			_boxc(batch, key, plain, xf, Vector3(float(hx), 0.782, -0.135), Vector3(0.034, 0.022, 0.038), Basis.IDENTITY, wood_col.darkened(0.16), seed, 0.30, 0.0, 0.32, 0.0)
+		# 葫芦瓢：搭在木盖前沿，浅黄葫芦壳 + 长柄
+		var gourd := Color(0.72, 0.55, 0.29).lerp(Color(0.62, 0.46, 0.24), rng.randf())
+		_lathe(batch, key, plain, xf, [Vector2(0.0, 0.806), Vector2(0.050, 0.806), Vector2(0.078, 0.826), Vector2(0.083, 0.852), Vector2(0.069, 0.862), Vector2(0.060, 0.842), Vector2(0.040, 0.824), Vector2(0.0, 0.820)], 12, gourd, seed + 5.0, 0.32, 0.0, 0.18, 0.0, false, false)
+		_beamc(batch, key, plain, xf, Vector3(0.075, 0.846, 0.025), Vector3(0.245, 0.856, 0.095), 0.034, 0.018, gourd.darkened(0.08), seed, 0.30, 0.0, 0.18, 0.0)
 	else:
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.150, 0.0), Vector2(0.250, 0.10), Vector2(0.310, 0.36), Vector2(0.280, 0.65), Vector2(0.300, 0.72), Vector2(0.246, 0.67), Vector2(0.246, 0.615)], sides, glaze, seed, 0.30, 0.0, 0.45, 0.22, true, false)
-		_disc_y(batch, "clutter_plain", plain, xf, Vector3(0.0, 0.615, 0.0), 0.246, Color(0.06, 0.085, 0.075), seed + 1.5, 10, 0.15, 0.0, 0.0, 0.0)
-		_boxc(batch, "clutter_plain", plain, xf, Vector3(-0.08, 0.748, 0.0), Vector3(0.20, 0.022, 0.44), Basis.IDENTITY, Color(0.36, 0.30, 0.22), seed, 0.34, 0.0, 0.38, 0.0)
-		_boxc(batch, "clutter_plain", plain, xf, Vector3(0.09, 0.748, 0.0), Vector3(0.18, 0.022, 0.42), Basis.IDENTITY, Color(0.34, 0.28, 0.20), seed, 0.34, 0.0, 0.38, 0.0)
+		_lathe(batch, key, ceramic, xf, [Vector2(0.250, 0.0), Vector2(0.330, 0.10), Vector2(0.372, 0.34), Vector2(0.340, 0.61), Vector2(0.320, 0.70), Vector2(0.340, 0.73), Vector2(0.286, 0.734), Vector2(0.274, 0.64)], sides, glaze, seed, 0.34, 0.0, 0.46, 0.24, true, false)
+		_disc_y(batch, key, ceramic, xf, Vector3(0.0, 0.640, 0.0), 0.274, Color(0.085, 0.125, 0.105), seed + 1.5, 10, 0.0, 0.0, 0.0, 0.0)
+		_boxc(batch, key, plain, xf, Vector3(0.0, 0.752, -0.13), Vector3(0.46, 0.026, 0.34), Basis.IDENTITY, Color(0.43, 0.34, 0.22), seed, 0.36, 0.0, 0.40, 0.0)
+		_boxc(batch, key, plain, xf, Vector3(0.11, 0.778, 0.08), Vector3(0.18, 0.030, 0.05), Basis.IDENTITY, Color(0.68, 0.52, 0.28), seed, 0.32, 0.0, 0.18, 0.0)
 
 # ============================================================ 草垛
 static func _straw_stack(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+	# 2000s 华北农家草垛：宽底圆顶的压实麦秸垛，草绳腰箍 + 顺坡垂草，不用夸张尖刺轮廓。
 	var plain: Material = mats["plain"] as Material
-	var col := Color(0.63, 0.49, 0.23).lerp(Color(0.52, 0.40, 0.18), rng.randf())
-	var prof := [Vector2(0.90, 0.0), Vector2(0.86, 0.22), Vector2(0.78, 0.44), Vector2(0.64, 0.68), Vector2(0.48, 0.92), Vector2(0.31, 1.12), Vector2(0.15, 1.30), Vector2(0.04, 1.42), Vector2(0.0, 1.44)] if lod == 0 else [Vector2(0.90, 0.0), Vector2(0.74, 0.42), Vector2(0.46, 0.92), Vector2(0.18, 1.26), Vector2(0.0, 1.44)]
-	var sides := 18 if lod == 0 else 8
+	var key := "clutter_plain"
+	var col := Color(0.55, 0.445, 0.26).lerp(Color(0.46, 0.375, 0.22), rng.randf())
+	var prof: Array = [
+		Vector2(0.88, 0.02), Vector2(0.98, 0.17), Vector2(0.99, 0.36), Vector2(0.96, 0.56),
+		Vector2(0.90, 0.76), Vector2(0.80, 0.94), Vector2(0.66, 1.10), Vector2(0.49, 1.23),
+		Vector2(0.31, 1.32), Vector2(0.15, 1.37), Vector2(0.0, 1.39),
+	] if lod == 0 else [Vector2(0.88, 0.02), Vector2(0.98, 0.22), Vector2(0.93, 0.68), Vector2(0.72, 1.05), Vector2(0.36, 1.30), Vector2(0.0, 1.39)]
+	var sides := 28 if lod == 0 else 10
+	# 壳面：沿径向只做 ±4% 缓和起伏，保证仍是扎实、圆润的垛体。
 	for k in prof.size() - 1:
 		var pr0: Vector2 = prof[k] as Vector2
 		var pr1: Vector2 = prof[k + 1] as Vector2
+		if pr1.x < 1e-4:
+			for i in sides:
+				var a0 := TAU * float(i) / float(sides)
+				var a1 := TAU * float(i + 1) / float(sides)
+				var j0 := 1.0 + 0.045 * sin(a0 * 3.0 + seed * 0.7 + float(k))
+				var j1 := 1.0 + 0.045 * sin(a1 * 3.0 + seed * 0.7 + float(k))
+				var p0 := Vector3(cos(a0) * pr0.x * j0, pr0.y, sin(a0) * pr0.x * j0)
+				var p1 := Vector3(cos(a1) * pr0.x * j1, pr0.y, sin(a1) * pr0.x * j1)
+				var apex := Vector3(0.0, pr1.y, 0.0)
+				var cc := col.lerp(Color(0.66, 0.56, 0.36), 0.30 + 0.25 * _n3(p0 * 2.4, seed))
+				_tri(batch, key, plain, xf, p0, apex, p1, cc, seed, 0.40, 0.0, 0.35, 0.55)
+			continue
 		for i in sides:
 			var a0 := TAU * float(i) / float(sides)
 			var a1 := TAU * float(i + 1) / float(sides)
-			var j0 := 0.78 + 0.42 * _n3(Vector3(cos(a0) * 3.0, float(k) * 1.7, sin(a0) * 3.0), seed)
-			var j1 := 0.78 + 0.42 * _n3(Vector3(cos(a1) * 3.0, float(k) * 1.7, sin(a1) * 3.0), seed)
-			var j0b := 0.78 + 0.42 * _n3(Vector3(cos(a0) * 3.0, float(k + 1) * 1.7, sin(a0) * 3.0), seed)
-			var j1b := 0.78 + 0.42 * _n3(Vector3(cos(a1) * 3.0, float(k + 1) * 1.7, sin(a1) * 3.0), seed)
-			var d0 := Vector3(cos(a0), 0.0, sin(a0))
-			var d1 := Vector3(cos(a1), 0.0, sin(a1))
-			var p0 := d0 * (pr0.x * j0) + Vector3(0.0, pr0.y, 0.0)
-			var p1 := d1 * (pr0.x * j1) + Vector3(0.0, pr0.y, 0.0)
-			var p2 := d1 * (pr1.x * j1b) + Vector3(0.0, pr1.y, 0.0)
-			var p3 := d0 * (pr1.x * j0b) + Vector3(0.0, pr1.y, 0.0)
-			_q(batch, "clutter_plain", plain, xf, p0, p3, p2, p1, col, seed, 0.45, 0.0, 0.50, 0.28)
-	if lod == 0:
-		# 草绳腰箍
-		_lathe(batch, "clutter_plain", plain, xf, [Vector2(0.665, 0.690), Vector2(0.695, 0.725), Vector2(0.665, 0.760)], 16, Color(0.30, 0.22, 0.12), seed + 4.0, 0.35, 0.0, 0.55, 0.28, false, false)
-	# 探出的散草秆
-	var nst := 60 if lod == 0 else 8
-	for i in nst:
+			var j0 := 1.0 + 0.042 * sin(a0 * 3.0 + float(k) * 1.1 + seed)
+			var j1 := 1.0 + 0.042 * sin(a1 * 3.0 + float(k) * 1.1 + seed)
+			var j0b := 1.0 + 0.042 * sin(a0 * 3.0 + float(k + 1) * 1.1 + seed)
+			var j1b := 1.0 + 0.042 * sin(a1 * 3.0 + float(k + 1) * 1.1 + seed)
+			var p0 := Vector3(cos(a0) * pr0.x * j0, pr0.y, sin(a0) * pr0.x * j0)
+			var p1 := Vector3(cos(a0) * pr1.x * j0b, pr1.y, sin(a0) * pr1.x * j0b)
+			var p2 := Vector3(cos(a1) * pr1.x * j1b, pr1.y, sin(a1) * pr1.x * j1b)
+			var p3 := Vector3(cos(a1) * pr0.x * j1, pr0.y, sin(a1) * pr0.x * j1)
+			var nvar := _n3(Vector3(cos(a0) * 2.3, pr0.y * 1.4, sin(a0) * 2.3), seed + float(k) * 0.7)
+			var cc := col.lerp(Color(0.67, 0.57, 0.36), 0.18 + nvar * 0.38)
+			if k >= prof.size() - 3:
+				cc = cc.lerp(Color(0.70, 0.63, 0.47), 0.38)
+			_q(batch, key, plain, xf, p0, p1, p2, p3, cc, seed + float(k) * 0.31, 0.42, 0.0, 0.48, 0.55)
+	if lod == 1:
+		# LOD1 只留三道简化草绳箍，控制远景面数。
+		for ry in [0.36, 0.78, 1.08]:
+			var rf: float = float(ry)
+			var rr := 0.93 - maxf(0.0, rf - 0.46) * 0.52
+			_lathe(batch, key, plain, xf, [Vector2(rr - 0.010, rf - 0.020), Vector2(rr + 0.010, rf), Vector2(rr - 0.010, rf + 0.020)], 10, Color(0.30, 0.22, 0.12), seed + rf, 0.30, 0.0, 0.50, 0.55, false, false)
+		return
+	# 草绳腰箍：两道粗麻绳略微勒进草垛。
+	for spec in [[0.34, 0.990, 0.018], [0.77, 0.912, 0.017], [1.05, 0.748, 0.015]]:
+		var sp: Array = spec as Array
+		var ry2 := float(sp[0])
+		var rr2 := float(sp[1])
+		var th := float(sp[2])
+		_lathe(batch, key, plain, xf, [Vector2(rr2 - 0.012, ry2 - th), Vector2(rr2 + th, ry2 - th * 0.35), Vector2(rr2 + th, ry2 + th * 0.35), Vector2(rr2 - 0.012, ry2 + th)], sides, Color(0.30, 0.215, 0.115), seed + ry2 * 3.0, 0.36, 0.0, 0.55, 0.52, false, false)
+		# 绳结与垂下的绳头
+		var ka := 0.35 + ry2 * 1.8
+		var kp := Vector3(cos(ka) * (rr2 + th), ry2, sin(ka) * (rr2 + th))
+		_boxc(batch, key, plain, xf, kp, Vector3(0.055, 0.055, 0.045), Basis(Vector3.UP, -ka), Color(0.27, 0.19, 0.10), seed + 3.0, 0.35, 0.0, 0.45, 0.52)
+		_tube(batch, key, plain, xf, kp, kp + Vector3(cos(ka) * 0.045, -0.16, sin(ka) * 0.045), 0.012, 0.008, Color(0.28, 0.20, 0.11), seed, 5, 0.32, 0.0, 0.50, 0.52, true, true)
+	# 顺坡垂落的草束：成对细长草秆，贴在垛面，不再向外炸成尖刺。
+	for i in 54:
 		var a := rng.randf_range(0.0, TAU)
-		var h := rng.randf_range(0.10, 1.24)
-		var rr := lerpf(0.88, 0.22, h / 1.4)
-		var p_in := Vector3(cos(a) * rr * 0.82, h, sin(a) * rr * 0.82)
-		var p_out := Vector3(cos(a) * rr * 1.22, h + rng.randf_range(-0.12, 0.16), sin(a) * rr * 1.22)
-		_tube(batch, "clutter_plain", plain, xf, p_in, p_out, 0.012, 0.004, col * 1.26, seed + float(i), 4 if lod == 0 else 2, 0.40, 0.0, 0.30, 0.28)
+		var yh := rng.randf_range(0.18, 1.22)
+		var rt := 0.0
+		for k in prof.size() - 2:
+			var u0: Vector2 = prof[k] as Vector2
+			var u1: Vector2 = prof[k + 1] as Vector2
+			if yh >= u0.y and yh <= u1.y:
+				rt = lerpf(u0.x, u1.x, clampf((yh - u0.y) / maxf(u1.y - u0.y, 0.001), 0.0, 1.0))
+				break
+		var dir := Vector3(cos(a), 0.0, sin(a))
+		var tang := Vector3(-sin(a), 0.0, cos(a))
+		for side_i in 2:
+			var off_t := (float(side_i) - 0.5) * rng.randf_range(0.035, 0.075)
+			var hh := rng.randf_range(0.15, 0.32)
+			var pa := dir * (rt * 0.985) + Vector3(0.0, yh, 0.0) + tang * off_t
+			var pb := dir * (rt * 1.035 + 0.018) + Vector3(0.0, maxf(0.025, yh - hh), 0.0) + tang * (off_t + rng.randf_range(-0.03, 0.03))
+			var sc := Color(0.64, 0.54, 0.34).lerp(Color(0.43, 0.34, 0.20), rng.randf())
+			_tube(batch, key, plain, xf, pa, pb, 0.0075, 0.0022, sc, seed + float(i) * 0.73 + float(side_i), 4, 0.42, 0.0, 0.35, 0.55)
+	# 垛脚散草：贴地的扁草束，围出一圈松散但完整的底部。
+	for i in 24:
+		var a2 := TAU * float(i) / 24.0 + rng.randf_range(-0.10, 0.10)
+		var d2 := Vector3(cos(a2), 0.0, sin(a2))
+		var t2 := Vector3(-sin(a2), 0.0, cos(a2))
+		var p0b := d2 * rng.randf_range(0.78, 0.90) + Vector3(0.0, 0.020, 0.0)
+		var p1b := d2 * rng.randf_range(1.04, 1.20) + t2 * rng.randf_range(-0.08, 0.08) + Vector3(0.0, 0.010, 0.0)
+		_tube(batch, key, plain, xf, p0b, p1b, 0.011, 0.003, Color(0.53, 0.43, 0.25), seed + float(i) * 0.5, 4, 0.40, 0.0, 0.62, 0.12)
 
 # ============================================================ 绿漆铁皮垃圾桶
 static func _trash_bin(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+	# 2000s 绿漆铁皮垃圾桶：横向压筋桶身、卷边桶盖、后铰链、前搭扣与挂锁；下半截掉漆生锈。
 	var metal: Material = mats["metal"] as Material
-	var g := Color(0.10, 0.28, 0.20).lerp(Color(0.14, 0.34, 0.26), rng.randf())
-	var sides := 16 if lod == 0 else 9
+	var g := Color(0.135, 0.325, 0.235).lerp(Color(0.18, 0.37, 0.275), rng.randf())
+	var g_rib := g.darkened(0.10)
+	var sides := 24 if lod == 0 else 10
 	if lod == 0:
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.155, 0.0), Vector2(0.180, 0.035), Vector2(0.185, 0.10), Vector2(0.186, 0.30), Vector2(0.187, 0.50), Vector2(0.190, 0.58), Vector2(0.205, 0.625), Vector2(0.212, 0.655)], sides, g, seed, 0.34, 0.50, 0.62, 0.20, true, false)
-		# 桶盖（略拱）+ 卷边
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.216, 0.655), Vector2(0.216, 0.675), Vector2(0.200, 0.690), Vector2(0.150, 0.708), Vector2(0.060, 0.722), Vector2(0.0, 0.726)], sides, g.darkened(0.12), seed + 1.9, 0.36, 0.48, 0.25, 0.0, false, false)
-		# 三道箍
-		for ry in [0.14, 0.36, 0.54]:
-			var ryf: float = float(ry)
-			_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.184, ryf), Vector2(0.193, ryf + 0.012), Vector2(0.193, ryf + 0.026), Vector2(0.185, ryf + 0.038)], sides, g.darkened(0.17), seed + ryf, 0.32, 0.55, 0.28, 0.0, false, false)
-		# 盖顶提手
-		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.742, 0.0), Vector3(0.105, 0.020, 0.022), Basis.IDENTITY, Color(0.20, 0.20, 0.20), seed, 0.25, 0.55, 0.15, 0.0)
-		for hx in [-0.036, 0.036]:
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(float(hx), 0.730, 0.0), Vector3(0.016, 0.028, 0.020), Basis.IDENTITY, Color(0.18, 0.18, 0.18), seed, 0.25, 0.55, 0.15, 0.0)
+		# 桶身：底部卷边后，每 ~5 cm 一道横向压筋，轮廓有真实铁皮桶的节奏。
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.148, 0.0), Vector2(0.170, 0.012), Vector2(0.180, 0.040)], sides, g.darkened(0.16), seed, 0.36, 0.68, 0.68, 0.18, true, false)
+		var body_prof: Array = []
+		var y_cur := 0.040
+		body_prof.append(Vector2(0.180, y_cur))
+		for ri in 8:
+			var yb := 0.040 + float(ri) * 0.069
+			body_prof.append(Vector2(0.185, yb + 0.010))
+			body_prof.append(Vector2(0.193, yb + 0.027))
+			body_prof.append(Vector2(0.195, yb + 0.034))
+			body_prof.append(Vector2(0.193, yb + 0.041))
+			body_prof.append(Vector2(0.185, yb + 0.058))
+		for pi in body_prof.size() - 1:
+			var pa: Vector2 = body_prof[pi] as Vector2
+			var pb: Vector2 = body_prof[pi + 1] as Vector2
+			var is_rib := (pi % 5 == 2 or pi % 5 == 3)
+			_lathe(batch, "clutter_metal", metal, xf, [pa, pb], sides, g_rib if is_rib else g, seed + float(pi) * 0.11, 0.36, 0.64, 0.52 if is_rib else 0.44, 0.20, false, false)
+		# 桶口加厚卷边
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.186, 0.592), Vector2(0.203, 0.606), Vector2(0.210, 0.622), Vector2(0.207, 0.640), Vector2(0.195, 0.648)], sides, g.darkened(0.05), seed + 1.2, 0.38, 0.62, 0.45, 0.20, false, false)
+		# 桶盖：浅拱顶 + 外翻盖沿
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.212, 0.640), Vector2(0.216, 0.654), Vector2(0.212, 0.670), Vector2(0.199, 0.682), Vector2(0.175, 0.696), Vector2(0.130, 0.709), Vector2(0.070, 0.718), Vector2(0.0, 0.721)], sides, g.lightened(0.08), seed + 1.9, 0.40, 0.58, 0.32, 0.0, false, false)
+		# 盖顶提手：立耳 + 握梁
+		for hx in [-0.045, 0.045]:
+			_boxc(batch, "clutter_metal", metal, xf, Vector3(float(hx), 0.733, 0.0), Vector3(0.016, 0.030, 0.026), Basis.IDENTITY, Color(0.16, 0.20, 0.18), seed + 2.2, 0.28, 0.58, 0.20, 0.0)
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.751, 0.0), Vector3(0.128, 0.022, 0.030), Basis.IDENTITY, Color(0.18, 0.22, 0.20), seed + 2.3, 0.30, 0.55, 0.18, 0.0)
 		# 两侧提耳
 		for sz in [-1.0, 1.0]:
 			var s: float = float(sz)
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.47, s * 0.198), Vector3(0.080, 0.026, 0.018), Basis.IDENTITY, Color(0.16, 0.21, 0.18), seed, 0.28, 0.55, 0.2, 0.0)
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.47, s * 0.214), Vector3(0.052, 0.064, 0.014), Basis.IDENTITY, Color(0.14, 0.19, 0.16), seed, 0.28, 0.55, 0.2, 0.0)
-		# 盖子铰链
-		for hx in [-0.07, 0.07]:
-			_boxc(batch, "clutter_metal", metal, xf, Vector3(float(hx), 0.662, -0.200), Vector3(0.040, 0.032, 0.022), Basis.IDENTITY, Color(0.14, 0.14, 0.14), seed, 0.25, 0.60, 0.15, 0.0)
+			for hx in [-0.040, 0.040]:
+				_boxc(batch, "clutter_metal", metal, xf, Vector3(float(hx), 0.470, s * 0.197), Vector3(0.016, 0.058, 0.022), Basis.IDENTITY, g.darkened(0.25), seed + 2.5, 0.30, 0.64, 0.28, 0.18)
+			_tube(batch, "clutter_metal", metal, xf, Vector3(-0.057, 0.486, s * 0.214), Vector3(0.057, 0.486, s * 0.214), 0.010, 0.010, g.darkened(0.32), seed + 2.6, 8, 0.30, 0.64, 0.25, 0.18, true, true)
+		# 后铰链（-X 侧）
+		for hz in [-0.075, 0.075]:
+			_boxc(batch, "clutter_metal", metal, xf, Vector3(-0.205, 0.642, float(hz)), Vector3(0.025, 0.045, 0.042), Basis.IDENTITY, Color(0.14, 0.16, 0.15), seed + 2.8, 0.30, 0.64, 0.30, 0.18)
+		# 前搭扣与挂锁（+X 侧）
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.199, 0.555, 0.0), Vector3(0.014, 0.075, 0.070), Basis.IDENTITY, g.darkened(0.30), seed + 3.0, 0.32, 0.66, 0.30, 0.18)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.210, 0.570, -0.028), Vector3(0.210, 0.570, 0.028), 0.009, 0.009, Color(0.16, 0.13, 0.10), seed + 3.2, 8, 0.30, 0.58, 0.20, 0.0, true, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.210, 0.545, 0.0), Vector3(0.218, 0.535, 0.0), 0.006, 0.006, Color(0.16, 0.13, 0.10), seed + 3.3, 6, 0.30, 0.58, 0.20, 0.0, true, true)
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.224, 0.512, 0.0), Vector3(0.030, 0.045, 0.038), Basis.IDENTITY, Color(0.24, 0.16, 0.075), seed + 3.4, 0.40, 0.58, 0.30, 0.0)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.224, 0.535, -0.012), Vector3(0.224, 0.556, -0.012), 0.005, 0.005, Color(0.18, 0.14, 0.10), seed, 6, 0.30, 0.62, 0.25, 0.0, false, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.224, 0.535, 0.012), Vector3(0.224, 0.556, 0.012), 0.005, 0.005, Color(0.18, 0.14, 0.10), seed, 6, 0.30, 0.62, 0.25, 0.0, false, true)
+		_tube(batch, "clutter_metal", metal, xf, Vector3(0.224, 0.556, -0.012), Vector3(0.224, 0.556, 0.012), 0.005, 0.005, Color(0.18, 0.14, 0.10), seed, 6, 0.30, 0.62, 0.25, 0.0, true, true)
 	else:
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.155, 0.0), Vector2(0.185, 0.04), Vector2(0.186, 0.58), Vector2(0.205, 0.63), Vector2(0.205, 0.655)], sides, g, seed, 0.32, 0.50, 0.60, 0.20, true, false)
-		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.212, 0.655), Vector2(0.212, 0.675), Vector2(0.150, 0.705), Vector2(0.0, 0.720)], sides, g.darkened(0.12), seed + 1.9, 0.32, 0.45, 0.25, 0.0, false, false)
-		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.735, 0.0), Vector3(0.11, 0.022, 0.02), Basis.IDENTITY, Color(0.20, 0.20, 0.20), seed, 0.25, 0.5, 0.15, 0.0)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.148, 0.0), Vector2(0.180, 0.04), Vector2(0.193, 0.11), Vector2(0.185, 0.17), Vector2(0.195, 0.24), Vector2(0.185, 0.31), Vector2(0.195, 0.38), Vector2(0.185, 0.45), Vector2(0.195, 0.52), Vector2(0.190, 0.60), Vector2(0.210, 0.635)], sides, g, seed, 0.36, 0.62, 0.54, 0.20, true, false)
+		_lathe(batch, "clutter_metal", metal, xf, [Vector2(0.212, 0.640), Vector2(0.216, 0.658), Vector2(0.199, 0.682), Vector2(0.130, 0.709), Vector2(0.0, 0.721)], sides, g.lightened(0.08), seed + 1.9, 0.38, 0.55, 0.32, 0.0, false, false)
+		_boxc(batch, "clutter_metal", metal, xf, Vector3(0.0, 0.740, 0.0), Vector3(0.12, 0.022, 0.028), Basis.IDENTITY, Color(0.18, 0.22, 0.20), seed + 2.3, 0.28, 0.55, 0.18, 0.0)

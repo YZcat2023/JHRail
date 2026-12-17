@@ -38,15 +38,16 @@ func _tri_total(holder: Node) -> int:
 	return total
 
 func _test_materials() -> void:
-	print("\n[clutter/materials] 纯程序化材质：无贴图、顶点色做旧")
+	print("\n[clutter/materials] 纯程序化着色器：无贴图、顶点色做旧")
 	var mats := CityClutterFactory.create_materials()
-	for key in ["plain", "plastic", "metal", "cloth"]:
+	for key in ["plain", "plastic", "metal", "cloth", "ceramic"]:
 		ok(mats.has(key), "材质 %s 存在" % key)
-		var m := mats[key] as StandardMaterial3D
-		ok(m != null and m.albedo_texture == null and m.normal_texture == null, "%s 不依赖任何贴图" % key)
-		ok(m != null and m.vertex_color_use_as_albedo and m.vertex_color_is_srgb, "%s 启用 sRGB 顶点色做旧" % key)
-	ok((mats["cloth"] as StandardMaterial3D).cull_mode == BaseMaterial3D.CULL_DISABLED, "布料材质双面渲染")
-	ok((mats["metal"] as StandardMaterial3D).metallic > 0.0, "金属材质带金属度")
+		var m := mats[key] as ShaderMaterial
+		var code := m.shader.code if m != null and m.shader != null else ""
+		ok(m != null and code.contains("vnoise") and code.contains("COLOR.rgb"), "%s 使用程序化噪声与顶点色" % key)
+		ok(code.length() > 200 and not code.contains("sampler2D") and not code.contains("sampler2DArray"), "%s 不依赖任何贴图采样" % key)
+	ok((mats["cloth"] as ShaderMaterial).shader.code.contains("cull_disabled"), "布料材质双面渲染")
+	ok(float((mats["metal"] as ShaderMaterial).get_shader_parameter("metallic_base")) > 0.0, "金属材质带金属度")
 	ok(CityClutterFactory.KINDS.size() == 9, "共 9 类 2000s 城乡杂物")
 
 func _test_factory_and_lod() -> void:
