@@ -707,6 +707,16 @@ func _test_main_integration() -> void:
 	q_aa_taa.pressed.emit()
 	await process_frame
 	ok(main.aa_mode == "taa" and main.get_viewport().use_taa, "抗锯齿可切到 TAA")
+	var q_smaa := main.home.find_child("QualityAA_smaa", true, false) as Button
+	q_smaa.pressed.emit()
+	await process_frame
+	var vp := main.get_viewport()
+	ok(vp.screen_space_aa == Viewport.SCREEN_SPACE_AA_SMAA and not vp.use_taa and vp.msaa_3d == Viewport.MSAA_DISABLED, "SMAA 独立生效并关闭 TAA 与 MSAA")
+	ok(JHRailPrefs.load_data().get("quality_aa") == "smaa" and main.home.find_child("QualitySummary", true, false).text.contains("SMAA"), "SMAA 保存值与设置页摘要同步")
+	ok(is_instance_valid(q_aa_taa) and q_aa_taa == main.home.find_child("QualityAA_taa", true, false), "切换抗锯齿保留设置页控件")
+	q_aa_taa.pressed.emit()
+	await process_frame
+	ok(vp.use_taa and vp.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED, "切回 TAA 后清除 SMAA")
 	var q_scale_85 := main.home.find_child("QualityScale_85", true, false) as Button
 	q_scale_85.pressed.emit()
 	await process_frame

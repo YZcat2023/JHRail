@@ -8,8 +8,8 @@ const QUALITY_PRESETS := {
 	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "grass_radius": 90.0, "object_distance": 620.0},
 	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "grass_radius": 130.0, "object_distance": 760.0},
 }
-const QUALITY_AA_MODES := ["off", "fxaa", "msaa2", "msaa4", "msaa8", "taa"]
-const QUALITY_AA_NAMES := {"off": "关闭", "fxaa": "FXAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
+const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
+
 
 var args: Dictionary = {}
 var capture_mode := false
@@ -63,6 +63,7 @@ var gui_mods: JHRailGuiModManager
 var key_bindings: JHRailKeyBindings
 var hud: JHRailHUD
 var home: JHRailHome
+var splash: JHRailSplash
 var route_editor: JHRailRouteEditor
 var task_editor: JHRailTaskEditor
 var current_route_doc: JHRailRouteDoc
@@ -552,6 +553,18 @@ func _setup_home() -> void:
 		home.close_home()
 	else:
 		home.open_home()
+		_show_splash()
+
+func _show_splash() -> void:
+	if splash != null and is_instance_valid(splash):
+		return
+	splash = JHRailSplash.new()
+	splash.name = "Splash"
+	add_child(splash)
+	splash.finished.connect(_on_splash_finished)
+
+func _on_splash_finished() -> void:
+	splash = null
 
 func _route_info() -> Dictionary:
 	var preset := JHCatalog.route_by_id(current_route_id)
@@ -670,31 +683,23 @@ func _apply_aa_mode(mode: String) -> void:
 	var vp := get_viewport()
 	if vp == null:
 		return
+	var samples := Viewport.MSAA_DISABLED
+	var screen := Viewport.SCREEN_SPACE_AA_DISABLED
 	match mode:
-		"fxaa":
-			vp.msaa_3d = Viewport.MSAA_DISABLED
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-			vp.use_taa = false
-		"msaa2":
-			vp.msaa_3d = Viewport.MSAA_2X
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			vp.use_taa = false
-		"msaa4":
-			vp.msaa_3d = Viewport.MSAA_4X
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			vp.use_taa = false
-		"msaa8":
-			vp.msaa_3d = Viewport.MSAA_8X
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			vp.use_taa = false
-		"taa":
-			vp.msaa_3d = Viewport.MSAA_DISABLED
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			vp.use_taa = true
-		_:
-			vp.msaa_3d = Viewport.MSAA_DISABLED
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			vp.use_taa = false
+		"msaa2": samples = Viewport.MSAA_2X
+		"msaa4": samples = Viewport.MSAA_4X
+		"msaa8": samples = Viewport.MSAA_8X
+		"fxaa": screen = Viewport.SCREEN_SPACE_AA_FXAA
+		"smaa": screen = Viewport.SCREEN_SPACE_AA_SMAA
+	# Release temporal history before allocating multisample buffers, and vice versa.
+	if vp.use_taa and mode != "taa":
+		vp.use_taa = false
+	if vp.msaa_3d != samples:
+		vp.msaa_3d = samples
+	if vp.screen_space_aa != screen:
+		vp.screen_space_aa = screen
+	if mode == "taa" and not vp.use_taa:
+		vp.use_taa = true
 
 func _save_quality_prefs() -> void:
 	_prefs["quality_preset"] = quality_preset
@@ -757,7 +762,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
 
 func set_quality_aa(mode: String) -> void:
-	if not QUALITY_AA_MODES.has(mode):
+	if mode == aa_mode or not QUALITY_AA_MODES.has(mode):
 		return
 	aa_mode = mode
 	quality_preset = "custom"

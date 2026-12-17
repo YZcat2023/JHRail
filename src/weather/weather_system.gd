@@ -180,15 +180,18 @@ func _build() -> void:
 	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.shadow_enabled = true
-	sun.light_angular_distance = 0.53
+	# Fixed PCF keeps thin cab trim stable. Contact blur adds screen-space noise
+	# inside the shadow even with MSAA, so retain contact occlusion without jitter.
+	sun.light_angular_distance = 0.0
+	sun.shadow_contact_shadows_blur = 0.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 230.0
 	sun.directional_shadow_fade_start = 0.85
-	sun.directional_shadow_split_1 = 0.055
+	sun.directional_shadow_split_1 = 0.025
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 0.65
-	sun.shadow_blur = 0.9
+	sun.shadow_blur = 0.55
 	add_child(sun)
 
 	_build_clouds3()

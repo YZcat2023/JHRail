@@ -13,7 +13,7 @@ const PAGE_META := {
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
 }
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
-const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
+const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
 const ROUTE_NOTES := {
 	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
@@ -559,7 +559,9 @@ func _build_page(preserve_scroll: bool = false) -> void:
 	var meta: Dictionary = PAGE_META.get(page, {})
 	page_host.add_child(_build_page_header(String(meta.get("title", "首页")), String(meta.get("subtitle", ""))))
 	if notice != "":
-		page_host.add_child(_make_strip(notice, COL_ACCENT, 12))
+		var strip := _make_strip(notice, COL_ACCENT, 12)
+		strip.name = "PageNotice"
+		page_host.add_child(strip)
 	var body := _make_scroll_body()
 	match page:
 		"routes":
@@ -1252,6 +1254,18 @@ func _quality_section(v: VBoxContainer, title: String, hint: String = "") -> HFl
 	row.add_child(flow)
 	return flow
 
+func _quality_summary() -> String:
+	var qp := String(_quality_main_val("quality_preset", "medium"))
+	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
+	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
+	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	var post_bits: Array[String] = []
+	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
+		if bool(_quality_main_val("quality_post_" + String(pb[0]), true)):
+			post_bits.append(String(pb[1]))
+	var post_summary := "全开" if post_bits.size() == 4 else ("全关" if post_bits.is_empty() else " · ".join(PackedStringArray(post_bits)))
+	return "当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), post_summary]
+
 func _build_quality_card(body: VBoxContainer) -> void:
 	var card := _make_card(LOOK_CARD, 18.0, 13.0)
 	card.name = "QualitySettingsCard"
@@ -1262,17 +1276,14 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	var qp := String(_quality_main_val("quality_preset", "medium"))
 	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
-	var sc_v := float(_quality_main_val("render_scale", 1.0))
-	var post_bits: Array[String] = []
-	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
-		if bool(_quality_main_val("quality_post_" + String(pb[0]), true)):
-			post_bits.append(String(pb[1]))
-	var post_summary := "全开" if post_bits.size() == 4 else ("全关" if post_bits.is_empty() else " · ".join(PackedStringArray(post_bits)))
 	var header := VBoxContainer.new()
 	header.add_theme_constant_override("separation", 2)
 	v.add_child(header)
 	header.add_child(_make_label("画质设置", 16, COL_TEXT, true))
-	header.add_child(_make_label("当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), post_summary], 12, COL_MUTED, false, false, true))
+	var summary := _make_label(_quality_summary(), 12, COL_MUTED, false, false, true)
+	summary.name = "QualitySummary"
+	header.add_child(summary)
+
 
 	# 预设
 	var fp := _quality_section(v, "画质预设", "一键设置下方全部项目；单项调整后记为自定义")
@@ -1281,13 +1292,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		b.name = "QualityPreset_" + pid
 		fp.add_child(b)
 	# 抗锯齿
-	var faa := _quality_section(v, "抗锯齿", "MSAA / FXAA / TAA 三选一即时切换")
-	for am in [["off", "关闭"], ["fxaa", "FXAA"], ["msaa2", "MSAA 2×"], ["msaa4", "MSAA 4×"], ["msaa8", "MSAA 8×"], ["taa", "TAA"]]:
-		var mid := String(am[0])
-		var b := _quality_btn(String(am[1]), aa_m == mid, 92.0, _on_quality_aa.bind(mid))
+	var faa := _quality_section(v, "抗锯齿", "MSAA 平滑几何边缘，SMAA / FXAA 处理画面边缘，TAA 减少运动闪烁")
+	for mid in QUALITY_AA_LABELS:
+		var b := _quality_btn(QUALITY_AA_LABELS[mid], aa_m == mid, 92.0, _on_quality_aa.bind(mid))
 		b.name = "QualityAA_" + mid
 		faa.add_child(b)
 	# 渲染缩放
+	var sc_v := float(_quality_main_val("render_scale", 1.0))
 	var fsc := _quality_section(v, "渲染缩放", "降低 3D 内部渲染分辨率，再缩放回窗口")
 	for sv in [[0.5, "50%"], [0.67, "67%"], [0.85, "85%"], [1.0, "100%"]]:
 		var vv := float(sv[0])
@@ -1353,9 +1364,29 @@ func _on_quality_preset(id: String) -> void:
 	_quality_after_change("画质预设：%s" % String(pn.get(id, id)))
 
 func _on_quality_aa(mode: String) -> void:
-	if main_ref != null and main_ref.has_method("set_quality_aa"):
-		main_ref.set_quality_aa(mode)
-	_quality_after_change("抗锯齿：%s" % String(QUALITY_AA_LABELS.get(mode, mode)))
+	if main_ref == null or not main_ref.has_method("set_quality_aa") or mode == main_ref.aa_mode:
+		return
+	main_ref.set_quality_aa(mode)
+	# Keep the scroll container and shortcut controls alive while the renderer switches.
+	var card := page_host.find_child("QualitySettingsCard", true, false)
+	var summary := card.find_child("QualitySummary", true, false) as Label
+	summary.text = _quality_summary()
+	for pattern in ["QualityAA_*", "QualityPreset_*"]:
+		for button in card.find_children(pattern, "Button", true, false):
+			var active: bool = button.name == "QualityAA_" + main_ref.aa_mode or button.name == "QualityPreset_" + main_ref.quality_preset
+			button.glass.apply_look(LOOK_BTN_PRIMARY if active else LOOK_BTN)
+			button.set_active(active)
+	notice = "抗锯齿：%s" % QUALITY_AA_LABELS[main_ref.aa_mode]
+	var old_notice := page_host.get_node_or_null("PageNotice")
+	if old_notice != null:
+		page_host.remove_child(old_notice)
+		old_notice.queue_free()
+	var strip := _make_strip(notice, COL_ACCENT, 12)
+	strip.name = "PageNotice"
+	page_host.add_child(strip)
+	page_host.move_child(strip, 1)
+	if main_ref.hud != null:
+		main_ref.hud.show_toast(notice, "info")
 
 func _on_quality_scale(v: float) -> void:
 	if main_ref != null and main_ref.has_method("set_render_scale"):
