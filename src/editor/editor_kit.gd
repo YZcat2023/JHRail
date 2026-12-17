@@ -259,6 +259,8 @@ class PillButton extends Button:
 
 class GlassSlider extends Control:
 	signal value_changed(value: float)
+	signal drag_started
+	signal drag_ended
 	var min_v := 0.0
 	var max_v := 1.0
 	var step_v := 0.01
@@ -317,12 +319,15 @@ class GlassSlider extends Control:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
-					_dragging = true
+					if not _dragging:
+						_dragging = true
+						drag_started.emit()
 					_update_from_x(mb.position.x)
 					accept_event()
 				elif _dragging:
 					_dragging = false
 					queue_redraw()
+					drag_ended.emit()
 					accept_event()
 		elif event is InputEventMouseMotion and _dragging:
 			_update_from_x((event as InputEventMouseMotion).position.x)

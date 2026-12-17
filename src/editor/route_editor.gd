@@ -52,12 +52,7 @@ var panel_scroll: ScrollContainer
 var panel_content: VBoxContainer
 var panel_glass: JHRailHomeWidgets.GlassPanel
 var status_label: Label
-var code_edit: LineEdit
-var name_edit: LineEdit
-var tagline_edit: LineEdit
 var year_edit: LineEdit
-var accent_buttons: Dictionary = {}
-var doc_title_label: Label
 
 var plan: JHRailRoutePlanCanvas
 var stat_labels: Dictionary = {}
@@ -71,10 +66,15 @@ var _scenery_search_edit: LineEdit
 
 var _ground_dirty := false
 var _ground_last_ms := 0
+var _ground_change_ms := 0
 var _scenery_dirty := false
 var _scenery_last_ms := 0
+var _scenery_change_ms := 0
 var _city_dirty := false
 var _city_last_ms := 0
+var _city_change_ms := 0
+var _train_preview_change_ms := 0
+var _active_slider_drags := 0
 var city_canvas: JHRailCityAreaCanvas
 var _city_side_host: VBoxContainer
 var selected_city := -1
@@ -124,7 +124,6 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	root.visible = true
 	open_state = true
 	set_process(true)
-	_refresh_doc_bar()
 	_update_tabs()
 	_rebuild_panel()
 	_apply_water_visibility()
@@ -217,37 +216,6 @@ func _build_shell() -> void:
 	back_btn.pressed.connect(close_editor)
 	actions.add_child(back_btn)
 
-	var doc_panel := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_DOC, 18, 10)
-	doc_panel.custom_minimum_size = Vector2(0, 62)
-	var doc_row := JHRailEditorKit.make_hbox(doc_panel, 12)
-	doc_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	doc_title_label = JHRailEditorKit.make_label(fonts, "未命名线路", 15, JHRailEditorKit.COL_TEXT, true)
-	doc_title_label.custom_minimum_size = Vector2(170, 0)
-	doc_row.add_child(doc_title_label)
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "线路代号", 11, JHRailEditorKit.COL_FAINT))
-	code_edit = JHRailEditorKit.make_line_edit(fonts, "JH-2000", 128, 14, true)
-	code_edit.placeholder_text = "如 JH-2000"
-	code_edit.text_changed.connect(_on_code_changed)
-	doc_row.add_child(code_edit)
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 11, JHRailEditorKit.COL_FAINT))
-	name_edit = JHRailEditorKit.make_line_edit(fonts, "", 210, 13)
-	name_edit.text_changed.connect(_on_name_changed)
-	doc_row.add_child(name_edit)
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "一句话标语", 11, JHRailEditorKit.COL_FAINT))
-	tagline_edit = JHRailEditorKit.make_line_edit(fonts, "", 270, 13)
-	tagline_edit.placeholder_text = "选填"
-	tagline_edit.text_changed.connect(_on_tagline_changed)
-	doc_row.add_child(tagline_edit)
-	doc_row.add_child(JHRailEditorKit.make_spacer())
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "主题强调色", 11, JHRailEditorKit.COL_FAINT))
-	for a in JHRailRouteDoc.ACCENTS:
-		var pb: JHRailEditorKit.PillButton = JHRailEditorKit.PillButton.new(fonts)
-		pb.configure(String(a["name"]), false)
-		pb.tooltip_text = String(a["hint"])
-		pb.pressed.connect(_on_accent_pressed.bind(String(a["id"])))
-		doc_row.add_child(pb)
-		accent_buttons[String(a["id"])] = pb
-
 	panel_glass = JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_PANEL, 22, 16)
 	panel_glass.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var panel_v := JHRailEditorKit.make_vbox(panel_glass, 10)
@@ -273,25 +241,6 @@ func _build_shell() -> void:
 	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 12)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-func _refresh_doc_bar() -> void:
-	if doc == null:
-		return
-	doc_title_label.text = "%s · %s" % [doc.name if doc.name != "" else "未命名线路", doc.code]
-	if code_edit.text != doc.code:
-		code_edit.text = doc.code
-	if name_edit.text != doc.name:
-		name_edit.text = doc.name
-	if tagline_edit.text != doc.tagline:
-		tagline_edit.text = doc.tagline
-	for aid in accent_buttons.keys():
-		var pb: JHRailEditorKit.PillButton = accent_buttons[aid]
-		var spec: Dictionary = JHRailRouteDoc.accent_spec(String(aid))
-		if String(aid) == doc.accent:
-			pb.add_theme_color_override("font_color", Color(0.055, 0.09, 0.14, 1.0))
-		else:
-			pb.add_theme_color_override("font_color", spec["color"])
-		pb.set_active(String(aid) == doc.accent)
-
 func _set_status(text: String) -> void:
 	if status_label != null:
 		status_label.text = text
@@ -311,29 +260,6 @@ func _on_tab_pressed(tab_id: String) -> void:
 		_ensure_water_preview()
 		call_deferred("_resize_water_sub")
 
-func _on_code_changed(text_value: String) -> void:
-	doc.set_code(text_value)
-	var up := doc.code
-	if code_edit.text != up:
-		var col := code_edit.caret_column
-		code_edit.text = up
-		code_edit.caret_column = mini(col, up.length())
-	doc_title_label.text = "%s · %s" % [doc.name if doc.name != "" else "未命名线路", doc.code]
-	_set_status("线路代号已更新（自动大写）")
-
-func _on_name_changed(text_value: String) -> void:
-	doc.name = text_value.strip_edges().substr(0, 40)
-	doc_title_label.text = "%s · %s" % [doc.name if doc.name != "" else "未命名线路", doc.code]
-
-func _on_tagline_changed(text_value: String) -> void:
-	doc.tagline = text_value.strip_edges().substr(0, 80)
-
-func _on_accent_pressed(accent_id: String) -> void:
-	doc.set_accent(accent_id)
-	_refresh_doc_bar()
-	var sp: Dictionary = JHRailRouteDoc.accent_spec(accent_id)
-	_set_status("主题强调色：%s · %s" % [String(sp["name"]), String(sp["hint"])])
-
 func _on_save_pressed() -> void:
 	_sync_water_to_doc()
 	var path := doc.save_to_disk()
@@ -350,33 +276,59 @@ func _preview_route(rebuild_track: bool) -> void:
 
 func _queue_ground_preview() -> void:
 	_ground_dirty = true
+	_ground_change_ms = Time.get_ticks_msec()
 
 func _queue_scenery_preview() -> void:
 	_scenery_dirty = true
+	_scenery_change_ms = Time.get_ticks_msec()
 
 func _queue_train_preview() -> void:
 	_train_preview_dirty = true
+	_train_preview_change_ms = Time.get_ticks_msec()
+
+func _bind_preview_slider(sl: JHRailEditorKit.GlassSlider) -> void:
+	if sl == null:
+		return
+	sl.drag_started.connect(_on_preview_slider_drag_started)
+	sl.drag_ended.connect(_on_preview_slider_drag_ended)
+
+func _on_preview_slider_drag_started() -> void:
+	_active_slider_drags += 1
+
+func _on_preview_slider_drag_ended() -> void:
+	_active_slider_drags = maxi(_active_slider_drags - 1, 0)
+	var now := Time.get_ticks_msec()
+	if _ground_dirty:
+		_ground_change_ms = now
+	if _scenery_dirty:
+		_scenery_change_ms = now
+	if _train_preview_dirty:
+		_train_preview_change_ms = now
+	if _city_dirty:
+		_city_change_ms = now
 
 func _process(delta: float) -> void:
 	if not open_state:
 		return
-	if _ground_dirty and Time.get_ticks_msec() - _ground_last_ms > 180:
-		_ground_dirty = false
-		_ground_last_ms = Time.get_ticks_msec()
-		_preview_route(false)
-	if _train_preview_dirty and Time.get_ticks_msec() - _train_preview_last > 260:
-		_train_preview_dirty = false
-		_train_preview_last = Time.get_ticks_msec()
-		_preview_route(false)
-	if _scenery_dirty and Time.get_ticks_msec() - _scenery_last_ms > 240:
-		_scenery_dirty = false
-		_scenery_last_ms = Time.get_ticks_msec()
-		if main_ref != null and main_ref.has_method("apply_editor_scenery"):
-			main_ref.apply_editor_scenery(doc)
-	if _city_dirty and Time.get_ticks_msec() - _city_last_ms > 200:
-		_city_dirty = false
-		_city_last_ms = Time.get_ticks_msec()
-		_preview_city()
+	var now_ms := Time.get_ticks_msec()
+	if _active_slider_drags == 0:
+		if _ground_dirty and now_ms - _ground_change_ms >= 360 and now_ms - _ground_last_ms >= 180:
+			_ground_dirty = false
+			_ground_last_ms = now_ms
+			_preview_route(false)
+		if _train_preview_dirty and now_ms - _train_preview_change_ms >= 360 and now_ms - _train_preview_last >= 220:
+			_train_preview_dirty = false
+			_train_preview_last = now_ms
+			_preview_route(false)
+		if _scenery_dirty and now_ms - _scenery_change_ms >= 480 and now_ms - _scenery_last_ms >= 260:
+			_scenery_dirty = false
+			_scenery_last_ms = now_ms
+			if main_ref != null and main_ref.has_method("apply_editor_scenery"):
+				main_ref.apply_editor_scenery(doc)
+		if _city_dirty and now_ms - _city_change_ms >= 420 and now_ms - _city_last_ms >= 220:
+			_city_dirty = false
+			_city_last_ms = now_ms
+			_preview_city()
 	if active_tab == "water" and water_system != null and water_field != null:
 		if water_cam != null:
 			water_system.camera_world_pos = water_cam.global_position
@@ -476,8 +428,16 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 	l.custom_minimum_size = Vector2(120, 0)
 	row.add_child(l)
 	var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(min_v, max_v, step_v, value)
-	sl.custom_minimum_size = Vector2(220, 30)
+	sl.custom_minimum_size = Vector2(180, 30)
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_stretch_ratio = 1.0
 	row.add_child(sl)
+	_bind_preview_slider(sl)
+	var sl_gap := Control.new()
+	sl_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sl_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl_gap.size_flags_stretch_ratio = 3.0
+	row.add_child(sl_gap)
 	var vl := JHRailEditorKit.make_label(fonts, fmt % value, 13, JHRailEditorKit.COL_TEXT, true, false, true)
 	vl.custom_minimum_size = Vector2(100, 0)
 	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -825,14 +785,18 @@ func _fill_scenery_results() -> void:
 		var row := JHRailEditorKit.make_hbox(card, 12)
 		var lv := JHRailEditorKit.make_vbox(row, 1)
 		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.size_flags_stretch_ratio = 3.0
 		var cn := String(CATEGORY_NAMES.get(String(e["category"]), String(e["category"])))
 		lv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(e["display"]), cn], 14, JHRailEditorKit.COL_TEXT, true))
 		lv.add_child(JHRailEditorKit.make_label(fonts, "ID %s · 原始权重 %.2f" % [id, float(def.get("weight", 1.0))], 11, JHRailEditorKit.COL_FAINT, false, false, true))
 		var weights: Dictionary = doc.scenery.get("weights", {})
 		var w := float(weights.get(id, 1.0))
 		var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 3.0, 0.05, w)
-		sl.custom_minimum_size = Vector2(200, 30)
+		sl.custom_minimum_size = Vector2(180, 30)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.size_flags_stretch_ratio = 1.0
 		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_bind_preview_slider(sl)
 		var wl := JHRailEditorKit.make_label(fonts, "%.2f ×" % w, 13, JHRailEditorKit.COL_TEXT, true, false, true)
 		wl.custom_minimum_size = Vector2(64, 0)
 		wl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1520,6 +1484,7 @@ func _on_city_density(v: float) -> void:
 		return
 	(areas[selected_city] as Dictionary)["density"] = clampf(v, 0.4, 1.6)
 	_city_dirty = true
+	_city_change_ms = Time.get_ticks_msec()
 
 func _on_city_reseed() -> void:
 	var areas := _city_area_list()

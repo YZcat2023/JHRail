@@ -413,34 +413,48 @@ func _refresh_slope_protection() -> void:
 	if int(st["triangles"]) > 0:
 		print("[slope] 拱形骨架植草护坡：%d 跨 / %d 段 / %d 三角形 / 切坡长 %.0f m" % [int(st["bays"]), int(st["runs"]), int(st["triangles"]), float(st["cut_length"])])
 
-func _generate_scenery(seed: int) -> void:
+func _pads_equal(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		var pa: Dictionary = a[i] if a[i] is Dictionary else {}
+		var pb: Dictionary = b[i] if b[i] is Dictionary else {}
+		for k in ["x", "z", "y", "radius", "blend"]:
+			if absf(float(pa.get(k, 0.0)) - float(pb.get(k, 0.0))) > 0.015:
+				return false
+	return true
+
+func _generate_scenery(seed: int, lightweight_preview: bool = false) -> void:
 	current_scenery_seed = seed
 	var t0 := Time.get_ticks_msec()
+	var old_pads: Array = _all_pads() if lightweight_preview else []
 	scenery.generate(track, field, seed, scenery_overrides)
 	if birds != null and is_instance_valid(birds):
 		birds.bind_scenery(scenery)
 	weather.impacts.building_eaves = scenery.rain_eaves
 	# 建筑落点确定后登记地基约束（城市整平垫层 + 景物建筑地基）并重铺地形；积雪/雨滴地面采样同步到新高度场。
 	var all_pads := _all_pads()
+	var pads_changed := (not lightweight_preview) or not _pads_equal(old_pads, all_pads)
 	field.set_pads(all_pads)
-	if terrain != null and is_instance_valid(terrain):
-		terrain.rebuild(field)
-	_refresh_slope_protection()
-	if farmland != null and is_instance_valid(farmland):
-		farmland.refresh_pads(all_pads)
-		var fs := farmland.get_stats()
-		print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
-	if grass != null:
-		grass.refresh_terrain(field, all_pads)
-	if snow_field != null:
-		snow_field.set_terrain(field)
-	if weather != null:
-		weather.set_terrain(field)
+	if pads_changed:
+		if terrain != null and is_instance_valid(terrain):
+			terrain.rebuild(field)
+		_refresh_slope_protection()
+		if farmland != null and is_instance_valid(farmland):
+			farmland.refresh_pads(all_pads)
+			var fs := farmland.get_stats()
+			print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
+		if grass != null:
+			grass.refresh_terrain(field, all_pads)
+		if snow_field != null:
+			snow_field.set_terrain(field)
+		if weather != null:
+			weather.set_terrain(field)
 	scenery.update_streaming(train_sim.s)
 	_rebuild_rural_utilities(seed)
 	var st := scenery.get_stats()
 	var source := "自动随机（用户未指定）" if scenery_seed_cli == 0 and config_seed == 0 else "用户指定"
-	print("[scenery] 生成 %.2fs | 种子 %d (%s) | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, seed, source, int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
+	print("[scenery] 生成 %.2fs%s | 种子 %d (%s) | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, ("（轻量预览）" if lightweight_preview and not pads_changed else ""), seed, source, int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
 	if pedestrians != null and is_instance_valid(pedestrians):
 		pedestrians.rebuild()
 
@@ -2110,7 +2124,8 @@ func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
 		return
 	current_route_doc = doc
 	_apply_editor_scenery_overrides(doc)
-	_generate_scenery(current_scenery_seed)
+	# 编辑预览走轻量路径：权重等改动若未改变建筑地基，就不重铺地形/农田/草地（避免 7 秒级卡顿）。
+	_generate_scenery(current_scenery_seed, true)
 	if hud != null:
 		var st := scenery.get_stats()
 		hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
