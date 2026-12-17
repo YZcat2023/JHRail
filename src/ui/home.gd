@@ -364,9 +364,9 @@ func _apply_tile_group_projection(side: float, gap: float) -> void:
 	var group_w := side * 2.0 + gap
 	var center := Vector2(group_w * 0.5, group_w * 0.5)
 	_group_center = center
-	_group_yaw = deg_to_rad(22.0)
+	_group_yaw = deg_to_rad(10.0)
 	_group_pitch = 0.0
-	_group_dist = 800.0
+	_group_dist = 1000.0
 	var mx := 0.001
 	var my := 0.001
 	for sx in [-1.0, 1.0]:
