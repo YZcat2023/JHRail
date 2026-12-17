@@ -737,7 +737,9 @@ func _test_main_integration() -> void:
 	await process_frame
 	var pscroll := main.home.page_host.find_child("PageScroll", true, false) as ScrollContainer
 	var pbody := pscroll.find_child("PageBody", true, false) as Control if pscroll != null else null
-	ok(pscroll != null and pbody != null and pbody.size.x <= pscroll.size.x + 1.0, "首页线路页内容不超出滚动区域 (body=%.0f scroll=%.0f)" % [pbody.size.x if pbody != null else -1.0, pscroll.size.x if pscroll != null else -1.0])
+	var pscroll_end: float = pscroll.get_global_rect().end.x if pscroll != null else -1.0
+	var ppanel_end: float = main.home.page_panel.get_global_rect().end.x if main.home.page_panel != null else -1.0
+	ok(pscroll != null and pbody != null and pbody.size.x <= pscroll.size.x + 1.0 and pscroll_end <= ppanel_end + 1.0, "首页线路页内容不超出滚动区域与右侧面板 (body=%.0f scroll=%.0f scroll_end=%.0f panel_end=%.0f)" % [pbody.size.x if pbody != null else -1.0, pscroll.size.x if pscroll != null else -1.0, pscroll_end, ppanel_end])
 	main.home.show_page("settings")
 	await process_frame
 	# 首页四块统一向右消失点透视
