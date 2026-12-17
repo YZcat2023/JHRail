@@ -45,6 +45,14 @@ var page_panel: JHRailHomeWidgets.GlassPanel
 var page_host: VBoxContainer
 var tile_center: CenterContainer
 var tile_grid: GridContainer
+var _group_yaw := deg_to_rad(16.0)
+var _group_pitch := 0.0
+var _group_dist := 1000.0
+var _group_fit := 1.0
+var _group_center := Vector2.ZERO
+var _group_side := 300.0
+var _group_gap := 18.0
+var _hovered_home_tile: JHRailHomeWidgets.HomeTile = null
 var home_dock: JHRailHomeWidgets.GlassPanel
 var dock_kicker: Label
 var dock_code: Label
@@ -211,14 +219,16 @@ func _build_ui() -> void:
 	tile_center.name = "HomeTileCenter"
 	tile_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tile_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tile_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tile_center.mouse_filter = Control.MOUSE_FILTER_STOP
+	tile_center.gui_input.connect(_on_tile_area_gui_input)
+	tile_center.mouse_exited.connect(_on_tile_area_mouse_exited)
 	left.add_child(tile_center)
 
 	tile_grid = GridContainer.new()
 	tile_grid.name = "HomeTiles"
 	tile_grid.columns = 2
-	tile_grid.add_theme_constant_override("h_separation", 14)
-	tile_grid.add_theme_constant_override("v_separation", 14)
+	tile_grid.add_theme_constant_override("h_separation", 18)
+	tile_grid.add_theme_constant_override("v_separation", 18)
 	tile_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile_center.add_child(tile_grid)
 
@@ -233,8 +243,8 @@ func _build_ui() -> void:
 		tile.name = "Tile_" + String(d["id"])
 		tile.custom_minimum_size = Vector2(300.0, 300.0)
 		tile.configure(String(d["icon"]), String(d["label"]), float(d["swing"]), LOOK_TILE)
-		# 四块统一静态透视：消失点在右侧（正 yaw 使右边远去、左边放大）。
-		tile.set_base_tilt(deg_to_rad(18.0), deg_to_rad(0.0))
+		# 四块作为一个整体参与同一透视：鼠标由 HomeTileCenter 统一反投影命中，避免透视后矩形错位。
+		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tile.activated.connect(_on_tile_activated.bind(String(d["id"])))
 		tile_grid.add_child(tile)
 		tiles[String(d["id"])] = tile
@@ -345,6 +355,99 @@ func _layout_home_tiles() -> void:
 		if t.glass != null:
 			t.glass.set_blur(float(LOOK_TILE["blur"]) * blur_scale)
 			t.glass.set_refraction(float(LOOK_TILE["refraction"]) * blur_scale)
+	_apply_tile_group_projection(side, gap)
+
+## 四块作为同一平面参与一个向右消失点的透视：共享同一组中心/角度/投影距离与整体 fit。
+func _apply_tile_group_projection(side: float, gap: float) -> void:
+	_group_side = side
+	_group_gap = gap
+	var group_w := side * 2.0 + gap
+	var center := Vector2(group_w * 0.5, group_w * 0.5)
+	_group_center = center
+	_group_yaw = deg_to_rad(22.0)
+	_group_pitch = 0.0
+	_group_dist = 800.0
+	var mx := 0.001
+	var my := 0.001
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var p := _project_group_point(Vector2(sx * group_w * 0.5, sy * group_w * 0.5))
+			mx = maxf(mx, absf(p.x))
+			my = maxf(my, absf(p.y))
+	_group_fit = clampf(minf((group_w * 0.5) / mx, (group_w * 0.5) / my), 0.30, 1.0)
+	var ids := ["routes", "vehicles", "plugins", "network"]
+	for i in ids.size():
+		var t = tiles.get(ids[i])
+		if t == null or not is_instance_valid(t):
+			continue
+		var origin := Vector2(float(i % 2) * (side + gap), float(i / 2) * (side + gap))
+		t.set_group_projection(origin, center, _group_yaw, _group_pitch, _group_dist, _group_fit)
+
+func _project_group_point(g: Vector2) -> Vector2:
+	var cy := cos(_group_yaw)
+	var sy := sin(_group_yaw)
+	var cp := cos(_group_pitch)
+	var sp := sin(_group_pitch)
+	var v := Vector3(g.x * cy, g.y, -g.x * sy)
+	var v2 := Vector3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp)
+	var w := _group_dist / maxf(_group_dist - v2.z, 1.0)
+	return Vector2(v2.x, v2.y) * w * _group_fit
+
+func _unproject_group_point(grid_pos: Vector2) -> Vector2:
+	# 还原到以整组中心为原点的未透视平面坐标。
+	var target := (grid_pos - _group_center) / maxf(_group_fit, 0.01)
+	var cy := cos(_group_yaw)
+	var sy := sin(_group_yaw)
+	var cp := cos(_group_pitch)
+	var sp := sin(_group_pitch)
+	var cam := Vector3(0.0, 0.0, _group_dist)
+	var ray := Vector3(target.x, target.y, -_group_dist)
+	cam = Vector3(cam.x, cam.y * cp + cam.z * sp, -cam.y * sp + cam.z * cp)
+	ray = Vector3(ray.x, ray.y * cp + ray.z * sp, -ray.y * sp + ray.z * cp)
+	cam = Vector3(cam.x * cy - cam.z * sy, cam.y, cam.x * sy + cam.z * cy)
+	ray = Vector3(ray.x * cy - ray.z * sy, ray.y, ray.x * sy + ray.z * cy)
+	if absf(ray.z) < 0.0001:
+		return Vector2(INF, INF)
+	var t := -cam.z / ray.z
+	return Vector2(cam.x + ray.x * t, cam.y + ray.y * t)
+
+func _tile_at_tile_area_point(local_pos: Vector2) -> JHRailHomeWidgets.HomeTile:
+	if tile_grid == null or not is_instance_valid(tile_grid):
+		return null
+	var grid_pos: Vector2 = tile_grid.get_transform().affine_inverse() * local_pos
+	var g := _unproject_group_point(grid_pos)
+	var ids := ["routes", "vehicles", "plugins", "network"]
+	for i in ids.size():
+		var origin := Vector2(float(i % 2) * (_group_side + _group_gap), float(i / 2) * (_group_side + _group_gap))
+		var p_local := g + _group_center - origin
+		if p_local.x >= 0.0 and p_local.y >= 0.0 and p_local.x <= _group_side and p_local.y <= _group_side:
+			return tiles.get(ids[i]) as JHRailHomeWidgets.HomeTile
+	return null
+
+func _set_hover_tile(t: JHRailHomeWidgets.HomeTile) -> void:
+	if _hovered_home_tile == t:
+		return
+	if _hovered_home_tile != null and is_instance_valid(_hovered_home_tile):
+		_hovered_home_tile.call("_on_hover", false)
+	_hovered_home_tile = t
+	if t != null:
+		t.call("_on_hover", true)
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if t != null else Input.CURSOR_ARROW)
+
+func _on_tile_area_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_set_hover_tile(_tile_at_tile_area_point((event as InputEventMouseMotion).position))
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			var hit := _tile_at_tile_area_point(mb.position)
+			if hit != null:
+				hit.grab_focus()
+				hit.activate()
+				get_viewport().set_input_as_handled()
+
+func _on_tile_area_mouse_exited() -> void:
+	_set_hover_tile(null)
 
 const FONT_SCALE := 1.2
 

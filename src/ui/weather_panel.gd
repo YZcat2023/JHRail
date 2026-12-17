@@ -46,6 +46,7 @@ var _hint_labels: Array = []
 var _hint_by_key: Dictionary = {}
 var _reset_btn: Button
 var _close_btn: Button
+var _top_close_btn: Button
 var _toggle_key_name := "K"
 var _thickness_card: JHRailHomeWidgets.GlassPanel
 var _thickness_label: Label
@@ -71,6 +72,8 @@ func set_toggle_key_name(key_text: String) -> void:
 		_sub.text = "四季正午日光浅黄，夏秋更强。拖动滑杆预览，按 %s 收起。" % _toggle_key_name
 	if _close_btn != null:
 		_sync_btn_text(_close_btn, "关闭 (%s)" % _toggle_key_name)
+	if _top_close_btn != null:
+		_top_close_btn.tooltip_text = "关闭环境调节 (%s)" % _toggle_key_name
 
 func set_theme_ref(t: JHRailMillenniumTheme) -> void:
 	if t == null:
@@ -124,8 +127,19 @@ func _build() -> void:
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(v)
 
+	var head_row := HBoxContainer.new()
+	head_row.add_theme_constant_override("separation", 8)
+	v.add_child(head_row)
 	_kicker = _lbl("ENVIRONMENT CONSOLE / 04", 11, JHRailHome.COL_ACCENT, false, true)
-	v.add_child(_kicker)
+	_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_kicker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head_row.add_child(_kicker)
+	_top_close_btn = _glass_btn("×", 36.0, 34.0, JHRailHome.LOOK_SMALL, 16)
+	_top_close_btn.name = "WeatherCloseTop"
+	_top_close_btn.tooltip_text = "关闭环境调节 (%s)" % _toggle_key_name
+	_top_close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_close_btn.pressed.connect(func() -> void: set_panel_visible(false))
+	head_row.add_child(_top_close_btn)
 	_title = _lbl("环境调节 · 季节与天气", 24, JHRailHome.COL_TEXT, true)
 	v.add_child(_title)
 	_sub = _lbl("四季正午日光浅黄，夏秋更强。拖动滑杆预览，按 %s 收起。" % _toggle_key_name, 13, JHRailHome.COL_MUTED, false, false, true)
@@ -688,8 +702,10 @@ func _on_time_drag_ended(_value_changed: bool) -> void:
 func _on_thickness_slider(val_cm: float) -> void:
 	if _building or model == null:
 		return
-	# 与旧版积雪厚度控件一致：这里只改积雪厚度，不联动降雪量或积雪覆盖。
+	# 积雪厚度独立于降雪：只改厚度，并在冬季直接建立手动积雪覆盖（不需要同时下雪也能看到厚度）。
 	model.set_snow_thickness_m(val_cm / 100.0)
+	if model.season == WeatherModel.Season.WINTER:
+		model.set_snow_cover(1.0)
 	_update_thickness_label()
 	changed.emit()
 

@@ -33,7 +33,7 @@ void fragment() {
     if (stone_cut > 0.0 && texture(stone_mask, UV).a * COLOR.a < stone_cut) { discard; }
     vec2 p = world.xz;
     float amount = snow_cover * retention;
-    float depth = smoothstep(0.045, 0.19, snow_thickness_m * amount);
+    float depth = smoothstep(0.015, 0.12, snow_thickness_m * amount);
     mat2 turn = mat2(vec2(0.799, 0.601), vec2(-0.601, 0.799));
     mat2 turn2 = turn * turn;
 

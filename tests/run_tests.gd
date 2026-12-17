@@ -1900,6 +1900,16 @@ func _test_weather_controls() -> void:
 	for _i in 60:
 		cl2.update(0.1)
 	ok(cloud_hi >= 0.69 and float(cl2.snapshot()["cloud"]) < 0.2, "自动云量随雪量回落 %.2f→%.2f" % [cloud_hi, float(cl2.snapshot()["cloud"])])
+	# 雨强拉满 = 真实雷暴雨：雷电计数增长、闪电影像产生、天气名显示雷暴雨
+	var th := WeatherModel.new(38, 12.0)
+	th.auto_weather = false
+	th.snap_to(WeatherModel.Type.CLEAR)
+	th.set_manual("rain", 1.0)
+	th.lightning_timer = 0.2
+	for _i in 30:
+		th.update(0.1)
+	ok(th.lightning_count > 0 and String(th.snapshot()["name"]) == "雷暴雨", "雨强 100%% 触发真实雷暴雨 lightning=%d name=%s" % [th.lightning_count, String(th.snapshot()["name"])])
+	ok(th.lightning_timer > 0.0, "雷暴雨雷电定时器持续推进")
 	# 恢复自动
 	m.clear_manual()
 	m.update(0.1)

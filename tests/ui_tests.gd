@@ -411,23 +411,22 @@ func _test_hud_and_mods() -> void:
 	ok(not wm.is_manual("temp") and wp._auto_buttons["temp"].disabled, "温度恢复自动后回到季节自动温度")
 	wp._seasons[3].pressed.emit()
 	ok(wm.season == WeatherModel.Season.WINTER and wm.effective_temp() < 0.0 and wp._value_labels["temp"].text.contains("自动") and wp._value_labels["temp"].text.contains("°C"), "点击冬季后季节生效且自动温度 <0°C (%s)" % wp._value_labels["temp"].text)
-	# 积雪厚度独立于降雪与积雪覆盖：拖动厚度条只改厚度，不会改动降雪量或积雪覆盖
+	# 积雪厚度独立于降雪：冬季降雪为 0 时拖动厚度条也能立刻形成对应厚度的积雪
 	(wp._sliders["snow"] as HSlider).value = 0.0
+	wm.set_manual("snow", 0.0)
 	wm.set_snow_cover(-1.0)
-	var cover_before := wm.snow_cover
 	wp.thickness_slider.value = 22.0
 	wp.refresh()
-	ok(approx(wm.snow_thickness_m(), 0.22, 0.0001) and approx(wm.snow_cover, cover_before, 0.0001), "积雪厚度条只改厚度，不联动降雪量/积雪覆盖 (cover %.2f→%.2f)" % [cover_before, wm.snow_cover])
-	# 已有积雪时把降雪拉回 0：积雪按慢速融化保留，厚度仍可独立调整
+	ok(approx(wm.snow_thickness_m(), 0.22, 0.0001) and wm.snow_cover > 0.99, "冬季不下雪也能独立拖动积雪厚度并显示积雪 cover=%.2f" % wm.snow_cover)
 	wm.set_manual("snow", 0.8)
-	for _i in 60:
+	for _i in 30:
 		wm.update(0.1)
-	var packed := wm.snow_cover
 	wm.set_manual("snow", 0.0)
 	for _i in 20:
 		wm.update(0.1)
 	wp.thickness_slider.value = 18.0
-	ok(packed > 0.1 and wm.snow_cover > packed * 0.7 and approx(wm.snow_thickness_m(), 0.18, 0.0001), "雪停后积雪不瞬间消失且厚度可继续独立调整 (cover %.2f→%.2f thick %.2f)" % [packed, wm.snow_cover, wm.snow_thickness_m()])
+	ok(wm.snow_cover > 0.95 and approx(wm.snow_thickness_m(), 0.18, 0.0001), "雪量滑杆不破坏厚度条建立的积雪且厚度可继续调整 (cover %.2f thick %.2f)" % [wm.snow_cover, wm.snow_thickness_m()])
+	ok(wp._top_close_btn != null and wp._top_close_btn.name == "WeatherCloseTop" and wp._top_close_btn.tooltip_text.contains("关闭"), "天气面板右上角提供关闭按钮")
 	ok(wp.thickness_slider.tooltip_text.contains("调整积雪厚度") and (wp._sliders["snow"] as HSlider).tooltip_text.contains("调整降雪"), "冬季雪相关控件悬停提示正常")
 	wp._seasons[1].pressed.emit()
 	wp.refresh()
@@ -742,12 +741,23 @@ func _test_main_integration() -> void:
 	main.home.show_page("settings")
 	await process_frame
 	# 首页四块统一向右消失点透视
-	var tile_persp_ok := true
+	var tile_persp_ok: bool = float(main.home._group_yaw) > 0.05 and float(main.home._group_fit) < 1.0
 	for tid in main.home.tiles.keys():
 		var tile_obj = main.home.tiles[tid]
-		if tile_obj == null or float(tile_obj.base_yaw) <= 0.05 or float(tile_obj.total_yaw()) <= 0.05:
+		if tile_obj == null or not tile_obj.group_warp or absf(float(tile_obj.group_yaw) - main.home._group_yaw) > 0.0001:
 			tile_persp_ok = false
-	ok(tile_persp_ok, "首页四个方块统一使用向右消失点的静态透视")
+	ok(tile_persp_ok and main.home.tiles["routes"].glass.mat.get_shader_parameter("group_warp") > 0.5, "首页四个方块作为同一整体共享向右消失点透视")
+	var hit_ok := true
+	for tid in main.home.tiles.keys():
+		var tile_obj = main.home.tiles[tid]
+		if tile_obj == null:
+			continue
+		var plane_center: Vector2 = tile_obj.tile_origin + Vector2(main.home._group_side, main.home._group_side) * 0.5 - main.home._group_center
+		var grid_pos: Vector2 = main.home._group_center + main.home._project_group_point(plane_center)
+		var area_pos: Vector2 = main.home.tile_grid.get_transform() * grid_pos
+		if main.home._tile_at_tile_area_point(area_pos) != tile_obj:
+			hit_ok = false
+	ok(hit_ok, "整组透视后的四块方块点击命中按反投影正确映射")
 	main.home._on_shortcut_button_pressed("horn")
 	var key_j := InputEventKey.new()
 	key_j.pressed = true

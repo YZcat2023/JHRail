@@ -137,7 +137,7 @@ void fragment() {
 	float lo = mix(0.44, 0.12, t_norm);
 	float hi = lo + mix(0.40, 0.48, t_norm);
 	float cover = smoothstep(lo, hi, depth + (fine - 0.5) * 0.045 * cov);
-	float amount_gate = smoothstep(0.055, 0.14, snow_thickness_m * cov);
+	float amount_gate = smoothstep(0.015, 0.06, snow_thickness_m * cov);
 
 	// 雪包法线：细步长有限差分，米级雪团的亮面/暗沟能在天光下读出来。
 	float footprint = max(length(dFdx(wxz)), length(dFdy(wxz)));

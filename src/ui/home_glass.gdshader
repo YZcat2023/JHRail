@@ -28,6 +28,14 @@ uniform float lens_zoom : hint_range(0.0, 0.6) = 0.12;
 uniform float grain_strength = 0.0;
 // 透视动画时的整体收缩系数：保证投影后的梯形始终落在控件矩形内，不被父级裁切。
 uniform float fit : hint_range(0.3, 1.0) = 1.0;
+// 首页四块作为一个整体参与的透视：顶点在 tile_grid 像素平面上统一旋转并投影到一个消失点。
+uniform float group_warp = 0.0;
+uniform vec2 group_center = vec2(0.0);
+uniform vec2 tile_origin = vec2(0.0);
+uniform float group_yaw = 0.0;
+uniform float group_pitch = 0.0;
+uniform float group_dist = 1000.0;
+uniform float group_fit = 1.0;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -55,6 +63,23 @@ vec3 sample_glass(vec2 uv, vec2 px_size) {
 		c = acc;
 	}
 	return c;
+}
+
+void vertex() {
+	if (group_warp > 0.5) {
+		vec2 half_size = rect_size * 0.5;
+		vec2 q = VERTEX - half_size;
+		vec2 g = tile_origin + half_size - group_center + q;
+		float cy = cos(group_yaw);
+		float sy = sin(group_yaw);
+		float cp = cos(group_pitch);
+		float sp = sin(group_pitch);
+		vec3 v = vec3(g.x * cy, g.y, -g.x * sy);
+		vec3 v2 = vec3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+		float w = group_dist / max(group_dist - v2.z, 1.0);
+		vec2 projected = group_center + v2.xy * w * group_fit;
+		VERTEX = projected - tile_origin;
+	}
 }
 
 void fragment() {
@@ -106,8 +131,14 @@ void fragment() {
 		float zoom = clamp(lens_zoom * (1.0 + emphasis * 0.15), 0.0, 0.6);
 		float bend = band_h * curve * 0.36;
 		vec2 p_lens = src * (1.0 - zoom) - n * bend;
-		vec2 center_uv = SCREEN_UV - p_screen * SCREEN_PIXEL_SIZE;
-		vec2 uv = center_uv + p_lens * SCREEN_PIXEL_SIZE;
+		vec2 uv;
+		if (group_warp > 0.5) {
+			// 整组透视已由顶点阶段完成；倒角/透镜偏移直接在当前片元屏幕位置基础上施加。
+			uv = SCREEN_UV + (p_lens - src) * SCREEN_PIXEL_SIZE;
+		} else {
+			vec2 center_uv = SCREEN_UV - p_screen * SCREEN_PIXEL_SIZE;
+			uv = center_uv + p_lens * SCREEN_PIXEL_SIZE;
+		}
 		vec3 bgc_pre = sample_glass(uv, SCREEN_PIXEL_SIZE);
 		if (blur_px <= 0.05 && band > 0.01) {
 			// 倒角带被强烈拉伸，补一点沿边低通，避免放大后的锯齿条纹。

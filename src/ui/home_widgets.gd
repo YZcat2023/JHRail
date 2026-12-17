@@ -43,6 +43,13 @@ class GlassLayer extends Control:
 	var yaw := 0.0
 	var pitch := 0.0
 	var perspective_dist := 460.0
+	var group_warp := false
+	var group_center := Vector2.ZERO
+	var tile_origin := Vector2.ZERO
+	var group_yaw := 0.0
+	var group_pitch := 0.0
+	var group_dist := 1000.0
+	var group_fit := 1.0
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -109,6 +116,16 @@ class GlassLayer extends Control:
 		pitch = p_pitch
 		_push()
 
+	func set_group_warp(origin: Vector2, center: Vector2, gyaw: float, gpitch: float, gdist: float, gfit: float, on: bool) -> void:
+		group_warp = on
+		tile_origin = origin
+		group_center = center
+		group_yaw = gyaw
+		group_pitch = gpitch
+		group_dist = gdist
+		group_fit = gfit
+		_push()
+
 	func _push() -> void:
 		if mat == null:
 			return
@@ -130,6 +147,13 @@ class GlassLayer extends Control:
 		mat.set_shader_parameter("lens_zoom", base_zoom)
 		mat.set_shader_parameter("rim_clarity", base_clarity)
 		mat.set_shader_parameter("fit", fit)
+		mat.set_shader_parameter("group_warp", 1.0 if group_warp else 0.0)
+		mat.set_shader_parameter("group_center", group_center)
+		mat.set_shader_parameter("tile_origin", tile_origin)
+		mat.set_shader_parameter("group_yaw", group_yaw)
+		mat.set_shader_parameter("group_pitch", group_pitch)
+		mat.set_shader_parameter("group_dist", group_dist)
+		mat.set_shader_parameter("group_fit", group_fit)
 
 
 class GlassPanel extends PanelContainer:
@@ -475,6 +499,13 @@ class HomeTile extends Control:
 	var base_yaw := 0.0
 	var base_pitch := 0.0
 	var perspective_dist := 520.0
+	var group_warp := false
+	var tile_origin := Vector2.ZERO
+	var group_center := Vector2.ZERO
+	var group_yaw := 0.0
+	var group_pitch := 0.0
+	var group_dist := 1000.0
+	var group_fit := 1.0
 	var swing_sign := -1.0
 	var _hover_tween: Tween
 	var _hover_scale := 1.0
@@ -524,6 +555,18 @@ class HomeTile extends Control:
 	func total_pitch() -> float:
 		return base_pitch + pitch
 
+	## 四块作为同一平面整体参与透视：共享分组中心/角度与投影参数，由顶点阶段统一投影。
+	func set_group_projection(origin: Vector2, center: Vector2, gyaw: float, gpitch: float, gdist: float, gfit: float) -> void:
+		group_warp = true
+		tile_origin = origin
+		group_center = center
+		group_yaw = gyaw
+		group_pitch = gpitch
+		group_dist = gdist
+		group_fit = gfit
+		glass.set_group_warp(origin, center, gyaw, gpitch, gdist, gfit, true)
+		_push_tilt()
+
 	func _apply_visual() -> void:
 		var e := 0.0
 		if active:
@@ -570,6 +613,33 @@ class HomeTile extends Control:
 		return _fit_for_angles(total_yaw(), total_pitch())
 
 	func _push_tilt() -> void:
+		if group_warp:
+			glass.set_fit(1.0)
+			glass.set_tilt(0.0, 0.0)
+			content_mat.set_shader_parameter("yaw", 0.0)
+			content_mat.set_shader_parameter("pitch", 0.0)
+			content_mat.set_shader_parameter("perspective_dist", perspective_dist)
+			content_mat.set_shader_parameter("rect_size", size)
+			content_mat.set_shader_parameter("fit", 1.0)
+			content_mat.set_shader_parameter("group_warp", 1.0)
+			content_mat.set_shader_parameter("group_center", group_center)
+			content_mat.set_shader_parameter("tile_origin", tile_origin)
+			content_mat.set_shader_parameter("group_yaw", group_yaw)
+			content_mat.set_shader_parameter("group_pitch", group_pitch)
+			content_mat.set_shader_parameter("group_dist", group_dist)
+			content_mat.set_shader_parameter("group_fit", group_fit)
+			if size.x >= 1.0:
+				var half := size * 0.5
+				var rel_center := tile_origin + half - group_center
+				var cy := cos(group_yaw)
+				var sy := sin(group_yaw)
+				var cp := cos(group_pitch)
+				var sp := sin(group_pitch)
+				var v := Vector3(rel_center.x * cy, rel_center.y, -rel_center.x * sy)
+				var v2 := Vector3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp)
+				var w := group_dist / maxf(group_dist - v2.z, 1.0)
+				pivot_offset = group_center + Vector2(v2.x, v2.y) * w * group_fit - tile_origin
+			return
 		var f := _fit_for_tilt()
 		var ty := total_yaw()
 		var tp := total_pitch()
@@ -595,7 +665,7 @@ class HomeTile extends Control:
 			return
 		if _hover_tween != null and _hover_tween.is_valid():
 			_hover_tween.kill()
-		if size.x >= 1.0:
+		if size.x >= 1.0 and not group_warp:
 			pivot_offset = size * 0.5
 		_hover_scale = 1.028 if on else 1.0
 		_hover_tween = create_tween()
@@ -622,6 +692,8 @@ class HomeTile extends Control:
 		activated.emit()
 
 	func play_perspective() -> void:
+		if group_warp:
+			return
 		if _hover_tween != null and _hover_tween.is_valid():
 			_hover_tween.kill()
 		if _click_tween != null and _click_tween.is_valid():

@@ -468,7 +468,10 @@ func update(dt: float) -> void:
 	if flash > 0.0:
 		flash = maxf(flash - dt * 4.2, 0.0)
 	var storm_interval := Vector2.ZERO
-	if target_type == Type.THUNDER_RAIN and (blend > 0.35 or current_type == Type.THUNDER_RAIN):
+	if rain_now >= 0.995:
+		# 雨强拉满即雷暴雨：即使当前天气类型不是雷暴档，也真实产生雷电与爆闪。
+		storm_interval = LIGHTNING_INTERVAL_THUNDERSTORM
+	elif target_type == Type.THUNDER_RAIN and (blend > 0.35 or current_type == Type.THUNDER_RAIN):
 		storm_interval = LIGHTNING_INTERVAL_THUNDER_RAIN
 	elif target_type == Type.THUNDERSTORM and (blend > 0.35 or current_type == Type.THUNDERSTORM):
 		storm_interval = LIGHTNING_INTERVAL_THUNDERSTORM
@@ -532,13 +535,18 @@ func sun_direction(hour: float) -> Vector3:
 func daylight(hour: float) -> float:
 	return clampf(sin((hour - 6.0) / 12.0 * PI) * 1.6, 0.0, 1.0)
 
+func is_thunderstorm_now() -> bool:
+	return float(current.get("rain", 0.0)) >= 0.995
+
 func type_name(t: int = -1) -> String:
+	if t < 0 and is_thunderstorm_now():
+		return "雷暴雨"
 	var idx := target_type if t < 0 else clampi(t, 0, TYPE_COUNT - 1)
 	return TYPE_NAMES[idx]
 
 func snapshot() -> Dictionary:
 	return {
-		"type": target_type, "current_type": current_type, "name": TYPE_NAMES[target_type],
+		"type": target_type, "current_type": current_type, "name": type_name(),
 		"blend": blend, "cloud": float(current.get("cloud", 0.0)), "rain": float(current.get("rain", 0.0)),
 		"snow": float(current.get("snow", 0.0)), "fog": float(current.get("fog", 0.0)), "wind": float(current.get("wind", 0.0)),
 		"sun": float(current.get("sun", 1.0)), "temp": effective_temp(),
