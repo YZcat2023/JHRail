@@ -1,28 +1,10 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
-// 降水精灵：
-//  - 雨：移植 Faraz-Portfolio/demo-2023-rain-puddle 的 Drops.tsx——朝向相机的竖直水滴 billboard，
-//    圆底（r1）/尖顶（r2=0）的非对称胶囊轮廓（sdUnevenCapsule），按每滴随机大小缩放；
-//  - 雪：保持原六角/片状飘落精灵。
 uniform bool snow;
 uniform float daylight = 1.0;
 uniform float visible_dist = 4.0;
 varying float seed;
 varying float opacity;
-
-float sdUnevenCapsule(vec2 p, float r1, float r2, float h) {
-	p.x = abs(p.x);
-	float b = (r1 - r2) / h;
-	float a = sqrt(1.0 - b * b);
-	float k = dot(p, vec2(-b, a));
-	if (k < 0.0) {
-		return length(p) - r1;
-	}
-	if (k > a * h) {
-		return length(p - vec2(0.0, h)) - r2;
-	}
-	return dot(p, vec2(a, b)) - r1;
-}
 
 void vertex() {
 	seed = INSTANCE_CUSTOM.y;
@@ -41,19 +23,20 @@ void vertex() {
 		// 雨滴：相机空间 billboard，长轴沿相对相机的速度方向（风 + 车速产生的迎面/侧甩）。
 		vec3 center_view = MODELVIEW_MATRIX[3].xyz;
 		float dist = length(center_view);
-		if (dist > visible_dist) {
+		if (dist > visible_dist || center_view.z > -0.45) {
 			opacity = 0.0;
 			POSITION = vec4(2.0, 2.0, 2.0, 1.0);
 		} else {
 			// CUSTOM.z/w = 相对水平速度 / 竖直落速；换到相机空间后按屏幕投影拉长。
 			vec3 travel = mat3(VIEW_MATRIX) * vec3(INSTANCE_CUSTOM.z, -1.0, INSTANCE_CUSTOM.w);
-			float proj_len = length(travel.xy);
-			vec2 axis = proj_len > 1e-4 ? -travel.xy / proj_len : vec2(0.0, 1.0);
+			vec2 projected = travel.xy - center_view.xy * (travel.z / center_view.z);
+			float proj_len = length(projected);
+			vec2 axis = proj_len > 0.001 ? -projected / proj_len : vec2(0.0, 1.0);
 			vec2 side = vec2(-axis.y, axis.x);
-			float slope = length(vec2(INSTANCE_CUSTOM.z, INSTANCE_CUSTOM.w));
-			// 车速越高，雨丝越粗一点点、明显更长；静止时保持原来的 5-8 cm 级短雨丝。
-			float w = 0.045 + 0.025 * seed + 0.0025 * min(slope, 2.5);
-			float h = w * (2.6 + 3.4 * slope);
+			float slope = length(INSTANCE_CUSTOM.zw);
+			float w = 0.004 + 0.004 * seed;
+			float exposure_limit = 0.028 * (2.6 + 3.4 * slope);
+			float h = w + min(exposure_limit, proj_len * (0.042 + 0.030 * seed));
 			vec2 offset = side * (VERTEX.x * w) + axis * (VERTEX.y * h);
 			POSITION = PROJECTION_MATRIX * vec4(center_view + vec3(offset, 0.0), 1.0);
 			float near_fade = smoothstep(0.45, 1.15, dist);
@@ -76,15 +59,11 @@ void fragment() {
 		ALBEDO = vec3(0.76, 0.81, 0.86);
 		a *= 0.55 + 0.27 * seed;
 	} else {
-		// 参考 Drops.tsx：圆底尖顶水滴（coord = (uv - 0.5) * 10）
-		vec2 coord = vec2(UV.x - 0.5, 0.5 - UV.y) * 10.0;
-		float sd = sdUnevenCapsule(coord, 0.55, 0.0, 3.2);
-		float aa = max(fwidth(sd), 0.05);
-		float shape = 1.0 - smoothstep(-aa, aa, sd);
-		float t = clamp(coord.y / 3.2, 0.0, 1.0);
-		// 水本身几乎无色：用克制的冷灰蓝，避免逆光/掠射时打成一片白条。
-		ALBEDO = mix(vec3(0.66, 0.73, 0.80), vec3(0.42, 0.50, 0.58), t);
-		a = shape * (0.24 + 0.16 * seed);
+		// Soft shutter streak with tapered ends.
+		float core = 1.0 - smoothstep(0.0, 1.0, abs(p.x));
+		float ends = 1.0 - smoothstep(0.42, 1.0, abs(p.y));
+		ALBEDO = vec3(0.60, 0.66, 0.72);
+		a = core * ends * (0.16 + 0.14 * seed);
 	}
 	float light = smoothstep(0.0, 0.60, daylight);
 	ALBEDO *= mix(snow ? 0.19 : 0.14, 1.0, light);

@@ -20,7 +20,8 @@ const SNOW_EMITTER_WIDTH := 46.0
 const EMITTER_WIDTH := 46.0
 const SPLASH_HALF := 13.5
 const FLUX := 12500.0 / (RAIN_LIFETIME * EMITTER_WIDTH * EMITTER_WIDTH)
-const GROUND_SPAWN_RATE := FLUX * 4.0 * SPLASH_HALF * SPLASH_HALF
+# Only a fraction of hits produce a visible crown and ring.
+const GROUND_SPAWN_RATE := FLUX * 4.0 * SPLASH_HALF * SPLASH_HALF * 0.25
 
 static func liquid_amount(rain: float, _snow: float) -> float:
 	# 面板各天气项可叠加：雨与雪同时开启时各自生效，雪不再把雨量乘成 0。
@@ -681,11 +682,11 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 
 	# 地面水花与涟漪
 	if liquid > 0.01:
-		_spawn_accum += liquid * GROUND_SPAWN_RATE * dt
-		var budget := 0
-		while _spawn_accum >= 1.0 and budget < 384:
-			_spawn_accum -= 1.0
-			budget += 1
+		_spawn_accum = minf(32.0, _spawn_accum + liquid * GROUND_SPAWN_RATE * dt)
+		var budget := int(_spawn_accum)
+		_spawn_accum -= budget
+		for hit in budget:
+
 			var x := _focus.x + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
 			var z := _focus.z + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
 			var surf := _surface_at(x, z)
