@@ -3,7 +3,8 @@ extends RefCounted
 ## 中国常见飞鸟图鉴：7 个地理区域、10 个物种。
 ## 数据是主铁路世界投放、独立展台和 B 键图鉴面板共用的唯一来源。
 ## 模型只使用自然羽色；behavior 权重乘以季节/时段活动系数与每只鸟自己的随机数决定下一段动作。
-## 四季数量来自 season_counts（按候鸟迁飞、繁殖、越冬和留鸟集群规律），总数随季节变化。
+## 四季数量由「区域生境 × 物种栖息地亲和度 × 每季丰度 λ」泊松抽样得到（不是写死常量），
+## 因此同一区域换种子/重掷后个体数会变；体形大的涉禽只是低频偶见。候鸟秋季按 flock 参数编队过境。
 
 const REGION_ORDER := ["northeast", "north_china", "yangtze", "south_china", "southwest", "northwest", "tibet"]
 
@@ -13,7 +14,7 @@ const REGIONS := {
 		"short": "东北湿地", "tone": Color(0.80, 0.46, 0.32),
 		"range": "黑龙江、吉林、辽宁及内蒙古东部；冬季南迁至江苏盐城、山东黄河三角洲等湿地。",
 		"description": "湿地辽阔、芦苇连片，是丹顶鹤等大型涉禽的重要繁殖地。",
-		"center_frac": 0.004, "span_half": 46.0, "flight_side": 1.0, "flight_near": 14.0, "flight_far": 58.0, "lateral_center": 36.0, "lateral_half": 22.0,
+		"center_frac": 0.004, "bird_density": 0.85, "habitats": ["wetland", "reedmarsh", "farmland", "grassland"], "span_half": 46.0, "flight_side": 1.0, "flight_near": 14.0, "flight_far": 58.0, "lateral_center": 36.0, "lateral_half": 22.0,
 		"alt_min": 8.0, "alt_max": 22.0, "floor_tone": Color(0.45, 0.52, 0.36),
 	},
 	"north_china": {
@@ -21,7 +22,7 @@ const REGIONS := {
 		"short": "华北平原", "tone": Color(0.78, 0.65, 0.40),
 		"range": "北京、天津、河北、山西、山东、河南等地；多在地势平缓的农田、村庄和城镇绿地活动。",
 		"description": "平原开阔、村落稠密，喜鹊与树麻雀是最贴近日常生活的两种常客。",
-		"center_frac": 0.132, "span_half": 42.0, "flight_side": -1.0, "flight_near": 12.0, "flight_far": 60.0, "lateral_center": -36.0, "lateral_half": 24.0,
+		"center_frac": 0.132, "bird_density": 1.15, "habitats": ["farmland", "village", "urban_park", "woodland_edge", "wetland"], "span_half": 42.0, "flight_side": -1.0, "flight_near": 12.0, "flight_far": 60.0, "lateral_center": -36.0, "lateral_half": 24.0,
 		"alt_min": 4.5, "alt_max": 16.0, "floor_tone": Color(0.62, 0.58, 0.38),
 	},
 	"yangtze": {
@@ -29,7 +30,7 @@ const REGIONS := {
 		"short": "长江中下游", "tone": Color(0.38, 0.64, 0.63),
 		"range": "湖北、湖南、江西、安徽、江苏、浙江、上海及周边；湖泊、水田和河汊纵横。",
 		"description": "水网密布、四季分明，是白鹭、家燕与白头鹎最常见的夏季家园。",
-		"center_frac": 0.268, "span_half": 50.0, "flight_side": 1.0, "flight_near": 13.0, "flight_far": 62.0, "lateral_center": 37.5, "lateral_half": 24.5,
+		"center_frac": 0.268, "bird_density": 1.10, "habitats": ["wetland", "paddy", "lake", "woodland_edge", "urban_park"], "span_half": 50.0, "flight_side": 1.0, "flight_near": 13.0, "flight_far": 62.0, "lateral_center": 37.5, "lateral_half": 24.5,
 		"alt_min": 4.5, "alt_max": 19.0, "floor_tone": Color(0.38, 0.56, 0.47),
 	},
 	"south_china": {
@@ -37,7 +38,7 @@ const REGIONS := {
 		"short": "华南季雨林", "tone": Color(0.30, 0.60, 0.42),
 		"range": "广东、广西、海南、福建南部及香港、澳门；终年温暖，花木繁盛。",
 		"description": "常绿阔叶林与城市绿地交错，体型娇小的叉尾太阳鸟在花丛间穿梭悬停。",
-		"center_frac": 0.412, "span_half": 40.0, "flight_side": -1.0, "flight_near": 10.0, "flight_far": 48.0, "lateral_center": -29.0, "lateral_half": 19.0,
+		"center_frac": 0.412, "bird_density": 0.95, "habitats": ["evergreen_forest", "garden", "urban_park", "coast"], "span_half": 40.0, "flight_side": -1.0, "flight_near": 10.0, "flight_far": 48.0, "lateral_center": -29.0, "lateral_half": 19.0,
 		"alt_min": 2.8, "alt_max": 11.0, "floor_tone": Color(0.28, 0.46, 0.30),
 	},
 	"southwest": {
@@ -45,7 +46,7 @@ const REGIONS := {
 		"short": "西南山地", "tone": Color(0.45, 0.43, 0.67),
 		"range": "四川、重庆、贵州、云南及西藏东南部；山高谷深，森林与灌丛层次丰富。",
 		"description": "山地森林保存完整，红嘴蓝鹊成群滑翔时，长尾是最醒目的标志。",
-		"center_frac": 0.556, "span_half": 44.0, "flight_side": 1.0, "flight_near": 12.0, "flight_far": 58.0, "lateral_center": 35.0, "lateral_half": 23.0,
+		"center_frac": 0.556, "bird_density": 0.80, "habitats": ["mountain_forest", "woodland_edge", "valley_stream"], "span_half": 44.0, "flight_side": 1.0, "flight_near": 12.0, "flight_far": 58.0, "lateral_center": 35.0, "lateral_half": 23.0,
 		"alt_min": 6.5, "alt_max": 21.0, "floor_tone": Color(0.36, 0.43, 0.34),
 	},
 	"northwest": {
@@ -53,7 +54,7 @@ const REGIONS := {
 		"short": "西北湖泊", "tone": Color(0.77, 0.56, 0.32),
 		"range": "新疆、青海北部、甘肃、宁夏、内蒙古西部；大天鹅在湖泊、水库与河湾停歇。",
 		"description": "干旱区里的湖泊与绿洲是候鸟驿站，大天鹅每年春秋沿此迁徙。",
-		"center_frac": 0.694, "span_half": 46.0, "flight_side": -1.0, "flight_near": 15.0, "flight_far": 64.0, "lateral_center": -39.5, "lateral_half": 24.5,
+		"center_frac": 0.694, "bird_density": 0.60, "habitats": ["lake", "riverbend", "oasis", "farmland"], "span_half": 46.0, "flight_side": -1.0, "flight_near": 15.0, "flight_far": 64.0, "lateral_center": -39.5, "lateral_half": 24.5,
 		"alt_min": 7.0, "alt_max": 21.0, "floor_tone": Color(0.66, 0.52, 0.34),
 	},
 	"tibet": {
@@ -61,7 +62,7 @@ const REGIONS := {
 		"short": "青藏高原", "tone": Color(0.48, 0.62, 0.78),
 		"range": "青海、西藏、四川西部、甘肃南部及新疆东南部；繁殖于高原湖沼，部分种群在云贵高原越冬。",
 		"description": "海拔高、空气稀薄，黑颈鹤是唯一终生生活在高原的鹤类。",
-		"center_frac": 0.840, "span_half": 46.0, "flight_side": 1.0, "flight_near": 18.0, "flight_far": 66.0, "lateral_center": 42.0, "lateral_half": 24.0,
+		"center_frac": 0.840, "bird_density": 0.50, "habitats": ["alpine_lake", "marsh_meadow", "river_valley"], "span_half": 46.0, "flight_side": 1.0, "flight_near": 18.0, "flight_far": 66.0, "lateral_center": 42.0, "lateral_half": 24.0,
 		"alt_min": 13.0, "alt_max": 31.0, "floor_tone": Color(0.50, 0.55, 0.54),
 	},
 }
@@ -105,7 +106,7 @@ static func build_species() -> Dictionary:
 		"summary": "体羽雪白、颈尾墨黑，头顶一点朱红。飞行时颈向前伸直、双腿后伸，常以家庭小群缓慢鼓翼。",
 		"marks": ["头顶朱红色裸皮，颈侧与喉部黑色", "白色体羽配黑色飞羽与尾羽", "长颈前伸、长腿后伸，翼展可达 2.4 米"],
 		"behavior": {"cruise": 0.36, "glide": 0.24, "burst": 0.08, "climb": 0.14, "call": 0.18},
-		"season_counts": {"spring": 1, "summer": 3, "autumn": 2, "winter": 0},
+		"regions": ["northeast", "yangtze"], "habitats": ["reedmarsh", "wetland", "marsh_meadow"], "abundance": {"spring": 0.9, "summer": 1.6, "autumn": 2.6, "winter": 0.0}, "abundance_overrides": {"yangtze": {"winter": 1.1}}, "flock": {"seasons": ["autumn"], "style": "vee", "arm_m": 3.0, "back_m": 4.4, "lead_m": 70.0},
 		"season_notes": {"spring": "迁徙过境，成对活动", "summer": "芦苇沼泽繁殖，领域性鸣叫", "autumn": "南迁前集群集结", "winter": "已南迁至沿海湿地，本区不见"},
 		"season_behavior": {"spring": {"climb": 1.35, "call": 1.45}, "summer": {"glide": 1.15, "call": 0.90}, "autumn": {"climb": 1.40, "call": 1.45}},
 		"count": 3, "speed": 9.5, "flap_freq": 1.65, "max_bank": 0.34, "perch": false, "small": false,
@@ -132,7 +133,7 @@ static func build_species() -> Dictionary:
 		"summary": "黑白分明的长尾鸦科鸟类，肩羽与腹部洁白，翅尾在阳光下泛蓝绿金属光。性机警，常成对或小群活动。",
 		"marks": ["头、颈、胸黑色，腹部与肩羽白色", "翅羽和长尾带蓝绿色金属光泽", "尾长接近体长，飞行时呈楔形展开"],
 		"behavior": {"cruise": 0.34, "glide": 0.18, "burst": 0.25, "climb": 0.08, "swoop": 0.05, "perch": 0.10},
-		"season_counts": {"spring": 5, "summer": 5, "autumn": 6, "winter": 7},
+		"regions": ["northeast", "north_china", "yangtze", "south_china", "southwest", "northwest"], "habitats": ["farmland", "village", "urban_park", "woodland_edge", "grassland", "oasis", "river_valley"], "abundance": {"spring": 2.2, "summer": 2.3, "autumn": 2.6, "winter": 3.2},
 		"season_notes": {"spring": "营巢繁殖，枝头鸣叫增多", "summer": "育雏期，频繁往返觅食", "autumn": "幼鸟离巢，小群游荡", "winter": "集群觅食，停歇时间变长"},
 		"season_behavior": {"spring": {"perch": 1.20, "call": 1.30}, "autumn": {"glide": 1.15, "burst": 1.15}, "winter": {"burst": 1.20, "perch": 1.20, "call": 0.80}},
 		"count": 5, "speed": 9.0, "flap_freq": 3.0, "max_bank": 0.62, "perch": true, "small": false,
@@ -159,7 +160,7 @@ static func build_species() -> Dictionary:
 		"summary": "体形小巧的棕褐色麻雀，头顶栗褐、脸颊白而各有一枚黑斑，喉部有黑色小围兜。常结群在地面蹦跳啄食。",
 		"marks": ["头顶栗褐色，耳羽白色中央有一枚黑斑", "喉部黑色小围兜，腹部灰白", "翅上有一道浅色横纹，尾短而略分叉"],
 		"behavior": {"cruise": 0.20, "glide": 0.08, "burst": 0.44, "swoop": 0.06, "perch": 0.22},
-		"season_counts": {"spring": 10, "summer": 11, "autumn": 15, "winter": 18},
+		"regions": ["northeast", "north_china", "yangtze", "south_china", "southwest", "northwest", "tibet"], "habitats": ["farmland", "village", "urban_park", "woodland_edge", "grassland", "oasis", "river_valley"], "abundance": {"spring": 6.5, "summer": 7.0, "autumn": 9.0, "winter": 11.0},
 		"season_notes": {"spring": "求偶鸣叫，灌丛与枝头活跃", "summer": "育雏捕虫，短距飞行频繁", "autumn": "秋收后结群，田边与林缘聚集", "winter": "大群越冬，树冠停歇与短途转移最多"},
 		"season_behavior": {"spring": {"call": 1.50, "perch": 1.15}, "summer": {"burst": 1.15, "swoop": 1.10}, "autumn": {"burst": 1.25, "climb": 1.10}, "winter": {"burst": 1.25, "perch": 1.15, "call": 0.70}},
 		"count": 11, "speed": 7.2, "flap_freq": 5.2, "max_bank": 0.72, "perch": true, "small": true,
@@ -187,7 +188,7 @@ static func build_species() -> Dictionary:
 		"summary": "通体洁白的中型涉禽，嘴黑、腿黑而脚趾鲜黄。飞行时颈部缩成 S 形、双腿向后伸直，鼓翼缓慢而从容。",
 		"marks": ["全身白色，黑色细长嘴与黑色腿", "脚趾鲜黄色，繁殖期枕部有两条细长饰羽", "飞行时颈缩成 S 形，双翅宽圆、鼓翼较慢"],
 		"behavior": {"cruise": 0.36, "glide": 0.22, "burst": 0.10, "climb": 0.08, "swoop": 0.24},
-		"season_counts": {"spring": 3, "summer": 4, "autumn": 3, "winter": 1},
+		"regions": ["northeast", "north_china", "yangtze", "south_china"], "habitats": ["wetland", "paddy", "lake", "coast"], "abundance": {"spring": 1.0, "summer": 1.5, "autumn": 0.9, "winter": 0.3}, "abundance_overrides": {"northeast": {"summer": 0.6}, "south_china": {"winter": 0.6}},
 		"season_notes": {"spring": "浅水产卵场活动，低空掠过水面", "summer": "育雏觅食，水田与湖荡低飞", "autumn": "南迁前分散觅食，滑翔增多", "winter": "少数个体留居温暖水湾，数量最少"},
 		"season_behavior": {"spring": {"swoop": 1.20}, "summer": {"swoop": 1.15, "burst": 1.10}, "autumn": {"glide": 1.15, "swoop": 1.10}, "winter": {"cruise": 1.15, "burst": 0.85}},
 		"count": 4, "speed": 8.2, "flap_freq": 2.75, "max_bank": 0.48, "perch": false, "small": false,
@@ -213,7 +214,7 @@ static func build_species() -> Dictionary:
 		"summary": "背羽钢蓝、额喉栗红、腹面乳白，叉状长尾上带一排白斑。飞行迅速多变，常贴近水面和田野掠飞捕食飞虫。",
 		"marks": ["头顶和背羽深钢蓝色，额与喉栗红色", "腹面乳白，尾下覆羽偏白", "深叉状长尾，两侧尾羽细长如剪"],
 		"behavior": {"cruise": 0.20, "glide": 0.10, "burst": 0.34, "climb": 0.08, "swoop": 0.28},
-		"season_counts": {"spring": 5, "summer": 9, "autumn": 4, "winter": 0},
+		"regions": ["northeast", "north_china", "yangtze", "south_china", "southwest", "northwest"], "habitats": ["farmland", "village", "urban_park", "paddy", "wetland", "oasis", "valley_stream"], "abundance": {"spring": 3.2, "summer": 5.0, "autumn": 2.0, "winter": 0.0},
 		"season_notes": {"spring": "南来筑巢，空中追虫开始增多", "summer": "育雏与捕虫高峰，贴水疾飞", "autumn": "结群准备南迁，爬升与滑翔增多", "winter": "已迁往东南亚，本区不见"},
 		"season_behavior": {"spring": {"burst": 1.10}, "summer": {"burst": 1.20, "swoop": 1.25}, "autumn": {"climb": 1.35, "glide": 1.25, "burst": 1.05}},
 		"count": 9, "speed": 11.5, "flap_freq": 5.0, "max_bank": 0.85, "perch": false, "small": true,
@@ -240,7 +241,7 @@ static func build_species() -> Dictionary:
 		"summary": "羽色橄榄绿，头部乌黑，后枕有一大片醒目的白斑，因此俗称“白头翁”。活泼好动，常在枝头跳跃鸣叫，飞行呈波浪状。",
 		"marks": ["头羽黑色，后枕白色斑块宽大醒目", "背和翅橄榄绿色，飞羽边缘偏黄绿", "腹部灰白，尾羽暗橄榄褐"],
 		"behavior": {"cruise": 0.22, "glide": 0.07, "burst": 0.27, "swoop": 0.10, "perch": 0.34},
-		"season_counts": {"spring": 7, "summer": 6, "autumn": 6, "winter": 7},
+		"regions": ["north_china", "yangtze", "south_china", "southwest"], "habitats": ["woodland_edge", "urban_park", "garden", "farmland", "evergreen_forest", "valley_stream"], "abundance": {"spring": 4.2, "summer": 3.4, "autumn": 3.2, "winter": 4.0},
 		"season_notes": {"spring": "繁殖鸣唱，枝头跳跃频繁", "summer": "育雏期，林缘与公园穿梭", "autumn": "换羽与结群，短距滑翔增多", "winter": "留鸟越冬，集群在常绿灌丛停歇"},
 		"season_behavior": {"spring": {"perch": 1.15, "burst": 1.10}, "summer": {"burst": 1.10, "swoop": 1.10}, "autumn": {"burst": 1.15, "glide": 1.15}, "winter": {"cruise": 1.15, "perch": 1.15}},
 		"count": 6, "speed": 7.6, "flap_freq": 4.2, "max_bank": 0.68, "perch": true, "small": false,
@@ -268,7 +269,7 @@ static func build_species() -> Dictionary:
 		"summary": "体形纤小、嘴细长下弯，雄鸟头背具金属绿色光泽，喉胸暗红，尾端白色而略呈叉状。能在花前快速振翅悬停，也会像蜂鸟一样左右横移。",
 		"marks": ["雄鸟头背墨绿带金属光泽，喉胸暗红色", "腹面橄榄黄，尾羽黑蓝且端部白色", "嘴细长明显下弯，常悬停吸蜜"],
 		"behavior": {"cruise": 0.20, "glide": 0.06, "burst": 0.24, "swoop": 0.10, "hover": 0.40},
-		"season_counts": {"spring": 7, "summer": 6, "autumn": 5, "winter": 6},
+		"regions": ["south_china"], "habitats": ["garden", "evergreen_forest", "urban_park"], "abundance": {"spring": 2.8, "summer": 2.0, "autumn": 1.6, "winter": 2.4},
 		"season_notes": {"spring": "花期访花高峰，悬停吸蜜多", "summer": "炎热时段减少悬停，多在阴凉处巡飞", "autumn": "花期间隙，林缘与花丛间移动", "winter": "华南花期仍盛，访花悬停回升"},
 		"season_behavior": {"spring": {"hover": 1.45, "burst": 1.05}, "summer": {"hover": 0.80, "cruise": 1.10}, "autumn": {"hover": 1.35, "glide": 1.05}, "winter": {"hover": 2.50, "perch": 1.20}},
 		"count": 6, "speed": 5.8, "flap_freq": 9.5, "max_bank": 0.7, "perch": false, "small": true,
@@ -296,7 +297,7 @@ static func build_species() -> Dictionary:
 		"summary": "头颈乌黑、嘴脚朱红，背翅蓝紫，尾羽极长且具白色端斑。飞行时成串的长尾如飘带般起伏，姿态十分飘逸。",
 		"marks": ["头、颈和胸黑色，后颈有一块白色大斑", "背、翅和尾羽蓝紫色，尾端白色", "嘴、脚鲜红，尾羽占体长一半以上"],
 		"behavior": {"cruise": 0.32, "glide": 0.25, "burst": 0.15, "climb": 0.06, "swoop": 0.12, "perch": 0.10},
-		"season_counts": {"spring": 3, "summer": 4, "autumn": 6, "winter": 5},
+		"regions": ["southwest", "yangtze", "south_china", "north_china"], "habitats": ["mountain_forest", "woodland_edge", "valley_stream"], "abundance": {"spring": 1.2, "summer": 1.6, "autumn": 2.6, "winter": 2.2},
 		"season_notes": {"spring": "林缘营巢，短距滑翔巡视", "summer": "育雏期，树冠层活跃", "autumn": "家族群集结，长尾滑翔频繁", "winter": "集群在林间游荡，短途飞行增多"},
 		"season_behavior": {"spring": {"glide": 1.10, "perch": 1.10}, "autumn": {"glide": 1.25, "climb": 1.20, "burst": 1.10}, "winter": {"burst": 1.15, "cruise": 1.10, "glide": 1.10}},
 		"count": 4, "speed": 8.6, "flap_freq": 2.35, "max_bank": 0.55, "perch": true, "small": false,
@@ -324,7 +325,7 @@ static func build_species() -> Dictionary:
 		"summary": "体形硕大的白色天鹅，嘴基黄色并向前延伸成楔形、嘴端黑色。飞行时颈部向前伸直，鼓翼沉稳有力，常排成斜列或 V 字形。",
 		"marks": ["全身洁白，颈部修长", "嘴黑色，基部有大块柠檬黄楔形斑", "腿黑色，翼展可达 2.2 米以上"],
 		"behavior": {"cruise": 0.34, "glide": 0.24, "burst": 0.18, "climb": 0.14, "call": 0.10},
-		"season_counts": {"spring": 5, "summer": 3, "autumn": 7, "winter": 1},
+		"regions": ["northwest", "northeast", "north_china", "tibet", "yangtze"], "habitats": ["lake", "riverbend", "wetland", "farmland"], "abundance": {"spring": 3.2, "summer": 1.2, "autumn": 6.5, "winter": 1.0}, "abundance_overrides": {"northwest": {"autumn": 7.5}, "yangtze": {"winter": 0.8}}, "flock": {"seasons": ["autumn"], "style": "vee", "arm_m": 2.8, "back_m": 4.2, "lead_m": 75.0},
 		"season_notes": {"spring": "北迁过境高峰，队列爬升与鸣叫多", "summer": "少量个体在西北湖泊繁殖", "autumn": "南迁过境高峰，成群滑翔集结", "winter": "少数留在未封冻湖湾，活动偏低"},
 		"season_behavior": {"spring": {"climb": 1.40, "call": 1.45, "glide": 1.10}, "summer": {"glide": 1.15, "call": 0.80, "climb": 0.90}, "autumn": {"climb": 1.40, "call": 1.40, "burst": 1.05}, "winter": {"cruise": 1.20, "burst": 0.80}},
 		"count": 3, "speed": 10.5, "flap_freq": 2.0, "max_bank": 0.38, "perch": false, "small": false,
@@ -352,7 +353,7 @@ static func build_species() -> Dictionary:
 		"summary": "体羽灰白，头颈与飞羽墨黑，眼后有一小块白斑，头顶暗红。飞行时颈腿伸直，常排成“一”字或“人”字队列，鸣声高亢。",
 		"marks": ["头颈黑色，眼后白色小斑，头顶暗红", "体羽灰白，飞羽与尾羽黑色", "嘴黄绿色或暗橄榄色，长腿黑色"],
 		"behavior": {"cruise": 0.36, "glide": 0.26, "burst": 0.10, "climb": 0.14, "call": 0.14},
-		"season_counts": {"spring": 1, "summer": 3, "autumn": 2, "winter": 0},
+		"regions": ["tibet", "southwest"], "habitats": ["alpine_lake", "marsh_meadow", "river_valley"], "abundance": {"spring": 0.7, "summer": 1.4, "autumn": 2.2, "winter": 0.0}, "abundance_overrides": {"southwest": {"winter": 0.9}}, "flock": {"seasons": ["autumn"], "style": "vee", "arm_m": 3.0, "back_m": 4.4, "lead_m": 70.0},
 		"season_notes": {"spring": "北迁返回高原，成对活动", "summer": "高原湖沼繁殖，鸣叫与滑翔", "autumn": "南迁前集结，爬升与鸣叫增多", "winter": "已迁往云贵高原越冬，本区不见"},
 		"season_behavior": {"spring": {"climb": 1.40, "call": 1.40}, "summer": {"glide": 1.10, "call": 1.05}, "autumn": {"climb": 1.40, "call": 1.45}},
 		"count": 3, "speed": 9.2, "flap_freq": 1.72, "max_bank": 0.34, "perch": false, "small": false,
@@ -389,7 +390,9 @@ static func region(id: String) -> Dictionary:
 static func region_species_ids(region_id: String) -> Array:
 	var out: Array = []
 	for sid in SPECIES_ORDER:
-		if String(species(sid).get("region", "")) == region_id:
+		var sp: Dictionary = species(sid)
+		var rg = sp.get("regions", [])
+		if rg is Array and (rg as Array).has(region_id):
 			out.append(sid)
 	return out
 
@@ -405,27 +408,90 @@ static func season_key(season: int) -> String:
 static func season_name(season: int) -> String:
 	return String(SEASON_NAMES[clampi(season, 0, 3)])
 
-## 某物种在指定季节投放的个体数。缺省回退到 count，保证旧数据兼容。
-static func season_count(spec: Dictionary, season: int) -> int:
-	var sc = spec.get("season_counts", {})
-	if sc is Dictionary and (sc as Dictionary).has(season_key(season)):
-		return maxi(0, int((sc as Dictionary)[season_key(season)]))
-	return maxi(0, int(spec.get("count", 0)))
+## 物种在该区域的栖息地匹配度：物种栖息地标签有多少比例能在该区域找到。
+## 0 表示该区域没有它需要的生境，直接不投放；1 表示完全匹配。
+static func habitat_fit(spec: Dictionary, region_id: String) -> float:
+	var tags = spec.get("habitats", [])
+	var region_tags = (REGIONS.get(region_id, {}) as Dictionary).get("habitats", [])
+	if not (tags is Array) or not (region_tags is Array) or (tags as Array).is_empty():
+		return 0.0
+	var hit := 0
+	for t in (tags as Array):
+		if (region_tags as Array).has(t):
+			hit += 1
+	return float(hit) / float((tags as Array).size())
 
-static func season_count_for_id(id: String, season: int) -> int:
-	return season_count(species(id), season)
+## 某区域某季该物种的期望个体数（泊松 λ）：每季丰度 × 区域生境承载力 × 栖息地匹配度。
+static func region_lambda(spec: Dictionary, region_id: String, season: int) -> float:
+	var ab = spec.get("abundance", {})
+	if not (ab is Dictionary):
+		return 0.0
+	var key := season_key(season)
+	var lam := float((ab as Dictionary).get(key, 0.0))
+	var ov = spec.get("abundance_overrides", {})
+	if ov is Dictionary:
+		var pr = (ov as Dictionary).get(region_id, {})
+		if pr is Dictionary and (pr as Dictionary).has(key):
+			lam = float((pr as Dictionary)[key])
+	if lam <= 0.0:
+		return 0.0
+	var dens := float((REGIONS.get(region_id, {}) as Dictionary).get("bird_density", 1.0))
+	return maxf(0.0, lam * dens * habitat_fit(spec, region_id))
 
-static func season_total(season: int) -> int:
-	var n := 0
-	for sid in SPECIES_ORDER:
-		n += season_count(species(sid), season)
-	return n
+static func _standard_normal(rng: RandomNumberGenerator) -> float:
+	var u1 := maxf(rng.randf(), 1e-7)
+	var u2 := rng.randf()
+	return sqrt(-2.0 * log(u1)) * cos(TAU * u2)
+
+## 泊松抽样：同一 λ 每次抽到的个体数不同，重掷种子后种群组成会变。
+static func sample_count(rng: RandomNumberGenerator, lambda: float) -> int:
+	if lambda <= 0.0:
+		return 0
+	if lambda > 24.0:
+		return clampi(int(round(lambda + sqrt(lambda) * _standard_normal(rng))), 0, 40)
+	var l := exp(-lambda)
+	var k := 0
+	var q := 1.0
+	while true:
+		k += 1
+		q *= rng.randf()
+		if q <= l:
+			return k - 1
+	return 0
+
+## 某区域某季的完整种群（物种 -> 个体数）。按真实丰度抽样，不再写死。
+static func region_counts(region_id: String, season: int, rng: RandomNumberGenerator) -> Dictionary:
+	var out: Dictionary = {}
+	for sid in region_species_ids(region_id):
+		out[sid] = sample_count(rng, region_lambda(species(sid), region_id, season))
+	return out
+
+## 候鸟秋季编队：该季是否成队飞行（如大天鹅、丹顶鹤、黑颈鹤的“雁阵”）。
+static func is_flocking(spec: Dictionary, season: int) -> bool:
+	var f = spec.get("flock", {})
+	if not (f is Dictionary):
+		return false
+	var seasons = (f as Dictionary).get("seasons", [])
+	return seasons is Array and (seasons as Array).has(season_key(season))
+
+static func flock_style(spec: Dictionary) -> Dictionary:
+	var f = spec.get("flock", {})
+	return f if f is Dictionary else {}
+
+static func region_season_species(region_id: String, season: int) -> Array:
+	var out: Array = []
+	for sid in region_species_ids(region_id):
+		if region_lambda(species(sid), region_id, season) > 0.0:
+			out.append(sid)
+	return out
 
 static func season_present_species(season: int) -> Array:
 	var out: Array = []
 	for sid in SPECIES_ORDER:
-		if season_count(species(sid), season) > 0:
-			out.append(sid)
+		for rid in REGION_ORDER:
+			if region_lambda(species(sid), rid, season) > 0.0:
+				out.append(sid)
+				break
 	return out
 
 static func season_note(spec: Dictionary, season: int) -> String:

@@ -112,6 +112,13 @@ var _leg_len := 0.1
 var _perch_center_offset := 0.15
 var _collision_radius := 0.5
 var avoid := Vector3.ZERO
+# 候鸟秋季编队（雁阵）：leader 为 0 时是普通个体；跟队者按 _flock_arm/_flock_back 的队位飞行。
+var flock_id := 0
+var _flock_leader: BirdAgent = null
+var _is_flock_leader := false
+var _flock_style: Dictionary = {}
+var _flock_arm := 0.0
+var _flock_back := 0.0
 
 func setup(p_species: Dictionary, p_region: Dictionary, p_arena: Dictionary, p_world, p_seed: int, p_bird_id: int = 0, p_scale_mul: float = 1.0, p_prototype: Node3D = null) -> void:
 	species = p_species
@@ -280,7 +287,9 @@ func _pick_duration(s: int, override: float = -1.0) -> float:
 	var band: Vector2 = DURATIONS.get(s, Vector2(2.0, 4.0))
 	# 三角形分布让时长有随机性又不过分离谱
 	var d := rng.randf_range(band.x, band.y) * 0.65 + rng.randf_range(band.x, band.y) * 0.35
-	return clampf(d, band.x, band.y)
+	if _is_flock_leader:
+		d *= 1.9
+	return clampf(d, band.x, band.y * (1.9 if _is_flock_leader else 1.0))
 
 func _choose_random_target(radius_frac: float = 0.82) -> Vector2:
 	var best := Vector2.ZERO
@@ -407,6 +416,8 @@ func _set_state(new_state: int, forced: bool = false, duration_override: float =
 			_neck_extra = rng.randf_range(0.16, 0.30)
 	if new_state != state:
 		new_state = state
+	if _is_flock_leader and new_state != State.PERCH:
+		_apply_flock_leader_target()
 	state_changes += 1
 	if announce and old != new_state and old >= 0:
 		action_changed.emit(self, old, new_state)
@@ -442,6 +453,86 @@ func force_random_action(duration_override: float = -1.0) -> String:
 	_set_state(chosen, true, duration_override, true)
 	return state_label
 
+## 编队领队：改成长距离巡航/滑翔，负责挑队形前方的航路。
+func make_flock_leader(p_flock_id: int, p_style: Dictionary) -> void:
+	flock_id = p_flock_id
+	_is_flock_leader = true
+	_flock_style = p_style
+	_perched = false
+	_was_perched = false
+	_can_perch = false
+	# 领队从带子中部起飞，保证整个“人”字能落在飞行带里。
+	_u = clampf(_u, -u_half * 0.45, u_half * 0.45)
+	position = local_to_world(_u, _v, _alt)
+	basis = _basis
+	_set_state(State.CRUISE, true, -1.0, false)
+
+## 加入雁阵：左右交替排在领队后方，队形随领队航向转动。
+func join_flock(p_leader: BirdAgent, p_flock_id: int, p_arm: float, p_back: float) -> void:
+	flock_id = p_flock_id
+	_flock_leader = p_leader
+	_flock_arm = p_arm
+	_flock_back = p_back
+	_can_perch = false
+	_perched = false
+	_was_perched = false
+	_taking_off = 0.0
+	if state == State.PERCH:
+		_set_state(State.CRUISE, true, -1.0, false)
+	# 出生即入队：直接摆到队位上，避免整队先花几十秒互相追赶。
+	var axes: Array = p_leader._local_axes_at(p_leader._v)
+	var fw: Vector3 = p_leader._fwd()
+	var fu: float = fw.dot(axes[0])
+	var fv: float = fw.dot(axes[1])
+	var flen: float = sqrt(fu * fu + fv * fv)
+	if flen < 1e-4:
+		fu = 0.0
+		fv = 1.0
+		flen = 1.0
+	fu /= flen
+	fv /= flen
+	_u = clampf(p_leader._u + (-fv) * p_arm - fu * p_back, -u_half * 0.96, u_half * 0.96)
+	_v = clampf(p_leader._v + fu * p_arm - fv * p_back, -v_half * 0.96, v_half * 0.96)
+	_alt = p_leader._alt
+	_vel = p_leader._vel
+	_basis = p_leader._basis
+	position = local_to_world(_u, _v, _alt)
+	basis = _basis
+
+## 跟队每帧：镜像领队的动作与翼频，并把队位换算成世界坐标里的刚性槽位。
+func _update_flock_targets() -> void:
+	var L := _flock_leader
+	if L == null or not is_instance_valid(L) or L == self:
+		_flock_leader = null
+		flock_id = 0
+		return
+	if L.state != state and L.state != State.PERCH:
+		_set_state(L.state, true, -1.0, false)
+		state_elapsed = L.state_elapsed * 0.65
+	_phase = L._phase
+	_freq_mult = L._freq_mult
+	_flap_target = L._flap_target
+	var fwd: Vector3 = L._fwd()
+	var right := Vector3(-fwd.z, 0.0, fwd.x)
+	# 前馈一点领队速度，抵消跟随转向的滞后，队形不会被拉长。
+	var want: Vector3 = L.position + L._vel * (0.18 + 0.055 * _flock_back) + right * _flock_arm - fwd * _flock_back
+	var axes := _local_axes_at(_v)
+	var delta := want - position
+	_tgt_u = clampf(_u + delta.dot(axes[0]), -u_half * 0.96, u_half * 0.96)
+	_tgt_v = clampf(_v + delta.dot(axes[1]), -v_half * 0.96, v_half * 0.96)
+	_tgt_alt = clampf(want.y - ground_height(want.x, want.z), maxf(0.6, alt_min * 0.4), alt_max + 6.0 * arena_scale)
+	_speed_mult = clampf(L._vel.length() / maxf(_base_speed, 0.1), 0.55, 1.85)
+
+## 领队的航路：沿飞行带做一次长距离对角线巡航，到带子一端再折返，整队跟着走。
+func _apply_flock_leader_target() -> void:
+	var lead := float(_flock_style.get("lead_m", 70.0))
+	var toward := -signf(_v) if absf(_v) > 1.0 else 1.0
+	_tgt_v = clampf(_v + toward * lead * rng.randf_range(0.55, 0.95), -v_half * 0.86, v_half * 0.86)
+	if absf(_tgt_v - _v) < lead * 0.35:
+		_tgt_v = clampf(_v - toward * lead * rng.randf_range(0.55, 0.95), -v_half * 0.86, v_half * 0.86)
+	_tgt_u = clampf(rng.randf_range(-0.30, 0.30) * u_half, -u_half * 0.62, u_half * 0.62)
+	_tgt_alt = clampf(_alt + rng.randf_range(-0.8, 1.2), alt_min, alt_max * 0.92)
+
 ## 景物重新生成后把栖枝锚点换成新树；正飞向旧栖枝或停在旧树上的个体改为重新巡游。
 func rebind_perches(p_perches: Array) -> void:
 	perches = p_perches
@@ -461,6 +552,8 @@ func tick(dt: float) -> void:
 	_update_animation(dt)
 
 func _update_motion(dt: float) -> void:
+	if _flock_leader != null and is_instance_valid(_flock_leader):
+		_update_flock_targets()
 	state_elapsed += dt
 	if _perched:
 		if state_elapsed >= state_duration:
@@ -546,13 +639,18 @@ func _update_motion(dt: float) -> void:
 			_vel *= 0.55
 	else:
 		if position.distance_to(target) < maxf(0.65, 1.1 * arena_scale):
-			_set_state(_pick_weighted([state]), false, -1.0, true)
+			if _flock_leader != null and is_instance_valid(_flock_leader):
+				_vel *= 0.92
+			else:
+				_set_state(_pick_weighted([state]), false, -1.0, true)
 			return
 	if state == State.PERCH and state_elapsed > 9.0 * maxf(1.0, arena_scale):
 		# 长时间没能落到栖枝：改为正常巡游，不强行瞬移
 		_set_state(_pick_weighted([State.PERCH]), true, -1.0, true)
 	elif state != State.PERCH and state_elapsed >= state_duration:
-		if state == State.HOVER:
+		if _flock_leader != null and is_instance_valid(_flock_leader):
+			state_elapsed = 0.0
+		elif state == State.HOVER:
 			_set_state(_pick_weighted([State.HOVER]), true, -1.0, true)
 		else:
 			_set_state(_pick_weighted([state]), true, -1.0, true)
@@ -693,5 +791,6 @@ func get_status() -> Dictionary:
 		"id": bird_id, "species_id": species_id, "region_id": region_id, "state": state,
 		"state_key": STATE_KEYS[state], "action": state_label, "perched": _perched,
 		"u": _u, "v": _v, "alt": _alt, "speed": _vel.length(), "changes": state_changes,
+		"flock_id": flock_id, "flock_leader": (_flock_leader.bird_id if _flock_leader != null and is_instance_valid(_flock_leader) else 0),
 		"season": _season, "hour": _hour, "curvilinear": _curvilinear,
 	}

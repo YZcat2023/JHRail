@@ -2,9 +2,13 @@ class_name BirdSystem
 extends Node3D
 ## 飞鸟系统：沿铁路环线划分 7 个区域并投放 10 种共 54 只鸟。
 ## 主世界用 generate(track, field, seed) 接入；独立展台用 generate_custom(defs, seed, floor_y) 接入。
-## 负责：区域空间换算、栖枝实体、邻鸟避让、昼夜/视距裁剪、随机事件记录、B 键图鉴面板。
+## 负责：区域空间换算、栖枝实体、邻鸟避让、昼夜/视距/雨雪裁剪、随机事件记录、B 键图鉴面板。
 
 signal action_logged(event: Dictionary)
+
+## 降水屏蔽阈值：传入的降水强度（max(rain, snow)）超过它即视为正在下雨/下雪，
+## 全群撤场——雨雪天气天上不该有任何鸟；手动雨量/雪量覆盖同样生效。
+const PRECIP_BLOCK := 0.05
 
 var track: TrackPath
 var field: TerrainField
@@ -17,6 +21,8 @@ var _floor_override := 0.0
 var agents: Array = []
 var by_species: Dictionary = {}
 var by_region: Dictionary = {}
+var planned_counts: Dictionary = {}
+var by_flock: Dictionary = {}
 var region_arenas: Dictionary = {}
 var prototypes: Dictionary = {}
 var events: Array = []
@@ -30,6 +36,7 @@ var _capture_ui_hidden := false
 var _last_active_count := 0
 var _last_visible_count := 0
 var _last_daylight := 1.0
+var _last_precip := 0.0
 var paused := false
 var force_active := false
 var season := 1
@@ -121,12 +128,14 @@ func generate_world(p_enable_ui: bool = true) -> void:
 		}
 		var ids: Array = BirdCatalog.region_species_ids(rid)
 		var has_perch := false
-		var counts: Dictionary = {}
+		# 每区按真实丰度（区域生境 × 栖息地匹配 × 季节 λ）抽样，重掷种子后组成会变。
+		var crng := RandomNumberGenerator.new()
+		crng.seed = int(hash("jhrail-bird-count-%d-%s-%d" % [seed_value, rid, season]) & 0x7fffffff) + 1
+		var counts: Dictionary = BirdCatalog.region_counts(rid, season, crng)
+		planned_counts[rid] = counts.duplicate(true)
 		for sid in ids:
 			var spec := BirdCatalog.species(sid)
-			var cnt := BirdCatalog.season_count(spec, season)
-			counts[sid] = cnt
-			if cnt > 0 and bool(spec.get("perch", false)):
+			if int(counts.get(sid, 0)) > 0 and bool(spec.get("perch", false)):
 				has_perch = true
 		if has_perch:
 			var prng := RandomNumberGenerator.new()
@@ -140,6 +149,7 @@ func generate_world(p_enable_ui: bool = true) -> void:
 				arena["perches"] = _build_perches(prng, cpos, ax, az, u_half, v_half, 3, 2.5, 3.8, true)
 		region_arenas[rid] = arena
 		_spawn_agents(rid, arena, counts, _enable_ui, true)
+		_arrange_flocks(rid, counts)
 	_refresh_tree_perch_stats()
 	_stats_printed = true
 	print("[birds] 飞鸟系统就绪 | %s | 种子 %d | 区域 %d | 物种 %d | 个体 %d | 树栖点 %d | 随机状态机(季节/晨昏权重×随机时长×随机目标)" % [BirdCatalog.season_name(season), seed_value, BirdCatalog.REGION_ORDER.size(), by_species.size(), agents.size(), _tree_perch_count])
@@ -208,6 +218,8 @@ func _clear_generated() -> void:
 	agents.clear()
 	by_species.clear()
 	by_region.clear()
+	planned_counts.clear()
+	by_flock.clear()
 	region_arenas.clear()
 	events.clear()
 	if _agents_root != null and is_instance_valid(_agents_root):
@@ -261,6 +273,46 @@ func _spawn_agents(rid: String, arena: Dictionary, counts: Dictionary, per_regio
 			(by_region[rid] as Array).append(a)
 			_next_bird_id += 1
 	_last_active_count = agents.size()
+
+## 秋季候鸟编队：同区同种个体合成一支“人”字雁阵，第 1 只当领队，其余左右交替列队。
+func _arrange_flocks(rid: String, counts: Dictionary) -> void:
+	for sid_key in counts.keys():
+		var sid := String(sid_key)
+		var spec := BirdCatalog.species(sid)
+		if not BirdCatalog.is_flocking(spec, season):
+			continue
+		# 只编配本区域的同种个体，不能把别区的同种鸟拉进同一支队伍。
+		var list: Array = []
+		for a in by_region.get(rid, []):
+			if String((a as BirdAgent).species_id) == sid:
+				list.append(a)
+		if list.size() < 2:
+			continue
+		var style: Dictionary = BirdCatalog.flock_style(spec)
+		var arm := float(style.get("arm_m", 3.4))
+		var back := float(style.get("back_m", 3.0))
+		var leader: BirdAgent = list[0]
+		var flock_id := leader.bird_id
+		leader.make_flock_leader(flock_id, style)
+		for i in range(1, list.size()):
+			var f: BirdAgent = list[i]
+			var rank := int((i + 1) / 2)
+			var side := 1.0 if i % 2 == 1 else -1.0
+			f.join_flock(leader, flock_id, side * arm * float(rank), back * float(rank))
+		by_flock[flock_id] = list.size()
+
+func _flock_bird_count() -> int:
+	var n := 0
+	for k in by_flock.keys():
+		n += int(by_flock[k])
+	return n
+
+## 图鉴用：某区域某季计划投放的个体数（按当前种子抽样结果）。
+func planned_count(region_id: String, species_id: String) -> int:
+	var row = planned_counts.get(region_id, {})
+	if row is Dictionary:
+		return int((row as Dictionary).get(species_id, 0))
+	return 0
 
 func _build_perches(rng: RandomNumberGenerator, center: Vector3, axis_u: Vector3, axis_v: Vector3, u_half: float, v_half: float, count: int, alt_lo: float, alt_hi: float, make_nodes: bool) -> Array:
 	var out: Array = []
@@ -548,13 +600,22 @@ func reseed_random() -> int:
 		generate_world(_enable_ui)
 	return seed_value
 
-func update_system(dt: float, camera_pos: Vector3, daylight: float = 1.0, wind01: float = 0.0, wind_dir: Vector3 = Vector3.ZERO, time_hours: float = 10.0) -> void:
+func update_system(dt: float, camera_pos: Vector3, daylight: float = 1.0, wind01: float = 0.0, wind_dir: Vector3 = Vector3.ZERO, time_hours: float = 10.0, precip01: float = 0.0) -> void:
 	if agents.is_empty():
 		return
 	_last_daylight = daylight
+	_last_precip = precip01
 	_hour = fposmod(time_hours, 24.0)
 	_active_time += dt
 	if paused:
+		_last_visible_count = 0
+		return
+	# 雨/雷雨/雷暴/雪（含手动雨量雪量覆盖）期间全群撤场：与夜间同样处理，雨停后自动恢复。
+	if not force_active and precip01 > PRECIP_BLOCK:
+		for a in agents:
+			var ag0: BirdAgent = a
+			if ag0.visible:
+				ag0.visible = false
 		_last_visible_count = 0
 		return
 	var day_ok := force_active or daylight > 0.18
@@ -567,11 +628,13 @@ func update_system(dt: float, camera_pos: Vector3, daylight: float = 1.0, wind01
 			continue
 		var dist := ag.position.distance_to(camera_pos)
 		var spec := ag.species
+		# 视距按体型分档，但大型鸟不再给到 310 m：那样远处只剩几只白色涉禽，
+		# 会把“偶见”看成“到处都是”。小体型 150 m、中型 210 m、长身大型 235 m。
 		var far := 150.0
 		if not bool(spec.get("small", false)):
-			far = 255.0
+			far = 210.0
 		if String(spec.get("build", "")) == "longbird":
-			far = 310.0
+			far = 235.0
 		var vis := force_active or dist <= far
 		if ag.visible != vis:
 			ag.visible = vis
@@ -585,6 +648,9 @@ func update_system(dt: float, camera_pos: Vector3, daylight: float = 1.0, wind01
 		var a: BirdAgent = visible_list[i]
 		for j in range(i + 1, n):
 			var b: BirdAgent = visible_list[j]
+			# 同一雁阵内部维持编队间距，不做邻鸟互推，否则队形会被推散。
+			if a.flock_id != 0 and a.flock_id == b.flock_id:
+				continue
 			var dv := a.position - b.position
 			var min_d := (a._collision_radius + b._collision_radius) * 0.82
 			var d2 := dv.length_squared()
@@ -684,9 +750,12 @@ func get_live_rows() -> Dictionary:
 		if active == 0:
 			var note := BirdCatalog.season_note(spec, season)
 			summary = ("本季未在本区出现" if note == "" else ("本季未在本区出现 · " + note))
+		var planned := 0
+		for rid in planned_counts.keys():
+			planned += int((planned_counts[rid] as Dictionary).get(sid, 0))
 		out[sid] = {
 			"active": active, "counts": counts, "summary": summary,
-			"planned": BirdCatalog.season_count(spec, season),
+			"planned": planned,
 			"season_note": BirdCatalog.season_note(spec, season),
 		}
 	return out
@@ -704,4 +773,6 @@ func get_stats() -> Dictionary:
 		"tree_perches": _tree_perch_count, "tree_perch_regions": _tree_perch_regions,
 		"perch_nodes": _perch_root.get_child_count() if _perch_root != null and is_instance_valid(_perch_root) else 0,
 		"prototype_triangles": _total_prototype_triangles(), "paused": paused, "force_active": force_active,
+		"flocks": by_flock.size(), "flock_birds": _flock_bird_count(),
+		"precip": _last_precip,
 	}

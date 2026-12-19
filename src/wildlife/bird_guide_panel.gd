@@ -24,6 +24,7 @@ var _close_btn: Button
 var _event_label: Label
 var _live_labels: Dictionary = {}
 var _species_btns: Dictionary = {}
+var _rows_boxes: Dictionary = {}
 var _region_btns: Dictionary = {}
 var _all_btn: Button
 var _cards: Dictionary = {}
@@ -167,7 +168,7 @@ func _build_ui() -> void:
 	title_box.add_child(kicker)
 	_title_label = _label("飞羽图鉴  /  中国常见飞鸟", 27, COL_TEXT)
 	title_box.add_child(_title_label)
-	_subtitle_label = _label("7 个地理区域 · 10 个常见物种 · 每只鸟按权重与自己的随机数选择下一段动作", 12, COL_MUTED)
+	_subtitle_label = _label("7 个地理区域 · 10 个常见物种 · 丰度按生境/季节抽样 · 每只鸟按权重随机选择动作", 12, COL_MUTED)
 	title_box.add_child(_subtitle_label)
 	_seed_label = _label("种子 —", 12, COL_GOLD)
 	_seed_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -180,7 +181,7 @@ func _build_ui() -> void:
 	_reseed_btn = _make_button("重掷随机", 13)
 	_reseed_btn.custom_minimum_size = Vector2(104, 38)
 	_reseed_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_reseed_btn.tooltip_text = "换一套随机种子并重新生成所有飞鸟的位置与动作"
+	_reseed_btn.tooltip_text = "换一套随机种子重新抽样：个体数、位置与动作都会跟着变"
 	_reseed_btn.pressed.connect(_on_reseed_pressed)
 	header.add_child(_reseed_btn)
 	_close_btn = _make_button("✕  返回驾驶", 13, true)
@@ -199,7 +200,14 @@ func _build_ui() -> void:
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 10)
 	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(grid)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# 物种行按实际抽样动态增减，区域多时内容会高于面板：整块放进纵向滚动区，避免溢出。
+	var scroll := ScrollContainer.new()
+	scroll.name = "RegionScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(grid)
+	vbox.add_child(scroll)
 	for rid in BirdCatalog.REGION_ORDER:
 		var card := _build_region_card(rid)
 		grid.add_child(card)
@@ -261,28 +269,12 @@ func _build_region_card(rid: String) -> PanelContainer:
 	habitat.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	habitat.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(habitat)
-	for sid in BirdCatalog.region_species_ids(rid):
-		var sp: Dictionary = BirdCatalog.species(sid)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		v.add_child(row)
-		var sb := _make_button("%s · %d只" % [String(sp.get("name", sid)), int(sp.get("count", 0))], 14)
-		sb.custom_minimum_size = Vector2(142, 30)
-		sb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		sb.tooltip_text = "%s  %s\n%s\n%s\n分布：%s\n点击：让这一种鸟全部随机换动作" % [
-			String(sp.get("name", sid)), String(sp.get("latin", "")), String(sp.get("summary", "")),
-			"辨识：" + _join_marks(sp.get("marks", [])), String(sp.get("range", "")),
-		]
-		sb.pressed.connect(_on_species_pressed.bind(sid))
-		row.add_child(sb)
-		_species_btns[sid] = sb
-		var live := _label("等待数据…", 12, COL_MUTED)
-		live.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		live.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		live.clip_text = true
-		live.tooltip_text = "该物种当前随机动作分布，每 0.25 秒刷新"
-		row.add_child(live)
-		_live_labels[sid] = live
+	# 物种行按当前种子的实际抽样结果动态重建（丰度随区域生境/季节变化，重掷后组成会变）。
+	var rows := VBoxContainer.new()
+	rows.name = "Rows_" + rid
+	rows.add_theme_constant_override("separation", 5)
+	v.add_child(rows)
+	_rows_boxes[rid] = rows
 	_cards[rid] = card
 	return card
 
@@ -330,7 +322,63 @@ func _process(delta: float) -> void:
 		_ui_timer = 0.15
 		refresh_header()
 
+## 按当前区域/季节/种子的实际抽样结果重建所有物种行，避免换季或重掷后残留旧行。
+func _rebuild_rows() -> void:
+	if system == null:
+		return
+	_live_labels.clear()
+	_species_btns.clear()
+	for rid in _rows_boxes.keys():
+		var box: VBoxContainer = _rows_boxes[rid]
+		if box == null or not is_instance_valid(box):
+			continue
+		for ch in box.get_children():
+			box.remove_child(ch)
+			ch.queue_free()
+		var rn := 0
+		var absent: Array = []
+		for sid in BirdCatalog.region_species_ids(String(rid)):
+			var sp: Dictionary = BirdCatalog.species(sid)
+			var cnt := int(system.planned_count(String(rid), sid))
+			if cnt <= 0:
+				absent.append(String(sp.get("name", sid)))
+				continue
+			rn += 1
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			box.add_child(row)
+			var sb := _make_button("%s · %d只" % [String(sp.get("name", sid)), cnt], 14)
+			sb.custom_minimum_size = Vector2(142, 30)
+			sb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			sb.add_theme_color_override("font_color", COL_TEXT if cnt > 0 else COL_MUTED)
+			sb.tooltip_text = "%s  %s\n%s\n%s\n分布：%s\n点击：让这一种鸟全部随机换动作" % [
+				String(sp.get("name", sid)), String(sp.get("latin", "")), String(sp.get("summary", "")),
+				"辨识：" + _join_marks(sp.get("marks", [])), String(sp.get("range", "")),
+			]
+			sb.pressed.connect(_on_species_pressed.bind(sid))
+			row.add_child(sb)
+			if not _species_btns.has(sid):
+				_species_btns[sid] = []
+			(_species_btns[sid] as Array).append(sb)
+			var live := _label("等待数据…", 12, COL_MUTED)
+			live.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			live.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			live.clip_text = true
+			live.tooltip_text = "该物种当前随机动作分布，每 0.25 秒刷新"
+			row.add_child(live)
+			if not _live_labels.has(sid):
+				_live_labels[sid] = []
+			(_live_labels[sid] as Array).append(live)
+		if not absent.is_empty():
+			var note := _label("本季不在此生境：%s" % "、".join(PackedStringArray(absent)), 11, COL_MUTED)
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			box.add_child(note)
+		var rb: Button = _region_btns.get(rid)
+		if rb != null and is_instance_valid(rb):
+			rb.text = "%s  %d 种" % [String(BirdCatalog.region(rid).get("name", rid)), rn]
+
 func refresh_all() -> void:
+	_rebuild_rows()
 	refresh_live()
 	refresh_header()
 	refresh_now()
@@ -344,41 +392,32 @@ func refresh_live() -> void:
 		return
 	var rows: Dictionary = system.get_live_rows()
 	for sid in _live_labels.keys():
-		var l: Label = _live_labels[sid]
-		if l == null or not is_instance_valid(l):
-			continue
 		var row: Dictionary = rows.get(sid, {})
 		var summary := String(row.get("summary", ""))
 		if summary == "":
 			summary = "等待数据…"
-		if l.text != summary:
-			l.text = summary
-		l.add_theme_color_override("font_color", COL_TEXT if int(row.get("active", 0)) > 0 else COL_MUTED)
+		for l in (_live_labels[sid] as Array):
+			if l == null or not is_instance_valid(l):
+				continue
+			if l.text != summary:
+				l.text = summary
+			l.add_theme_color_override("font_color", COL_TEXT if int(row.get("active", 0)) > 0 else COL_MUTED)
 
 func _refresh_season_labels() -> void:
 	if system == null:
 		return
 	var s := clampi(int(system.season), 0, 3)
-	var total_n := 0
+	var rows: Dictionary = system.get_live_rows()
+	var total_n := int(system.agents.size())
+	var species_n := 0
+	var flocks := 0
 	for sid in BirdCatalog.SPECIES_ORDER:
-		var sp: Dictionary = BirdCatalog.species(sid)
-		var cnt := BirdCatalog.season_count(sp, s)
-		total_n += cnt
-		var btn: Button = _species_btns.get(sid, null)
-		if btn != null and is_instance_valid(btn):
-			btn.text = "%s · %d只" % [String(sp.get("name", sid)), cnt]
-			btn.add_theme_color_override("font_color", COL_TEXT if cnt > 0 else COL_MUTED)
-	for rid in _region_btns.keys():
-		var rb: Button = _region_btns[rid]
-		if rb == null or not is_instance_valid(rb):
-			continue
-		var rn := 0
-		for sid in BirdCatalog.region_species_ids(String(rid)):
-			if BirdCatalog.season_count(BirdCatalog.species(sid), s) > 0:
-				rn += 1
-		rb.text = "%s  %d 种" % [String(BirdCatalog.region(rid).get("name", rid)), rn]
+		var row: Dictionary = rows.get(sid, {})
+		if int(row.get("planned", 0)) > 0:
+			species_n += 1
+		flocks += 1 if int(row.get("planned", 0)) >= 2 and BirdCatalog.is_flocking(BirdCatalog.species(sid), s) else 0
 	if _subtitle_label != null and is_instance_valid(_subtitle_label):
-		_subtitle_label.text = "7 个地理区域 · %s %d 个物种 / %d 只 · 按季节与晨昏活动规律随机选择动作" % [BirdCatalog.season_name(s), BirdCatalog.season_present_species(s).size(), total_n]
+		_subtitle_label.text = "7 个地理区域 · %s %d 个物种 / %d 只 · 秋季候鸟编队 %d 支 · 按季节与晨昏活动规律随机选择动作" % [BirdCatalog.season_name(s), species_n, total_n, flocks]
 	if _all_btn != null and is_instance_valid(_all_btn):
 		_all_btn.tooltip_text = "让%s全部 %d 只鸟同时随机换动作" % [BirdCatalog.season_name(s), total_n]
 
