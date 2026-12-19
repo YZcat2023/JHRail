@@ -181,6 +181,8 @@ func _ensure_meshes() -> void:
 				PropMeshFactory.attach_grime(surface_mat)
 				PropMeshFactory.attach_runoff(surface_mat)
 			PropMeshFactory.set_runoff_bounds(mesh)
+			if e["category"] == "building" and mesh is ArrayMesh:
+				preload("res://src/weather/ledge_snow.gd").building(mesh)
 		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
 			var far_mesh = (e["builder_far"] as Callable).call()
 			if far_mesh != null:

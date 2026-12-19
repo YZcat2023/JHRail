@@ -69,6 +69,7 @@ float snow_coat_lift(vec3 lm, vec3 wn) {
 
 #include "res://src/weather/tree_wind.gdshaderinc"
 uniform bool tree_coat = false;
+uniform bool geometry_snow = false;
 void vertex() {
 	vec3 rest_position = VERTEX;
 	if (tree_coat) {
@@ -78,7 +79,7 @@ void vertex() {
 	v_world_normal = wnormal;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	local_m = rest_position * vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
-	if (snow_cover > 0.015) {
+	if (!geometry_snow && snow_cover > 0.015) {
 		float a = snow_coat_lift(local_m, wnormal);
 		float lift_m = a * snow_thickness_m * 0.78;
 		vec3 ln = normalize(NORMAL);
@@ -88,7 +89,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (snow_cover <= 0.015) {
+	if (geometry_snow || snow_cover <= 0.015) {
 		discard;
 	}
 	vec3 wn = normalize(v_world_normal);

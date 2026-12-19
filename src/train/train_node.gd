@@ -95,7 +95,7 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	PropMeshFactory.attach_snow_coat_to_tree(model_root, true)
 	PropMeshFactory.attach_snow_coat_to_tree(trailer_visual, true)
 	if model_loaded:
-		_build_roof_snow()
+		preload("res://src/weather/ledge_snow.gd").locomotive(self, model_root)
 	_setup_plugin_parts()
 	_setup_smoke()
 	if model_loaded:
@@ -1533,89 +1533,3 @@ func _ensure_loco_interior() -> void:
 	_loco_interior.visible = false
 	add_child(_loco_interior)
 	_add_interior_window_panes(_loco_interior)
-# Sample the SS1 hull and headlight barrels in train-local metres once at load.
-func _build_roof_snow() -> void:
-	var surfaces := []
-	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
-		if not (str(mi.name).begins_with(SS1_HULL_PREFIX) or "主灯直筒" in mi.name):
-			continue
-		var tr: Transform3D = mi.transform
-		var parent := mi.get_parent()
-		while parent != self:
-			tr = parent.transform * tr
-			parent = parent.get_parent()
-		surfaces.append([mi.mesh.generate_triangle_mesh(), tr, tr.affine_inverse()])
-	const NX := 87
-	const NZ := 539
-	var heights := PackedFloat32Array()
-	heights.resize(NX * NZ)
-	for j in NZ:
-		for i in NX:
-			var ray := Vector3((i - 43) * 0.04, 5.5, (j - 269) * 0.04)
-			var k := j * NX + i
-			for item in surfaces:
-				var inv: Transform3D = item[2]
-				var hit: Dictionary = item[0].intersect_ray(inv * ray, inv.basis * Vector3.DOWN)
-				if not hit.is_empty():
-					var pt: Vector3 = item[1] * hit.position
-					if pt.y > 4.38:
-						heights[k] = maxf(heights[k], pt.y)
-	# The falloff follows the curved metal, with metre-scale wind scour and smaller scallops.
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var noise := FastNoiseLite.new()
-	noise.seed = 713
-	noise.frequency = 1.85
-	noise.fractal_octaves = 3
-	var shoulder := PackedFloat32Array()
-	shoulder.resize(heights.size())
-	for j in NZ:
-		for i in NX:
-			var k := j*NX+i
-			if heights[k] <= 0.0:
-				continue
-			var x := (i-43)*0.04
-			var z := (j-269)*0.04
-			var irregular := noise.get_noise_2d(x,z) + 0.33*noise.get_noise_2d(3.1*x,3.1*z)
-			var lamp := smoothstep(10.14,10.48,absf(z))*(1.0-smoothstep(0.16,0.31,absf(x)))
-			var lower := 4.455 - lamp*0.073 + irregular*0.106
-			var curve := smoothstep(lower, lower+0.132, heights[k])
-			var rim := minf(1.72-absf(x),10.76-absf(z))
-			var end := smoothstep(0.012+0.054*irregular,0.16+0.088*irregular,rim)
-			shoulder[k] = curve*end*(1.0+irregular*0.16)
-	# Smooth across the lamp transition without moving the zero-depth contact line.
-	for pass_idx in 4:
-		var soft := shoulder.duplicate()
-		for k in range(NX+1, heights.size()-NX-1):
-			if shoulder[k] > 0.0:
-				soft[k] = (4.0*shoulder[k]+shoulder[k-1]+shoulder[k+1]+shoulder[k-NX]+shoulder[k+NX])*0.125
-		shoulder = soft
-	for j in NZ:
-		for i in NX:
-			var k := j*NX+i
-			st.set_uv(Vector2(shoulder[k], 0.0))
-			var grad := Vector4.ZERO
-			for axis in [1, NX]:
-				var a: int = k-axis if k>=axis and heights[k-axis]>0.0 else k
-				var b: int = k+axis if k+axis<heights.size() and heights[k+axis]>0.0 else k
-				var dist := 0.08 if a!=k and b!=k else 0.04
-				var idx := 0 if axis==1 else 1
-				grad[idx] = (heights[b]-heights[a])/dist
-				grad[idx+2] = (shoulder[b]-shoulder[a])/dist
-			st.set_normal(Vector3(-grad.x,1.0,-grad.y).normalized())
-			st.set_uv2(Vector2(grad.z,grad.w))
-			st.add_vertex(Vector3((i-43)*0.04, heights[k]-0.015, (j-269)*0.04))
-			if j > 0 and i > 0 and minf(minf(heights[k], heights[k-1]), minf(heights[k-NX], heights[k-NX-1])) > 0.0:
-				for idx in [k-NX-1,k-NX,k,k-NX-1,k,k-1]:
-					st.add_index(idx)
-	var cap := MeshInstance3D.new()
-	cap.name = "RoofSnow"
-	cap.mesh = st.commit()
-	cap.custom_aabb = AABB(Vector3(-1.8,4.3,-10.8),Vector3(3.6,0.7,21.6))
-	# 车顶积水只挂在真实车体材质（attach_snow_coat_to_tree）的 next_pass 上，贴着车顶几何；
-	# RoofSnow 是独立积雪帽（顶点在车顶下 1.5 cm），不再串水洼层，避免出现错位/重复的水面。
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://src/weather/roof_snow.gdshader")
-	cap.material_override = mat
-	PropMeshFactory.register_snow_material(mat)
-	add_child(cap)
