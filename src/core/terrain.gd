@@ -214,7 +214,7 @@ func set_season(s: int) -> void:
 	season = ns
 	season_base_color = season_base_color_for(ns, ground_type)
 	if material != null:
-		material.albedo_texture = _base_texture_for(ground_type, ns)
+		_apply_ground_maps()
 		material.albedo_color = season_base_color
 	_refresh_season_colors()
 
