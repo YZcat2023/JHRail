@@ -34,7 +34,7 @@ void vertex() {
 			vec2 axis = proj_len > 0.001 ? -projected / proj_len : vec2(0.0, 1.0);
 			vec2 side = vec2(-axis.y, axis.x);
 			float slope = length(INSTANCE_CUSTOM.zw);
-			float w = 0.004 + 0.004 * seed;
+			float w = 0.0035 + 0.003 * seed;
 			float exposure_limit = 0.028 * (2.6 + 3.4 * slope);
 			float h = w + min(exposure_limit, proj_len * (0.042 + 0.030 * seed));
 			vec2 offset = side * (VERTEX.x * w) + axis * (VERTEX.y * h);
@@ -59,11 +59,11 @@ void fragment() {
 		ALBEDO = vec3(0.76, 0.81, 0.86);
 		a *= 0.55 + 0.27 * seed;
 	} else {
-		// Soft shutter streak with tapered ends.
+		// Keep a uniform width and fade only the tips.
 		float core = 1.0 - smoothstep(0.0, 1.0, abs(p.x));
-		float ends = 1.0 - smoothstep(0.42, 1.0, abs(p.y));
+		float ends = 1.0 - smoothstep(0.78, 1.0, abs(p.y));
 		ALBEDO = vec3(0.60, 0.66, 0.72);
-		a = core * ends * (0.16 + 0.14 * seed);
+		a = core * ends * (0.12 + 0.10 * seed);
 	}
 	float light = smoothstep(0.0, 0.60, daylight);
 	ALBEDO *= mix(snow ? 0.19 : 0.14, 1.0, light);
