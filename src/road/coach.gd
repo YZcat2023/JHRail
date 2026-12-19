@@ -6,8 +6,8 @@ const WINDOW := Color("24333c")
 const AMBER := Color("ed902d")
 const RED := Color("b51c26")
 const TOWNS := ["枫汀","星岙","云砚","岚浦","青栖","鹭原","松汐"]
-var batch := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
-var root := MeshInstance3D.new()
+var batch := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
+var root := preload("res://src/road/coach_lights.gd").new()
 var w: float
 var h: float
 var l: float
@@ -314,7 +314,7 @@ func _bowl(s:int,x:float,y:float,r:float,amber:=false):
 			var n:Vector2=p+v*r*section.x
 			var c:=_face(s,m.x,m.y,section.y)
 			var d:=_face(s,n.x,n.y,section.y)
-			quad(prev,last,d,c,tint if section.x>.24 else Color("c1b79b"),3)
+			quad(prev,last,d,c,tint if section.x>.24 else Color("c1b79b"),5 if not amber and r>.05 and section.x<=.21 else 3)
 			prev=c
 			last=d
 
@@ -438,7 +438,7 @@ func fittings():
 		_lamp_strip(s,false)
 		_lamp_strip(s,true)
 		for j in 3:
-			box(Vector3(s*(w-0.34),0.57+j*0.17,l+0.012),Vector3(0.14,0.15,0.03),AMBER if j==2 else RED)
+			box(Vector3(s*(w-0.34),0.57+j*0.17,l+0.012),Vector3(0.14,0.15,0.03),AMBER if j==2 else RED,6 if j==0 else 2)
 		var a := Vector3(s*0.81,1.22,-l-0.026)
 		var b := Vector3(s*0.15,1.38,-l-0.026)
 		quad(a,b,b+Vector3.UP*0.024,a+Vector3.UP*0.024,DARK,2)
@@ -527,7 +527,7 @@ func build(e: Dictionary,rng: RandomNumberGenerator) -> Node3D:
 		st.generate_normals()
 		st.index()
 		if i>=3:
-			st.set_material(_optics(i))
+			st.set_material(_optics(i) if i<5 else root.lamp_material(i==6))
 			st.commit(mesh)
 			continue
 		var mat := ShaderMaterial.new()
@@ -540,6 +540,7 @@ func build(e: Dictionary,rng: RandomNumberGenerator) -> Node3D:
 		st.set_material(mat)
 		st.commit(mesh)
 	root.mesh = mesh
+	root.install(l,h,w,[.736,.805,.877,.806,.786,.714,.654][style])
 	var start := rng.randi_range(0,TOWNS.size()-1)
 	var dest := (start+rng.randi_range(1,TOWNS.size()-1))%TOWNS.size()
 	var company := str(e.get("company",""))
