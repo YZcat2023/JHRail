@@ -32,6 +32,12 @@ func batch(m: Material) -> SurfaceTool:
 	return groups[m]
 
 func box(m: Material, x: float, y: float, z: float, w: float, h: float, d: float, pitch := 0.0) -> void:
+	# Only structural parts: keep bars, glass, equipment and thin trim precise.
+	if m != glass and w >= 1.0 and d >= 0.14 and h >= 0.055 and (h <= 0.65 or h >= 2.0):
+		var edges := preload("res://src/city/city_batch.gd").new()
+		edges.streams["house"] = {"st": batch(m), "mat": m, "color": true}
+		edges.box("house", m, Vector3(x,y,z), Vector3(w,h,d), Basis(Vector3.RIGHT,pitch), Color.WHITE, 1.0 / maxf(w,d))
+		return
 	var b := BoxMesh.new()
 	b.size = Vector3(w,h,d)
 	batch(m).append_from(b,0,Transform3D(Basis(Vector3.RIGHT,pitch),Vector3(x,y,z)))
