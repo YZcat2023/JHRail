@@ -139,7 +139,6 @@ static func sleeper_height(x: float) -> float:
 static func _sleeper_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
 	var sections := SLEEPER_PROFILE.duplicate()
 	for p: Vector2 in SLEEPER_PROFILE:
 		sections.push_front(Vector2(-p.x, p.y))
@@ -153,21 +152,32 @@ static func _sleeper_mesh() -> ArrayMesh:
 			Vector3(x,h,-w), Vector3(x,h,w),
 			Vector3(x,h-0.014,w+0.014), Vector3(x,-0.417,0.15)])
 		if not last.is_empty():
+			# 仅在原有倒角带内插值，宽平面保留面法线。
+			var faces := PackedVector3Array()
 			for j in ring.size():
 				var k := (j + 1) % ring.size()
+				faces.append((ring[k] - ring[j]).cross(ring[j] - last[j]).normalized())
+			for j in ring.size():
+				var k := (j + 1) % ring.size()
+				var n0 := faces[j]
+				var n1 := faces[j]
+				if j == 1 or j == 3:
+					n0 = n0.lerp(faces[j-1], 0.65).normalized()
+					n1 = n1.lerp(faces[j+1], 0.65).normalized()
 				for v: Vector3 in [last[j],ring[j],ring[k],last[j],ring[k],last[k]]:
+					st.set_normal(n0 if v == last[j] or v == ring[j] else n1)
 					st.set_uv(Vector2(v.x, v.z if j == 2 or j == 5 else v.y))
 					st.add_vertex(v)
 		if is_equal_approx(absf(x), 1.30):
 			var cap := ring.duplicate()
 			if x > 0:
 				cap.reverse()
+			st.set_normal(Vector3.RIGHT * signf(x))
 			for j in range(1,ring.size()-1):
 				for v: Vector3 in [cap[0],cap[j],cap[j+1]]:
 					st.set_uv(Vector2(v.z,v.y))
 					st.add_vertex(v)
 		last = ring
-	st.generate_normals()
 	st.generate_tangents()
 	st.index()
 	return st.commit()
