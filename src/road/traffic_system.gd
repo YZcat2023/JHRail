@@ -93,7 +93,7 @@ func update_traffic(delta: float) -> void:
 	var sdt := dt / float(sub)
 	for _i in sub:
 		_step(sdt)
-	sync_visuals()
+	sync_visuals(dt)
 
 func _spawn_agent() -> bool:
 	if network == null or network.lanes.is_empty():
@@ -105,12 +105,14 @@ func _spawn_agent() -> bool:
 		total_len += float(l["length"])
 		if float(l["length"]) >= 16.0 and not visited_lanes.has(k):
 			unvisited.append(k)
+	var entry := library.pick_entry(rng) if library != null else {}
+	var incoming := float(entry.get("target_length_m", 4.2))
 	var chosen := -1
 	var chosen_s := 0.0
 	for _try in 36:
-		# 45% 的补车优先投向尚未驶过的路段，保证所有公路（含短碎石支路）都能得到车流覆盖。
+		# 最后六条优先覆盖，其余 45% 的补车优先投向尚未驶过的路段，保证所有公路（含短碎石支路）都能得到车流覆盖。
 		var li := 0
-		if not unvisited.is_empty() and rng.randf() < 0.45:
+		if not unvisited.is_empty() and (unvisited.size() <= 6 or rng.randf() < 0.45):
 			li = int(unvisited[rng.randi() % unvisited.size()])
 		else:
 			var r := rng.randf() * total_len
@@ -125,7 +127,7 @@ func _spawn_agent() -> bool:
 		var s := rng.randf_range(8.0, maxf(8.5, lane_len - 8.0))
 		var free := true
 		for b in agents:
-			if int(b["lane"]) == li and absf(float(b["s"]) - s) < SPAWN_CLEARANCE + (float(b["length"]) + 4.2) * 0.5:
+			if int(b["lane"]) == li and absf(float(b["s"]) - s) < SPAWN_CLEARANCE + (float(b["length"]) + incoming) * 0.5:
 				free = false
 				break
 		if free:
@@ -134,7 +136,7 @@ func _spawn_agent() -> bool:
 			break
 	if chosen < 0:
 		return false
-	var entry := library.pick_entry(rng) if library != null else {}
+
 	var visual: Node3D = null
 	var model_id := "fallback"
 	if not entry.is_empty():
@@ -299,6 +301,7 @@ func _step(dt: float) -> void:
 				var old_node := str(lane["to_node"])
 				var nl: Dictionary = network.lanes[nxt]
 				_release_bridge_lock(a)
+				a["prev_lane"] = lane_idx
 				a["lane"] = nxt
 				a["s"] = clampf(overshoot, 0.0, maxf(float(nl["length"]) - 0.05, 0.0))
 				a["next_lane"] = -1
@@ -336,22 +339,68 @@ func _drop_agent(idx: int) -> void:
 		models_used[mid] = maxi(int(models_used[mid]) - 1, 0)
 	agents.remove_at(idx)
 
-func sync_visuals() -> void:
+# Round off the junction on the same cubic on both sides of the lane switch.
+func _path_point(a: Dictionary, s: float) -> Vector3:
+	var lane := int(a.lane)
+	var total := float(network.lanes[lane].length)
+	var after := s > total*.5
+	var left := lane if after else int(a.get("prev_lane",-1))
+	var right := int(a.next_lane) if after else lane
+	var offset := s-total if after else s
+	if left >= 0 and right >= 0:
+		var span := minf(9.,.42*minf(network.lanes[left].length,network.lanes[right].length))
+		if absf(offset)<span:
+			var p := network.sample_lane(left,network.lanes[left].length-span)
+			var q := network.sample_lane(right,span)
+			var start: Vector3=p.pos
+			var end: Vector3=q.pos
+			var arm := span*2./3.
+			return start.bezier_interpolate(start+p.tangent*arm,end-q.tangent*arm,end,.5+.5*offset/span)
+	var point := network.sample_lane(lane,s)
+	return point.pos + point.tangent*(s-clampf(s,0,total))
+
+func sync_visuals(dt := 0.0) -> void:
 	if network == null:
 		return
 	for a in agents:
-		var vis = a.get("visual")
-		if vis == null or not is_instance_valid(vis):
+		var vis := a.visual as Node3D
+		if not is_instance_valid(vis):
 			continue
-		var lane_idx := int(a["lane"])
-		var lane: Dictionary = network.lanes[lane_idx]
-		var s := clampf(float(a["s"]), 0.0, float(lane["length"]))
-		var sm := network.sample_lane(lane_idx, s)
-		var tan: Vector3 = sm["tangent"]
-		if tan.length_squared() < 1e-6:
-			tan = Vector3.FORWARD
-		var basis := Basis.looking_at(tan.normalized(), Vector3.UP)
-		(vis as Node3D).transform = Transform3D(basis, sm["pos"] as Vector3)
+		var half := float(vis.get_meta("wheelbase",a.length*.57))*.5
+		var front := _path_point(a,a.s+half)
+		var rear := _path_point(a,a.s-half)
+		var center := _path_point(a,a.s)
+		var dir := rear.direction_to(front)
+		if dir.is_zero_approx():
+			continue
+		var heading := Basis.looking_at(dir,Vector3.UP)
+		var target_y := (front.y+rear.y)*.5
+		var angle := (center-rear).signed_angle_to(front-center,Vector3.UP)
+		var steer := clampf(atan(2.*angle),-.65,.65)
+		if dt>0 and a.has("last_pos"):
+			var old: Vector3=a.last_pos
+			var distance := old.distance_to(center)
+			a.roll = fposmod(a.roll-distance/float(vis.get_meta("wheel_radius",.35)),TAU)
+			heading=vis.basis.slerp(heading,1.-exp(-13.*dt))
+			steer=lerpf(a.steer,steer,1.-exp(-9.*dt))
+			# Critically damped suspension, follow steady slopes without a height lag.
+			var err := vis.position.y-target_y
+			var v: float = float(a.heave)-a.speed*dir.y
+			var c := v+19.*err
+			var decay := exp(-19.*dt)
+			a.heave=(v-19.*c*dt)*decay+a.speed*dir.y
+			target_y+=clampf((err+c*dt)*decay,-.095,.095)
+		else:
+			a.roll=0.
+			a.heave=0.
+		a.last_pos=center
+		a.steer=steer
+		center.y=target_y
+		vis.transform=Transform3D(heading,center)
+		if vis.has_meta("wheel_radius"):
+			for hub in vis.get_children():
+				if hub.name.begins_with("Front") or hub.name.begins_with("Rear"):
+					hub.basis=Basis(Vector3.UP,steer if hub.position.z<0 else 0.)*Basis(Vector3.RIGHT,a.roll)
 
 func get_stats() -> Dictionary:
 	var gravel := 0

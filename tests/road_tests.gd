@@ -336,30 +336,16 @@ func _test_underpasses(net: RoadNetwork) -> void:
 			lane_dip_ok = false
 	ok(lane_dip_ok, "双向车道采样均沿坡道降至桥下路面")
 func _test_vehicle_library() -> void:
-	print("\n[road/vehicles] 写实千禧年代免费素材目录、归一化与 PBR")
+	print("\n[road/vehicles] 客车目录、归一化与 PBR")
 	var lib := RoadVehicleLibrary.new()
 	lib.load_catalog()
 	var sum := lib.catalog_summary()
-	ok(lib.entry_count() == 15, "车辆目录加载 %d 个可用条目（预期 15）" % lib.entry_count())
-	ok((sum["packs"] as Dictionary).size() == 1 and (sum["packs"] as Dictionary).has("mint_cc0"), "素材仅来自 Mint CC0 库，不再混入卡通/概念车")
-	ok(int(sum["warnings"]) == 0, "素材目录无缺失模型或加载警告")
-	var real_ok := true
-	var era_ok := true
-	var tri_ok := true
+	ok(lib.entry_count() == 7 and sum.packs.get("jh_coaches",0)==7, "七款客车全部在库")
+	ok(sum.warnings == 0, "车辆目录无警告")
+	var styles := {}
 	for e in lib.entries:
-		if String(e.get("quality", "")) != "realistic" or String(e.get("license", "")) != "CC0-1.0":
-			real_ok = false
-		if String(e.get("era", "")) not in ["1990s", "2000s"] or String(e.get("year_label", "")) == "":
-			era_ok = false
-		var tri := int(e.get("triangles", 0))
-		if tri < 15000 or tri > 25000:
-			tri_ok = false
-		if not String(e.get("path", "")).begins_with("res://assets/models/road_vehicles/mint/"):
-			real_ok = false
-	ok(real_ok, "15 辆车全部标记为 realistic / CC0-1.0，且仅从 mint/ 目录加载")
-	ok(era_ok, "15 辆车全部带 1990s/2000s 年代标签与 1995–2008 年款区间")
-	ok(tri_ok, "15 辆车的三角面均在 1.5–2.5 万区间，适合交通流批量渲染")
-	# 程序化回退仅作为外部 GLB 加载失败时的兜底，不在目录里参与抽选。
+		styles[e.style] = true
+	ok(styles.size()==7,"七种独立车身配置")
 	var rng := RandomNumberGenerator.new(); rng.seed = 991
 	var fb := lib.build_fallback(rng, "sedan")
 	ok(fb != null and bool(fb.get_meta("vehicle_fallback", false)) and approx(float(fb.get_meta("vehicle_length", 0.0)), 4.45, 0.01), "加载失败兜底模型可生成且长度 4.45 m（仅兜底）")
@@ -379,34 +365,25 @@ func _test_vehicle_library() -> void:
 		var width := float(model.get_meta("vehicle_width", 0.0))
 		var height := float(model.get_meta("vehicle_height", 0.0))
 		max_model_h = maxf(max_model_h, height)
-		if not approx(bb.size.z, length, 0.14) or absf(bb.size.x - width) > 0.22 or width < 1.60 or width > 2.45 or absf(bb.position.y) > 0.12:
+		if not approx(bb.size.z, length, 0.14) or absf(bb.size.x - width - 0.460) > 0.02 or width < 1.60 or width > 2.55 or absf(bb.position.y) > 0.12:
 			all_ok = false
 			print("    bounds mismatch %s: size=(%.2f,%.2f,%.2f) meta=(%.2f,%.2f,%.2f) minY=%.3f" % [String(e["id"]), bb.size.x, bb.size.y, bb.size.z, width, height, length, bb.position.y])
 		if _model_has_pbr(model):
 			pbr_count += 1
 		model.free()
 		tested += 1
-	ok(tested == lib.entry_count() and all_ok, "全部 %d 辆外部 GLB 均可实例化并归一化：车长贴合目标、车宽/车高合理、车底落在地面" % tested)
-	ok(pbr_count == lib.entry_count(), "全部 %d 辆车模型带 baseColor + normal + metallic/roughness PBR 贴图（%d/%d）" % [lib.entry_count(), pbr_count, lib.entry_count()])
+	ok(tested == lib.entry_count() and all_ok, "全部 %d 辆客车 均可实例化并归一化：车长贴合目标、车宽/车高合理、车底落在地面" % tested)
+	ok(pbr_count == lib.entry_count(), "全部 %d 辆车模型带 独立漆面及玻璃材质（%d/%d）" % [lib.entry_count(), pbr_count, lib.entry_count()])
 	var clearance_for_tallest := RoadUnderpass.UNDERSIDE_Y - RoadUnderpass.ROAD_SURFACE_BOTTOM_Y
 	ok(max_model_h > 1.0 and max_model_h + 0.30 < clearance_for_tallest, "最高车辆 %.2f m 加 0.30 m 余量后仍低于框架桥净空 %.2f m" % [max_model_h, clearance_for_tallest])
 
 func _model_has_pbr(node: Node) -> bool:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		var mat: Material = null
-		if mi.material_override != null:
-			mat = mi.material_override
-		elif mi.mesh != null and mi.mesh.get_surface_count() > 0:
-			mat = mi.get_active_material(0)
-		if mat is StandardMaterial3D:
-			var sm := mat as StandardMaterial3D
-			if sm.albedo_texture != null and sm.normal_texture != null and sm.roughness_texture != null:
-				return true
-	for ch in node.get_children():
-		if _model_has_pbr(ch):
-			return true
-	return false
+	var mesh := node as MeshInstance3D
+	if not mesh or mesh.mesh.get_surface_count() < 3:
+		return false
+	var paint := mesh.get_active_material(0) as ShaderMaterial
+	var glass := mesh.get_active_material(1) as ShaderMaterial
+	return paint != null and glass != null and paint.shader != glass.shader
 
 func _test_traffic(net: RoadNetwork) -> void:
 	print("\n[road/traffic] 公路交通仿真、路口占用与断头路消失")
@@ -478,11 +455,11 @@ func _test_traffic(net: RoadNetwork) -> void:
 	ok(float(ts["max_speed"]) <= 17.3 and float(ts["max_speed"]) > 8.0, "最高速度 %.1f m/s 受车种与限速约束" % float(ts["max_speed"]))
 	ok(int(ts["active_locks"]) <= net.nodes.size(), "交叉口占用锁数量有界（%d）" % int(ts["active_locks"]))
 	var used: Dictionary = ts["models_used"] as Dictionary
-	var all_mint := true
+	var all_coaches := true
 	for mid in used.keys():
-		if not str(mid).begins_with("mint_"):
-			all_mint = false
-	ok(all_mint and used.size() >= 8, "交通流实际使用 %d 种写实千禧年代车型，全部来自 Mint 目录、无 fallback 混入" % used.size())
+		if not str(mid).begins_with("jh_"):
+			all_coaches = false
+	ok(all_coaches and used.size() == 7, "交通流实际使用 %d 种写实千禧年代车型，全部来自客车目录、无 fallback 混入" % used.size())
 	# 所有活动车辆都位于车道采样点、模型前向与切线一致，不在断头路终点滞留。
 	var pose_ok := true
 	var terminal_ok := true
@@ -494,10 +471,13 @@ func _test_traffic(net: RoadNetwork) -> void:
 		if vis == null:
 			pose_ok = false
 			continue
-		if vis.position.distance_to(sm["pos"] as Vector3) > 0.08:
+		var curve := rs.traffic._path_point(a,a.s)
+		var offset := vis.position-curve
+		if Vector2(offset.x,offset.z).length()>0.08 or absf(offset.y)>.32 or curve.distance_to(sm.pos)>5.0:
 			pose_ok = false
 		var fwd: Vector3 = -vis.transform.basis.z
-		if fwd.dot((sm["tangent"] as Vector3).normalized()) < 0.90:
+		var tangent := rs.traffic._path_point(a,a.s-.4).direction_to(rs.traffic._path_point(a,a.s+.4))
+		if fwd.dot(tangent) < 0.90:
 			pose_ok = false
 		if net.is_dead_end_node(String(lane["to_node"])):
 			var rem := float(lane["length"]) - float(a["s"])

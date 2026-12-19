@@ -80,6 +80,10 @@ func pick_entry(rng: RandomNumberGenerator, filter_category: String = "") -> Dic
 	return cands[cands.size() - 1]
 
 func instantiate_entry(entry: Dictionary) -> Node3D:
+	if entry.get("kind") == "coach":
+		var bus := preload("res://src/road/coach.gd").new().build(entry, rng)
+		_attach_vehicle_snow(bus)
+		return bus
 	if bool(entry.get("procedural", false)):
 		return build_fallback(rng, String(entry.get("kind", "")))
 	var path := String(entry.get("path", ""))
