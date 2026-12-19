@@ -309,10 +309,11 @@ static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 	_insert_snow_coat(mat, vehicle_beads)
 
 static func _insert_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
-	if not ResourceLoader.exists(SNOW_COAT_SHADER_PATH):
+	var coat_path := "res://src/weather/train_snow_coat.gdshader" if vehicle_beads else SNOW_COAT_SHADER_PATH
+	if not ResourceLoader.exists(coat_path):
 		return
 	var sm := ShaderMaterial.new()
-	sm.shader = load(SNOW_COAT_SHADER_PATH)
+	sm.shader = load(coat_path)
 	sm.set_shader_parameter("snow_cover", 0.0)
 	sm.set_shader_parameter("snow_thickness_m", 0.13)
 	sm.set_shader_parameter("wind_dir", Vector2(1.0, 0.0))

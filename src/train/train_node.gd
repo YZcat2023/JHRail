@@ -1547,12 +1547,11 @@ func _build_roof_snow() -> void:
 		surfaces.append([mi.mesh.generate_triangle_mesh(), tr, tr.affine_inverse()])
 	const NX := 87
 	const NZ := 539
-	const CELL := 0.04
 	var heights := PackedFloat32Array()
 	heights.resize(NX * NZ)
 	for j in NZ:
 		for i in NX:
-			var ray := Vector3((i - 43) * CELL, 5.5, (j - 269) * CELL)
+			var ray := Vector3((i - 43) * 0.04, 5.5, (j - 269) * 0.04)
 			var k := j * NX + i
 			for item in surfaces:
 				var inv: Transform3D = item[2]
@@ -1561,88 +1560,58 @@ func _build_roof_snow() -> void:
 					var pt: Vector3 = item[1] * hit.position
 					if pt.y > 4.38:
 						heights[k] = maxf(heights[k], pt.y)
-	# Measure distance from each sampled roof point to the real silhouette of the
-	# ray-hit mask. Hard-coded hull extents left the snow cap with ruler-straight sides.
-	const EDGE_CAP := 0.56
-	var edge_m := PackedFloat32Array()
-	edge_m.resize(heights.size())
-	edge_m.fill(EDGE_CAP + CELL)
-	for j in NZ:
-		for i in NX:
-			var k := j * NX + i
-			if heights[k] <= 0.0:
-				continue
-			var boundary := i == 0 or i == NX - 1 or j == 0 or j == NZ - 1
-			if not boundary:
-				boundary = heights[k - 1] <= 0.0 or heights[k + 1] <= 0.0 or heights[k - NX] <= 0.0 or heights[k + NX] <= 0.0
-			if boundary:
-				edge_m[k] = 0.0
-	var diagonal := CELL * 1.41421356
-	for j in range(1, NZ - 1):
-		for i in range(1, NX - 1):
-			var k := j * NX + i
-			if heights[k] <= 0.0:
-				continue
-			edge_m[k] = minf(edge_m[k], minf(edge_m[k - 1] + CELL, minf(edge_m[k - NX] + CELL, minf(edge_m[k - NX - 1] + diagonal, edge_m[k - NX + 1] + diagonal))))
-	for j in range(NZ - 2, 0, -1):
-		for i in range(NX - 2, 0, -1):
-			var k := j * NX + i
-			if heights[k] <= 0.0:
-				continue
-			edge_m[k] = minf(edge_m[k], minf(edge_m[k + 1] + CELL, minf(edge_m[k + NX] + CELL, minf(edge_m[k + NX - 1] + diagonal, edge_m[k + NX + 1] + diagonal))))
-	for k in edge_m.size():
-		edge_m[k] = minf(edge_m[k], EDGE_CAP)
-	# Height/contour retention: snow catches on upward-facing roof shelves, while
-	# lamp housings and sloping shoulders keep a lower, field-like support value.
+	# The falloff follows the curved metal, with metre-scale wind scour and smaller scallops.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var noise := FastNoiseLite.new()
 	noise.seed = 713
 	noise.frequency = 1.85
 	noise.fractal_octaves = 3
-	var support := PackedFloat32Array()
-	support.resize(heights.size())
+	var shoulder := PackedFloat32Array()
+	shoulder.resize(heights.size())
 	for j in NZ:
 		for i in NX:
-			var k := j * NX + i
+			var k := j*NX+i
 			if heights[k] <= 0.0:
 				continue
-			var x := (i - 43) * CELL
-			var z := (j - 269) * CELL
-			var irregular := noise.get_noise_2d(x, z) + 0.33 * noise.get_noise_2d(3.1 * x, 3.1 * z)
-			var lamp := smoothstep(10.14, 10.48, absf(z)) * (1.0 - smoothstep(0.16, 0.31, absf(x)))
-			var lower := 4.455 - lamp * 0.073 + irregular * 0.106
-			var curve := smoothstep(lower, lower + 0.132, heights[k])
-			support[k] = clampf(curve * (1.0 + irregular * 0.10), 0.0, 1.0)
-	# Smooth support without moving the sampled contact line.
+			var x := (i-43)*0.04
+			var z := (j-269)*0.04
+			var irregular := noise.get_noise_2d(x,z) + 0.33*noise.get_noise_2d(3.1*x,3.1*z)
+			var lamp := smoothstep(10.14,10.48,absf(z))*(1.0-smoothstep(0.16,0.31,absf(x)))
+			var lower := 4.455 - lamp*0.073 + irregular*0.106
+			var curve := smoothstep(lower, lower+0.132, heights[k])
+			var rim := minf(1.72-absf(x),10.76-absf(z))
+			var end := smoothstep(0.012+0.054*irregular,0.16+0.088*irregular,rim)
+			shoulder[k] = curve*end*(1.0+irregular*0.16)
+	# Smooth across the lamp transition without moving the zero-depth contact line.
 	for pass_idx in 4:
-		var soft := support.duplicate()
-		for k in range(NX + 1, heights.size() - NX - 1):
-			if support[k] > 0.0:
-				soft[k] = (4.0 * support[k] + support[k - 1] + support[k + 1] + support[k - NX] + support[k + NX]) * 0.125
-		support = soft
+		var soft := shoulder.duplicate()
+		for k in range(NX+1, heights.size()-NX-1):
+			if shoulder[k] > 0.0:
+				soft[k] = (4.0*shoulder[k]+shoulder[k-1]+shoulder[k+1]+shoulder[k-NX]+shoulder[k+NX])*0.125
+		shoulder = soft
 	for j in NZ:
 		for i in NX:
-			var k := j * NX + i
-			st.set_uv(Vector2(edge_m[k], support[k]))
+			var k := j*NX+i
+			st.set_uv(Vector2(shoulder[k], 0.0))
 			var grad := Vector4.ZERO
 			for axis in [1, NX]:
-				var a: int = k - axis if k >= axis and heights[k - axis] > 0.0 else k
-				var b: int = k + axis if k + axis < heights.size() and heights[k + axis] > 0.0 else k
-				var dist := 0.08 if a != k and b != k else 0.04
-				var idx := 0 if axis == 1 else 1
-				grad[idx] = (heights[b] - heights[a]) / dist
-				grad[idx + 2] = (support[b] - support[a]) / dist
-			st.set_normal(Vector3(-grad.x, 1.0, -grad.y).normalized())
-			st.set_uv2(Vector2(grad.z, grad.w))
-			st.add_vertex(Vector3((i - 43) * CELL, heights[k] - 0.015, (j - 269) * CELL))
-			if j > 0 and i > 0 and minf(minf(heights[k], heights[k - 1]), minf(heights[k - NX], heights[k - NX - 1])) > 0.0:
-				for idx in [k - NX - 1, k - NX, k, k - NX - 1, k, k - 1]:
+				var a: int = k-axis if k>=axis and heights[k-axis]>0.0 else k
+				var b: int = k+axis if k+axis<heights.size() and heights[k+axis]>0.0 else k
+				var dist := 0.08 if a!=k and b!=k else 0.04
+				var idx := 0 if axis==1 else 1
+				grad[idx] = (heights[b]-heights[a])/dist
+				grad[idx+2] = (shoulder[b]-shoulder[a])/dist
+			st.set_normal(Vector3(-grad.x,1.0,-grad.y).normalized())
+			st.set_uv2(Vector2(grad.z,grad.w))
+			st.add_vertex(Vector3((i-43)*0.04, heights[k]-0.015, (j-269)*0.04))
+			if j > 0 and i > 0 and minf(minf(heights[k], heights[k-1]), minf(heights[k-NX], heights[k-NX-1])) > 0.0:
+				for idx in [k-NX-1,k-NX,k,k-NX-1,k,k-1]:
 					st.add_index(idx)
 	var cap := MeshInstance3D.new()
 	cap.name = "RoofSnow"
 	cap.mesh = st.commit()
-	cap.custom_aabb = AABB(Vector3(-1.8, 4.3, -10.8), Vector3(3.6, 0.7, 21.6))
+	cap.custom_aabb = AABB(Vector3(-1.8,4.3,-10.8),Vector3(3.6,0.7,21.6))
 	# 车顶积水只挂在真实车体材质（attach_snow_coat_to_tree）的 next_pass 上，贴着车顶几何；
 	# RoofSnow 是独立积雪帽（顶点在车顶下 1.5 cm），不再串水洼层，避免出现错位/重复的水面。
 	var mat := ShaderMaterial.new()
