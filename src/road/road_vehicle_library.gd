@@ -49,6 +49,9 @@ func load_catalog() -> void:
 		e["weight"] = maxf(float(e.get("weight", 1.0)), 0.01)
 		e["target_length_m"] = maxf(float(e.get("target_length_m", 4.5)), 2.5)
 		entries.append(e)
+	for model in preload("res://src/road/period_vehicles.gd").entries():
+		if model.category not in ["cycle", "farm"]:
+			entries.append(model)
 
 func entry_count() -> int:
 	return entries.size()
@@ -80,6 +83,10 @@ func pick_entry(rng: RandomNumberGenerator, filter_category: String = "") -> Dic
 	return cands[cands.size() - 1]
 
 func instantiate_entry(entry: Dictionary) -> Node3D:
+	if entry.get("kind") == "period":
+		var vehicle := preload("res://src/road/period_vehicles.gd").new().build(int(entry.style), rng, true)
+		_attach_vehicle_snow(vehicle)
+		return vehicle
 	if entry.get("kind") == "coach":
 		var bus := preload("res://src/road/coach.gd").new().build(entry, rng)
 		_attach_vehicle_snow(bus)
