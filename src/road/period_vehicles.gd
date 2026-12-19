@@ -220,6 +220,10 @@ func car(i:int,p:Array):
 			for s in [-1.,1.]:
 				var m := Vector3(s,1,1)
 				for j in row.size()-1:
+					# The shoulder ends at vertex 11. Only the bonnet and boot
+					# should span the full width at the window sill.
+					if j>=11 and prev[0].z>=p[4]-.0001 and z<=p[7]+.0001:
+						continue
 					var color := paint.lerp(MUD,age*rand.randf_range(.32,.68)) if j==0 else paint
 					if i==0 and j==1:
 						color=paint.lerp(MUD,age*.14)
@@ -256,6 +260,19 @@ func car(i:int,p:Array):
 		rod(mirror,mirror-Vector3(.16*s,.065,0),.026,dark,2)
 		box(mirror,Vector3(.165,.098,.083),bumper)
 		box(mirror+Vector3(0,0,.046),Vector3(.16,.087,.006),STEEL,1)
+	var front:float=p[4]
+	var rear:float=p[7]
+	var cabin_mid:=(front+rear)*.5
+	var cabin_depth:=rear-front
+	var trim:=Color("333537")
+	var inside:=w-.073
+	box(Vector3(0,.532,cabin_mid),Vector3(inside*2,.042,cabin_depth),trim)
+	for side in [-1.,1.]:
+		box(Vector3(side*inside,(belt+.519)*.5,cabin_mid),Vector3(.033,belt-.519,cabin_depth),trim)
+		for seat_z in ([.164,.936] if i==0 else [p[5]+.43,.5,1.53] if van else [p[5]+.43,.911]):
+			box(Vector3(side*inside*.5,belt-.25,seat_z-.144),Vector3(inside*.57,.123,.414),Color("525457"))
+	for end_z in [front,rear]:
+		box(Vector3(0,(belt+.519)*.5,end_z),Vector3(inside*2,belt-.519,.024),trim)
 	if i!=0:
 		cabin(p,w,h,belt,van,i)
 		fascia(i,w,l,axle+r+.07,belt)
