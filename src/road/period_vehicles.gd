@@ -1026,12 +1026,12 @@ func long_nose(face:float,cab:float,axle:float,sill:float):
 	box(front+Vector3.BACK*.008,Vector3(.837,.268,.023),inset)
 	box(front+Vector3.FORWARD*.016,Vector3(.808,.102,.023),ivory)
 	# Cast grille lettering, built into the same trim surface.
-	var letters:=[[7,2,2,2,6],[7,2,2,2,7],[7,4,6,4,7],[7,4,6,4,4],[7,4,6,4,7],[5,7,7,7,5],[7,4,5,5,7]]
+	var letters:=[[7,2,2,2,6],[7,2,2,2,7],[7,4,6,4,7],[7,4,6,4,4],[2,5,7,5,5],[5,7,7,7,5],[7,4,5,5,7]]
 	for i in letters.size():
 		for y in 5:
 			for x in 3:
 				if letters[i][y] & (4>>x):
-					box(front+Vector3((i*4+x-13)*.027,(2-y)*.016,-.031),Vector3(.027,.016,.008),BLACK)
+					box(front+Vector3((13-i*4-x)*.027,(2-y)*.016,-.031),Vector3(.027,.016,.008),BLACK)
 	for j in 15:
 		box(Vector3(.105*j-.735,1.565,face+.017),Vector3(.094,.074,.018),inset)
 	for side in [-1.,1.]:
@@ -1052,6 +1052,7 @@ func long_nose(face:float,cab:float,axle:float,sill:float):
 			for k in range(1,11):
 				var a:=k*PI/20
 				row.append(Vector3(w-.165+.165*cos(a),y-.165+.165*sin(a),z))
+			row.append(Vector3(.675,y+.012,z))
 			row.append(Vector3(.51,y+.028,z))
 			row.append(Vector3(0,y+.048,z))
 			var m:=Vector3(side,1,1)
@@ -1060,7 +1061,9 @@ func long_nose(face:float,cab:float,axle:float,sill:float):
 				var b:Vector3=row[k+1]*m
 				if j==0:
 					var anchor:=Vector3(0,.939,z0)
+					flat_face=true
 					quad(a,b,anchor,a,paint,0,Vector3.FORWARD)
+					flat_face=false
 				else:
 					quad(previous[k]*m,previous[k+1]*m,b,a,paint,0,n+Vector3.UP*(1 if k>0 else 0))
 			previous=row
