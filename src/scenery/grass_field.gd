@@ -59,6 +59,17 @@ var _layer_meta: Array[Dictionary] = []
 var _grass_region := ""
 var _grass_species: Array = []
 
+## 手绘草区：每组草层一个独立 OpenGrass 节点，mask 只在该组画过的圆区里有密度；
+## keep_clear 是橡皮留下的永久禁植区，草也一并让开。
+var painted_groups: Array = []
+var painted_zones: Array = []
+var painted_clear: Array = []
+var _painted_nodes: Array[OpenGrass3D] = []
+var _painted_bases: Array = []
+var _painted_role: Array = []
+const PAINTED_MASK_SIZE := 512
+const PAINTED_GROUP_MAX := 4
+
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY) -> void:
 	field = p_field
@@ -84,11 +95,13 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 	_set_quality(p_quality if QUALITIES.has(p_quality) else DEFAULT_QUALITY)
 	_rebuild_textures()
 	_apply_look()
+	_rebuild_painted_grass()
 
 func refresh_terrain(p_field: TerrainField, p_pads: Array = []) -> void:
 	field = p_field
 	pads = p_pads if p_pads != null else []
 	_rebuild_textures()
+	_rebuild_painted_grass()
 
 func set_quality(p_quality: String) -> void:
 	if not QUALITIES.has(p_quality):
@@ -151,6 +164,10 @@ func get_stats() -> Dictionary:
 		"mix": _grass_species.duplicate(),
 		"layer_count": layers.size(),
 		"layers": layers,
+		"painted_layers": _painted_nodes.size(),
+		"painted_zones": painted_zones.size(),
+		"painted_groups": painted_groups.size(),
+		"keep_clear": painted_clear.size(),
 	}
 
 ## 区域草层混合：layers 来自 regional_flora 的 grass_layers（最多 3 层，空数组恢复默认草甸）。
@@ -236,6 +253,183 @@ func _clear_extra_layers() -> void:
 	_layer_nodes.clear()
 	_layer_bases.clear()
 
+## 手绘草区刷新入口：zones 来自线路文档 vegetation.grass，groups 是用户草组，
+## clear 是擦除留下的永久禁植区；每组最多取 3 种草（OpenGrass 一层一种）。
+func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
+	painted_zones = zones if zones != null else []
+	painted_groups = groups if groups != null else []
+	painted_clear = clear if clear != null else []
+	_rebuild_painted_grass()
+
+func _clear_painted_nodes() -> void:
+	for node in _painted_nodes:
+		if node != null and is_instance_valid(node):
+			if node.get_parent() == self:
+				remove_child(node)
+			node.queue_free()
+	_painted_nodes.clear()
+	_painted_bases.clear()
+	_painted_role.clear()
+
+func _rebuild_painted_grass() -> void:
+	_clear_painted_nodes()
+	if open_grass == null or field == null:
+		return
+	if painted_zones.is_empty() or painted_groups.is_empty():
+		return
+	var height_ready := _height_tex != null
+	var built_groups := 0
+	for g in painted_groups:
+		if built_groups >= PAINTED_GROUP_MAX:
+			break
+		if not (g is Dictionary):
+			continue
+		var gd: Dictionary = g
+		if String(gd.get("kind", "grass")) != "grass":
+			continue
+		var gid := String(gd.get("id", ""))
+		var members: Array = gd.get("members", [])
+		var has_zone := false
+		for z in painted_zones:
+			if z is Dictionary and String((z as Dictionary).get("group", "")) == gid:
+				has_zone = true
+				break
+		if not has_zone or members.is_empty():
+			continue
+		var mask_tex := _build_painted_mask(gid)
+		var used := 0
+		for m in members:
+			if used >= 3:
+				break
+			if not (m is Dictionary):
+				continue
+			var preset := String(m.get("id", ""))
+			if not OpenGrassPresets.GRASSES.has(preset):
+				continue
+			var node := OpenGrass3D.new()
+			node.name = "PaintedGrass_%s" % preset
+			add_child(node)
+			_configure_grass_node(node, preset, {}, false)
+			node.density_scale = clampf(float(m.get("abundance", 1.0)) * 0.6, 0.05, 2.0)
+			node.trails = false
+			node.horizon_culling = false
+			node.blade_horizon_culling = false
+			node.terrain_rect = HEIGHT_RECT
+			node.height_scale = _height_scale
+			node.heightmap = _height_tex
+			node.mask = mask_tex
+			node.mask_rect = MASK_RECT
+			_apply_node_quality(node)
+			var qscale := 0.55
+			if OpenGrassPresets.QUALITY.has(quality):
+				qscale = float((OpenGrassPresets.QUALITY[quality] as Array)[0])
+			node.density_scale = clampf(float(m.get("abundance", 1.0)) * 0.6 * (qscale / 0.55), 0.03, 2.0)
+			node.visible = quality != "off"
+			_painted_nodes.append(node)
+			_painted_bases.append({
+				"root_color": node.root_color, "tip_color": node.tip_color, "dry_color": node.dry_color,
+				"dryness": node.dryness, "head_color": node.head_color, "head_color_2": node.head_color_2,
+			})
+			_painted_role.append({"group": gid, "preset": preset, "abundance": float(m.get("abundance", 1.0))})
+			used += 1
+		if used > 0:
+			built_groups += 1
+	_apply_painted_look(_last_w(), _snow_cover)
+
+func _last_w() -> float:
+	if _weather_key == "":
+		return 0.0
+	var parts := _weather_key.split(":")
+	if parts.size() >= 1:
+		return clampf(float(parts[0]), 0.0, 1.0)
+	return 0.0
+
+## 单组草区的密度遮罩：圆内按密度、边缘 22% 平滑收边；轨道道砟走廊、公路、建筑地基与禁植区都让开。
+func _build_painted_mask(group_id: String) -> ImageTexture:
+	var n := PAINTED_MASK_SIZE
+	var buf := PackedFloat32Array()
+	buf.resize(n * n)
+	buf.fill(0.0)
+	var sx := MASK_RECT.size.x / float(n)
+	var sz := MASK_RECT.size.y / float(n)
+	var ox := MASK_RECT.position.x
+	var oz := MASK_RECT.position.y
+	for z in painted_zones:
+		if not (z is Dictionary):
+			continue
+		var zd: Dictionary = z
+		if String(zd.get("group", "")) != group_id:
+			continue
+		var cx := float(zd.get("x", 0.0))
+		var cz := float(zd.get("z", 0.0))
+		var r := maxf(float(zd.get("r", 4.0)), 1.0)
+		var dens := clampf(float(zd.get("density", 0.5)), 0.02, 1.0)
+		var x0 := maxi(0, int(floor((cx - r - ox) / sx)))
+		var x1 := mini(n - 1, int(ceil((cx + r - ox) / sx)))
+		var z0 := maxi(0, int(floor((cz - r - oz) / sz)))
+		var z1 := mini(n - 1, int(ceil((cz + r - oz) / sz)))
+		var soft := 0.22
+		for iz in range(z0, z1 + 1):
+			var wz := oz + (float(iz) + 0.5) * sz
+			var rowz := (wz - cz) * (wz - cz)
+			for ix in range(x0, x1 + 1):
+				var wx := ox + (float(ix) + 0.5) * sx
+				var dx := (wx - cx) * (wx - cx)
+				var dist := sqrt(dx + rowz)
+				if dist > r:
+					continue
+				var k := 1.0
+				if dist > r * (1.0 - soft):
+					k = (r - dist) / (r * soft)
+				var v := dens * k
+				var idx := iz * n + ix
+				if v > buf[idx]:
+					buf[idx] = v
+	for c in painted_clear:
+		if not (c is Dictionary):
+			continue
+		var cd: Dictionary = c
+		var ccx := float(cd.get("x", 0.0))
+		var ccz := float(cd.get("z", 0.0))
+		var cr := maxf(float(cd.get("r", 6.0)), 1.0)
+		var cx0 := maxi(0, int(floor((ccx - cr - ox) / sx)))
+		var cx1 := mini(n - 1, int(ceil((ccx + cr - ox) / sx)))
+		var cz0 := maxi(0, int(floor((ccz - cr - oz) / sz)))
+		var cz1 := mini(n - 1, int(ceil((ccz + cr - oz) / sz)))
+		for iz2 in range(cz0, cz1 + 1):
+			var wz2 := oz + (float(iz2) + 0.5) * sz
+			for ix2 in range(cx0, cx1 + 1):
+				var wx2 := ox + (float(ix2) + 0.5) * sx
+				if Vector2(wx2 - ccx, wz2 - ccz).length() <= cr:
+					buf[iz2 * n + ix2] = 0.0
+	var bytes := PackedByteArray()
+	bytes.resize(n * n)
+	for iz3 in n:
+		var wz3 := oz + (float(iz3) + 0.5) * sz
+		for ix3 in n:
+			var idx3 := iz3 * n + ix3
+			var v := buf[idx3]
+			if v <= 0.0:
+				continue
+			var wx3 := ox + (float(ix3) + 0.5) * sx
+			var d := field.distance_to_track(wx3, wz3)
+			v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, d)
+			if v > 0.0 and road_mask_query.is_valid():
+				v *= clampf(float(road_mask_query.call(wx3, wz3)), 0.0, 1.0)
+			if v > 0.0 and not pads.is_empty():
+				for pad in pads:
+					var pd: Dictionary = pad
+					var pdx := wx3 - float(pd.get("x", 0.0))
+					var pdz := wz3 - float(pd.get("z", 0.0))
+					var pr := float(pd.get("radius", 3.0))
+					var prr := pr + float(pd.get("blend", 7.0)) * 0.8
+					var pdist := sqrt(pdx * pdx + pdz * pdz)
+					if pdist < prr:
+						v *= smoothstep(pr * 0.92, prr, pdist)
+			bytes[idx3] = int(round(clampf(v, 0.0, 1.0) * 255.0))
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
+	return ImageTexture.create_from_image(img)
+
 ## 真实天气风：strength01 为 0..1 的风力，dir 为世界 (x, z) 方向。
 ## 只在数值有变化时写入，避免每帧把 OpenGrass 的 look 置脏。
 func set_wind(strength01: float, dir: Vector2) -> void:
@@ -249,6 +443,11 @@ func set_wind(strength01: float, dir: Vector2) -> void:
 		_wind_dir = d
 		# 无风也留一点轻微摆动；雷暴（wind≈0.95）时接近满幅
 		for node in _layer_nodes:
+			if node == null:
+				continue
+			node.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
+			node.wind_direction = d
+		for node in _painted_nodes:
 			if node == null:
 				continue
 			node.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
@@ -348,7 +547,48 @@ func _apply_look() -> void:
 		node.head_color = head_base
 		node.head_color_2 = head2_base
 		node.dryness = dry_val
+	_apply_painted_look(w, sn)
 	_push_snow_uniforms()
+
+func _apply_painted_look(w: float, sn: float) -> void:
+	var snow_col := Color(0.80, 0.85, 0.93)
+	for i in _painted_nodes.size():
+		var node := _painted_nodes[i]
+		if node == null or i >= _painted_bases.size():
+			continue
+		var base: Dictionary = _painted_bases[i]
+		var root_base: Color = base["root_color"]
+		var tip_base: Color = base["tip_color"]
+		var dry_base: Color = base["dry_color"]
+		var head_base: Color = base["head_color"]
+		var head2_base: Color = base["head_color_2"]
+		var dry_val := float(base["dryness"])
+		if _season == 2:
+			root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
+			tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
+			dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
+			head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
+			head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
+			dry_val = lerpf(dry_val, 0.92, 0.85)
+		elif _season == 3:
+			root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
+			tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
+			dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
+			head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
+			head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
+			dry_val = lerpf(dry_val, 0.95, 0.85)
+		if w > 0.0 or sn > 0.0:
+			root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
+			tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
+			dry_base = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+			head_base = head_base.darkened(0.08 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
+			head2_base = head2_base.darkened(0.08 * w).lerp(snow_col.darkened(0.18), sn * 0.45)
+		node.root_color = root_base
+		node.tip_color = tip_base
+		node.dry_color = dry_base
+		node.head_color = head_base
+		node.head_color_2 = head2_base
+		node.dryness = dry_val
 
 ## 把积雪量 / 雪厚写进 OpenGrass 的 grass.gdshader（JHRail 追加的 snow_cover / snow_thickness_m uniform）。
 func _push_snow_uniforms() -> void:
@@ -356,7 +596,10 @@ func _push_snow_uniforms() -> void:
 		return
 	_ensure_layer_nodes()
 	var any_missing := false
-	for node in _layer_nodes:
+	var all_nodes: Array = []
+	all_nodes.append_array(_layer_nodes)
+	all_nodes.append_array(_painted_nodes)
+	for node in all_nodes:
 		if node == null:
 			continue
 		var mat := node.get("_material") as ShaderMaterial
@@ -395,6 +638,8 @@ func _set_quality(p_quality: String) -> void:
 		return
 	_ensure_layer_nodes()
 	for node in _layer_nodes:
+		_apply_node_quality(node)
+	for node in _painted_nodes:
 		_apply_node_quality(node)
 
 func _rebuild_textures() -> void:

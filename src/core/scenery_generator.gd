@@ -32,6 +32,8 @@ var catalog: Dictionary = {}
 var active_region: String = ""
 var chunks: Array = []
 var manual_placements: Array = []
+## 擦除留下的永久禁植区（世界坐标圆）：自动散布的树/灌木不再落进这些圆。
+var keep_clear: Array = []
 var building_pads: Array = []
 var rain_eaves: Array = []
 var layout_signature: String = ""
@@ -131,6 +133,7 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	near_density_scale = clampf(float(p_overrides.get("near_density", 1.0)), 0.0, 2.5)
 	prop_weights = p_overrides.get("weights", {}) if p_overrides.get("weights", {}) is Dictionary else {}
 	manual_placements = p_overrides.get("manual", [])
+	keep_clear = p_overrides.get("keep_clear", []) if p_overrides.get("keep_clear", []) is Array else []
 	_ensure_meshes()
 	catalog_fingerprint = _fingerprint()
 	var n_chunks := maxi(int(ceil(track.length / chunk_len)), 4)
@@ -336,7 +339,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 						if (hxz as Vector2).distance_to(wxz) < 11.0:
 							blocked = true
 							break
-				if blocked or field.slope_at(wp.x, wp.z) > 0.62 or field.is_cut_face(wp.x, wp.z):
+				if blocked or field.slope_at(wp.x, wp.z) > 0.62 or field.is_cut_face(wp.x, wp.z) or _in_keep_clear(wp.x, wp.z):
 					continue
 				wp.y = field.height_at(wp.x, wp.z) - 0.08
 				var tt := _weighted_pick(rng, tree_ids)
@@ -370,7 +373,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 					if (hxz as Vector2).distance_to(sxz) < 11.0:
 						blk = true
 						break
-			if blk or field.slope_at(sp.x, sp.z) > 0.66 or field.is_cut_face(sp.x, sp.z):
+			if blk or field.slope_at(sp.x, sp.z) > 0.66 or field.is_cut_face(sp.x, sp.z) or _in_keep_clear(sp.x, sp.z):
 				continue
 			sp.y = field.height_at(sp.x, sp.z) - 0.08
 			var st := _weighted_pick(rng, tree_ids)
@@ -483,6 +486,18 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var sc = (xf as Transform3D).basis.get_scale().x
 			sig_parts.append("%s:%.2f,%.2f,%.2f,%.2f" % [String(t), o.x, o.y, o.z, sc])
 	return {"index": ci, "start_s": s0, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true, "litter_count": litter_xf.size(), "litter_mat": litter_mat}
+
+func _in_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
+	if keep_clear.is_empty():
+		return false
+	for c in keep_clear:
+		if not (c is Dictionary):
+			continue
+		var cd: Dictionary = c
+		var r := float(cd.get("r", 6.0)) + extra
+		if Vector2(x - float(cd.get("x", 0.0)), z - float(cd.get("z", 0.0))).length() <= r:
+			return true
+	return false
 
 func _is_deciduous(id: String) -> bool:
 	if not catalog.has(id):

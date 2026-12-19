@@ -1,0 +1,409 @@
+class_name VegetationBrush
+extends Node3D
+## 绿植画刷：在主视角里直接对地表作画。
+## 模式（doc.vegetation.tool.mode）：
+##   tree_brush  —— 按所选树种或「组」（组内成员按丰度加权）在笔画范围内随机撒树/灌木；
+##   tree_single —— 单击种下所选树种的单株；
+##   grass_brush —— 按所选草种或「草组」画出草区（OpenGrass 按组生成独立草层）；
+##   erase       —— 删掉圆内手植树木与草区，并把坐标记成永久禁植区（自动散布也不再进这里）。
+## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；作画时相机仍可右键转动、滚轮缩放。
+
+signal changed(reason: String)
+signal status(text: String)
+
+const TREE_MIN_DIST := 7.0      # 距轨心小于此值不长树（道砟坡脚）
+const TREE_MAX_SLOPE := 0.62
+const STAMP_MIN_STEP := 1.6     # 笔画采样最小步长（米）
+const KEEP_CLEAR_MAX := 500
+
+var field: TerrainField
+var track: TrackPath
+var catalog: Dictionary = {}
+var layer: VegetationLayer
+var doc = null
+var cam: Camera3D
+## (x, z, clearance) -> bool；true 表示公路挡住，不种。
+var road_block: Callable = Callable()
+var building_pads: Callable = Callable()
+
+var active := false
+var hover_valid := false
+var hover_pos := Vector3.ZERO
+var stroke_active := false
+var _last_screen := Vector2(-1.0, -1.0)
+var _last_stamp_pos := Vector2(1e20, 1e20)
+var _rng := RandomNumberGenerator.new()
+var ring: MeshInstance3D
+var _ring_mat: StandardMaterial3D
+var _fill: MeshInstance3D
+var _fill_mat: StandardMaterial3D
+var _stamps := 0
+
+func setup(p_field: TerrainField, p_track: TrackPath, p_catalog: Dictionary, p_layer: VegetationLayer, p_doc) -> void:
+	field = p_field
+	track = p_track
+	catalog = p_catalog
+	layer = p_layer
+	doc = p_doc
+	_rng.seed = 20261219
+	_build_ring()
+
+func _build_ring() -> void:
+	ring = MeshInstance3D.new()
+	ring.name = "VegBrushRing"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.93
+	torus.outer_radius = 1.0
+	torus.rings = 48
+	torus.ring_segments = 6
+	ring.mesh = torus
+	_ring_mat = StandardMaterial3D.new()
+	_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ring_mat.albedo_color = Color(0.60, 0.92, 0.55, 0.92)
+	_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ring.material_override = _ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.visible = false
+	add_child(ring)
+	_fill = MeshInstance3D.new()
+	_fill.name = "VegBrushFill"
+	var disc := CylinderMesh.new()
+	disc.top_radius = 1.0
+	disc.bottom_radius = 1.0
+	disc.height = 0.01
+	disc.radial_segments = 40
+	_fill.mesh = disc
+	_fill_mat = StandardMaterial3D.new()
+	_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fill_mat.albedo_color = Color(0.60, 0.92, 0.55, 0.10)
+	_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fill.material_override = _fill_mat
+	_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fill.visible = false
+	add_child(_fill)
+
+func set_active_on(on: bool) -> void:
+	active = on
+	if not on:
+		hover_valid = false
+		stroke_active = false
+		if ring != null:
+			ring.visible = false
+		if _fill != null:
+			_fill.visible = false
+
+func tool() -> Dictionary:
+	if doc == null:
+		return {}
+	return doc.vegetation_tool()
+
+func radius() -> float:
+	return clampf(float(tool().get("radius", 10.0)), 1.5, 40.0)
+
+func _mode_color(mode: String) -> Color:
+	match mode:
+		"tree_single":
+			return Color(1.0, 0.82, 0.42, 0.95)
+		"grass_brush":
+			return Color(0.72, 0.92, 0.42, 0.95)
+		"erase":
+			return Color(1.0, 0.42, 0.38, 0.95)
+		_:
+			return Color(0.60, 0.92, 0.55, 0.95)
+
+func _refresh_ring_color() -> void:
+	var mode := String(tool().get("mode", "tree_brush"))
+	var c := _mode_color(mode)
+	if _ring_mat != null:
+		_ring_mat.albedo_color = c
+	if _fill_mat != null:
+		_fill_mat.albedo_color = Color(c.r, c.g, c.b, 0.10)
+
+## 鼠标位置 -> 地表交点；打不中（天空/地形外）返回 false。
+func pick(screen_pos: Vector2) -> bool:
+	_last_screen = screen_pos
+	if cam == null or field == null:
+		hover_valid = false
+		return false
+	var origin := cam.project_ray_origin(screen_pos)
+	var dir := cam.project_ray_normal(screen_pos)
+	if dir.y > -0.0005:
+		hover_valid = false
+		return false
+	var t := 1.0
+	var prev_t := 0.0
+	var hit := Vector3(NAN, NAN, NAN)
+	while t <= 900.0:
+		var p := origin + dir * t
+		if absf(p.x) > TerrainField.HALF + 2.0 or absf(p.z) > TerrainField.HALF + 2.0:
+			if p.y < -60.0:
+				break
+		if absf(p.x) <= TerrainField.HALF and absf(p.z) <= TerrainField.HALF and p.y <= field.height_at(p.x, p.z):
+			var lo := prev_t
+			var hi := t
+			for _k in 18:
+				var mid := (lo + hi) * 0.5
+				var q := origin + dir * mid
+				if absf(q.x) <= TerrainField.HALF and absf(q.z) <= TerrainField.HALF and q.y <= field.height_at(q.x, q.z):
+					hi = mid
+				else:
+					lo = mid
+			var g := origin + dir * hi
+			hit = Vector3(g.x, field.height_at(g.x, g.z), g.z)
+			break
+		prev_t = t
+		t += 1.5
+	if is_nan(hit.x):
+		hover_valid = false
+		return false
+	hover_pos = hit
+	hover_valid = true
+	_place_ring()
+	return true
+
+func _place_ring() -> void:
+	if ring == null:
+		return
+	_refresh_ring_color()
+	var r := radius()
+	var mode := String(tool().get("mode", "tree_brush"))
+	var visual_r := r if mode != "tree_single" else 1.2
+	ring.visible = active and hover_valid
+	_fill.visible = active and hover_valid and mode != "tree_single"
+	ring.position = hover_pos + Vector3(0.0, 0.10, 0.0)
+	ring.scale = Vector3(visual_r, visual_r, visual_r)
+	_fill.position = hover_pos + Vector3(0.0, 0.07, 0.0)
+	_fill.scale = Vector3(visual_r, 1.0, visual_r)
+
+func press(screen_pos: Vector2) -> bool:
+	if not active:
+		return false
+	if not pick(screen_pos):
+		return false
+	stroke_active = true
+	_last_stamp_pos = Vector2(1e20, 1e20)
+	_stamps = 0
+	_apply_at(hover_pos)
+	return true
+
+func drag(screen_pos: Vector2) -> bool:
+	if not active:
+		return false
+	_last_screen = screen_pos
+	pick(screen_pos)
+	if not stroke_active or not hover_valid:
+		return stroke_active
+	var p2 := Vector2(hover_pos.x, hover_pos.z)
+	var step := STAMP_MIN_STEP
+	var mode := String(tool().get("mode", "tree_brush"))
+	if mode == "erase":
+		step = maxf(1.2, radius() * 0.45)
+	elif mode == "tree_single":
+		return true
+	if _last_stamp_pos.x > 1e19 or p2.distance_to(_last_stamp_pos) >= step:
+		_last_stamp_pos = p2
+		_apply_at(hover_pos)
+	return true
+
+func release() -> void:
+	if not stroke_active:
+		return
+	stroke_active = false
+	changed.emit("stroke")
+
+func clear_hover() -> void:
+	hover_valid = false
+	if ring != null:
+		ring.visible = false
+	if _fill != null:
+		_fill.visible = false
+
+func _apply_at(at: Vector3) -> void:
+	var mode := String(tool().get("mode", "tree_brush"))
+	_stamps += 1
+	match mode:
+		"tree_brush":
+			_paint_trees(at, false)
+		"tree_single":
+			_plant_single(at)
+		"grass_brush":
+			_paint_grass(at)
+		"erase":
+			_erase(at)
+
+func _within_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
+	for c in doc.keep_clear_areas():
+		if not (c is Dictionary):
+			continue
+		var r := float(c.get("r", 6.0)) + extra
+		if Vector2(x - float(c.get("x", 0.0)), z - float(c.get("z", 0.0))).length() <= r:
+			return true
+	return false
+
+func _valid_tree_spot(x: float, z: float) -> bool:
+	if field == null:
+		return false
+	if absf(x) > TerrainField.HALF - 4.0 or absf(z) > TerrainField.HALF - 4.0:
+		return false
+	if track != null and field.distance_to_track(x, z) < TREE_MIN_DIST:
+		return false
+	if field.slope_at(x, z) > TREE_MAX_SLOPE or field.is_cut_face(x, z):
+		return false
+	if field.is_in_tunnel_sector(x, z, 12.0, 58.0):
+		return false
+	if road_block.is_valid() and bool(road_block.call(x, z, 7.5)):
+		return false
+	if _within_keep_clear(x, z, 0.0):
+		return false
+	return true
+
+func _pick_species(group_kind: String, group_id: String, species_id: String) -> Dictionary:
+	if group_id != "" and doc != null:
+		var g: Dictionary = doc.vegetation_group(group_id)
+		if not g.is_empty():
+			var members: Array = g.get("members", [])
+			var total := 0.0
+			for m in members:
+				if m is Dictionary:
+					total += maxf(float(m.get("abundance", 1.0)), 0.0)
+			if total > 0.0:
+				var r := _rng.randf() * total
+				for m in members:
+					if not (m is Dictionary):
+						continue
+					var w := maxf(float(m.get("abundance", 1.0)), 0.0)
+					r -= w
+					if r <= 0.0:
+						return {"id": String(m.get("id", "")), "abundance": w}
+				var last: Dictionary = members[members.size() - 1]
+				return {"id": String(last.get("id", "")), "abundance": maxf(float(last.get("abundance", 1.0)), 0.0)}
+	if species_id != "":
+		return {"id": species_id, "abundance": 1.0}
+	return {"id": "", "abundance": 0.0}
+
+func _rand_scale(id: String) -> float:
+	if catalog.has(id):
+		var sr = catalog[id].get("scale", Vector2(0.8, 1.25))
+		if sr is Vector2:
+			return _rng.randf_range((sr as Vector2).x, (sr as Vector2).y)
+	return _rng.randf_range(0.8, 1.25)
+
+func _paint_trees(at: Vector3, single: bool) -> void:
+	var t := tool()
+	var gid := String(t.get("tree_group", ""))
+	var sid := String(t.get("tree_species", ""))
+	var dens := clampf(float(t.get("density", 0.3)), 0.0, 1.0)
+	var r := radius()
+	var area := PI * r * r
+	var count := 0
+	if single:
+		count = 1
+	else:
+		count = int(round(area * (0.0035 + 0.055 * dens)))
+		if count < 1:
+			count = 1
+	var placed := 0
+	var attempts := 0
+	var max_attempts := count * 6 + 8
+	while placed < count and attempts < max_attempts:
+		attempts += 1
+		var ang := _rng.randf() * TAU
+		var rad := sqrt(_rng.randf()) * r
+		var x := at.x + cos(ang) * rad
+		var z := at.z + sin(ang) * rad
+		if not _valid_tree_spot(x, z):
+			continue
+		var pick := _pick_species("tree", gid, sid)
+		var id := String(pick.get("id", ""))
+		if id == "" or not catalog.has(id) or catalog[id].get("_mesh", null) == null:
+			continue
+		var rec := {"species": id, "x": x, "z": z, "scale": _rand_scale(id), "rot": _rng.randf() * TAU}
+		doc.add_painted_tree(rec)
+		if layer != null:
+			layer.add_tree(rec)
+		placed += 1
+	if placed > 0:
+		status.emit("树刷：%s 撒下 %d 株（组/种 %s）" % ["单株" if single else "笔画", placed, gid if gid != "" else sid])
+		changed.emit("trees")
+
+func _plant_single(at: Vector3) -> void:
+	var t := tool()
+	var sid := String(t.get("tree_species", ""))
+	if sid == "":
+		var g := String(t.get("tree_group", ""))
+		if g != "":
+			sid = String(_pick_species("tree", g, "").get("id", ""))
+	if sid == "":
+		status.emit("单株种植：还没有选择树种")
+		return
+	var x := at.x
+	var z := at.z
+	if not _valid_tree_spot(x, z):
+		status.emit("单株种植：这里不长树（轨道旁/坡面/禁植区/公路）")
+		return
+	var sc := clampf(float(t.get("scale", 1.0)), 0.3, 3.0) * _rng.randf_range(0.92, 1.08)
+	var rec := {"species": sid, "x": x, "z": z, "scale": sc, "rot": _rng.randf() * TAU}
+	doc.add_painted_tree(rec)
+	if layer != null:
+		layer.add_tree(rec)
+	status.emit("单株种植：%s @ (%.0f, %.0f)" % [sid, x, z])
+	changed.emit("trees")
+
+func _paint_grass(at: Vector3) -> void:
+	var t := tool()
+	var gid := String(t.get("grass_group", ""))
+	if gid == "":
+		status.emit("草刷：还没有选择草种或草组")
+		return
+	var r := radius()
+	var dens := clampf(float(t.get("density", 0.3)), 0.02, 1.0)
+	var zones: Array = doc.vegetation["grass"]
+	zones.append({"group": gid, "x": at.x, "z": at.z, "r": r, "density": dens})
+	if zones.size() > 900:
+		zones.remove_at(0)
+	status.emit("草刷：%s 草区 @ (%.0f, %.0f) r=%.1f m" % [gid, at.x, at.z, r])
+	changed.emit("grass")
+
+func _erase(at: Vector3) -> void:
+	var r := radius()
+	var removed_trees := 0
+	if layer != null:
+		removed_trees = layer.remove_in_disc(at.x, at.z, r)
+	var trees: Array = doc.vegetation["trees"]
+	var kept: Array = []
+	for rec in trees:
+		if not (rec is Dictionary):
+			continue
+		var d: Dictionary = rec
+		if Vector2(float(d.get("x", 0.0)) - at.x, float(d.get("z", 0.0)) - at.z).length() <= r:
+			continue
+		kept.append(d)
+	doc.vegetation["trees"] = kept
+	var zones: Array = doc.vegetation["grass"]
+	var zkept: Array = []
+	for zone in zones:
+		if not (zone is Dictionary):
+			continue
+		var zd: Dictionary = zone
+		if Vector2(float(zd.get("x", 0.0)) - at.x, float(zd.get("z", 0.0)) - at.z).length() <= maxf(r, float(zd.get("r", 0.0))) * 0.75:
+			continue
+		zkept.append(zd)
+	doc.vegetation["grass"] = zkept
+	var clear: Array = doc.vegetation["keep_clear"]
+	clear.append({"x": at.x, "z": at.z, "r": r})
+	if clear.size() > KEEP_CLEAR_MAX:
+		clear.remove_at(0)
+	status.emit("橡皮：删树 %d 株、删草区 %d 个，禁植区 (%.0f, %.0f) r=%.1f m" % [removed_trees, zones.size() - zkept.size(), at.x, at.z, r])
+	changed.emit("erase")
+
+func stats() -> Dictionary:
+	if doc == null:
+		return {}
+	return {
+		"trees": doc.painted_trees().size(),
+		"grass": doc.grass_zones().size(),
+		"keep_clear": doc.keep_clear_areas().size(),
+		"mode": String(tool().get("mode", "tree_brush")),
+	}

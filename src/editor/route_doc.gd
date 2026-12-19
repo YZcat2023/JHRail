@@ -34,6 +34,20 @@ var mast_spacing_m := 45.0
 var ground := {"surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
 var scenery := {"density": 1.0, "tree_density": 1.0, "near_density": 1.0, "house_density": 1.0, "weights": {}, "manual": []}
 var grass_quality := "medium"
+## 绿植手工编辑：用户自建树种/草种「组」（组内成员各带丰度）、手植树木实例、
+## 手绘草区、擦除后留下的永久禁植区，以及画刷的当前状态。全部随线路文档保存。
+var vegetation := {
+	"groups": [],
+	"trees": [],
+	"grass": [],
+	"keep_clear": [],
+	"tool": {},
+}
+const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "erase"]
+const VEG_DEFAULT_TOOL := {
+	"mode": "tree_brush", "tree_species": "", "tree_group": "", "grass_group": "",
+	"radius": 10.0, "density": 0.30, "scale": 1.0,
+}
 var signal_layout := {"block_count": 6, "offset_ratio": 0.35}
 var env := {"time_hours": 6.5, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
 var water := {"bodies": [], "dig": [], "version": 0}
@@ -297,6 +311,7 @@ func to_dict() -> Dictionary:
 		"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
 		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
+		"vegetation": _vegetation_doc_dict(),
 		"signal": signal_layout.duplicate(true), "env": env.duplicate(true), "water": water.duplicate(true),
 		"city": _city_doc_dict(), "accessories": accessories.duplicate(true),
 	}
@@ -329,6 +344,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 		doc.scenery[k] = sc[k]
 	var gq := String(d.get("grass_quality", doc.grass_quality))
 	doc.grass_quality = gq if GRASS_QUALITY_NAMES.has(gq) else "medium"
+	doc._load_vegetation(d.get("vegetation", {}))
 	var sg: Dictionary = d.get("signal", {})
 	for k in sg.keys():
 		doc.signal_layout[k] = sg[k]
@@ -441,6 +457,186 @@ static func list_saved_ids() -> PackedStringArray:
 			out.append(name.get_basename())
 	out.sort()
 	return out
+
+func _vegetation_doc_dict() -> Dictionary:
+	var groups: Array = []
+	for g in vegetation.get("groups", []):
+		if g is Dictionary:
+			var gg: Dictionary = g
+			groups.append({
+				"id": String(gg.get("id", "")),
+				"name": String(gg.get("name", "")),
+				"kind": String(gg.get("kind", "tree")),
+				"members": (gg.get("members", []) as Array).duplicate(true) if gg.get("members", []) is Array else [],
+			})
+	var trees: Array = []
+	for t in vegetation.get("trees", []):
+		if t is Dictionary:
+			var tt: Dictionary = t
+			trees.append({
+				"species": String(tt.get("species", "")),
+				"x": float(tt.get("x", 0.0)), "z": float(tt.get("z", 0.0)),
+				"scale": float(tt.get("scale", 1.0)), "rot": float(tt.get("rot", 0.0)),
+			})
+	var grass: Array = []
+	for z in vegetation.get("grass", []):
+		if z is Dictionary:
+			var zz: Dictionary = z
+			grass.append({
+				"group": String(zz.get("group", "")),
+				"x": float(zz.get("x", 0.0)), "z": float(zz.get("z", 0.0)),
+				"r": float(zz.get("r", 4.0)), "density": float(zz.get("density", 0.5)),
+			})
+	var clear: Array = []
+	for c in vegetation.get("keep_clear", []):
+		if c is Dictionary:
+			var cc: Dictionary = c
+			clear.append({"x": float(cc.get("x", 0.0)), "z": float(cc.get("z", 0.0)), "r": float(cc.get("r", 6.0))})
+	return {
+		"groups": groups, "trees": trees, "grass": grass, "keep_clear": clear,
+		"tool": (vegetation.get("tool", {}) as Dictionary).duplicate(true) if vegetation.get("tool", {}) is Dictionary else {},
+	}
+
+func _load_vegetation(raw) -> void:
+	vegetation = {"groups": [], "trees": [], "grass": [], "keep_clear": [], "tool": {}}
+	if not (raw is Dictionary):
+		vegetation["tool"] = VEG_DEFAULT_TOOL.duplicate(true)
+		return
+	var rd: Dictionary = raw
+	var raw_groups = rd.get("groups", [])
+	if raw_groups is Array:
+		for g in raw_groups:
+			if not (g is Dictionary):
+				continue
+			var gd: Dictionary = g
+			var gid := String(gd.get("id", "")).strip_edges()
+			var kind := String(gd.get("kind", "tree"))
+			if gid == "" or not (kind == "tree" or kind == "grass"):
+				continue
+			var members: Array = []
+			var raw_members = gd.get("members", [])
+			if raw_members is Array:
+				for m in raw_members:
+					if not (m is Dictionary):
+						continue
+					var md: Dictionary = m
+					var mid := String(md.get("id", "")).strip_edges()
+					if mid == "":
+						continue
+					members.append({"id": mid, "abundance": clampf(float(md.get("abundance", 1.0)), 0.0, 10.0)})
+			(vegetation["groups"] as Array).append({
+				"id": gid, "name": String(gd.get("name", gid)), "kind": kind, "members": members,
+			})
+	var raw_trees = rd.get("trees", [])
+	if raw_trees is Array:
+		for t in raw_trees:
+			if not (t is Dictionary):
+				continue
+			var td: Dictionary = t
+			var sp := String(td.get("species", "")).strip_edges()
+			if sp == "":
+				continue
+			(vegetation["trees"] as Array).append({
+				"species": sp, "x": clampf(float(td.get("x", 0.0)), -TerrainField.HALF, TerrainField.HALF),
+				"z": clampf(float(td.get("z", 0.0)), -TerrainField.HALF, TerrainField.HALF),
+				"scale": clampf(float(td.get("scale", 1.0)), 0.3, 3.0), "rot": float(td.get("rot", 0.0)),
+			})
+	var raw_grass = rd.get("grass", [])
+	if raw_grass is Array:
+		for z in raw_grass:
+			if not (z is Dictionary):
+				continue
+			var zd: Dictionary = z
+			var gid2 := String(zd.get("group", "")).strip_edges()
+			if gid2 == "":
+				continue
+			(vegetation["grass"] as Array).append({
+				"group": gid2, "x": float(zd.get("x", 0.0)), "z": float(zd.get("z", 0.0)),
+				"r": clampf(float(zd.get("r", 4.0)), 1.0, 40.0), "density": clampf(float(zd.get("density", 0.5)), 0.02, 1.0),
+			})
+	var raw_clear = rd.get("keep_clear", [])
+	if raw_clear is Array:
+		for c in raw_clear:
+			if not (c is Dictionary):
+				continue
+			var cd: Dictionary = c
+			(vegetation["keep_clear"] as Array).append({
+				"x": float(cd.get("x", 0.0)), "z": float(cd.get("z", 0.0)),
+				"r": clampf(float(cd.get("r", 6.0)), 1.0, 40.0),
+			})
+	var tool: Dictionary = VEG_DEFAULT_TOOL.duplicate(true)
+	var rd_tool = rd.get("tool", {})
+	if rd_tool is Dictionary:
+		var rt: Dictionary = rd_tool
+		var mode := String(rt.get("mode", tool["mode"]))
+		tool["mode"] = mode if VEG_TOOL_MODES.has(mode) else "tree_brush"
+		for key in ["tree_species", "tree_group", "grass_group"]:
+			tool[key] = String(rt.get(key, tool[key]))
+		tool["radius"] = clampf(float(rt.get("radius", tool["radius"])), 1.5, 40.0)
+		tool["density"] = clampf(float(rt.get("density", tool["density"])), 0.0, 1.0)
+		tool["scale"] = clampf(float(rt.get("scale", tool["scale"])), 0.3, 3.0)
+	vegetation["tool"] = tool
+
+func vegetation_groups(kind: String = "") -> Array:
+	var out: Array = []
+	for g in vegetation.get("groups", []):
+		if g is Dictionary and (kind == "" or String(g.get("kind", "tree")) == kind):
+			out.append(g)
+	return out
+
+func vegetation_group(id: String) -> Dictionary:
+	for g in vegetation.get("groups", []):
+		if g is Dictionary and String(g.get("id", "")) == id:
+			return g
+	return {}
+
+func upsert_vegetation_group(group: Dictionary) -> void:
+	var gid := String(group.get("id", "")).strip_edges()
+	if gid == "":
+		return
+	var kind := String(group.get("kind", "tree"))
+	var clean_members: Array = []
+	var raw_members = group.get("members", [])
+	if raw_members is Array:
+		for m in raw_members:
+			if m is Dictionary and String(m.get("id", "")).strip_edges() != "":
+				clean_members.append({"id": String(m["id"]), "abundance": clampf(float(m.get("abundance", 1.0)), 0.0, 10.0)})
+	var clean := {"id": gid, "name": String(group.get("name", gid)), "kind": kind, "members": clean_members}
+	var groups: Array = vegetation["groups"]
+	for i in groups.size():
+		if groups[i] is Dictionary and String(groups[i].get("id", "")) == gid:
+			groups[i] = clean
+			return
+	groups.append(clean)
+
+func remove_vegetation_group(id: String) -> void:
+	var groups: Array = vegetation["groups"]
+	for i in range(groups.size() - 1, -1, -1):
+		if groups[i] is Dictionary and String(groups[i].get("id", "")) == id:
+			groups.remove_at(i)
+
+func vegetation_tool() -> Dictionary:
+	if not (vegetation.get("tool", {}) is Dictionary) or (vegetation["tool"] as Dictionary).is_empty():
+		vegetation["tool"] = VEG_DEFAULT_TOOL.duplicate(true)
+	return vegetation["tool"]
+
+func painted_trees() -> Array:
+	return vegetation.get("trees", []) if vegetation.get("trees", []) is Array else []
+
+func add_painted_tree(rec: Dictionary) -> void:
+	var trees: Array = vegetation["trees"]
+	trees.append(rec)
+
+func remove_painted_tree_at(idx: int) -> void:
+	var trees: Array = vegetation["trees"]
+	if idx >= 0 and idx < trees.size():
+		trees.remove_at(idx)
+
+func grass_zones() -> Array:
+	return vegetation.get("grass", []) if vegetation.get("grass", []) is Array else []
+
+func keep_clear_areas() -> Array:
+	return vegetation.get("keep_clear", []) if vegetation.get("keep_clear", []) is Array else []
 
 func terrain_params() -> Dictionary:
 	return {
