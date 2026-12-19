@@ -53,5 +53,5 @@ func _render_probe() -> void:
 	light.rotation_degrees = Vector3(-30, 25, 0)
 	for frame in 6:
 		await process_frame
-	print(RenderingServer.get_current_rendering_method(), " finish visible: ", root.get_node("EdgeFinish").visible)
+	print(RenderingServer.get_current_rendering_method(), " finish visible: ", box.material_overlay != null)
 	quit(0)

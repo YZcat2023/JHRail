@@ -26,17 +26,22 @@ func _run() -> void:
 			mm.mesh = shape
 			mm.instance_count = 1
 			mm.set_instance_transform(0,xf)
+			instances.name = "Sleepers"
 			instances.multimesh = mm
 			root.add_child(instances)
 		else:
 			var obj := MeshInstance3D.new()
 			obj.mesh = shape
+			obj.name = "GreenBody" if i == 0 else "TreeCanopy"
 			obj.transform = xf
 			root.add_child(obj)
-	var finish: ShaderMaterial = root.get_node("EdgeFinish").material_override
+	await process_frame
+	await process_frame
+	var mats: Dictionary = root.get_node("EdgeFinish").finishes
 	var frames: Array[Image] = []
 	for strength in [0.0,0.05]:
-		finish.set_shader_parameter("edge_meters", strength)
+		for finish in mats.values():
+			finish.set_shader_parameter("edge_meters", strength)
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		frames.append(root.get_texture().get_image())
@@ -48,6 +53,6 @@ func _run() -> void:
 				silhouette_changes += 1
 			if absf(frames[0].get_pixel(x,y).r - frames[1].get_pixel(x,y).r) > 0.006:
 				counts[int(3.0*x/frames[0].get_width())] += 1
-	print("Mesh / MultiMesh / Mesh changed pixels: ", counts)
+	print("Body / sleepers / tree changed pixels: ", counts)
 	print("Silhouette changes: ", silhouette_changes)
-	quit(0 if counts.min() > 20 and silhouette_changes == 0 else 1)
+	quit(0 if counts[0] > 20 and counts[1] > 20 and counts[2] == 0 and silhouette_changes == 0 else 1)
