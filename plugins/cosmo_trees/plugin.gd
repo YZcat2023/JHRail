@@ -39,9 +39,21 @@ func _winter_mesh(mesh: Mesh, deciduous: bool) -> void:
 		elif original is StandardMaterial3D:
 			var bark := original.duplicate() as StandardMaterial3D
 			PropMeshFactory._attach_snow_coat(bark)
-			mesh.surface_set_material(surface, bark)
-			if bark.next_pass != null:
-				_winter_materials.append(bark.next_pass)
+			var wood := ShaderMaterial.new()
+			wood.shader = preload("res://plugins/cosmo_trees/bark.gdshader")
+			wood.set_shader_parameter("tint", bark.albedo_color)
+			wood.set_shader_parameter("bark_tex", bark.albedo_texture)
+			wood.set_shader_parameter("bark_roughness", bark.roughness)
+			wood.set_shader_parameter("use_color", bark.vertex_color_use_as_albedo)
+			mesh.surface_set_material(surface, wood)
+			PropMeshFactory.register_wind_material(wood)
+			_winter_materials.append(wood)
+			var coat := bark.next_pass as ShaderMaterial
+			if coat != null:
+				wood.next_pass = coat
+				coat.set_shader_parameter("tree_coat", true)
+				PropMeshFactory.register_wind_material(coat)
+				_winter_materials.append(coat)
 
 func on_unload() -> void:
 	for mat in _winter_materials:

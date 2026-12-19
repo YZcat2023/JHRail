@@ -23,9 +23,7 @@ uniform float alpha_scissor_threshold : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 backlight : source_color = vec3(0.45, 0.5, 0.25);
 uniform float ao_light_affect : hint_range(0.0, 1.0) = 0.5;
 
-uniform vec3 wind_direction = vec3(1.0, 0.0, 0.3);
-uniform float wind_strength : hint_range(0.0, 1.0, 0.01) = 0.1;
-uniform float wind_speed : hint_range(0.0, 10.0, 0.01) = 1.0;
+#include "res://src/weather/tree_wind.gdshaderinc"
 uniform float wind_phase_scale : hint_range(0.0, 10.0, 0.01) = 2.0;
 
 float wind_wave(float t, float phase) {
@@ -39,6 +37,7 @@ void vertex() {
 	tree_seed = grain_hash(MODEL_MATRIX[3].xz);
 	float phase = dot(world_position, vec3(1.0, 0.7, 1.3)) * wind_phase_scale;
 	float sway = (1.0 - UV.y) * wind_strength * wind_wave(TIME * wind_speed, phase);
+	VERTEX += tree_bend(VERTEX, MODEL_MATRIX, TIME);
 	VERTEX += normalize(wind_direction * mat3(MODEL_MATRIX)) * sway;
 }
 
