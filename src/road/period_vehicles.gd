@@ -72,7 +72,17 @@ func build(i:int, rng:RandomNumberGenerator, ridden:=false, finish:=Color.TRANSP
 			mat.albedo_color=Color(1,1,1,.39)
 			mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 			mat.metallic_specular=.96
-		st.set_material(mat)
+		if k==0 and i<6:
+			var enamel := ShaderMaterial.new()
+			enamel.shader = preload("res://src/road/period_enamel.gdshader")
+			enamel.set_shader_parameter("wear",age)
+			enamel.set_shader_parameter("axle",PROFILES[i][8])
+			enamel.set_shader_parameter("radius",PROFILES[i][9])
+			st.set_material(enamel)
+		else:
+			st.set_material(mat)
+		if k!=4 and k!=1:
+			st.generate_normals()
 		st.index()
 		st.commit(mesh)
 	var root := Node3D.new()
@@ -92,6 +102,9 @@ func quad(a:Vector3,b:Vector3,c:Vector3,d:Vector3,col:Color,k:int,hint:Vector3):
 	var st:SurfaceTool = surfaces[k]
 	var n := (b-a).cross(c-a).normalized()
 	var reverse := n.dot(hint)>0
+	# Weld curved strips, keep orthogonal faces and end caps independent.
+	var normal := n if reverse else -n
+	st.set_smooth_group(1+normal.max_axis_index()*2+int(normal[normal.max_axis_index()]<0) if normal.abs()[normal.max_axis_index()]>.99999 and hint.length_squared()==1.0 and k!=0 else 0)
 	st.set_normal(n if reverse else -n)
 	for v in ([a,c,b,a,d,c] if reverse else [a,b,c,a,c,d]):
 		st.set_color(col)
