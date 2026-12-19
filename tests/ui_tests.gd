@@ -989,6 +989,33 @@ func _test_camera_orbit_interior(main) -> void:
 	main.train_sim.s = s_backup
 	node._update_wheel_roll()
 	node.sync_to_track()
+	# --- 转向架绕立轴随线路偏转；拖车轮对绕车轴滚动 ---
+	var bog_a := node.model_root.find_child("bogey_A", true, false) as Node3D
+	var bog_b := node.model_root.find_child("bogey_B", true, false) as Node3D
+	main.train_sim.s = s_backup
+	node.sync_to_track()
+	var yaw_a := bog_a.rotation.y
+	var yaw_b := bog_b.rotation.y
+	ok(absf(yaw_a) > 0.0005 and signf(yaw_a) != signf(yaw_b), "SS1 转向架过弯时绕立轴反向偏转 (A=%.4f / B=%.4f rad)" % [yaw_a, yaw_b])
+	var body_yaw: float = node._heading_of_basis(node.global_transform.basis)
+	var off_a: float = -node._node_transform_in_train(bog_a).origin.z
+	var exp_a := wrapf(node._heading_of_basis(main.track.sample_transform(s_backup + off_a).basis) - body_yaw, -PI, PI)
+	ok(absf(wrapf(yaw_a - exp_a, -PI, PI)) < 0.001, "转向架 A 偏转角与该处轨道切线一致 (Δ=%.5f rad)" % wrapf(yaw_a - exp_a, -PI, PI))
+	var tv: TrailerVisual = node.trailer_visual
+	var t_item: Dictionary = tv._items[0]
+	var t_bogies: Array = t_item["bogies"]
+	var t_wheels: Array = t_item["wheels"]
+	ok(t_bogies.size() == 2 and t_wheels.size() == 8, "拖车生成前后 2 台转向架枢轴与 8 个轮对 (%d / %d)" % [t_bogies.size(), t_wheels.size()])
+	var t_y0 := (t_bogies[0]["node"] as Node3D).rotation.y
+	var t_y1 := (t_bogies[1]["node"] as Node3D).rotation.y
+	ok(absf(t_y0) > 0.0005 and signf(t_y0) != signf(t_y1), "拖车转向架过弯时反向偏转 (%.4f / %.4f rad)" % [t_y0, t_y1])
+	var t_wheel := t_wheels[0]["node"] as Node3D
+	var t_w0 := t_wheel.rotation.y
+	main.train_sim.s = s_backup + 2.0
+	node.sync_to_track()
+	ok(absf(t_wheel.rotation.y - t_w0) > 1.0, "拖车轮对绕车轴随走行距离滚动 (Δ=%.2f rad)" % (t_wheel.rotation.y - t_w0))
+	main.train_sim.s = s_backup
+	node.sync_to_track()
 	var wiper_node := node.model_root.find_child("wiper_A1", true, false) as Node3D
 	var wiper_r0 := wiper_node.rotation
 	node.set_wiper_intensity(1.0)
