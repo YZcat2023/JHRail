@@ -1,5 +1,5 @@
 extends SceneTree
-## GUI / 触屏 / 界面修改器集成测试：
+## GUI / 触屏 / 自定义界面集成测试：
 ## godot --headless --path . --script res://tests/ui_tests.gd
 
 const USER_TEST_SRC := "user://_jhrail_test_gui_mods_src"
@@ -142,7 +142,7 @@ func _find_warning_label(page: Node) -> Label:
 		if child is PanelContainer:
 			for sub in child.find_children("*", "Label", true, false):
 				var lab := sub as Label
-				if lab.text.begins_with("界面修改器运行完整 GDScript"):
+				if lab.text.begins_with("自定义界面运行完整 GDScript"):
 					return lab
 	return null
 

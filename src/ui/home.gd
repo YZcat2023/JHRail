@@ -974,7 +974,7 @@ func _build_plugins_page(body: VBoxContainer) -> void:
 	tab_content.set_active(plugin_subtab == "content")
 	tab_content.pressed.connect(_on_plugin_subtab.bind("content"))
 	tabs.add_child(tab_content)
-	var tab_mods := _make_glass_button("界面修改器", "gear", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	var tab_mods := _make_glass_button("自定义界面", "gear", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
 	tab_mods.set_active(plugin_subtab == "mods")
 	tab_mods.pressed.connect(_on_plugin_subtab.bind("mods"))
 	tabs.add_child(tab_mods)
@@ -1025,7 +1025,7 @@ func _build_gui_mods(body: VBoxContainer) -> void:
 	var sr := HBoxContainer.new()
 	sr.add_theme_constant_override("separation", 10)
 	sv.add_child(sr)
-	var sl := _make_label("已发现 %d 个界面修改器 · 有效 %d · 运行中 %d" % [list.size(), valid_n, enabled_n], 13, COL_TEXT)
+	var sl := _make_label("已发现 %d 个自定义界面 · 有效 %d · 运行中 %d" % [list.size(), valid_n, enabled_n], 13, COL_TEXT)
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sr.add_child(sl)
@@ -1035,9 +1035,9 @@ func _build_gui_mods(body: VBoxContainer) -> void:
 	var open_dir := _make_glass_button("打开修改器目录", "", 142.0, 40.0, LOOK_BTN, 13, 16, 10.0)
 	open_dir.pressed.connect(_on_open_mods_dir)
 	sr.add_child(open_dir)
-	sv.add_child(_make_label("界面修改器来自 res://plugins/gui_mods 与 user://gui_mods；启用后按加载顺序附加到旧 HUD。", 12, COL_MUTED, false, false, true))
+	sv.add_child(_make_label("自定义界面来自 res://plugins/gui_mods 与 user://gui_mods；启用后按加载顺序附加到旧 HUD。", 12, COL_MUTED, false, false, true))
 	if list.is_empty():
-		body.add_child(_make_strip("尚未发现界面修改器。可在 user://gui_mods/<名称>/ 放入 plugin.json 与 mod.gd（extends JHRailGuiMod）。", COL_MUTED, 13))
+		body.add_child(_make_strip("尚未发现自定义界面。可在 user://gui_mods/<名称>/ 放入 plugin.json 与 mod.gd（extends JHRailGuiMod）。", COL_MUTED, 13))
 	for rec in list:
 		var r: Dictionary = rec
 		body.add_child(_build_plugin_row(r, true))
@@ -1106,11 +1106,11 @@ func _on_gui_mod_toggle(mod_id: String, want: bool) -> void:
 		return
 	var ok: bool = bool(main_ref.gui_mods.set_enabled(mod_id, want))
 	if ok:
-		notice = "界面修改器 %s：%s" % [mod_id, "已启用" if want else "已停用"]
+		notice = "自定义界面 %s：%s" % [mod_id, "已启用" if want else "已停用"]
 		if main_ref.hud != null:
 			main_ref.hud.refresh_gui_mods()
 	else:
-		notice = "界面修改器切换失败：" + mod_id
+		notice = "自定义界面切换失败：" + mod_id
 	_build_page()
 
 func _on_plugins_rescan() -> void:
@@ -1122,7 +1122,7 @@ func _on_plugins_rescan() -> void:
 		if main_ref.hud != null:
 			main_ref.hud.refresh_plugins()
 			main_ref.hud.refresh_gui_mods()
-	notice = "已重新扫描内容插件与界面修改器。"
+	notice = "已重新扫描内容插件与自定义界面。"
 	_build_page()
 
 func _on_open_mods_dir() -> void:

@@ -1392,7 +1392,7 @@ func _build_sidebar(parent: HBoxContainer) -> void:
 	var mod_v := VBoxContainer.new()
 	mod_v.add_theme_constant_override("separation", 3)
 	mod_card.add_child(mod_v)
-	sidebar_mod_status = _make_label("界面修改器 0 / 0", 14, "text_on_dark")
+	sidebar_mod_status = _make_label("自定义界面 0 / 0", 14, "text_on_dark")
 	mod_v.add_child(sidebar_mod_status)
 	mod_v.add_child(_make_label("可信本地 GDScript · 完整 Godot API", 11, "text_on_dark_muted"))
 	var cap := _make_label("热启停 · 槽位自动清理", 11, "cyan")
@@ -1833,7 +1833,7 @@ func _build_plugins_page() -> VBoxContainer:
 	sl.add_theme_constant_override("separation", 2)
 	sh.add_child(sl)
 	sl.add_child(_make_label("扩展与界面风格", 17, "gold"))
-	plugin_summary_label = _make_label("内容插件 — · 界面修改器 —", 12, "text_muted")
+	plugin_summary_label = _make_label("内容插件 — · 自定义界面 —", 12, "text_muted")
 	sl.add_child(plugin_summary_label)
 	var rescan := _make_button("重新扫描", "secondary", 52.0, 14)
 	rescan.custom_minimum_size.x = 124.0
@@ -1894,7 +1894,7 @@ func _build_plugins_page() -> VBoxContainer:
 	var warn := _make_panel("warning")
 	warn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gui_mod_page.add_child(warn)
-	var warn_l := _make_wrap("界面修改器运行完整 GDScript：可创建节点、动画、Shader 并连接信号。仅启用你信任的本地代码；停用时自动清理挂到语义槽位的新增节点，并重算视觉令牌。", 12, "text")
+	var warn_l := _make_wrap("自定义界面运行完整 GDScript：可创建节点、动画、Shader 并连接信号。仅启用你信任的本地代码；停用时自动清理挂到语义槽位的新增节点，并重算视觉令牌。", 12, "text")
 	warn_l.custom_minimum_size = Vector2(0.0, 48.0)
 	warn_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	warn.add_child(warn_l)
@@ -1922,7 +1922,7 @@ func _make_preset_row() -> VBoxContainer:
 	top.add_theme_constant_override("separation", 8)
 	box.add_child(top)
 	top.add_child(_make_label("官方基调", 14, "gold"))
-	top.add_child(_make_label("点按切换；界面修改器在其上继续叠加令牌与自建节点", 12, "text_muted"))
+	top.add_child(_make_label("点按切换；自定义界面在其上继续叠加令牌与自建节点", 12, "text_muted"))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2125,7 +2125,7 @@ func _refresh_sidebar_summary() -> void:
 	if gui_mods != null:
 		total = gui_mods.mods.size()
 		active = gui_mods.enabled_count()
-	sidebar_mod_status.text = "界面修改器 %d / %d 运行中" % [active, total]
+	sidebar_mod_status.text = "自定义界面 %d / %d 运行中" % [active, total]
 	if plugin_summary_label != null:
 		var p_total := 0
 		var p_on := 0
@@ -2141,7 +2141,7 @@ func _refresh_sidebar_summary() -> void:
 			m_total = gui_mods.mods.size()
 			m_on = gui_mods.enabled_count()
 			m_valid = gui_mods.valid_count()
-		plugin_summary_label.text = "内容插件 %d/%d 启用（有效 %d） · 界面修改器 %d/%d 启用（有效 %d）" % [p_on, p_total, p_valid, m_on, m_total, m_valid]
+		plugin_summary_label.text = "内容插件 %d/%d 启用（有效 %d） · 自定义界面 %d/%d 启用（有效 %d）" % [p_on, p_total, p_valid, m_on, m_total, m_valid]
 
 func _on_gui_mods_changed() -> void:
 	refresh_gui_mods()
@@ -2231,9 +2231,9 @@ func refresh_gui_mods() -> void:
 	var list: Array = gui_mods.get_mod_list() if gui_mods != null else []
 	var valid_n := gui_mods.valid_count() if gui_mods != null else 0
 	var enabled_n := gui_mods.enabled_count() if gui_mods != null else 0
-	gui_mod_sub.text = "已发现 %d 个界面修改器 · 有效 %d · 运行中 %d · 项目 plugins/gui_mods · 用户 user://gui_mods" % [list.size(), valid_n, enabled_n]
+	gui_mod_sub.text = "已发现 %d 个自定义界面 · 有效 %d · 运行中 %d · 项目 plugins/gui_mods · 用户 user://gui_mods" % [list.size(), valid_n, enabled_n]
 	if list.is_empty():
-		gui_mod_box.add_child(_make_wrap("尚未发现界面修改器。可在 user://gui_mods/<名称>/ 放入 plugin.json 与 mod.gd（extends JHRailGuiMod）。", 13, "text_muted"))
+		gui_mod_box.add_child(_make_wrap("尚未发现自定义界面。可在 user://gui_mods/<名称>/ 放入 plugin.json 与 mod.gd（extends JHRailGuiMod）。", 13, "text_muted"))
 	for rec in list:
 		var r: Dictionary = rec
 		var valid := bool(r["valid"])
@@ -2284,9 +2284,9 @@ func _on_gui_mod_toggle_requested(mod_id: String, want: bool) -> void:
 		return
 	var ok := gui_mods.set_enabled(mod_id, want)
 	if ok:
-		show_toast(("已接入界面修改器：" if want else "已停用并还原视觉令牌：") + mod_id, "success")
+		show_toast(("已接入自定义界面：" if want else "已停用并还原视觉令牌：") + mod_id, "success")
 	else:
-		show_toast("界面修改器无法启用：" + mod_id + "（需要 extends JHRailGuiMod）", "error")
+		show_toast("自定义界面无法启用：" + mod_id + "（需要 extends JHRailGuiMod）", "error")
 	refresh_gui_mods()
 
 func _on_rescan_all() -> void:
@@ -2296,7 +2296,7 @@ func _on_rescan_all() -> void:
 		gui_mods.reload()
 	refresh_plugins()
 	refresh_gui_mods()
-	show_toast("已重新扫描内容插件与界面修改器", "info")
+	show_toast("已重新扫描内容插件与自定义界面", "info")
 
 func _on_open_user_dir() -> void:
 	if gui_mods != null:
