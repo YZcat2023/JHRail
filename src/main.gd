@@ -62,6 +62,13 @@ var track_nodes: Dictionary
 var tunnels: Node3D = null
 var scenery: SceneryGenerator
 var rural_utilities: RuralUtilitySystem
+var vegetation_layer: VegetationLayer
+var vegetation_brush: VegetationBrush
+var _veg_mode_active := false
+var _veg_grass_dirty := false
+var _veg_grass_last_ms := 0
+var _veg_clear_dirty := false
+var _veg_clear_last_ms := 0
 var train_sim: TrainSim
 var train_node: TrainNode
 var signal_system: SignalSystem
@@ -323,6 +330,7 @@ func _setup_plugins() -> void:
 	_load_scenery_config()
 	_apply_flora_region(_resolve_flora_region())
 	_generate_scenery(_choose_scenery_seed())
+	_apply_vegetation_doc(current_route_doc, false)
 
 func _resolve_flora_region() -> String:
 	var explicit := String(args.get("flora-region", "")).strip_edges().to_lower()
@@ -385,6 +393,12 @@ func _load_scenery_config() -> void:
 			scenery_overrides["manual"] = cfg["manual"]
 	if _prefs.has("scenery_density"):
 		scenery_overrides["density"] = clampf(float(_prefs["scenery_density"]), 0.4, 1.6)
+	# 线路文档里的自动散布参数与永久禁植区：开局就生效，不必等用户打开编辑页。
+	var saved_doc := JHRailRouteDoc.load_saved(current_route_id)
+	if saved_doc != null:
+		_apply_editor_scenery_overrides(saved_doc)
+		if current_route_doc == null:
+			current_route_doc = saved_doc
 
 func _choose_scenery_seed() -> int:
 	if scenery_seed_cli != 0:
@@ -1123,6 +1137,9 @@ func _process(delta: float) -> void:
 		_fps_frames = 0
 	if not _capture_running:
 		_handle_continuous_input(dt)
+		_sync_vegetation_paint_mode()
+		_flush_vegetation_grass(false)
+		_flush_vegetation_keep_clear(false)
 	_sim_accum += dt
 	var step := 1.0 / 60.0
 	var guard := 0
@@ -1235,6 +1252,10 @@ func _handle_continuous_input(dt: float) -> void:
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
 func _input(event: InputEvent) -> void:
+	if _veg_mode_active and event is InputEventMouse:
+		if _handle_vegetation_input(event):
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		_mouse_screen_pos = mb.position
@@ -2004,6 +2025,192 @@ func _apply_editor_scenery_overrides(doc: JHRailRouteDoc) -> void:
 	for k in w_in.keys():
 		w_out[String(k)] = clampf(float(w_in[k]), 0.0, 3.0)
 	scenery_overrides["weights"] = w_out
+	scenery_overrides["keep_clear"] = doc.keep_clear_areas().duplicate(true) if doc != null else []
+
+## 植被系统（画刷 + 手植层 + 手绘草区）的懒创建；目录与地形切线后会重挂。
+func _ensure_vegetation_systems() -> bool:
+	if scenery == null or field == null:
+		return false
+	if vegetation_layer == null or not is_instance_valid(vegetation_layer):
+		vegetation_layer = VegetationLayer.new()
+		vegetation_layer.name = "VegetationLayer"
+		add_child(vegetation_layer)
+	if vegetation_layer.field != field:
+		vegetation_layer.setup(field, scenery.catalog)
+	if vegetation_brush == null or not is_instance_valid(vegetation_brush):
+		vegetation_brush = VegetationBrush.new()
+		vegetation_brush.name = "VegetationBrush"
+		add_child(vegetation_brush)
+		vegetation_brush.setup(field, track, scenery.catalog, vegetation_layer, current_route_doc)
+		vegetation_brush.road_block = Callable(self, "_road_blocks_scenery")
+		vegetation_brush.changed.connect(_on_vegetation_brush_changed)
+		vegetation_brush.status.connect(_on_vegetation_brush_status)
+	else:
+		vegetation_brush.field = field
+		vegetation_brush.track = track
+		vegetation_brush.catalog = scenery.catalog
+		vegetation_brush.layer = vegetation_layer
+	if cam_rig != null:
+		vegetation_brush.cam = cam_rig.cam
+	return true
+
+## 把线路文档的绿植数据落到世界：手植树整层重画、草区重铺、禁植区交给自动散布。
+func _apply_vegetation_doc(doc: JHRailRouteDoc, regen_scenery: bool = false) -> void:
+	if doc == null:
+		doc = JHRailRouteDoc.load_saved(current_route_id)
+		if doc == null:
+			return
+	if not _ensure_vegetation_systems():
+		return
+	current_route_doc = doc
+	if vegetation_brush != null:
+		vegetation_brush.doc = doc
+	scenery_overrides["keep_clear"] = doc.keep_clear_areas().duplicate(true)
+	if vegetation_layer != null:
+		vegetation_layer.catalog = scenery.catalog if scenery != null else {}
+		vegetation_layer.apply(doc.painted_trees())
+	if grass != null and is_instance_valid(grass):
+		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
+	if regen_scenery and scenery != null:
+		_generate_scenery(current_scenery_seed, true)
+	_veg_grass_dirty = false
+	_veg_clear_dirty = false
+
+func _on_vegetation_brush_changed(reason: String) -> void:
+	var now := Time.get_ticks_msec()
+	if reason == "trees":
+		if route_editor != null and route_editor.is_open():
+			route_editor._refresh_vegetation_stats()
+		return
+	if reason == "grass" or reason == "erase" or reason == "stroke":
+		_veg_grass_dirty = true
+		_veg_grass_last_ms = now if reason == "stroke" else _veg_grass_last_ms
+	if reason == "erase" or reason == "stroke":
+		_veg_clear_dirty = true
+
+func _schedule_vegetation_refresh() -> void:
+	if current_route_doc == null:
+		return
+	_veg_grass_dirty = true
+
+func _on_vegetation_brush_status(text: String) -> void:
+	if route_editor != null and route_editor.is_open():
+		route_editor._set_status(text)
+
+## 草区遮罩重建（512² 一张，按 4 秒一次节流；橡皮/笔画结束时立刻补一次）。
+func _flush_vegetation_grass(force: bool = false) -> void:
+	if not _veg_grass_dirty or current_route_doc == null or grass == null:
+		return
+	var now := Time.get_ticks_msec()
+	if not force and now - _veg_grass_last_ms < 420:
+		return
+	_veg_grass_dirty = false
+	_veg_grass_last_ms = now
+	grass.set_painted_grass(current_route_doc.grass_zones(), current_route_doc.vegetation_groups("grass"), current_route_doc.keep_clear_areas())
+
+func _flush_vegetation_keep_clear(force: bool = false) -> void:
+	if not _veg_clear_dirty or current_route_doc == null or scenery == null:
+		return
+	var now := Time.get_ticks_msec()
+	if not force and now - _veg_clear_last_ms < 620:
+		return
+	_veg_clear_dirty = false
+	_veg_clear_last_ms = now
+	scenery_overrides["keep_clear"] = current_route_doc.keep_clear_areas().duplicate(true)
+	_generate_scenery(current_scenery_seed, true)
+
+## 绿植页打开时进入主视角作画：自由视角可右键转、滚轮缩放、中键移机位；离开页面恢复原状。
+func _sync_vegetation_paint_mode() -> void:
+	var want := false
+	if route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open()):
+		want = String(route_editor.active_tab) == "vegetation"
+	if want == _veg_mode_active:
+		return
+	_veg_mode_active = want
+	if want:
+		_ensure_vegetation_systems()
+		var doc = route_editor.doc if route_editor != null else current_route_doc
+		if doc != null and vegetation_brush != null:
+			vegetation_brush.doc = doc
+		if vegetation_brush != null:
+			vegetation_brush.set_active_on(true)
+		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE and cam_rig.cam != null:
+			var cp := cam_rig.cam.global_position
+			var gp := Vector3(cp.x, field.height_at(cp.x, cp.z) if field != null else 0.0, cp.z)
+			cam_rig.enter_free("绿植作画", gp)
+	else:
+		if vegetation_brush != null:
+			vegetation_brush.set_active_on(false)
+		if cam_rig != null and cam_rig.mode == CameraRig.Mode.FREE:
+			cam_rig.exit_free()
+		if current_route_doc != null:
+			_flush_vegetation_grass(true)
+			_flush_vegetation_keep_clear(true)
+
+## 可作画区域 = 视口去掉左侧编辑面板与顶部书签栏；面板收回左侧 1/4 后右侧全是画布。
+func _vegetation_paint_rect() -> Rect2:
+	var vp := get_viewport().get_visible_rect()
+	var top_h := 86.0
+	var out := Rect2(vp.position.x, vp.position.y + top_h, vp.size.x, maxf(vp.size.y - top_h, 0.0))
+	if route_editor != null and route_editor.is_open() and route_editor.panel_glass != null and is_instance_valid(route_editor.panel_glass):
+		var pr: Rect2 = route_editor.panel_glass.get_global_rect()
+		if pr.has_area():
+			var x0 := pr.end.x + 6.0
+			var w := vp.end.x - x0
+			out = Rect2(x0, vp.position.y + top_h, maxf(w, 0.0), maxf(vp.size.y - top_h, 0.0))
+	if out.size.x < 12.0 or out.size.y < 12.0:
+		return Rect2()
+	return out
+
+func _handle_vegetation_input(event: InputEvent) -> bool:
+	if vegetation_brush == null or not route_editor.is_open():
+		return false
+	var rect := _vegetation_paint_rect()
+	var pos := Vector2.ZERO
+	if event is InputEventMouseMotion:
+		pos = (event as InputEventMouseMotion).position
+	elif event is InputEventMouseButton:
+		pos = (event as InputEventMouseButton).position
+	else:
+		return false
+	_mouse_screen_pos = pos
+	var inside := rect.has_area() and rect.has_point(pos)
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+			if cam_rig != null:
+				cam_rig.free_drag(mm.relative)
+			return true
+		if vegetation_brush.stroke_active:
+			if inside:
+				vegetation_brush.drag(pos)
+			return true
+		if inside:
+			vegetation_brush.pick(pos)
+		else:
+			vegetation_brush.clear_hover()
+		return true
+	var mb := event as InputEventMouseButton
+	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		if inside and mb.pressed and cam_rig != null:
+			cam_rig.free_zoom(1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
+		return true
+	if mb.button_index == MOUSE_BUTTON_RIGHT:
+		return true
+	if mb.button_index == MOUSE_BUTTON_MIDDLE:
+		if mb.pressed and cam_rig != null:
+			cam_rig.free_click_move(pos)
+		return true
+	if mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.pressed:
+			if inside:
+				vegetation_brush.press(pos)
+		else:
+			vegetation_brush.release()
+			_flush_vegetation_grass(true)
+			_flush_vegetation_keep_clear(false)
+		return true
+	return false
 
 func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 	if doc == null:
@@ -2013,6 +2220,7 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 		current_route_id = String(doc.route_id)
 	if rebuild_track:
 		_rebuild_world_from_route_doc(doc)
+		_apply_vegetation_doc(doc, false)
 	else:
 		_apply_editor_ground_and_spacing(doc)
 
