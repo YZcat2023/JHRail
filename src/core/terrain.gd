@@ -43,12 +43,14 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	var step := TerrainField.CELL_SIZE
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var tangents := PackedFloat32Array()
 	var uvs := PackedVector2Array()
 	var vcols := PackedColorArray()
 	var idx := PackedInt32Array()
 	var n := cols * rows
 	verts.resize(n)
 	norms.resize(n)
+	tangents.resize(n * 4)
 	uvs.resize(n)
 	vcols.resize(n)
 	for iz in rows:
@@ -58,6 +60,12 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 			var k := iz * cols + ix
 			verts[k] = Vector3(x, field.grid_height(ix, iz), z)
 			norms[k] = field.grid_normal(ix, iz)
+			# U 沿 +X，V 沿 +Z；在坡面上沿等 Z 线取切线。
+			var tangent := norms[k].cross(Vector3.BACK).normalized()
+			tangents[4*k] = tangent.x
+			tangents[4*k+1] = tangent.y
+			tangents[4*k+2] = tangent.z
+			tangents[4*k+3] = -1.0
 			uvs[k] = Vector2(x, z) / UV_TILE_M
 			vcols[k] = field.ground_color(x, z, season)
 	for iz in cells_z:
@@ -76,6 +84,7 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TANGENT] = tangents
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = vcols
 	arrays[Mesh.ARRAY_INDEX] = idx
@@ -95,18 +104,20 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	material = StandardMaterial3D.new()
 	# 压一点曝光并略偏橄榄绿，避免晴天实拍草甸贴图被高光冲成荧光绿
 	material.albedo_color = season_base_color
-	material.albedo_texture = _base_texture_for(ground_type, season)
+	_apply_ground_maps()
 	material.vertex_color_use_as_albedo = true
 	material.normal_enabled = true
-	material.normal_texture = _load_tex(TEX_DIR + "forrest_ground_01_nor_gl_2k.jpg")
-	material.normal_scale = 1.05
+	material.normal_scale = 1.32
 	if mid_normal_texture != null:
 		# 中档起伏：每 6 m 一铺的世界三平面 detail normal，补足照片法线只有 1–13cm 细粒的缺口。
 		var s := 1.0 / MID_NORMAL_TILE_M
 		material.detail_enabled = true
 		material.detail_normal = mid_normal_texture
 		material.detail_albedo = null
-		material.detail_mask = null
+		# 给照片法线保留主要权重，避免中档起伏盖住叶片和碎石细节。
+		var mask := Image.create(1, 1, false, Image.FORMAT_R8)
+		mask.fill(Color(0.28, 0.0, 0.0))
+		material.detail_mask = ImageTexture.create_from_image(mask)
 		# Godot 4.8 detail_blend_mode=3 是 Multiply；默认 MIX 会把未设置的白色 detail_albedo 混入，D3D12 下整面发白。
 		material.detail_blend_mode = 3
 		material.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
@@ -115,11 +126,9 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 		material.uv2_scale = Vector3(s, s, s)
 		material.uv2_offset = Vector3.ZERO
 	material.ao_enabled = true
-	material.ao_texture = _load_tex(TEX_DIR + "forrest_ground_01_arm_2k.jpg")
 	material.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	material.ao_light_affect = 0.35
+	material.ao_light_affect = 0.48
 	material.roughness = 1.0
-	material.roughness_texture = _load_tex(TEX_DIR + "forrest_ground_01_arm_2k.jpg")
 	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 	material.metallic = 0.0
 	material.metallic_specular = 0.32
@@ -149,6 +158,15 @@ static func season_base_color_for(s: int, p_ground_type: String = "meadow") -> C
 			return Color(0.78, 0.78, 0.74)   # 冬：枯枝干草偏冷灰
 		_:
 			return Color(0.86, 0.93, 0.78)
+
+func _apply_ground_maps() -> void:
+	material.albedo_texture = _base_texture_for(ground_type, season)
+	var leafy := material.albedo_texture == autumn_texture and autumn_texture != null
+	var prefix := TEX_DIR + ("leafy_grass" if leafy else "forrest_ground_01")
+	material.normal_texture = _load_tex(prefix + "_nor_gl_2k.jpg")
+	var arm := _load_tex(prefix + "_arm_2k.jpg")
+	material.ao_texture = arm
+	material.roughness_texture = arm
 
 func _base_texture_for(p_ground_type: String, s: int) -> Texture2D:
 	match p_ground_type:
@@ -184,7 +202,7 @@ func set_ground_type(id: String) -> void:
 		season = int(season)
 	season_base_color = season_base_color_for(season, ground_type)
 	if material != null:
-		material.albedo_texture = _base_texture_for(ground_type, season)
+		_apply_ground_maps()
 		material.albedo_color = season_base_color
 	_refresh_season_colors()
 
