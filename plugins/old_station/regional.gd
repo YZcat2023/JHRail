@@ -165,7 +165,9 @@ func gallery():
 			box(x+s*1.125,8.04,3.52,2.25,.13,2.36,"d2a667",0,0,1.28)
 			for j in 10:
 				box(x+s*(j+.5)*.225,8.09,3.52,.225,1.28*(1-(j+.5)/10),2.35,"d2a667")
-			beam(Vector3(x,9.4,4.77),Vector3(x+s*2.56,8,4.77),.19,GREEN)
+			# Roof planes run back into the main roof, behind the round window.
+			box(x+s*1.28,8.7,3.12,2.56,.13,3.38,TILE,0,0,1.4)
+			beam(Vector3(x,9.4,4.83),Vector3(x+s*2.56,8,4.83),.19,GREEN)
 		drum(x,8.17,4.74,.55,.1,CREAM,true)
 		drum(x,8.17,4.81,.38,.06,DARK,true)
 	box(0,3.36,4,24.4,.21,2.19,STONE)
@@ -173,7 +175,36 @@ func gallery():
 	for i in 11: box(-12+i*2.4,3.43,4.82,.135,6.86,.135,STONE)
 	for y in [3.53,4.43]: box(0,y,4.88,24,.085,.09,GREEN)
 	for i in 120: box(-11.9+i*.2,3.98,4.88,.038,.9,.038,GREEN)
-	box(2.4,2.39,5.04,9.6,.79,.065,RED)
+
+func signal_head(center: Vector3, side: int):
+	var st: SurfaceTool = batches[0]
+	var axis := Basis(Vector3.FORWARD,side*PI*.5)
+	for part in [[.12,.23,.24,"202225"],[.24,.335,.04,"111316"],
+			[.28,.21,.055,"27292a"],[.31,.16,.022,"b21510"]]:
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = part[1]
+		cylinder.bottom_radius = part[1]
+		cylinder.height = part[2]
+		cylinder.radial_segments = 32
+		var arrays := cylinder.get_mesh_arrays()
+		for i in arrays[Mesh.ARRAY_INDEX]:
+			st.set_color(Color(part[3]))
+			st.set_normal(axis * arrays[Mesh.ARRAY_NORMAL][i])
+			st.set_uv(arrays[Mesh.ARRAY_TEX_UV][i])
+			st.add_vertex(center + axis * (arrays[Mesh.ARRAY_VERTEX][i]+Vector3.UP*part[0]))
+	# Open-bottom hood, longest at the crown, with inner and outer faces.
+	for i in 24:
+		for face in [-1,1]:
+			var order := [0,1,2,2,1,3]
+			if side*face < 0: order.reverse()
+			for k in order:
+				var angle := lerpf(-1.93,1.93,(i+k%2)/24.0)
+				var radial := Vector3(0,cos(angle),sin(angle))
+				var depth := .26 if k<2 else .48+.21*cos(angle)
+				st.set_normal(radial*face)
+				st.set_color(Color("141619"))
+				st.set_uv(Vector2(angle,depth))
+				st.add_vertex(center+radial*.212+Vector3.RIGHT*side*depth)
 
 # Track runs along local Z. Keep both rail heads and flange paths clear.
 func crossing():
@@ -188,8 +219,8 @@ func crossing():
 		box(x,1.99,s*4.42,.15,4,.15,STEEL)
 		for t in [-1,1]:
 			beam(Vector3(x,3.15,s*4.42-t*.68),Vector3(x,4.06,s*4.42+t*.68),.16,CREAM)
-			beam(Vector3(x,2.75,s*4.42+t*.38),Vector3(x+s*.22,2.75,s*4.42+t*.38),.51,DARK)
-			beam(Vector3(x+s*.22,2.75,s*4.42+t*.38),Vector3(x+s*.25,2.75,s*4.42+t*.38),.32,RED)
+			box(x,2.75,s*4.42+t*.19,.1,.095,.45,STEEL)
+			signal_head(Vector3(x,2.75,s*4.42+t*.38),s)
 		for j in 10:
 			var z = j*.8-4
 			box(x,.75,z,.066,1.1,.066,CREAM)
@@ -203,10 +234,11 @@ func crossing():
 		for j in 22:
 			box(s*7,6,-4.2+j*.4,.18,.21,.4,DARK if j%2 else "ffcc26")
 
-## flat: pass {"name": "站名", "font": font_resource}. Blank names omit supports too.
+## flat/mountain use name; gallery uses banner. All three accept a font resource.
 func build(key: String, info: Dictionary = {}) -> Mesh:
 	batches.clear()
 	var station_name := str(info.get("name", "")).strip_edges()
+	var banner := str(info.get("banner", "")).strip_edges()
 	match key:
 		"flat":
 			flat_station()
@@ -215,7 +247,9 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 		"radio": radio()
 		"mountain": mountain()
 		"heritage": heritage()
-		"gallery": gallery()
+		"gallery":
+			gallery()
+			if not banner.is_empty(): box(2.4,2.39,5.04,9.6,.79,.065,RED)
 		"crossing": crossing()
 	var mesh := finish_mesh()
 	match key:
@@ -223,9 +257,13 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 			if not station_name.is_empty():
 				sign_text(mesh,station_name,Vector3(0,4.42,3.81),2.42,.79,RED,info.get("font"))
 			sign_text(mesh,"安全生产",Vector3(5,1.98,5.72),1.76,.23,RED)
-		"mountain": sign_text(mesh,"山 间 站",Vector3(-5,3.1,3.79),3.6,.47,WOOD)
+		"mountain":
+			if not station_name.is_empty():
+				sign_text(mesh,station_name,Vector3(-5,3.1,3.79),3.6,.47,WOOD,info.get("font"))
 		"heritage":
 			sign_text(mesh,"碧 色 寨",Vector3(10.2,2.41,3.59),1.88,.39,DARK)
 			sign_text(mesh,"BISEZHAI",Vector3(10.2,2,3.59),1.22,.16,DARK)
-		"gallery": sign_text(mesh,"生产再忙　安全不忘",Vector3(2.4,2.39,5.1),8.61,.52,CREAM)
+		"gallery":
+			if not banner.is_empty():
+				sign_text(mesh,banner,Vector3(2.4,2.39,5.1),8.61,.52,CREAM,info.get("font"))
 	return mesh
