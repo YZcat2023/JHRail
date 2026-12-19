@@ -14,43 +14,41 @@ float grain(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
+// Diagnostic amplitude in pixels at 360p. All opaque draws participate,
+// including MultiMesh, streamed plugins and vehicles without a CityBatch.
+uniform float edge_pixels : hint_range(0.0, 14.0) = 9.0;
+
 void fragment() {
 	vec2 uv = SCREEN_UV;
+	vec2 pixel = 1.0 / VIEWPORT_SIZE;
 	float d = textureLod(scene_depth, uv, 0.0).r;
-	vec4 h = INV_PROJECTION_MATRIX * vec4(uv * 2.0 - 1.0, d, 1.0);
-	if (d <= 0.0 || h.w <= 0.0) { discard; }
-	vec3 view_pos = h.xyz / h.w;
-	float fade = 1.0 - smoothstep(12.0, 48.0, -view_pos.z);
-	if (fade <= 0.0) { discard; }
-	vec4 nr = textureLod(surface, uv, 0.0);
-	vec3 n = nr.xyz * 2.0 - 1.0;
-	float rough = (nr.a > 0.5 ? 1.0 - nr.a : nr.a) * (127.0 / 60.0);
-	vec2 step_uv = 1.0 / VIEWPORT_SIZE;
-	float strongest = 0.0;
-	vec2 offset = vec2(0.0);
-	for (int i=0; i<4; i++) {
+	vec3 n = textureLod(surface, uv, 0.0).xyz * 2.0 - 1.0;
+	float best = 0.0;
+	vec2 across = vec2(0.0);
+	float front = d;
+	float width = edge_pixels * VIEWPORT_SIZE.y / 360.0;
+	for (int i = 0; i < 4; i++) {
 		vec2 dir = i < 2 ? vec2(1,0) : vec2(0,1);
 		if (i == 1 || i == 3) { dir = -dir; }
-		vec2 delta = dir * step_uv;
-		vec3 other = textureLod(surface, uv + delta, 0.0).xyz * 2.0 - 1.0;
-		float edge = smoothstep(0.42, 1.35, length(n - other));
-		if (edge > strongest) {
-			strongest = edge;
-			offset = delta;
+		vec2 step_uv = dir * pixel * max(width, 1.0);
+		float z = textureLod(scene_depth, uv + step_uv, 0.0).r;
+		float gap = abs(z - d) / max(max(z,d), 0.000001);
+		vec3 other = textureLod(surface, uv + step_uv, 0.0).xyz * 2.0 - 1.0;
+		float score = max(smoothstep(0.025,0.15,gap), smoothstep(0.55,1.3,length(n-other)));
+		if (score > best) {
+			best = score;
+			across = step_uv;
+			front = max(d,z);
 		}
 	}
-	if (strongest <= 0.0) { discard; }
-	vec3 world = (INV_VIEW_MATRIX * vec4(view_pos, 1.0)).xyz;
-	float noise = grain(floor(world * 9.0));
-	float chip = smoothstep(0.86, 1.0, noise) * grain(floor(world * 28.0));
-	float strength = fade * strongest * mix(0.14, 1.0, smoothstep(0.25, 0.95, rough));
-	float depth2 = textureLod(scene_depth, uv + offset, 0.0).r;
-	// Reverse Z: only eat into the foreground at a silhouette.
-	float gap = smoothstep(0.002, 0.04, abs(d - depth2) / max(d, 0.000001));
-	if (depth2 > d) { strength *= 1.0 - gap; }
-	vec3 base = textureLod(scene_color, uv, 0.0).rgb;
-	vec3 adjacent = textureLod(scene_color, uv + offset, 0.0).rgb;
-	float blend = mix(0.22 + noise * 0.17, 0.035 + chip * 0.56, gap);
-	ALBEDO = mix(base, adjacent, blend) * (1.0 + (0.055 - chip * 0.17) * (1.0 - gap));
-	ALPHA = strength;
+	if (front <= 0.0 || best <= 0.0 || width <= 0.0) { discard; }
+	vec4 h = INV_PROJECTION_MATRIX * vec4(uv * 2.0 - 1.0, front, 1.0);
+	vec3 world = (INV_VIEW_MATRIX * vec4(h.xyz / h.w, 1.0)).xyz;
+	float wave = sin(dot(world, vec3(3.1,4.7,2.3))) * 0.32;
+	float chip = smoothstep(0.72,1.0,grain(floor(world * 6.0)));
+	float amount = clamp(0.5 + wave + chip * 0.45,0.1,1.0);
+	vec2 sample_uv = uv + across * amount;
+	vec3 result = textureLod(scene_color, sample_uv, 0.0).rgb;
+	ALBEDO = result * (1.04 - 0.15 * chip);
+	ALPHA = best * 0.93;
 }
