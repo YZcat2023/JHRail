@@ -74,7 +74,7 @@ func _edge_box(key: String, mat: Material, center: Vector3, size: Vector3, basis
 	var h := size * 0.5
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([center, size])
-	var radius := minf(0.06, minf(size.x, size.z) * 0.16)
+	var radius := minf(0.025, minf(size.x, size.z) * 0.16)
 	var lip := minf(radius, size.y * 0.28)
 	var corners := [Vector3(-h.x,0,h.z), Vector3(h.x,0,h.z), Vector3(h.x,0,-h.z), Vector3(-h.x,0,-h.z)]
 	var outline: Array[Vector3] = []

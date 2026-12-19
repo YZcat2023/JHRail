@@ -31,8 +31,8 @@ func _run() -> void:
 			root.add_child(obj)
 	var finish: ShaderMaterial = root.get_node("EdgeFinish").material_override
 	var frames: Array[Image] = []
-	for strength in [0.0,9.0]:
-		finish.set_shader_parameter("edge_pixels", strength)
+	for strength in [0.0,0.05]:
+		finish.set_shader_parameter("edge_meters", strength)
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		frames.append(root.get_texture().get_image())
