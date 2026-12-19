@@ -1346,8 +1346,7 @@ func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
 	if key_bindings == null:
 		return false
 	if key_bindings.matches_event(ke, "hud_toggle"):
-		_hud_visible = not _hud_visible
-		hud.set_root_visible(_hud_visible)
+		set_hud_visible(not _hud_visible)
 	elif key_bindings.matches_event(ke, "horn"):
 		train_node.blow_horn()
 	elif key_bindings.matches_event(ke, "signal_ack"):
@@ -1363,6 +1362,11 @@ func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
 	else:
 		return false
 	return true
+
+func set_hud_visible(v: bool) -> void:
+	_hud_visible = v
+	if hud != null:
+		hud.set_root_visible(v)
 
 func _set_direction(value: int) -> void:
 	if train_sim == null:

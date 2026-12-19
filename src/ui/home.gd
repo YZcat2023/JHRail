@@ -114,14 +114,18 @@ func close_home() -> void:
 		return
 	_remember_consist()
 	_root_leave_showcase()
-	if main_ref != null and main_ref.hud != null:
-		main_ref.hud.set_root_visible(_saved_hud_visible)
+	if main_ref != null:
+		main_ref.set_hud_visible(_saved_hud_visible)
 	root.visible = false
 	_is_open = false
 	show_page("")
 
 func enter_driving() -> void:
 	close_home()
+	# 进入驾驶强制显示 HUD：首页打开时保存的可见性可能正好是隐藏（例如用过编辑器或 HUD 快捷键），
+	# 原样恢复会让仪表盘与控制控件不出现。
+	if main_ref != null:
+		main_ref.set_hud_visible(true)
 
 func refresh_state() -> void:
 	_refresh_display_state()
