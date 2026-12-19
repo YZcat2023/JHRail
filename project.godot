@@ -10,6 +10,9 @@ boot_splash/image="res://assets/branding/jhrail_logo_boot.png"
 boot_splash/fullsize=true
 boot_splash/show_image=true
 
+[autoload]
+EdgeFinish="*res://src/core/edge_finish.gd"
+
 [display]
 window/size/viewport_width=1600
 window/size/viewport_height=900
