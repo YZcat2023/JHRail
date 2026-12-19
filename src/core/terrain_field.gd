@@ -84,6 +84,9 @@ var _corr_w: PackedFloat32Array = PackedFloat32Array()
 var _tunnel_cover: PackedFloat32Array = PackedFloat32Array()
 var _pads: Array = []
 var _road_carves: Array = []
+var _road_beds: Dictionary = {}
+const BED_CELL := 8.0
+const BED_BLEND := 4.0
 var _baked_version := -1
 var _grid_h := PackedFloat32Array()
 var _grid_n := PackedVector3Array()
@@ -105,6 +108,7 @@ func build(p_track: TrackPath, p_seed: int) -> void:
 	_build_track_grid()
 	_pads.clear()
 	_road_carves.clear()
+	_road_beds.clear()
 	version += 1
 	_baked_version = -1
 
@@ -394,11 +398,65 @@ func height_at(x: float, z: float) -> float:
 		h = lerpf(h, float(pad["y"]), k)
 	if not _road_carves.is_empty():
 		h = _apply_road_carves(h, x, z)
+	if not _road_beds.is_empty():
+		h = _grade_bed(h, Vector2(x, z))
 	return h
+
+# 冻结中心线剖面；按空间格登记，避免地形每个顶点扫描全路网。
+func set_road_beds(edges: Array) -> void:
+	_road_beds.clear()
+	for edge in edges:
+		var pts: PackedVector3Array = edge["center"]
+		var radius := float(edge["half_width"]) + 2.5
+		var margin := Vector2.ONE * (radius + BED_BLEND)
+		for i in pts.size() - 1:
+			var a := Vector2(pts[i].x, pts[i].z)
+			var b := Vector2(pts[i+1].x, pts[i+1].z)
+			var lo := Vector2i(((a.min(b) - margin) / BED_CELL).floor())
+			var hi := Vector2i(((a.max(b) + margin) / BED_CELL).floor())
+			var seg := [a, b, pts[i].y, pts[i+1].y, radius, int(edge["idx"])]
+			for iz in range(lo.y, hi.y + 1):
+				for ix in range(lo.x, hi.x + 1):
+					var key := Vector2i(ix, iz)
+					if not _road_beds.has(key):
+						_road_beds[key] = []
+					_road_beds[key].append(seg)
+	version += 1
+	_baked_version = -1
+
+func _grade_bed(h: float, p: Vector2) -> float:
+	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
+	if bucket == null:
+		return h
+	# 同一条路只取最近的纵断面；路口按较低路床控制。
+	var current := -1
+	var best := INF
+	var bed := INF
+	var target := INF
+	var weight := 0.0
+	for seg in bucket:
+		if current != int(seg[5]):
+			bed = minf(bed, target)
+			target = INF
+			best = INF
+			current = int(seg[5])
+		var a: Vector2 = seg[0]
+		var ab: Vector2 = seg[1] - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-8), 0.0, 1.0)
+		var d := p.distance_to(a + ab * t)
+		var radius := float(seg[4])
+		if d >= best or d >= radius + BED_BLEND:
+			continue
+		best = d
+		var k := 1.0 - smoothstep(radius, radius + BED_BLEND, d)
+		weight = maxf(weight, k)
+		target = lerpf(h, lerpf(seg[2], seg[3], t) - 0.14, k)
+	return h if weight == 0.0 else minf(bed, target)
 
 # ---------------------------------------------------------------- 公路下穿路堑约束
 ## 登记铁路框架桥下穿的路堑剖面（由 RoadNetwork.finalize 在完成平面线形后调用）。
 func set_road_carves(carves: Array) -> void:
+	_road_beds.clear()
 	_road_carves.clear()
 	for c in carves:
 		if c is Dictionary:
@@ -407,8 +465,9 @@ func set_road_carves(carves: Array) -> void:
 	_baked_version = -1
 
 func clear_road_carves() -> void:
-	if _road_carves.is_empty():
+	if _road_carves.is_empty() and _road_beds.is_empty():
 		return
+	_road_beds.clear()
 	_road_carves.clear()
 	version += 1
 	_baked_version = -1

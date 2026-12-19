@@ -282,6 +282,7 @@ func finalize(field: TerrainField, track: TrackPath = null) -> void:
 			_lane_by_id[lane["id"]] = li
 			lane_list.append(li)
 		edge["lanes"] = lane_list
+	field.set_road_beds(edges)
 	_build_grid()
 	_rebuild_grass_mask()
 	_built = true

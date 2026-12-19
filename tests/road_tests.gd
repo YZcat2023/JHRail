@@ -22,6 +22,14 @@ func _initialize() -> void:
 	var net := _test_network()
 	_test_meshes(net)
 	_test_joins(net)
+	var surfaces := RoadMeshBuilder.build_meshes(net)
+	for key in ["asphalt", "gravel"]:
+		var mesh: ArrayMesh = surfaces[key]
+		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var gap := INF
+		for v in vertices:
+			gap = minf(gap, v.y - net._field.height_at(v.x, v.z))
+		ok(gap > 0.0, "%s 地形净空 %.4f m (%d 点)" % [key, gap, vertices.size()])
 	_test_underpasses(net)
 	_test_vehicle_library()
 	_test_traffic(net)
