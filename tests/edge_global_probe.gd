@@ -9,7 +9,11 @@ func _run() -> void:
 	camera.position.z = 9.0
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color.WHITE
+	mat.albedo_color = Color(0.55,0.55,0.55)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	camera.environment = env
 	for i in 3:
 		var shape := BoxMesh.new()
 		shape.size = [Vector3(3,5,2),Vector3(3,1.3,1),Vector3(4,2,1)][i]
@@ -36,10 +40,14 @@ func _run() -> void:
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		frames.append(root.get_texture().get_image())
+	var silhouette_changes := 0
 	var counts := [0,0,0]
 	for y in frames[0].get_height():
 		for x in frames[0].get_width():
-			if absf(frames[0].get_pixel(x,y).r - frames[1].get_pixel(x,y).r) > 0.12:
+			if (frames[0].get_pixel(x,y).r > 0.08) != (frames[1].get_pixel(x,y).r > 0.08):
+				silhouette_changes += 1
+			if absf(frames[0].get_pixel(x,y).r - frames[1].get_pixel(x,y).r) > 0.006:
 				counts[int(3.0*x/frames[0].get_width())] += 1
 	print("Mesh / MultiMesh / Mesh changed pixels: ", counts)
-	quit(0 if counts.min() > 20 else 1)
+	print("Silhouette changes: ", silhouette_changes)
+	quit(0 if counts.min() > 20 and silhouette_changes == 0 else 1)

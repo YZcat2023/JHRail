@@ -14,48 +14,45 @@ float grain(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
-// Maximum lateral sampling distance in metres on the visible surface plane.
-uniform float edge_meters : hint_range(0.0, 0.05) = 0.05;
+// Width on the foreground plane. Only normals and depth are sampled off-centre.
+uniform float edge_meters : hint_range(0.0, 0.05) = 0.035;
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
-	float limit = clamp(edge_meters, 0.0, 0.05);
-	if (limit <= 0.0) { discard; }
-	vec2 scale = abs(vec2(PROJECTION_MATRIX[0][0], PROJECTION_MATRIX[1][1])) * 0.5;
 	float d = textureLod(scene_depth, uv, 0.0).r;
-	vec3 n = textureLod(surface, uv, 0.0).xyz * 2.0 - 1.0;
-	float best = 0.0;
-	vec2 across = vec2(0.0);
-	float front = d;
-	vec4 center_h = INV_PROJECTION_MATRIX * vec4(uv * 2.0 - 1.0, d, 1.0);
-	vec2 radius = scale * limit * max(center_h.w, 0.0);
-	for (int i = 0; i < 4; i++) {
-		vec2 dir = i < 2 ? vec2(1,0) : vec2(0,1);
-		if (i == 1 || i == 3) { dir = -dir; }
-		// One texel is only a search footprint; it never sets displacement.
-		vec2 step_uv = dir * max(radius, 1.0 / VIEWPORT_SIZE);
-		float z = textureLod(scene_depth, uv + step_uv, 0.0).r;
-		float gap = abs(z - d) / max(max(z,d), 0.000001);
-		vec3 other = textureLod(surface, uv + step_uv, 0.0).xyz * 2.0 - 1.0;
-		float score = max(smoothstep(0.025,0.15,gap), smoothstep(0.55,1.3,length(n-other)));
-		if (score > best) {
-			best = score;
-			across = dir * min(max(radius, scale * limit * (INV_PROJECTION_MATRIX * vec4(0.0,0.0,z,1.0)).w), abs(step_uv));
-			front = max(d,z);
-		}
+	if (d <= 0.0 || edge_meters <= 0.0) { discard; }
+	vec4 h = INV_PROJECTION_MATRIX * vec4(uv*2.0-1.0,d,1.0);
+	vec3 pos = h.xyz / h.w;
+	vec3 n = normalize(textureLod(surface,uv,0.0).xyz*2.0-1.0);
+	vec2 radius = 0.5 * abs(vec2(PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1])) * h.w * min(edge_meters,0.05);
+	float pixels = radius.y * VIEWPORT_SIZE.y;
+	if (pixels < 0.12) { discard; }
+	vec3 bend = vec3(0.0);
+	float edge = 0.0;
+	for (int i=0; i<4; i++) {
+		vec2 dir = i<2 ? vec2(1,0) : vec2(0,1);
+		if (i==1 || i==3) { dir = -dir; }
+		vec2 q = uv + dir * max(radius,1.0/VIEWPORT_SIZE);
+		float z = textureLod(scene_depth,q,0.0).r;
+		vec3 other = textureLod(surface,q,0.0).xyz*2.0-1.0;
+		float gap = (d-z)/max(d,0.000001);
+		float rim = smoothstep(0.02,0.09,gap);
+		float crease = smoothstep(0.48,1.15,length(n-other))*(1.0-smoothstep(0.02,0.09,abs(gap)));
+		float weight = max(rim,crease);
+		bend += mix(other,vec3(dir,0.0),rim)*weight;
+		edge = max(edge,weight);
 	}
-	if (front <= 0.0 || best <= 0.0) { discard; }
-	vec4 h = INV_PROJECTION_MATRIX * vec4(uv * 2.0 - 1.0, front, 1.0);
-	vec3 world = (INV_VIEW_MATRIX * vec4(h.xyz / h.w, 1.0)).xyz;
-	float wave = sin(dot(world, vec3(3.1,4.7,2.3))) * 0.32;
-	float chip = smoothstep(0.72,1.0,grain(floor(world * 6.0)));
-	float amount = clamp(0.5 + wave + chip * 0.45,0.1,1.0);
-	vec2 shift = across * amount;
-	// A nearer neighbour may be revealed over a distant background.
-	// Bound the shift at the foreground depth, including sky silhouettes.
-	shift = clamp(shift, -scale * limit * h.w, scale * limit * h.w);
-	vec2 sample_uv = uv + shift;
-	vec3 result = textureLod(scene_color, sample_uv, 0.0).rgb;
-	ALBEDO = result * (1.04 - 0.15 * chip);
-	ALPHA = best * 0.93 * min(1.0, length(across * VIEWPORT_SIZE));
+	if (edge <= 0.0) { discard; }
+	vec3 world = (INV_VIEW_MATRIX*vec4(pos,1.0)).xyz;
+	vec3 cell = world * 19.0;
+	float chips = smoothstep(0.43,0.82,grain(floor(cell))) * smoothstep(0.65,2.4,pixels);
+	vec3 tangent = bend - n*dot(n,bend);
+	vec3 bevel = normalize(n + tangent*(0.36-0.64*chips) + cross(n,tangent)*chips*0.32);
+	// Re-light the existing pixel by the normal delta, preserving its own colour.
+	vec3 light_dir = mat3(VIEW_MATRIX)*normalize(vec3(0.45,0.84,0.29));
+	float delta = dot(bevel-n,light_dir);
+	float facing = dot(bevel-n,normalize(-pos));
+	vec3 base = textureLod(scene_color,uv,0.0).rgb;
+	ALBEDO = base * clamp(1.0 + 0.58*delta + 0.32*facing,0.72,1.24);
+	ALPHA = edge * smoothstep(0.12,1.1,pixels);
 }

@@ -15,7 +15,7 @@ func _check_shape(batch: CityBatch, size: Vector3) -> bool:
 		batch.box("concrete", null, Vector3.ZERO, size, Basis.IDENTITY, Color.WHITE, scale_uv)
 		var st: SurfaceTool = batch.streams["concrete"]["st"]
 		var vertices: PackedVector3Array = st.commit_to_arrays()[Mesh.ARRAY_VERTEX]
-		if vertices.size() <= 36 or (not reference.is_empty() and vertices != reference):
+		if vertices.size() != 36 or (not reference.is_empty() and vertices != reference):
 			return false
 		reference = vertices
 		var edges := {}
