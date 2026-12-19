@@ -3,11 +3,20 @@ extends Node3D
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
 const QUALITY_PRESETS := {
-	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": false, "volfog": false, "grass": "low", "farmland": "low", "grass_radius": 40.0, "object_distance": 300.0},
-	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "grass_radius": 65.0, "object_distance": 470.0},
-	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "grass_radius": 90.0, "object_distance": 620.0},
-	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "grass_radius": 130.0, "object_distance": 760.0},
+	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": false, "volfog": false, "grass": "low", "farmland": "low", "lod": 300.0, "shadow": "low", "texture": "low"},
+	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "lod": 470.0, "shadow": "medium", "texture": "medium"},
+	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "lod": 620.0, "shadow": "high", "texture": "high"},
+	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "lod": 760.0, "shadow": "high", "texture": "high"},
 }
+## 阴影质量档：atlas=平行光阴影图集边长；soft=软阴影过滤档（RenderingServer.SHADOW_QUALITY_*，0 硬边）；pos=位置阴影图集；contact=接触阴影。
+const SHADOW_TIERS := {
+	"off": {"atlas": 2048, "soft": 0, "pos": 2048, "contact": false, "max_distance": 230.0},
+	"low": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 180.0},
+	"medium": {"atlas": 4096, "soft": 3, "pos": 4096, "contact": true, "max_distance": 230.0},
+	"high": {"atlas": 8192, "soft": 4, "pos": 4096, "contact": true, "max_distance": 300.0},
+}
+## 贴图质量档 → Viewport.texture_mipmap_bias：正值更省带宽但远景更糊，0.0 最锐利。
+const TEXTURE_TIERS := {"low": 1.0, "medium": 0.5, "high": 0.0}
 const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 
 
@@ -31,7 +40,8 @@ var quality_post_ssao := true
 var quality_post_ssr := true
 var quality_post_glow := true
 var quality_post_volfog := true
-var quality_grass_load_radius := -1.0
+var shadow_quality := "medium"
+var texture_quality := "medium"
 var object_load_distance := 470.0
 var quality_preset := "medium"
 var traffic_count := 34
@@ -178,7 +188,12 @@ func _parse_args() -> void:
 	quality_post_ssr = bool(_prefs.get("post_ssr", true))
 	quality_post_glow = bool(_prefs.get("post_glow", true))
 	quality_post_volfog = bool(_prefs.get("post_volfog", true))
-	quality_grass_load_radius = float(_prefs.get("grass_load_radius", -1.0))
+	shadow_quality = String(_prefs.get("shadow_quality", "medium")).to_lower()
+	if not SHADOW_TIERS.has(shadow_quality):
+		shadow_quality = "medium"
+	texture_quality = String(_prefs.get("texture_quality", "medium")).to_lower()
+	if not TEXTURE_TIERS.has(texture_quality):
+		texture_quality = "medium"
 	object_load_distance = clampf(float(_prefs.get("object_load_distance", 470.0)), 220.0, 900.0)
 	quality_preset = String(_prefs.get("quality_preset", "medium"))
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
@@ -216,12 +231,14 @@ func _build_world() -> void:
 	add_child(grass)
 	grass.road_mask_query = Callable(self, "_road_grass_mask")
 	grass.setup(field, track, grass_preset)
+	grass.set_load_radius(_lod_grass_radius())
 	var gs := grass.get_stats()
 	print("[grass] 第三方 OpenGrass 预设 %s | 质量 %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f | 草高 %.2f m / 宽 %.3f m | 高度图 %.2f..%.2f m | 纹理 %.0f ms" % [String(gs["preset"]), String(gs["quality"]), float(gs["radius"]), float(gs["density"]), float(gs["density_scale"]), float(gs["blade_height"]), float(gs["blade_width"]), float(gs["height_min"]), float(gs["height_min"]) + float(gs["height_scale"]), float(gs["tex_ms"])])
 	farmland = FarmlandField.new()
 	farmland.name = "Farmland"
 	add_child(farmland)
 	farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
+	farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 	var fs := farmland.get_stats()
 	print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
 	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
@@ -614,6 +631,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	_prepare_city_from_saved_route()
 	if farmland != null:
 		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
+		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
@@ -624,6 +642,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if grass != null:
 		grass.road_mask_query = Callable(self, "_road_grass_mask")
 		grass.setup(field, track, grass_preset)
+		grass.set_load_radius(_lod_grass_radius())
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
@@ -673,10 +692,11 @@ func _set_grass_preset(p_name: String) -> void:
 	if grass == null:
 		return
 	grass.set_quality(p_name)
+	grass.set_load_radius(_lod_grass_radius())
 	var gs := grass.get_stats()
-	print("[grass] 画质 → %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f" % [p_name, float(gs["radius"]), float(gs["density"]), float(gs["density_scale"])])
+	print("[grass] 密度档 → %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f" % [p_name, float(gs["radius"]), float(gs["density"]), float(gs["density_scale"])])
 	if hud != null:
-		hud.show_toast("草地画质：%s（F1 关 / F2 低 / F3 中 / F4 高 / F5 极高）" % p_name, "info")
+		hud.show_toast("草地密度档：%s（F1 关 / F2 低 / F3 中 / F4 高 / F5 极高）" % p_name, "info")
 
 # ---------------------------------------------------------------- 画质设置
 func _apply_aa_mode(mode: String) -> void:
@@ -701,6 +721,50 @@ func _apply_aa_mode(mode: String) -> void:
 	if mode == "taa" and not vp.use_taa:
 		vp.use_taa = true
 
+## 全局 LOD 派生量：草地近景半径与农田近/中景 LOD 都只由 object_load_distance 决定。
+func _lod_grass_radius() -> float:
+	return clampf(roundf(object_load_distance * 0.14), 28.0, 150.0)
+
+func _lod_farmland_near() -> float:
+	return clampf(object_load_distance * 0.04, 10.0, 40.0)
+
+func _lod_farmland_mid() -> float:
+	return clampf(object_load_distance * 0.098, 26.0, 90.0)
+
+func _apply_lod_targets() -> void:
+	if scenery != null:
+		scenery.set_load_distance(object_load_distance)
+	if grass != null:
+		grass.set_load_radius(_lod_grass_radius())
+	if farmland != null:
+		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
+	var vp := get_viewport()
+	if vp != null:
+		# 网格 LOD 阈值随全局 LOD 联动：视距越短，切低模越积极。
+		vp.mesh_lod_threshold = clampf(470.0 / maxf(object_load_distance, 1.0), 0.35, 2.5)
+
+func _apply_shadow_quality() -> void:
+	var tier: Dictionary = SHADOW_TIERS.get(shadow_quality, SHADOW_TIERS["medium"])
+	var on := shadow_quality != "off"
+	if weather != null and weather.sun != null:
+		weather.sun.shadow_enabled = on
+		if on:
+			weather.sun.directional_shadow_max_distance = float(tier["max_distance"])
+			weather.sun.shadow_contact_shadows_allow = bool(tier["contact"])
+	var vp := get_viewport()
+	if vp != null:
+		vp.positional_shadow_atlas_size = int(tier["pos"])
+	if not on:
+		return
+	RenderingServer.directional_shadow_atlas_set_size(int(tier["atlas"]), false)
+	RenderingServer.directional_soft_shadow_filter_set_quality(int(tier["soft"]))
+
+func _apply_texture_quality() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	vp.texture_mipmap_bias = float(TEXTURE_TIERS.get(texture_quality, 0.5))
+
 func _save_quality_prefs() -> void:
 	_prefs["quality_preset"] = quality_preset
 	_prefs["quality_aa"] = aa_mode
@@ -709,16 +773,18 @@ func _save_quality_prefs() -> void:
 	_prefs["post_ssr"] = quality_post_ssr
 	_prefs["post_glow"] = quality_post_glow
 	_prefs["post_volfog"] = quality_post_volfog
+	_prefs["shadow_quality"] = shadow_quality
+	_prefs["texture_quality"] = texture_quality
 	_prefs["grass_preset"] = grass_preset
 	_prefs["farmland_quality"] = farmland_quality
-	_prefs["grass_load_radius"] = quality_grass_load_radius
 	_prefs["object_load_distance"] = object_load_distance
 	JHRailPrefs.save_patch({
 		"quality_preset": quality_preset, "quality_aa": aa_mode, "render_scale": render_scale,
 		"post_ssao": quality_post_ssao, "post_ssr": quality_post_ssr,
 		"post_glow": quality_post_glow, "post_volfog": quality_post_volfog,
+		"shadow_quality": shadow_quality, "texture_quality": texture_quality,
 		"grass_preset": grass_preset, "farmland_quality": farmland_quality,
-		"grass_load_radius": quality_grass_load_radius, "object_load_distance": object_load_distance,
+		"object_load_distance": object_load_distance,
 	})
 
 func _apply_quality_settings() -> void:
@@ -732,10 +798,9 @@ func _apply_quality_settings() -> void:
 		weather.quality_glow = quality_post_glow
 		weather.quality_volumetric_fog = quality_post_volfog
 		weather._apply()
-	if grass != null:
-		grass.set_load_radius(quality_grass_load_radius)
-	if scenery != null:
-		scenery.set_load_distance(object_load_distance)
+	_apply_lod_targets()
+	_apply_shadow_quality()
+	_apply_texture_quality()
 
 func apply_quality_preset(preset_id: String) -> void:
 	var p: Dictionary = QUALITY_PRESETS.get(preset_id, {})
@@ -748,10 +813,11 @@ func apply_quality_preset(preset_id: String) -> void:
 	quality_post_ssr = bool(p["ssr"])
 	quality_post_glow = bool(p["glow"])
 	quality_post_volfog = bool(p["volfog"])
+	shadow_quality = String(p.get("shadow", "medium"))
+	texture_quality = String(p.get("texture", "medium"))
 	grass_preset = String(p["grass"])
 	farmland_quality = String(p["farmland"])
-	quality_grass_load_radius = float(p["grass_radius"])
-	object_load_distance = float(p["object_distance"])
+	object_load_distance = float(p["lod"])
 	if grass != null:
 		grass.set_quality(grass_preset)
 	if farmland != null:
@@ -793,18 +859,27 @@ func set_post_effect(key: String, enabled: bool) -> void:
 		weather._apply()
 	_save_quality_prefs()
 
-func set_grass_load_radius(m: float) -> void:
-	quality_grass_load_radius = clampf(m, 20.0, 220.0) if m > 0.0 else -1.0
+func set_shadow_quality(q: String) -> void:
+	if not SHADOW_TIERS.has(q) or q == shadow_quality:
+		return
+	shadow_quality = q
 	quality_preset = "custom"
-	if grass != null:
-		grass.set_load_radius(quality_grass_load_radius)
+	_apply_shadow_quality()
 	_save_quality_prefs()
 
+func set_texture_quality(q: String) -> void:
+	if not TEXTURE_TIERS.has(q) or q == texture_quality:
+		return
+	texture_quality = q
+	quality_preset = "custom"
+	_apply_texture_quality()
+	_save_quality_prefs()
+
+## 全局 LOD：景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值一起联动。
 func set_object_load_distance(m: float) -> void:
 	object_load_distance = clampf(m, 220.0, 900.0)
 	quality_preset = "custom"
-	if scenery != null:
-		scenery.set_load_distance(object_load_distance)
+	_apply_lod_targets()
 	_save_quality_prefs()
 
 func set_farmland_quality(q: String) -> void:
@@ -814,6 +889,7 @@ func set_farmland_quality(q: String) -> void:
 	quality_preset = "custom"
 	if farmland != null:
 		farmland.set_quality(q)
+		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 	_save_quality_prefs()
 
 func _on_reseed_scenery_requested() -> void:
@@ -1952,6 +2028,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	_build_roads()
 	if farmland != null:
 		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
+		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
@@ -1962,6 +2039,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	if grass != null:
 		grass.road_mask_query = Callable(self, "_road_grass_mask")
 		grass.setup(field, track, grass_preset)
+		grass.set_load_radius(_lod_grass_radius())
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	if train_sim != null:

@@ -8,7 +8,6 @@ extends CanvasLayer
 const PAGE_META := {
 	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度与随机种子。"},
 	"vehicles": {"title": "车辆", "subtitle": "查看本务机车与编组；车辆控制采用圆角灰色磨砂玻璃控件。"},
-	"plugins": {"title": "插件管理", "subtitle": "启停内容插件与界面修改器，改动立即生效并保存。"},
 	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
 }
@@ -568,8 +567,6 @@ func _build_page(preserve_scroll: bool = false) -> void:
 			_build_routes_page(body)
 		"vehicles":
 			_build_vehicles_page(body)
-		"plugins":
-			_build_plugins_page(body)
 		"network":
 			_build_network_page(body)
 		"settings":
@@ -612,7 +609,17 @@ func _on_dock_enter_pressed() -> void:
 	enter_driving()
 
 func _on_tile_activated(tile_id: String) -> void:
+	if tile_id == "plugins":
+		_open_plugin_window()
+		return
 	show_page(tile_id)
+
+func _open_plugin_window() -> void:
+	if main_ref != null and main_ref.has_method("open_plugin_manager_window"):
+		main_ref.open_plugin_manager_window()
+		return
+	notice = "插件管理窗口不可用。"
+	_build_page()
 
 func _on_gear_activated() -> void:
 	show_page("settings")
@@ -1200,7 +1207,7 @@ func _build_settings_page(body: VBoxContainer) -> void:
 	qr2.pressed.connect(_on_tile_activated.bind("vehicles"))
 	qr.add_child(qr2)
 	var qr3 := _make_glass_button("插件管理", "plug", 142.0, 44.0, LOOK_BTN, 13, 17, 10.0)
-	qr3.pressed.connect(_on_tile_activated.bind("plugins"))
+	qr3.pressed.connect(_open_plugin_window)
 	qr.add_child(qr3)
 	qr.add_child(_make_spacer(true))
 
@@ -1259,12 +1266,16 @@ func _quality_summary() -> String:
 	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	var sh_m := String(_quality_main_val("shadow_quality", "medium"))
+	var tx_m := String(_quality_main_val("texture_quality", "medium"))
+	var shadow_names := {"off": "关", "low": "低", "medium": "中", "high": "高"}
+	var texture_names := {"low": "低", "medium": "中", "high": "高"}
 	var post_bits: Array[String] = []
 	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
 		if bool(_quality_main_val("quality_post_" + String(pb[0]), true)):
 			post_bits.append(String(pb[1]))
 	var post_summary := "全开" if post_bits.size() == 4 else ("全关" if post_bits.is_empty() else " · ".join(PackedStringArray(post_bits)))
-	return "当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), post_summary]
+	return "当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 阴影 %s · 贴图 %s · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), String(shadow_names.get(sh_m, sh_m)), String(texture_names.get(tx_m, tx_m)), post_summary]
 
 func _build_quality_card(body: VBoxContainer) -> void:
 	var card := _make_card(LOOK_CARD, 18.0, 13.0)
@@ -1283,7 +1294,6 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	var summary := _make_label(_quality_summary(), 12, COL_MUTED, false, false, true)
 	summary.name = "QualitySummary"
 	header.add_child(summary)
-
 
 	# 预设
 	var fp := _quality_section(v, "画质预设", "一键设置下方全部项目；单项调整后记为自定义")
@@ -1305,6 +1315,22 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn(String(sv[1]), absf(sc_v - vv) < 0.02, 92.0, _on_quality_scale.bind(vv))
 		b.name = "QualityScale_%d" % int(round(vv * 100.0))
 		fsc.add_child(b)
+	# 阴影质量
+	var sh_m := String(_quality_main_val("shadow_quality", "medium"))
+	var fsh := _quality_section(v, "阴影质量", "平行光阴影图集、软阴影过滤与接触阴影；关闭后不再投射阳光阴影")
+	for tier in [["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"]]:
+		var tid0 := String(tier[0])
+		var b := _quality_btn(String(tier[1]), sh_m == tid0, 92.0, _on_quality_shadow.bind(tid0))
+		b.name = "QualityShadow_" + tid0
+		fsh.add_child(b)
+	# 贴图质量
+	var tx_m := String(_quality_main_val("texture_quality", "medium"))
+	var ftx := _quality_section(v, "贴图质量", "全局 mipmap 偏置：低档更省带宽、远景更糊；高档更锐利")
+	for tier in [["low", "低"], ["medium", "中"], ["high", "高"]]:
+		var tid1 := String(tier[0])
+		var b := _quality_btn(String(tier[1]), tx_m == tid1, 92.0, _on_quality_texture.bind(tid1))
+		b.name = "QualityTexture_" + tid1
+		ftx.add_child(b)
 	# 后处理
 	var fpost := _quality_section(v, "后处理", "独立开关，立即生效")
 	for pb in [["ssao", "SSAO"], ["ssr", "SSR"], ["glow", "辉光"], ["volfog", "体积雾"]]:
@@ -1313,43 +1339,15 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn("%s · %s" % [String(pb[1]), "开" if on else "关"], on, 112.0, _on_quality_post.bind(pk))
 		b.name = "QualityPost_" + pk
 		fpost.add_child(b)
-	# 近景加载距离（草丛）
-	var cur_gr := float(_quality_main_val("quality_grass_load_radius", -1.0))
-	if cur_gr <= 0.0 and main_ref != null and main_ref.grass != null:
-		cur_gr = float(main_ref.grass.current_load_radius())
-	if cur_gr <= 0.0:
-		cur_gr = 65.0
-	var fgr := _quality_section(v, "近景加载距离", "决定近景草丛的加载半径（当前 %.0f m）" % cur_gr)
-	for gm in [[40.0, "40 m"], [65.0, "65 m"], [90.0, "90 m"], [130.0, "130 m"]]:
-		var mv := float(gm[0])
-		var b := _quality_btn(String(gm[1]), absf(cur_gr - mv) < 4.0, 92.0, _on_quality_grass_radius.bind(mv))
-		b.name = "QualityGrassRadius_%d" % int(mv)
-		fgr.add_child(b)
-	# 物体加载距离（景物分块 / LOD）
+	# 全局 LOD：同时决定景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值
 	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
-	var fod := _quality_section(v, "物体加载距离", "决定房屋、树木、岩石等景物的加载范围（当前 %.0f m）" % cur_od)
+	var fod := _quality_section(v, "全局 LOD", "景物分块、草地加载半径、农田近/中景 LOD 共用这一档（当前 %.0f m）" % cur_od)
 	for om in [[250.0, "250 m"], [350.0, "350 m"], [470.0, "470 m"], [620.0, "620 m"], [760.0, "760 m"]]:
 		var mv := float(om[0])
-		var b := _quality_btn(String(om[1]), absf(cur_od - mv) < 5.0, 92.0, _on_quality_object_distance.bind(mv))
-		b.name = "QualityObjectDistance_%d" % int(mv)
+		var b := _quality_btn(String(om[1]), absf(cur_od - mv) < 5.0, 92.0, _on_quality_lod.bind(mv))
+		b.name = "QualityLOD_%d" % int(mv)
 		fod.add_child(b)
-	# 草地质量
-	var cur_gp := String(_quality_main_val("grass_preset", "medium"))
-	var fgq := _quality_section(v, "草地质量", "草丛密度、半径与 LOD（F1–F5 快捷切换）")
-	for gq in [["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"], ["ultra", "极致"]]:
-		var qid := String(gq[0])
-		var b := _quality_btn(String(gq[1]), cur_gp == qid, 92.0, _on_quality_grass_preset.bind(qid))
-		b.name = "QualityGrass_" + qid
-		fgq.add_child(b)
-	# 农田质量
-	var cur_fq := String(_quality_main_val("farmland_quality", "medium"))
-	var ffq := _quality_section(v, "农田质量", "作物密度与近中景 LOD")
-	for fq in [["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"]]:
-		var qid := String(fq[0])
-		var b := _quality_btn(String(fq[1]), cur_fq == qid, 92.0, _on_quality_farmland.bind(qid))
-		b.name = "QualityFarmland_" + qid
-		ffq.add_child(b)
-	v.add_child(_make_label("改动即时生效并保存；不同项目可独立调整，预设仅作为一键组合。", 12, COL_MUTED, false, false, true))
+	v.add_child(_make_label("改动即时生效并保存；草地与农田跟随全局 LOD，不再单独调节。", 12, COL_MUTED, false, false, true))
 
 func _quality_after_change(msg: String) -> void:
 	notice = msg
@@ -1400,26 +1398,22 @@ func _on_quality_post(key: String) -> void:
 		main_ref.set_post_effect(key, not cur)
 	_quality_after_change("后处理 %s：%s" % [String(names.get(key, key)), "开" if not cur else "关"])
 
-func _on_quality_grass_radius(m: float) -> void:
-	if main_ref != null and main_ref.has_method("set_grass_load_radius"):
-		main_ref.set_grass_load_radius(m)
-	_quality_after_change("近景加载距离：%.0f m" % m)
+func _on_quality_shadow(q: String) -> void:
+	if main_ref != null and main_ref.has_method("set_shadow_quality"):
+		main_ref.set_shadow_quality(q)
+	var names := {"off": "关", "low": "低", "medium": "中", "high": "高"}
+	_quality_after_change("阴影质量：%s" % String(names.get(q, q)))
 
-func _on_quality_object_distance(m: float) -> void:
+func _on_quality_texture(q: String) -> void:
+	if main_ref != null and main_ref.has_method("set_texture_quality"):
+		main_ref.set_texture_quality(q)
+	var names := {"low": "低", "medium": "中", "high": "高"}
+	_quality_after_change("贴图质量：%s" % String(names.get(q, q)))
+
+func _on_quality_lod(m: float) -> void:
 	if main_ref != null and main_ref.has_method("set_object_load_distance"):
 		main_ref.set_object_load_distance(m)
-	_quality_after_change("物体加载距离：%.0f m" % m)
-
-func _on_quality_grass_preset(q: String) -> void:
-	if main_ref != null and main_ref.has_method("_set_grass_preset"):
-		main_ref._set_grass_preset(q)
-	_quality_after_change("草地质量：%s" % q)
-
-func _on_quality_farmland(q: String) -> void:
-	if main_ref != null and main_ref.has_method("set_farmland_quality"):
-		main_ref.set_farmland_quality(q)
-	_quality_after_change("农田质量：%s" % q)
-
+	_quality_after_change("全局 LOD：%.0f m" % m)
 func _key_bindings() -> JHRailKeyBindings:
 	if main_ref != null and main_ref.key_bindings != null:
 		return main_ref.key_bindings

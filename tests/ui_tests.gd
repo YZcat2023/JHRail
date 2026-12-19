@@ -692,13 +692,14 @@ func _test_main_integration() -> void:
 	await process_frame
 	ok(main.home.current_page() == "settings" and main.home._shortcut_buttons.size() == JHRailKeyBindings.ACTIONS.size(), "毛玻璃设置页显示 14 项可改键操作")
 	ok(main.home._shortcut_buttons.has("throttle_up") and main.home._shortcut_buttons.has("direction_reverse") and main.home._shortcut_buttons.has("control_center"), "设置页包含牵引、换向与控制中心等常见操作键位按钮")
-	# 画质设置：预设、抗锯齿、渲染缩放、后处理、近景/物体加载距离、草地/农田质量均可实时调整并持久化
+	# 画质设置：预设、抗锯齿、渲染缩放、阴影/贴图质量、后处理与全局 LOD 均可实时调整并持久化
 	ok(main.home.find_child("QualitySettingsCard", true, false) != null, "设置页新增画质设置卡片")
 	var q_high := main.home.find_child("QualityPreset_high", true, false) as Button
 	ok(q_high != null, "画质预设按钮存在")
 	q_high.pressed.emit()
 	await process_frame
-	ok(main.quality_preset == "high" and main.grass_preset == "high" and main.farmland_quality == "high" and approx(main.object_load_distance, 620.0, 0.1) and approx(main.scenery.load_distance, 620.0, 0.1) and approx(main.grass.current_load_radius(), 90.0, 0.1), "画质预设“高”同步草地/农田/加载距离 (obj=%.0f grass_r=%.0f)" % [main.scenery.load_distance, main.grass.current_load_radius()])
+	ok(main.quality_preset == "high" and main.grass_preset == "high" and main.farmland_quality == "high" and approx(main.object_load_distance, 620.0, 0.1) and approx(main.scenery.load_distance, 620.0, 0.1) and approx(main.grass.current_load_radius(), main._lod_grass_radius(), 0.1) and approx(main.farmland.lod_near_m(), main._lod_farmland_near(), 0.1), "画质预设“高”同步草地/农田密度与全局 LOD (lod=%.0f grass_r=%.0f farm_near=%.0f)" % [main.object_load_distance, main.grass.current_load_radius(), main.farmland.lod_near_m()])
+	ok(main.shadow_quality == "high" and main.texture_quality == "high" and main.weather.sun.shadow_enabled and approx(main.weather.sun.directional_shadow_max_distance, 300.0, 0.1), "画质预设“高”同时抬升阴影与贴图质量")
 	var q_aa_off := main.home.find_child("QualityAA_off", true, false) as Button
 	q_aa_off.pressed.emit()
 	await process_frame
@@ -725,23 +726,40 @@ func _test_main_integration() -> void:
 	q_post_ssr.pressed.emit()
 	await process_frame
 	ok(not main.quality_post_ssr and not main.weather.quality_ssr, "后处理 SSR 可独立关闭")
-	var q_gr := main.home.find_child("QualityGrassRadius_130", true, false) as Button
-	q_gr.pressed.emit()
+	# 阴影质量：三档 + 关闭，直接作用于平行光与阴影图集
+	var q_sh_low := main.home.find_child("QualityShadow_low", true, false) as Button
+	q_sh_low.pressed.emit()
 	await process_frame
-	ok(approx(main.grass.current_load_radius(), 130.0, 0.1) and approx(main.quality_grass_load_radius, 130.0, 0.1), "近景加载距离可切到 130 m")
-	var q_od := main.home.find_child("QualityObjectDistance_350", true, false) as Button
-	q_od.pressed.emit()
+	ok(main.shadow_quality == "low" and main.weather.sun.shadow_enabled and approx(main.weather.sun.directional_shadow_max_distance, 180.0, 0.1) and not main.weather.sun.shadow_contact_shadows_allow, "阴影质量“低”缩小阴影距离并关接触阴影")
+	var q_sh_off := main.home.find_child("QualityShadow_off", true, false) as Button
+	q_sh_off.pressed.emit()
 	await process_frame
-	ok(approx(main.object_load_distance, 350.0, 0.1) and approx(main.scenery.load_distance, 350.0, 0.1) and approx(main.scenery._far_lod_end(), 350.0 * 620.0 / 470.0, 0.5), "物体加载距离可切到 350 m 并联动 LOD 可见距离")
-	var q_fq := main.home.find_child("QualityFarmland_low", true, false) as Button
-	q_fq.pressed.emit()
+	ok(main.shadow_quality == "off" and not main.weather.sun.shadow_enabled, "阴影质量可整体关闭")
+	var q_sh_med := main.home.find_child("QualityShadow_medium", true, false) as Button
+	q_sh_med.pressed.emit()
 	await process_frame
-	ok(main.farmland_quality == "low" and main.farmland.quality == "low", "农田质量可独立切到低")
+	ok(main.shadow_quality == "medium" and main.weather.sun.shadow_enabled and main.weather.sun.shadow_contact_shadows_allow, "阴影质量可回到中档")
+	# 贴图质量：全局 mipmap 偏置
+	var q_tx_low := main.home.find_child("QualityTexture_low", true, false) as Button
+	q_tx_low.pressed.emit()
+	await process_frame
+	ok(main.texture_quality == "low" and approx(main.get_viewport().texture_mipmap_bias, 1.0, 0.01), "贴图质量“低”提高 mipmap 偏置")
+	var q_tx_high := main.home.find_child("QualityTexture_high", true, false) as Button
+	q_tx_high.pressed.emit()
+	await process_frame
+	ok(main.texture_quality == "high" and absf(main.get_viewport().texture_mipmap_bias) < 0.01, "贴图质量“高”回到零偏置")
+	# 全局 LOD：草地与农田不再有独立档位
+	ok(main.home.find_child("QualityGrassRadius_130", true, false) == null and main.home.find_child("QualityGrass_medium", true, false) == null and main.home.find_child("QualityFarmland_low", true, false) == null, "设置页不再暴露草地/农田独立画质档")
+	var q_lod := main.home.find_child("QualityLOD_350", true, false) as Button
+	q_lod.pressed.emit()
+	await process_frame
+	var farm_live: Dictionary = main.farmland.get_stats()
+	ok(approx(main.object_load_distance, 350.0, 0.1) and approx(main.scenery.load_distance, 350.0, 0.1) and approx(main.scenery._far_lod_end(), 350.0 * 620.0 / 470.0, 0.5), "全局 LOD 切到 350 m 并联动景物 LOD 可见距离")
+	ok(approx(main.grass.current_load_radius(), main._lod_grass_radius(), 0.1) and approx(float(farm_live["lod_near_m"]), main._lod_farmland_near(), 0.1) and approx(float(farm_live["lod_mid_m"]), main._lod_farmland_mid(), 0.1), "全局 LOD 同步草地加载半径与农田近/中景 LOD (grass=%.0f near=%.0f mid=%.0f)" % [main.grass.current_load_radius(), float(farm_live["lod_near_m"]), float(farm_live["lod_mid_m"])])
 	var q_med := main.home.find_child("QualityPreset_medium", true, false) as Button
 	q_med.pressed.emit()
 	await process_frame
-	ok(main.quality_preset == "medium" and main.aa_mode == "msaa4" and main.get_viewport().msaa_3d == Viewport.MSAA_4X and main.quality_post_ssr and main.weather.quality_ssr and approx(main.get_viewport().scaling_3d_scale, 1.0, 0.001) and approx(main.object_load_distance, 470.0, 0.1), "画质预设“中”恢复默认 MSAA4×/100%%/后处理全开/470 m")
-	# 首页线路页长描述换行修复：内容宽度不得跑出滚动区被横向截断
+	ok(main.quality_preset == "medium" and main.aa_mode == "msaa4" and main.get_viewport().msaa_3d == Viewport.MSAA_4X and main.quality_post_ssr and main.weather.quality_ssr and approx(main.get_viewport().scaling_3d_scale, 1.0, 0.001) and approx(main.object_load_distance, 470.0, 0.1) and main.shadow_quality == "medium" and main.texture_quality == "medium", "画质预设“中”恢复默认 MSAA4×/100%%/后处理全开/470 m/阴影与贴图中档")	# 首页线路页长描述换行修复：内容宽度不得跑出滚动区被横向截断
 	main.home.show_page("routes")
 	await process_frame
 	await process_frame

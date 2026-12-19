@@ -37,6 +37,9 @@ var road_mask_query: Callable = Callable()
 var pads: Array = []
 var base_seed := 0
 var fields: Array = []
+## >0 时由全局 LOD 直接指定近/中景半径；<=0 回落到农田质量档自带的值。
+var lod_near_override := -1.0
+var lod_mid_override := -1.0
 
 var _warp_phase := Vector2.ZERO
 var _mask_bytes := PackedByteArray()
@@ -141,6 +144,25 @@ func set_quality(q: String) -> void:
 	quality = q
 	_apply_quality()
 
+## 全局 LOD 驱动的近/中景半径；草地与农田不再各自拥有独立 LOD 档。
+func set_lod_radii(near_m: float, mid_m: float) -> void:
+	var nr := near_m if near_m > 0.0 else -1.0
+	var mr := mid_m if mid_m > nr and nr > 0.0 else -1.0
+	if is_equal_approx(nr, lod_near_override) and is_equal_approx(mr, lod_mid_override):
+		return
+	lod_near_override = nr
+	lod_mid_override = mr
+	_apply_quality()
+
+func lod_near_m() -> float:
+	if lod_near_override > 0.0:
+		return lod_near_override
+	return float(QUALITY_LOD_NEAR.get(quality, 18.0))
+
+func lod_mid_m() -> float:
+	if lod_mid_override > 0.0:
+		return lod_mid_override
+	return float(QUALITY_LOD_MID.get(quality, 46.0))
 func _all_crop_nodes() -> Array:
 	var out: Array = []
 	for arr_v in _crop_nodes.values():
@@ -271,8 +293,8 @@ func get_stats() -> Dictionary:
 		"active_crop_kinds": _active_crop_kinds,
 		"active_triangles": _active_triangles,
 		"lod_counts": Array(_lod_counts),
-		"lod_near_m": float(QUALITY_LOD_NEAR.get(quality, 0.0)) if quality != "off" else 0.0,
-		"lod_mid_m": float(QUALITY_LOD_MID.get(quality, 0.0)) if quality != "off" else 0.0,
+		"lod_near_m": lod_near_m() if quality != "off" else 0.0,
+		"lod_mid_m": lod_mid_m() if quality != "off" else 0.0,
 		"quality": quality,
 		"radius": float(QUALITY_RADIUS.get(quality, 0.0)) if quality != "off" else 0.0,
 		"season": _season,
@@ -854,8 +876,8 @@ func _rebuild_instances(center: Vector2) -> void:
 	var radius := float(QUALITY_RADIUS.get(quality, 92.0))
 	var spacing := float(QUALITY_SPACING.get(quality, 2.35))
 	var dens_scale := float(QUALITY_DENSITY.get(quality, 0.86))
-	var near_r := float(QUALITY_LOD_NEAR.get(quality, 18.0))
-	var mid_r := float(QUALITY_LOD_MID.get(quality, 46.0))
+	var near_r := lod_near_m()
+	var mid_r := lod_mid_m()
 	var near_r2 := near_r * near_r
 	var mid_r2 := mid_r * mid_r
 	var r2 := radius * radius
