@@ -4,7 +4,7 @@ const IDS = ["square_sedan","short_nose_van","cabover_van","silver_sedan","wedge
 # length, width, height, belt, windshield foot, roof start/end, rear glass foot, axles, radius
 const PROFILES = [
 	[4.55,1.71,1.42,.88,-.98,-.38,.78,1.57,1.36,.305],
-	[4.86,1.96,2.06,1.15,-1.66,-.94,2.17,2.345,1.48,.36],
+	[4.86,1.96,2.06,1.31,-1.78,-1.04,2.17,2.345,1.48,.352],
 	[4.79,1.70,1.98,1.13,-2.22,-1.65,2.12,2.30,1.32,.335],
 	[4.45,1.70,1.46,.91,-1.08,-.28,.61,1.53,1.31,.302],
 	[4.07,1.70,1.37,.87,-1.03,-.39,1.00,1.91,1.26,.293],
@@ -116,7 +116,7 @@ func commit_mesh(i:int,parts:Dictionary) -> ArrayMesh:
 			mat.albedo_color=Color(1,1,1,.33)
 		if k==1 and (i<6 or i in [8,9,10]):
 			mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-			mat.albedo_color=Color(1,1,1,.39)
+			mat.albedo_color=Color(1,1,1,.84 if i==1 else .39)
 			mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 			mat.metallic_specular=.96
 		if k==0 and i<6:
@@ -201,12 +201,12 @@ func car(i:int,p:Array):
 		var dist := absf(absf(z)-axle)
 		var arch := r+sqrt(maxf(0,(r+.04)**2-dist**2)) if dist<=r+.04001 else .18
 		var nose := clampf((p[4]-z)/(l+p[4]),0,1)
-		var top := belt-nose*(.24 if i==1 else .14 if i in [3,5] else .09)
+		var top := belt-nose*(.391 if i==1 else .14 if i in [3,5] else .09)
 		var t := clampf((absf(z)-l+.095)/.095,0,1)
 		var x := w-.065*(1.-sqrt(1.-t*t))
 		top-=.026*t*t*t
-		if absf(z)>axle+r+.08:
-			arch=maxf(arch,.314)
+		if absf(z)>axle+r+.08 or (i==1 and absf(z)>1.9):
+			arch=maxf(arch,.421 if i==1 else .314)
 		var flare := .023*smoothstep(.185,.33,arch)
 		var row := [Vector3(x-.045+flare,arch,z),Vector3(x+flare,arch+.038,z)]
 		row.append(Vector3(x+.006,lerpf(arch+.038,top-.067,.58),z))
@@ -245,6 +245,8 @@ func car(i:int,p:Array):
 				var t := c+n*w+Vector3(0,sin(a),cos(a))*r*.48
 				rod(t-n*.004,t+n*.003,r*(.08 if holes>9 else .125),dark,2,12)
 			end_wheel()
+		if i==1:
+			continue
 		var span := axle-r-.045
 		box(Vector3(s*w,.48,0),Vector3(.023,.055,2*span),bumper)
 		if i==2:
@@ -273,7 +275,9 @@ func car(i:int,p:Array):
 			box(Vector3(side*inside*.5,belt-.25,seat_z-.144),Vector3(inside*.57,.123,.414),Color("525457"))
 	for end_z in [front,rear]:
 		box(Vector3(0,(belt+.519)*.5,end_z),Vector3(inside*2,belt-.519,.024),trim)
-	if i!=0:
+	if i==1:
+		short_van(p,w,l,belt)
+	elif i!=0:
 		cabin(p,w,h,belt,van,i)
 		fascia(i,w,l,axle+r+.07,belt)
 	if i==0:
@@ -835,3 +839,132 @@ func _classic_optic(p:Vector3,w:float,h:float,amber:bool):
 			ends.append(center+delta)
 		var tint:=Color("ffac09") if amber else Color("c7d4da")
 		quad(ends[0],ends[2],ends[3],ends[1],tint.darkened(.31 if j%2 else .0),5,Vector3.FORWARD)
+
+# The van has stamped window surrounds, with a separate sliding-door aperture.
+func van_side(side:float,z:float,y:float,offset:=0.) -> Vector3:
+	return Vector3(side*(.977-.124*(y-1.31)+offset),y,z)
+
+func van_pane(side:float,left:float,right:float,driver:bool):
+	var normal:=Vector3(side,0,0)
+	var mid:=(left+right)*.5
+	var center:=van_side(side,mid,1.634,.007)
+	var prev:=[]
+	for j in 41:
+		var a:=TAU*j/40.
+		var u:=signf(cos(a))*pow(absf(cos(a)),.256)
+		var v:=signf(sin(a))*pow(absf(sin(a)),.256)
+		var y:=1.635+.309*v
+		var z:=mid+(right-left)*u*.5
+		if driver:
+			z+=.348*(v+1.)*(1.-u)*.5
+		var f:=maxf(absf(cos(a)),absf(sin(a)))
+		var ty:=1.647+.352*sin(a)/f
+		var tz:=mid+((right-left)*.5+(.055 if driver else .094))*cos(a)/f
+		if driver:
+			tz+=.365*(1.+sin(a)/f)*(1.-cos(a)/f)*.5
+		var edge:=van_side(side,z,y,.009)
+		var outer:=van_side(side,tz,ty)
+		var row:=[center.lerp(edge,.918),edge,outer]
+		if prev.size():
+			quad(center,prev[0],row[0],center,Color("223238"),1,normal)
+			quad(prev[0],row[0],row[1],prev[1],BLACK,2,normal)
+			quad(prev[1],row[1],row[2],prev[2],paint,0,normal)
+		prev=row
+
+func short_van(p:Array,w:float,l:float,belt:float):
+	var grey:=Color("717174")
+	var dark:=Color("29292b")
+	var front:=Vector3.FORWARD*l
+	var top:=2.06
+	for side in [-1.,1.]:
+		var n:=Vector3(side,0,0)
+		van_pane(side,-1.725,-.235,true)
+		van_pane(side,-.074,1.013,false)
+		van_pane(side,1.203,2.182,false)
+		quad(van_side(side,2.276,1.295),van_side(side,2.276,1.999),van_side(side,2.35,1.999),van_side(side,2.35,1.295),paint,0,n)
+		for j in 14:
+			var u:float=side*j/14.
+			var v:float=side*(j+1)/14.
+			var a:=Vector3(.977*u,belt+.027*(1-u*u),-1.78)
+			var b:=Vector3(.977*v,belt+.027*(1-v*v),-1.78)
+			var c:=Vector3(.892*v,top-.061*pow(v,4),-1.05)
+			var d:=Vector3(.892*u,top-.061*pow(u,4),-1.05)
+			quad(a,b,c,d,Color("566c72"),1,Vector3.FORWARD)
+			rod(a,b,.021,dark,2)
+			rod(c,d,.025,paint,0)
+			roof_panel(c,d,d+Vector3.BACK*3.40,c+Vector3.BACK*3.40,paint,0,Vector3.UP)
+			quad(d+Vector3.BACK*3.40,c+Vector3.BACK*3.40,Vector3(.977*v,belt,2.35),Vector3(.977*u,belt,2.35),Color("344249"),1,Vector3.BACK)
+		rod(van_side(side,-1.78,belt),van_side(side,-1.05,1.999),.044,paint,0,16)
+		rod(van_side(side,-1.05,1.999),van_side(side,2.35,1.999),.031,paint,0,16)
+		rod(van_side(side,2.35,belt),van_side(side,2.35,1.999),.044,paint,0,16)
+		for z in [-.928,.462]:
+			rod(van_side(side,z,1.342,.009),van_side(side,z,1.929,.009),.012,dark,2)
+		for z in [-1.53,-.18,1.10]:
+			var low:=.767 if absf(z)>1. else .219
+			rod(n*.988+Vector3(0,low,z),n*.988+Vector3(0,1.265,z),.005,paint.darkened(.48),2)
+		box(n*.99+Vector3(0,1.192,-.276),Vector3(.031,.155,.061),dark)
+		rod(n*.986+Vector3(0,.886,-1.96),n*.986+Vector3(0,.886,2.235),.012,paint.darkened(.14),0)
+		box(n*.983+Vector3(0,.606,.0),Vector3(.035,.066,2.16),dark)
+		rod(n*.983+Vector3(0,.744,-.131),n*1.01+Vector3(0,.744,-.131),.063,dark,2,20)
+		rod(n*.98+Vector3(0,1.32,-1.53),n*1.133+Vector3(0,1.43,-1.499),.046,dark,2)
+		box(n*1.133+Vector3(0,1.451,-1.49),Vector3(.159,.274,.095),dark)
+		box(n*1.133+Vector3(0,1.451,-1.44),Vector3(.138,.241,.011),STEEL,3)
+		rod(n*.086+Vector3(0,1.373,-1.781),n*.828+Vector3(0,1.339,-1.781),.014,BLACK,2)
+		for z in [-1.48,1.48]:
+			var base:=n*.986+Vector3(0,.352,z)
+			for j in 28:
+				var a:=PI*j/28
+				var b:=PI*(j+1)/28
+				rod(base+Vector3(0,sin(a),cos(a))*.415,base+Vector3(0,sin(b),cos(b))*.415,.021,paint,0)
+			rod(base+n*.013,base+n*.04,.082,dark,2,20)
+			for j in 6:
+				var bolt:=base+Vector3(0,sin(TAU*j/6),cos(TAU*j/6))*.116
+				rod(bolt,bolt+n*.024,.018,STEEL.lerp(MUD,.58),3,12)
+		for z in [-.69,.39,1.52]:
+			var seat:=n*.44+Vector3(0,1.141,z)
+			box(seat,Vector3(.49,.48,.165),Color("494846"))
+			rod(seat+Vector3(-.114,.328,0),seat+Vector3(.114,.328,0),.095,Color("424346"),2,16)
+		for end in [-1.,1.]:
+			var out:=Vector3(0,0,end)
+			var prev:=[]
+			for j in range(-1,14):
+				var angle:=PI*.5*clampf(j/12.,0,1)
+				var normal:=n*sin(angle)+out*cos(angle)
+				var at:=n*.798+out*(l-.132)+normal*.212
+				if j<0:
+					at=out*(l+.08)
+				if j==13:
+					at=n*1.01+out*1.91
+				var row:=[]
+				for f in [Vector2(-.14,.565),Vector2(-.02,.565),Vector2(0,.54),Vector2(0,.385),Vector2(-.006,.31),Vector2(-.061,.263),Vector2(-.16,.256)]:
+					row.append(at+normal*f.x+Vector3.UP*f.y)
+				if prev.size():
+					for k in 6:
+						quad(prev[k],row[k],row[k+1],prev[k+1],dark if k==0 else grey,2,normal+Vector3.UP*(1 if k<2 else -1 if k>3 else 0))
+				prev=row
+			box(out*l+n*.585+Vector3.UP*.445+out*.081,Vector3(.205,.08,.018),dark)
+		var lamp:=front+n*.589+Vector3.UP*.747
+		headlamp(lamp,.458,.196)
+		for j in 12:
+			var a:=j*PI/24
+			var b:=(j+1)*PI/24
+			var origin:=front+n*.822+Vector3(0,.746,.194)
+			var left:=origin+n*.161*sin(a)+Vector3.FORWARD*.202*cos(a)
+			var right:=origin+n*.161*sin(b)+Vector3.FORWARD*.202*cos(b)
+			var dy:=Vector3.UP*.101
+			quad(left-dy,right-dy,right+dy,left+dy,Color("da6e11") if j%2 else Color("b8520e"),4,n+Vector3.FORWARD)
+			rod(left+dy,right+dy,.008,dark,2)
+			rod(left-dy,right-dy,.008,dark,2)
+		rod(n*.982+Vector3(0,.92,-2.027),n*.998+Vector3(0,.92,-2.027),.036,AMBER,4,16)
+		box(Vector3(.836*side,.984,2.351),Vector3(.145,.431,.021),RED,4)
+	box(Vector3(0,.924,2.306),Vector3(1.823,.778,.087),paint,0)
+	box(Vector3(0,1.289,-1.59),Vector3(1.811,.159,.358),dark)
+	box(front+Vector3(0,.712,.099),Vector3(1.838,.383,.054),paint,0)
+	box(front+Vector3(0,.596,.027),Vector3(1.824,.081,.059),paint,0)
+	box(front+Vector3(0,.867,.027),Vector3(1.824,.041,.059),paint,0)
+	box(front+Vector3(0,.721,.024),Vector3(.683,.232,.052),paint,0)
+	box(front+Vector3.UP*.697,Vector3(.612,.144,.013),BLACK)
+	for j in 4:
+		box(front+Vector3(0,.646+.034*j,-.011),Vector3(.591,.009,.008),grey)
+	rod(front+Vector3.UP*.695,front+Vector3.UP*.695+Vector3.FORWARD*.025,.046,STEEL,3,20)
+	box(front+Vector3(0,.43,-.096),Vector3(.44,.139,.029),Color("253b68"))
