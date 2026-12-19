@@ -6,6 +6,8 @@ var track: TrackPath
 var consist: Consist
 var include_first := false
 var _items: Array = []
+var _last_head_s := NAN
+var _roll_distance := 0.0
 const LOCO_LENGTH := 21.5
 const COUPLER_GAP := 1.35
 
@@ -28,7 +30,7 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 		var v: VehicleSpec = consist.vehicles[i]
 		var node := _build_car(v) if v.kind == "trailer" else _build_powered_visual(v)
 		add_child(node)
-		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null})
+		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null, "bogies": _collect_bogies(node), "wheels": _collect_wheels(node)})
 	sync_to_track(0.0)
 
 ## 主列车解挂后截短到前缀编组：保留仍在运行的车辆节点，释放被解挂的后部节点。
@@ -49,9 +51,73 @@ func trailer_count() -> int:
 	return _items.size()
 
 func sync_to_track(head_s: float) -> void:
+	if track == null:
+		return
+	if not is_nan(_last_head_s):
+		var ds := wrapf(head_s - _last_head_s, -track.length * 0.5, track.length * 0.5)
+		# 传送/换线会造成大跳变，不把它算成走行距离，避免轮对瞬间狂转。
+		if absf(ds) <= 5.0:
+			_roll_distance += ds
+	_last_head_s = head_s
 	for it in _items:
 		var s: float = head_s - float(it["behind"])
-		(it["node"] as Node3D).global_transform = track.sample_transform(s)
+		var node := it["node"] as Node3D
+		if node == null:
+			continue
+		node.global_transform = track.sample_transform(s)
+		_sync_bogies(it, s)
+		_sync_wheels(it)
+
+func _heading_of(b: Basis) -> float:
+	var f := -b.z
+	return atan2(-f.x, -f.z)
+
+## 每台转向架绕自身立轴偏转：取其里程处的轨道切线，与车体航向求差。
+## 车体仍保持在原采样点，因此外部定位/拾取语义不变，只有转向架相对车体转动。
+func _sync_bogies(it: Dictionary, s: float) -> void:
+	var node := it["node"] as Node3D
+	if node == null:
+		return
+	var body_yaw := _heading_of(node.global_transform.basis)
+	for b in it.get("bogies", []):
+		var n := b["node"] as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		var xf := track.sample_transform(s + float(b["offset"]))
+		var delta := wrapf(_heading_of(xf.basis) - body_yaw, -PI, PI)
+		n.rotation.y = float(b["rest_y"]) + delta
+
+func _sync_wheels(it: Dictionary) -> void:
+	for w in it.get("wheels", []):
+		var n := w["node"] as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		n.rotation.y = float(w["rest_y"]) - _roll_distance / maxf(float(w["radius"]), 0.05)
+
+func _collect_bogies(root: Node3D) -> Array:
+	var out: Array = []
+	for n in root.find_children("bogey_*", "Node3D", true, false):
+		var tr := _local_transform_in(root, n as Node3D)
+		out.append({"node": n, "offset": -tr.origin.z, "rest_y": (n as Node3D).rotation.y})
+	return out
+
+func _collect_wheels(root: Node3D) -> Array:
+	var out: Array = []
+	for n in root.find_children("wheel_*", "Node3D", true, false):
+		var radius := float(n.get_meta("roll_radius", 0.0))
+		if radius <= 0.0:
+			continue
+		out.append({"node": n, "radius": radius, "rest_y": (n as Node3D).rotation.y})
+	return out
+
+func _local_transform_in(root: Node3D, n: Node3D) -> Transform3D:
+	var tr := Transform3D.IDENTITY
+	var p: Node = n
+	while p != null and p != root:
+		if p is Node3D:
+			tr = (p as Node3D).transform * tr
+		p = p.get_parent()
+	return tr
 
 func _build_powered_visual(v: VehicleSpec) -> Node3D:
 	# 仅当编组里有第二台及以上可动车辆时使用；首台可动车辆由 TrainNode 的 GLB 显示。
@@ -64,11 +130,22 @@ func _build_powered_visual(v: VehicleSpec) -> Node3D:
 	_box(ext, Vector3(3.05, 2.85, L - 0.7), Vector3(0, 2.25, 0), Color(0.07, 0.28, 0.17), 0.45, 0.35, true)
 	_box(ext, Vector3(3.10, 0.48, L - 0.9), Vector3(0, 1.28, 0), Color(0.86, 0.84, 0.76), 0.5, 0.1, true)
 	_box(ext, Vector3(2.45, 0.32, maxf(L - 4.2, 3.0)), Vector3(0, 3.82, 0.3), Color(0.08, 0.08, 0.09), 0.7, 0.3, true)
+	var bogie_index := 0
 	for bz in [-L * 0.33, 0.0, L * 0.33]:
-		_box(ext, Vector3(2.1, 0.42, 2.4), Vector3(0, 0.72, bz), Color(0.075, 0.075, 0.08), 0.7, 0.4)
+		var bogie := Node3D.new()
+		bogie.name = "bogey_%d" % bogie_index
+		bogie.position = Vector3(0, 0, bz)
+		ext.add_child(bogie)
+		_box(bogie, Vector3(2.1, 0.42, 2.4), Vector3(0, 0.72, 0), Color(0.075, 0.075, 0.08), 0.7, 0.4)
+		var axle_index := 0
 		for wz in [-0.72, 0.72]:
 			for sx in [-0.74, 0.74]:
+				var axle := Node3D.new()
+				axle.rotation.z = PI * 0.5
+				axle.position = Vector3(sx, 0.58, wz)
+				bogie.add_child(axle)
 				var wheel := MeshInstance3D.new()
+				wheel.name = "wheel_%d_%d" % [bogie_index, axle_index]
 				var wm := CylinderMesh.new()
 				wm.top_radius = 0.58
 				wm.bottom_radius = 0.58
@@ -76,9 +153,10 @@ func _build_powered_visual(v: VehicleSpec) -> Node3D:
 				wm.radial_segments = 14
 				wheel.mesh = wm
 				wheel.material_override = _mat(Color(0.07, 0.07, 0.075), 0.65, 0.5)
-				wheel.rotation.z = PI * 0.5
-				wheel.position = Vector3(sx, 0.58, bz + wz)
-				ext.add_child(wheel)
+				wheel.set_meta("roll_radius", 0.58)
+				axle.add_child(wheel)
+				axle_index += 1
+		bogie_index += 1
 	return root
 
 func _mat(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
@@ -127,12 +205,23 @@ func _build_car(v: VehicleSpec) -> Node3D:
 		for sx in [-1.55, 1.55]:
 			_box(ext, Vector3(0.04, 0.62, L - 2.6), Vector3(sx, 2.95, 0), Color(0.09, 0.13, 0.18), 0.15, 0.5)
 			_box(ext, Vector3(0.045, 0.12, L - 2.4), Vector3(sx * 1.005, 2.2, 0), Color(0.78, 0.68, 0.28), 0.5, 0.2, true)
-	# 转向架 + 车轮
+	# 转向架 + 车轮：轮对收进转向架枢轴，过弯时整台转向架绕立轴偏转。
+	var car_bogie_index := 0
 	for bz in [-L * 0.32, L * 0.32]:
-		_box(ext, Vector3(2.3, 0.42, 3.1), Vector3(0, 0.72, bz), Color(0.08, 0.08, 0.085), 0.7, 0.4)
+		var bogie := Node3D.new()
+		bogie.name = "bogey_%d" % car_bogie_index
+		bogie.position = Vector3(0, 0, bz)
+		ext.add_child(bogie)
+		_box(bogie, Vector3(2.3, 0.42, 3.1), Vector3(0, 0.72, 0), Color(0.08, 0.08, 0.085), 0.7, 0.4)
+		var axle_index := 0
 		for wz in [-0.95, 0.95]:
 			for sx in [-0.72, 0.72]:
+				var axle := Node3D.new()
+				axle.rotation.z = PI * 0.5
+				axle.position = Vector3(sx, 0.45, wz)
+				bogie.add_child(axle)
 				var wheel := MeshInstance3D.new()
+				wheel.name = "wheel_%d_%d" % [car_bogie_index, axle_index]
 				var wm := CylinderMesh.new()
 				wm.top_radius = 0.45
 				wm.bottom_radius = 0.45
@@ -140,9 +229,10 @@ func _build_car(v: VehicleSpec) -> Node3D:
 				wm.radial_segments = 14
 				wheel.mesh = wm
 				wheel.material_override = _mat(Color(0.07, 0.07, 0.075), 0.65, 0.5)
-				wheel.rotation.z = PI * 0.5
-				wheel.position = Vector3(sx, 0.45, bz + wz)
-				ext.add_child(wheel)
+				wheel.set_meta("roll_radius", 0.45)
+				axle.add_child(wheel)
+				axle_index += 1
+		car_bogie_index += 1
 	# 车钩
 	_box(ext, Vector3(0.25, 0.25, 0.95), Vector3(0, 0.95, L * 0.5 + 0.15), Color(0.12, 0.12, 0.13), 0.6, 0.6)
 	_box(ext, Vector3(0.25, 0.25, 0.95), Vector3(0, 0.95, -L * 0.5 - 0.15), Color(0.12, 0.12, 0.13), 0.6, 0.6)

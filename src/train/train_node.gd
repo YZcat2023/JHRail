@@ -39,6 +39,7 @@ var _engine_pitch := 0.78
 var _engine_db := -36.0
 var wiper_intensity := 0.0
 var _wheel_rolls: Array = []
+var _bogie_pivots: Array = []
 var _simple_anims: Array = []
 var _clip_anims: Array = []
 var _anim_time := 0.0
@@ -733,6 +734,7 @@ func update_window_rain(rain: float, speed: float, time_s: float, wipe_active: b
 
 func _setup_plugin_parts() -> void:
 	_wheel_rolls.clear()
+	_bogie_pivots.clear()
 	_simple_anims.clear()
 	_clip_anims.clear()
 	_anim_time = 0.0
@@ -748,6 +750,12 @@ func _setup_plugin_parts() -> void:
 					keep = true
 					break
 			(n as Node3D).visible = keep
+	for n in model_root.find_children("bogey*", "Node3D", true, false):
+		if not (n as Node3D).visible:
+			continue
+		var btr := _node_transform_in_train(n as Node3D)
+		# 车辆本地 -Z 是车头：沿 +s 的偏移等于 -z。
+		_bogie_pivots.append({"node": n, "offset": -btr.origin.z, "rest_y": (n as Node3D).rotation.y})
 	for n in model_root.find_children("wheel*", "Node3D", true, false):
 		if _has_same_plugin_prefix_ancestor(n as Node3D, "wheel_"):
 			continue
@@ -1062,11 +1070,30 @@ func set_track(p_track: TrackPath) -> void:
 		trailer_visual.track = p_track
 	sync_to_track()
 
+func _heading_of_basis(b: Basis) -> float:
+	var f := -b.z
+	return atan2(-f.x, -f.z)
+
+## 转向架绕自身立轴偏转：取该转向架里程处的轨道切线，与车体航向求差。
+## 车体仍固定在 sim.s 的采样点，外部定位/拾取语义不变，只有转向架相对车体转动。
+func _sync_bogie_yaw() -> void:
+	if _bogie_pivots.is_empty() or track == null or sim == null:
+		return
+	var body_yaw := _heading_of_basis(global_transform.basis)
+	for b in _bogie_pivots:
+		var n := b["node"] as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		var xf := track.sample_transform(sim.s + float(b["offset"]))
+		var delta := wrapf(_heading_of_basis(xf.basis) - body_yaw, -PI, PI)
+		n.rotation.y = float(b["rest_y"]) + delta
+
 func sync_to_track() -> void:
 	if track == null or sim == null:
 		return
 	# self 的原点始终是第一辆可动车辆（韶山1型机车）的中心。
 	global_transform = track.sample_transform(sim.s)
+	_sync_bogie_yaw()
 	if trailer_visual != null:
 		trailer_visual.sync_to_track(sim.s)
 	PropMeshFactory.set_vehicle_frame(global_position, global_transform.basis, sim.v * float(sim.travel_sign))
