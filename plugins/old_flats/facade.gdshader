@@ -54,7 +54,22 @@ void fragment(){
   EMISSION=light_color*on*(0.45+r)*mix(1.,fold*0.52,curtain)*(0.64+0.65*UV.y)*(kind>2.5?0.38:1.0);
  }else if(kind<4.5){
   float rad=length(UV-0.5);
-  if(rad<0.46){base*=0.12+0.25*step(0.,sin(rad*97.));}
+  // Circular guard with a fine square mesh over a recessed three-blade rotor.
+  vec2 fan_p = UV - vec2(0.5);
+  vec2 pixel = max(fwidth(fan_p), vec2(0.0001));
+  float aa = max(pixel.x, pixel.y);
+  float angle = atan(fan_p.y, fan_p.x + 0.00001);
+  float blade = smoothstep(-0.06, 0.16, cos(3.0*angle - 5.5*rad))
+              * (1.0-smoothstep(0.365,0.405,rad));
+  vec3 rotor = base * mix(0.055,0.26,blade);
+  rotor = mix(rotor,base*0.40,1.0-smoothstep(0.077,0.077+aa,rad));
+  vec2 dist = abs(fract(fan_p*19.0+0.5)-0.5);
+  vec2 footprint = pixel*19.0;
+  vec2 wire = 1.0-smoothstep(vec2(0.075)-0.5*footprint,vec2(0.075)+0.5*footprint,dist);
+  wire = mix(wire,vec2(0.15),smoothstep(vec2(0.35),vec2(0.95),footprint));
+  vec3 grille = mix(rotor,base*0.86,1.0-(1.0-wire.x)*(1.0-wire.y));
+  grille = mix(grille,base*0.68,smoothstep(0.427-aa*0.5,0.427+aa*0.5,rad));
+  base = mix(grille,base,smoothstep(0.46-aa*0.5,0.46+aa*0.5,rad));
  }else{EMISSION=night*vec3(3.0,1.65,0.68);}
  ALBEDO=base;
 }
