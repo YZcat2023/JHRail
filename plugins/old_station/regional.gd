@@ -260,7 +260,7 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 				var pole := Vector3(s*4.2,0,s*4.42)
 				for t in [-1,1]:
 					for u in [-1,1]:
-						var glyph := ("小" if t==1 else "心") if u==1 else ("火" if t==1 else "车")
+						var glyph := ("小" if u==1 else "心") if t==1 else ("火" if u==1 else "车")
 						var point := pole+face*Vector3(u*t*.435,3.36+u*.435,.138)
 						sign_text(mesh,glyph,point,.185,.185,"191919",null,face*Basis(Vector3.BACK,-t*PI/4))
 				for row in 2:
