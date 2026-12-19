@@ -1,12 +1,12 @@
 extends RefCounted
-## Local -Z is forward. Bake small fittings into three surfaces, not separate nodes.
+## Local -Z is forward. Bake small fittings into material batches, not separate nodes.
 const DARK := Color("202327")
 const STEEL := Color("a7a59b")
 const WINDOW := Color("24333c")
 const AMBER := Color("ed902d")
 const RED := Color("b51c26")
 const TOWNS := ["枫汀","星岙","云砚","岚浦","青栖","鹭原","松汐"]
-var batch := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
+var batch := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
 var root := MeshInstance3D.new()
 var w: float
 var h: float
@@ -113,6 +113,8 @@ func shell():
 			for j in row.size()-1:
 				var col := skirt if y <= 0.84 else paint
 				var front: bool = end < 0
+				if front and y<=1.12 and j>=3 and j<29:
+					continue
 				var pane := glazed and j>=3 and j<29
 				if glazed:
 					col = DARK
@@ -291,6 +293,127 @@ func side_details(s:int):
 					quad(prev,v,v+d,prev+d,accent if j%2 == 0 else (Color("248364") if style==0 else STEEL))
 				prev = v
 
+# Front cross-section: -Z outside, positive depth behind the fascia.
+func _face(s:int, x:float, y:float, depth:=0.) -> Vector3:
+	var dx := maxf(0.,x-w+.26)
+	return Vector3(s*x,y,nose(y)+.26-sqrt(maxf(0.,.26*.26-dx*dx))+depth)
+
+func _bowl(s:int,x:float,y:float,r:float,amber:=false):
+	var tint := Color("ff9517") if amber else Color("eeeef0")
+	for j in 24:
+		var a := j*TAU/24
+		var b := (j+1)*TAU/24
+		var u := Vector2(cos(a),sin(a))
+		var v := Vector2(cos(b),sin(b))
+		var p := Vector2(x,y)
+		var prev := _face(s,x,y,.037)
+		var last := prev
+		# Domed bulb, socket, faceted parabolic reflector and rolled chrome rim.
+		for section in [Vector2(.15,.042),Vector2(.21,.065),Vector2(.24,.093),Vector2(.5,.081),Vector2(.76,.058),Vector2(.95,.026),Vector2(1.,.021),Vector2(1.05,.029)]:
+			var m:Vector2=p+u*r*section.x
+			var n:Vector2=p+v*r*section.x
+			var c:=_face(s,m.x,m.y,section.y)
+			var d:=_face(s,n.x,n.y,section.y)
+			quad(prev,last,d,c,tint if section.x>.24 else Color("c1b79b"),3)
+			prev=c
+			last=d
+
+func _lamp_strip(s:int, fog:bool):
+	var height:float=[.736,.805,.877,.806,.786,.714,.654][style]
+	var slope:float=[.01,.16,.073,.14,0.,.12,.15][style]
+	var outer := w-.26+.26*cos(3.*PI/16.)
+	var start := w-.665
+	var span := .596
+	var floor_y := .54
+	var ceiling := 1.12
+	if fog:
+		start=w-.49
+		span=.239
+		height=.418
+		slope=.018
+		floor_y=.28
+		ceiling=.54
+	var edges := []
+	for i in 41:
+		var t := i/40.
+		var x := start+span*t
+		var y := height+slope*(t-.5)
+		var taper := pow(maxf(0.,sin(PI*t)),.16 if fog or style==0 else .38)
+		var half := (.054 if fog else .124)*taper
+		if style==1 and not fog:
+			half=.134*(1.-.39*t)*pow(maxf(0.,sin(PI*t)),.18)
+			y+=.021*sin(PI*t)
+		edges.append(Vector3(x,y-half,y+half))
+	# The body and lens share identical aperture vertices; no paint behind glass.
+	for i in range(-1,41):
+		var a:Vector3=edges[maxi(i,0)]
+		var b:Vector3=edges[mini(i+1,40)]
+		if i==-1:
+			a.x=0.
+		if i==40:
+			a.x=outer
+		for top in [false,true]:
+			var y0:float=a.z if top else a.y
+			var y1:float=b.z if top else b.y
+			var bounds := [floor_y,.41,.54,.84,ceiling]
+			for j in 4:
+				var lo := maxf(bounds[j],floor_y)
+				var hi := minf(bounds[j+1],ceiling)
+				if hi<=lo:
+					continue
+				var ya := clampf(y0,lo,hi)
+				var yb := clampf(y1,lo,hi)
+				var side := hi if top else lo
+				if ya==side and yb==side:
+					continue
+				quad(_face(s,a.x,side),_face(s,b.x,side),_face(s,b.x,yb),_face(s,a.x,ya),skirt if hi<=.84 else paint)
+		if i<0 or i>=40:
+			continue
+		var pa:=_face(s,a.x,a.y)
+		var pb:=_face(s,b.x,b.y)
+		var qa:=_face(s,a.x,a.z)
+		var qb:=_face(s,b.x,b.z)
+		var back:=Vector3.BACK*.104
+		quad(pa,pb,pb+back,pa+back,STEEL,3)
+		quad(qa,qb,qb+back,qa+back,STEEL,3)
+		quad(pa+back,pb+back,qb+back,qa+back,Color("5a5651"),2)
+		quad(pa,pb,qb,qa,Color.WHITE,4)
+		for pair in [[pa,pb,1.],[qa,qb,-1.]]:
+			var v:=Vector3.UP*float(pair[2])*.009
+			quad(pair[0],pair[1],pair[1]+v,pair[0]+v,DARK,2)
+	if fog:
+		for t in [.27,.5,.73]:
+			_bowl(s,start+span*t,height,.028)
+		return
+	for t in [.23,.53,.82]:
+		var yy:float=height+slope*(t-.5)
+		if style==1:
+			yy+=.021*sin(t*PI)
+		_bowl(s,start+span*t,yy,.061 if t>.7 else .079,t>.7)
+	for i in [15,27]:
+		var p:Vector3=edges[i]
+		var q:=_face(s,p.x,p.y,.015)
+		var r:=_face(s,p.x,p.z,.015)
+		quad(q,r,r+Vector3.BACK*.088,q+Vector3.BACK*.088,STEEL,3)
+		quad(q,r,r+Vector3.RIGHT*.007,q+Vector3.RIGHT*.007,STEEL,3)
+
+func _optics(index:int) -> StandardMaterial3D:
+	var mat:=StandardMaterial3D.new()
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mat.vertex_color_use_as_albedo=true
+	mat.vertex_color_is_srgb=true
+	if index==3:
+		mat.resource_name="Electroplated reflectors"
+		mat.metallic=.91
+		mat.roughness=.17
+	else:
+		mat.resource_name="Clear headlamp cover"
+		mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color=Color(.83,.9,.94,.17)
+		mat.roughness=.074
+		mat.metallic_specular=.65
+	return mat
+
 func fittings():
 	for s in [-1,1]:
 		var y := h-(.89 if style==1 else .42)
@@ -312,26 +435,8 @@ func fittings():
 				var base := mount+Vector3.UP*.247*cos(q)
 				quad(top+a*pow(sin(v),.42),top+b*pow(sin(v),.42),base+b*pow(sin(q),.42),base+a*pow(sin(q),.42),skirt,0)
 		box(Vector3(s*(w+0.145),y-0.23,-l+0.067),Vector3(0.121,0.39,0.016),WINDOW,1)
-		var x: float = s*(w-0.38)
-		var ly: float = [.736,.822,.877,.806,.786,.692,.598][style]
-		var slope: float = [.01,.18,.073,.16,.0,.12,.218][style]
-		for j in (0 if style==4 else 18):
-			var t := j/18.
-			var u := (j+1)/18.
-			var a := Vector3(x+s*(t-.5)*.633,ly+(t-.5)*slope,-l-.016)
-			var b := Vector3(x+s*(u-.5)*.633,ly+(u-.5)*slope,-l-.016)
-			var v := Vector3.UP*.119*pow(sin(PI*t),.09 if style==0 else .58)
-			var q := Vector3.UP*.119*pow(sin(PI*u),.09 if style==0 else .58)
-			quad(a-v,b-q,b+q,a+v,DARK,2)
-			quad(a-v,b-q,b-q-Vector3.UP*.016,a-v-Vector3.UP*.016,STEEL,2)
-		for j in 3:
-			var p := Vector3(x+s*(j-1)*0.177,ly+(j-1)*slope*.28,-l-0.031)
-			disc(p,0.073,0.015,STEEL,true)
-			disc(p+Vector3.FORWARD*0.017,0.053,0.006,AMBER if j==2 else Color("dce0d7"),true)
-		if style==4:
-			disc(Vector3(x-s*.18,.612,-l-.008),.06,.018,STEEL,true)
-			box(Vector3(x+s*.105,.612,-l-.01),Vector3(.31,.061,.023),Color("d9cfa2"))
-		disc(Vector3(x,0.424,-l+0.016),0.057,0.029,STEEL,true)
+		_lamp_strip(s,false)
+		_lamp_strip(s,true)
 		for j in 3:
 			box(Vector3(s*(w-0.34),0.57+j*0.17,l+0.012),Vector3(0.14,0.15,0.03),AMBER if j==2 else RED)
 		var a := Vector3(s*0.81,1.22,-l-0.026)
@@ -348,7 +453,7 @@ func fittings():
 	for j in 32:
 		var a := j/16.-1.
 		var b := (j+1)/16.-1.
-		var width: float = [.99,.65,.57,.78,.57,.49,.78][style]
+		var width: float = [.99,.57,.56,.565,.56,.42,.63][style]
 		var drop: float = [0.,.052,.031,.157,.068,.04,.10][style]
 		var bottom: float = [.526,.73,.785,.619,.572,.583,.775][style]
 		var rise: float = [.014,.099,.032,.271,.017,.284,.189][style]
@@ -417,15 +522,21 @@ func build(e: Dictionary,rng: RandomNumberGenerator) -> Node3D:
 		box(Vector3(0,h-.9,-l+.59),Vector3(w*1.77,.06,.92),DARK)
 		box(Vector3(0,h-.45,-l+1.12),Vector3(w*1.75,.78,.09),DARK)
 	var mesh := ArrayMesh.new()
-	for i in 3:
+	for i in batch.size():
 		var st: SurfaceTool = batch[i]
 		st.generate_normals()
 		st.index()
+		if i>=3:
+			st.set_material(_optics(i))
+			st.commit(mesh)
+			continue
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://src/road/coach_glass.gdshader") if i==1 else preload("res://src/road/coach.gdshader")
 		mat.set_shader_parameter("finish",i)
 		mat.set_shader_parameter("axles",Vector2(axles[0],axles[1]))
 		mat.set_shader_parameter("wear",rng.randf_range(0.45,1.0))
+		if i==0:
+			PropMeshFactory.register_mud_material(mat)
 		st.set_material(mat)
 		st.commit(mesh)
 	root.mesh = mesh
@@ -460,6 +571,3 @@ func build(e: Dictionary,rng: RandomNumberGenerator) -> Node3D:
 	root.set_meta("vehicle_height",h+0.147)
 	root.set_meta("vehicle_fallback",false)
 	return root
-
-
-

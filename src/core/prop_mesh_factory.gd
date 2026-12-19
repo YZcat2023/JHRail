@@ -138,6 +138,13 @@ static func update_runoff(amount: float, seconds: float) -> void:
 			rm.set_shader_parameter("clock_s", seconds)
 
 ## 湿膜与小水洼位于雪层之后、近景细流之前。
+static var _mud_materials: Array[WeakRef] = []
+static var _mud_wetness := 0.0
+
+static func register_mud_material(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("mud_wetness", _mud_wetness)
+	_mud_materials.append(weakref(mat))
+
 static var _surface_wet_mats: Array[ShaderMaterial] = []
 
 # Retain dry values once so repeated updates do not compound the tint.
@@ -556,6 +563,13 @@ static func set_surface_wet(wet: float, standing: float, rain_now: float, snow: 
 	var sc := clampf(snow, 0.0, 1.0)
 	var t := maxf(time_s, 0.0)
 	var alive: Array[ShaderMaterial] = []
+	_mud_wetness = maxf(w,ra)
+	for i in range(_mud_materials.size()-1,-1,-1):
+		var mud := _mud_materials[i].get_ref() as ShaderMaterial
+		if mud == null:
+			_mud_materials.remove_at(i)
+		else:
+			mud.set_shader_parameter("mud_wetness",_mud_wetness)
 	for wm in _surface_wet_mats:
 		if wm != null:
 			wm.set_shader_parameter("wet_amount", w)
