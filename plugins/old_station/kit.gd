@@ -192,6 +192,11 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 			board()
 			origin = Vector3(19,.495,-.78)
 			hut()
+	var mesh := finish_mesh()
+	if key in ["board","yard"]: _lettering(mesh,info)
+	return mesh
+
+func finish_mesh() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	for id in batches:
 		var st: SurfaceTool = batches[id]
@@ -203,5 +208,4 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 		st.index()
 		st.generate_tangents()
 		st.commit(mesh)
-	if key in ["board","yard"]: _lettering(mesh,info)
 	return mesh
