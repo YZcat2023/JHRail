@@ -14,6 +14,11 @@ uniform float streak_strength = 0.28;
 uniform float splash_height = 1.0;
 uniform vec3 dust_tint : source_color = vec3(0.46, 0.39, 0.31);
 uniform vec3 mud_tint : source_color = vec3(0.245, 0.185, 0.135);
+uniform vec3 ash_tint : source_color = vec3(0.51, 0.53, 0.55);
+uniform vec3 ochre_tint : source_color = vec3(0.75, 0.58, 0.34);
+uniform vec3 oxide_tint : source_color = vec3(0.57, 0.245, 0.095);
+uniform vec3 oil_tint : source_color = vec3(0.083, 0.070, 0.064);
+uniform float relief_mm : hint_range(0.0, 2.0) = 0.65;
 
 varying vec3 rest_normal;
 varying vec3 stable_local;
@@ -84,8 +89,38 @@ void fragment() {
 	float stain = grime_strength * streak_strength * valid * step(0.0,drop)
 		* cover * (1.0-smoothstep(0.0,1.0,t)) * (1.35*runs + fine*exp(-t*8.0));
 	amount += stain;
-	ALBEDO = mix(dust_tint, mud_tint, max(mud, stain / max(amount, 0.001)));
-	ROUGHNESS = mix(0.94, 0.78, mud);
-	SPECULAR = 0.16;
-	ALPHA = min(amount, 0.78) * fade;
+	float deposit = max(mud, stain / max(amount, 0.001));
+	if (vehicle_mode) {
+		// Pigment varies independently of thickness, using the same frozen samples.
+		float warm = smoothstep(0.24, 0.56, 0.70*patch.b + 0.30*a.b);
+		float iron = smoothstep(0.22, 0.58, 0.68*patch.g + 0.32*a.b);
+		float oil = smoothstep(0.25, 0.67, 0.64*patch.r + 0.36*b.g);
+		vec3 powder = mix(ash_tint, ochre_tint, warm);
+		vec3 earth = mix(mix(dust_tint, ochre_tint, 0.45*warm), oxide_tint, iron);
+		vec3 core = mix(mud_tint, oil_tint, oil);
+		// Thin powder over a coloured crust; only the deepest spots go oily.
+		float thickness = 0.68*deposit + 0.32*dust;
+		float crust = smoothstep(0.13, 0.53, thickness);
+		float deep = smoothstep(0.46, 0.86, thickness);
+		float glossy = oil * deep;
+		ALBEDO = mix(mix(powder, earth, crust), core, deep);
+		ROUGHNESS = mix(0.96 - 0.12*crust, 0.29, glossy);
+		SPECULAR = mix(0.13, 0.60, glossy);
+		ALPHA = min(amount * (0.86 + 0.44*crust + 0.14*deep), 0.88) * fade;
+
+		// Screen derivatives of the same deposit give sub-mm relief without UVs.
+		float height = relief_mm * 0.001 * thickness * (1.0 - 0.6*glossy);
+		vec3 dx = dFdx(view_pos);
+		vec3 dy = dFdy(view_pos);
+		vec3 tx = cross(dy, NORMAL);
+		vec3 ty = cross(NORMAL, dx);
+		float det = dot(dx, tx);
+		vec3 slope = (tx*dFdx(height) + ty*dFdy(height)) * sign(det) / max(abs(det), 1e-9);
+		NORMAL = normalize(NORMAL - slope / max(1.0, 4.0*length(slope)));
+	} else {
+		ALBEDO = mix(dust_tint, mud_tint, deposit);
+		ROUGHNESS = mix(0.94, 0.78, mud);
+		SPECULAR = 0.16;
+		ALPHA = min(amount, 0.78) * fade;
+	}
 }
