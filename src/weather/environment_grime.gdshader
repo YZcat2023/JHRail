@@ -14,11 +14,11 @@ uniform float streak_strength = 0.28;
 uniform float splash_height = 1.0;
 uniform vec3 dust_tint : source_color = vec3(0.46, 0.39, 0.31);
 uniform vec3 mud_tint : source_color = vec3(0.245, 0.185, 0.135);
-uniform vec3 ash_tint : source_color = vec3(0.51, 0.53, 0.55);
-uniform vec3 ochre_tint : source_color = vec3(0.75, 0.58, 0.34);
-uniform vec3 oxide_tint : source_color = vec3(0.57, 0.245, 0.095);
-uniform vec3 oil_tint : source_color = vec3(0.083, 0.070, 0.064);
-uniform float relief_mm : hint_range(0.0, 2.0) = 0.65;
+uniform vec3 pale_dust : source_color = vec3(0.73, 0.72, 0.68);
+uniform vec3 cool_dust : source_color = vec3(0.47, 0.50, 0.53);
+uniform vec3 warm_dust : source_color = vec3(0.62, 0.59, 0.52);
+uniform vec3 dark_dust : source_color = vec3(0.26, 0.27, 0.28);
+uniform float relief_mm : hint_range(0.0, 2.0) = 0.24;
 
 varying vec3 rest_normal;
 varying vec3 stable_local;
@@ -91,25 +91,20 @@ void fragment() {
 	amount += stain;
 	float deposit = max(mud, stain / max(amount, 0.001));
 	if (vehicle_mode) {
-		// Pigment varies independently of thickness, using the same frozen samples.
+		// Dust colour varies independently of coverage, using the same frozen samples.
 		float warm = smoothstep(0.24, 0.56, 0.70*patch.b + 0.30*a.b);
-		float iron = smoothstep(0.22, 0.58, 0.68*patch.g + 0.32*a.b);
-		float oil = smoothstep(0.25, 0.67, 0.64*patch.r + 0.36*b.g);
-		vec3 powder = mix(ash_tint, ochre_tint, warm);
-		vec3 earth = mix(mix(dust_tint, ochre_tint, 0.45*warm), oxide_tint, iron);
-		vec3 core = mix(mud_tint, oil_tint, oil);
-		// Thin powder over a coloured crust; only the deepest spots go oily.
+		float fines = smoothstep(0.16, 0.66, 0.64*patch.r + 0.36*b.g);
+		vec3 powder = mix(cool_dust, warm_dust, warm);
 		float thickness = 0.68*deposit + 0.32*dust;
-		float crust = smoothstep(0.13, 0.53, thickness);
-		float deep = smoothstep(0.46, 0.86, thickness);
-		float glossy = oil * deep;
-		ALBEDO = mix(mix(powder, earth, crust), core, deep);
-		ROUGHNESS = mix(0.96 - 0.12*crust, 0.29, glossy);
-		SPECULAR = mix(0.13, 0.60, glossy);
-		ALPHA = min(amount * (0.86 + 0.44*crust + 0.14*deep), 0.88) * fade;
+		float veil = 1.0 - smoothstep(0.08, 0.45, thickness);
+		float dense = smoothstep(0.27, 0.84, thickness);
+		ALBEDO = mix(mix(powder, pale_dust, 0.68*veil), dark_dust, dense*(0.38 + 0.62*fines));
+		ROUGHNESS = 0.93 + 0.06*thickness;
+		SPECULAR = 0.10;
+		ALPHA = min(amount * (1.08 - 0.22*veil + 0.10*dense), 0.80) * fade;
 
 		// Screen derivatives of the same deposit give sub-mm relief without UVs.
-		float height = relief_mm * 0.001 * thickness * (1.0 - 0.6*glossy);
+		float height = relief_mm * 0.001 * thickness;
 		vec3 dx = dFdx(view_pos);
 		vec3 dy = dFdy(view_pos);
 		vec3 tx = cross(dy, NORMAL);
