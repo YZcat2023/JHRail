@@ -67,54 +67,88 @@ func tri3(key: String, mat: Material, p0: Vector3, p1: Vector3, p2: Vector3, c0:
 	st.set_normal(n); st.set_color(c2); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
 	st.set_normal(n); st.set_color(c1); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
 
-## Closed octagonal rings. Each pair of points shares a corner cut;
-## keep the long faces on the original planes so window mounts stay flush.
+## Sample the perimeter once so the side, bevel and cap share exact vertices.
+## XZ order is counterclockwise viewed from above. The inner ring stays
+## planar; the outer lip can wander without moving the mounting surfaces.
 func _edge_box(key: String, mat: Material, center: Vector3, size: Vector3, basis: Basis, color: Color, uv_scale: float) -> void:
-	var half_size := size * 0.5
-	var radius := minf(0.024, minf(size.x, size.z) * 0.055)
-	var steps := clampi(ceili(size.y / 1.4), 1, 20)
+	var h := size * 0.5
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([center, size])
+	var radius := minf(0.06, minf(size.x, size.z) * 0.16)
+	var lip := minf(radius, size.y * 0.28)
+	var corners := [Vector3(-h.x,0,h.z), Vector3(h.x,0,h.z), Vector3(h.x,0,-h.z), Vector3(-h.x,0,-h.z)]
+	var outline: Array[Vector3] = []
+	var inset: Array[Vector3] = []
+	var chips: Array[float] = []
+	var cuts: Array[float] = []
+	for i in 4:
+		cuts.append(radius * rng.randf_range(1.15, 1.55))
+	for i in 4:
+		var j := (i + 1) % 4
+		var dir: Vector3 = (corners[j] - corners[i]).normalized()
+		var inward := Vector3.UP.cross(dir)
+		var start: Vector3 = corners[i] + dir * cuts[i]
+		var finish: Vector3 = corners[j] - dir * cuts[j]
+		var length := start.distance_to(finish)
+		var steps := clampi(ceili(length / 1.35), 1, 18)
+		var nick := rng.randi_range(0, steps - 1)
+		for k in range(steps + 1):
+			var pos := start.lerp(finish, float(k) / steps)
+			outline.append(pos)
+			inset.append(inward)
+			chips.append(0.0)
+			if k == nick and length > 2.5:
+				var mid := pos + dir * length / steps * rng.randf_range(0.35, 0.65)
+				for s in [-1, 0, 1]:
+					outline.append(mid + dir * float(s) * 0.095)
+					inset.append(inward)
+					chips.append(rng.randf_range(0.02, 0.05) if s == 0 else 0.0)
 	var previous: Array[Vector3] = []
-	var prev_y := -half_size.y
-	for row in range(steps + 1):
-		var y := lerpf(-half_size.y, half_size.y, float(row) / steps)
+	var steps_y := clampi(ceili(size.y / 2.5), 1, 10)
+	for row in range(steps_y + 3):
+		var cap := row == 0 or row == steps_y + 2
+		var top := row >= steps_y + 1
+		var side := 1.0 if top else -1.0
 		var ring: Array[Vector3] = []
-		for corner in 4:
-			var sx := 1.0 if corner == 1 or corner == 2 else -1.0
-			var sz := 1.0 if corner < 2 else -1.0
-			var cut := radius * rng.randf_range(0.65, 1.35)
-			if rng.randf() < 0.12:
-				cut *= 1.85
-			var tip := Vector3(sx * half_size.x, y, sz * half_size.z)
-			var along_x := tip - Vector3(sx * cut, 0, 0)
-			var along_z := tip - Vector3(0, 0, sz * cut)
-			ring.append(along_z if corner % 2 == 0 else along_x)
-			ring.append(along_x if corner % 2 == 0 else along_z)
-		for i in 8:
-			var j := (i + 1) % 8
+		for i in outline.size():
+			var p := outline[i]
+			var depth := lip * rng.randf_range(0.55, 1.0)
+			var chip := minf(chips[i], lip * 0.85)
+			if cap:
+				p += inset[i] * lip
+				p.y = side * h.y
+			else:
+				var drift := minf(lip * 0.45, 0.03)
+				p += inset[i] * (rng.randf_range(-drift, drift) + chip * 0.45)
+				p.y = lerpf(-h.y, h.y, float(row - 1) / steps_y)
+				if row == 1 or top:
+					p.y -= side * minf(h.y * 0.85, depth + chip)
+			ring.append(p)
+		for i in ring.size():
+			var j := (i + 1) % ring.size()
 			var a := ring[i]
 			var b := ring[j]
-			if row == 0 or row == steps:
-				var mid := Vector3(0, y, 0)
-				var first := a if row == steps else b
-				var last := b if row == steps else a
-				tri(key, mat, center + basis * mid, center + basis * first, center + basis * last, color, Vector2.ZERO, Vector2(first.x, first.z) * uv_scale, Vector2(last.x, last.z) * uv_scale)
+			if cap:
+				# The cap is convex: each corner cut exceeds the lip width.
+				var first := a if top else b
+				var last := b if top else a
+				var origin := Vector3(0, a.y, 0)
+				tri(key, mat, center + basis * origin, center + basis * first, center + basis * last, color, Vector2.ZERO, Vector2(first.x, first.z) * uv_scale, Vector2(last.x, last.z) * uv_scale)
 			if row > 0:
-				var axis := Vector3.BACK if i == 3 or i == 7 else Vector3.RIGHT
+				var axis := Vector3.RIGHT if inset[i].z != 0 else Vector3.BACK
 				var tint := color
-				if i % 2 == 0:
-					axis = (b - a).normalized()
-					tint = color.lerp(Color(1, 1, 1, color.a), rng.randf_range(0.01, 0.05))
+				if cap or row == 1 or inset[i] != inset[j]:
+					tint = color.lightened(rng.randf_range(0.035, 0.11))
 				quad(key, mat, center + basis * previous[i], center + basis * previous[j],
 					center + basis * b, center + basis * a, tint,
-					Vector2(previous[i].dot(axis), prev_y) * uv_scale, Vector2(previous[j].dot(axis), prev_y) * uv_scale,
-					Vector2(b.dot(axis), y) * uv_scale, Vector2(a.dot(axis), y) * uv_scale)
+					Vector2(previous[i].dot(axis), previous[i].y) * uv_scale, Vector2(previous[j].dot(axis), previous[j].y) * uv_scale,
+					Vector2(b.dot(axis), b.y) * uv_scale, Vector2(a.dot(axis), a.y) * uv_scale)
 		previous = ring
-		prev_y = y
 
 func box(key: String, mat: Material, center: Vector3, size: Vector3, basis: Basis = Basis.IDENTITY, color: Color = Color.WHITE, uv_scale: float = 1.0) -> void:
-	if size.x >= 1.0 and size.z >= 0.14 and size.y >= 0.06 and (size.y >= 2.0 or key == "concrete") and key != "glass":
+	var solid := key not in ["glass", "metal", "iron", "steel"]
+	var slab := size.y <= 0.65 and size.x >= 1.0 and size.z >= 0.14
+	if solid and size.y >= 0.055 and (slab or (size.x >= 1.0 and size.z >= 0.14 and (size.y >= 2.0 or key == "concrete"))):
 		_edge_box(key, mat, center, size, basis, color, uv_scale)
 		return
 	var hx := size.x * 0.5
