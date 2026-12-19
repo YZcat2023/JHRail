@@ -771,7 +771,9 @@ func _apply_shadow_quality() -> void:
 		vp.positional_shadow_atlas_size = int(tier["pos"])
 	if not on:
 		return
-	RenderingServer.directional_shadow_atlas_set_size(int(tier["atlas"]), false)
+	# Keep a high-density atlas across the full 30 m near cascade.
+	var sun_atlas := 8192 if on else int(tier["atlas"])
+	RenderingServer.directional_shadow_atlas_set_size(sun_atlas, false)
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(tier["soft"]))
 
 func _apply_texture_quality() -> void:
