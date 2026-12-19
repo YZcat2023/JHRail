@@ -23,12 +23,16 @@ func _initialize() -> void:
 	_test_meshes(net)
 	_test_joins(net)
 	var surfaces := RoadMeshBuilder.build_meshes(net)
+	net._field.ensure_baked()
 	for key in ["asphalt", "gravel"]:
 		var mesh: ArrayMesh = surfaces[key]
 		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		var gap := INF
+		var baked_gap := INF
 		for v in vertices:
 			gap = minf(gap, v.y - net._field.height_at(v.x, v.z))
+			baked_gap = minf(baked_gap, v.y - net._field.mesh_height_at(v.x, v.z))
+		print(key, " baked gap ", baked_gap)
 		ok(gap > 0.0, "%s 地形净空 %.4f m (%d 点)" % [key, gap, vertices.size()])
 	_test_underpasses(net)
 	_test_vehicle_library()

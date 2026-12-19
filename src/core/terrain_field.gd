@@ -407,7 +407,7 @@ func set_road_beds(edges: Array) -> void:
 	_road_beds.clear()
 	for edge in edges:
 		var pts: PackedVector3Array = edge["center"]
-		var radius := float(edge["half_width"]) + 2.5
+		var radius := float(edge["half_width"]) + 6.7
 		var margin := Vector2.ONE * (radius + BED_BLEND)
 		for i in pts.size() - 1:
 			var a := Vector2(pts[i].x, pts[i].z)
@@ -428,6 +428,10 @@ func _grade_bed(h: float, p: Vector2) -> float:
 	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
 	if bucket == null:
 		return h
+	for c in _road_carves:
+		var lc := RoadUnderpass.local_coords(c, p.x, p.y)
+		if absf(lc.x) <= float(c["flat_s"]) + float(c["ramp_len"]) + 1.0 and absf(lc.y) <= float(c["flat_outer"]):
+			return h
 	# 同一条路只取最近的纵断面；路口按较低路床控制。
 	var current := -1
 	var best := INF
@@ -450,7 +454,8 @@ func _grade_bed(h: float, p: Vector2) -> float:
 		best = d
 		var k := 1.0 - smoothstep(radius, radius + BED_BLEND, d)
 		weight = maxf(weight, k)
-		target = lerpf(h, lerpf(seg[2], seg[3], t) - 0.14, k)
+		var grade := lerpf(seg[2], seg[3], t) - 0.14
+		target = lerpf(h, grade, k)
 	return h if weight == 0.0 else minf(bed, target)
 
 # ---------------------------------------------------------------- 公路下穿路堑约束
