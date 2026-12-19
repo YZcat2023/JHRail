@@ -44,6 +44,47 @@ static func _edge_tangent_right(c3: PackedVector3Array, i: int) -> Array:
 		normal = -normal
 	return [tan, right, normal]
 
+static func _outward(e: Dictionary, nid: String) -> Vector3:
+	var points: PackedVector3Array = e["center"]
+	var v := points[1] - points[0] if e["a"] == nid else points[-2] - points[-1]
+	v.y = 0.0
+	return v.normalized()
+
+# 同宽连续路段在节点共用角平分截面，路肩、路面和标线都取同一横向向量。
+static func _join_right(net: RoadNetwork, e: Dictionary, nid: String) -> Vector3:
+	var links: Array = net.nodes[nid]["edges"]
+	if links.size() != 2:
+		return Vector3.ZERO
+	var other: Dictionary = net.edges[links[1] if links[0] == e["idx"] else links[0]]
+	if e["surface"] != other["surface"] or e["width"] != other["width"]:
+		return Vector3.ZERO
+	var v := _outward(e, nid)
+	var bisector := (v - _outward(other, nid)).normalized()
+	var scale := bisector.dot(v)
+	if scale < 0.5:
+		return Vector3.ZERO
+	return Vector3(-bisector.z, 0.0, bisector.x) / scale * (1.0 if e["a"] == nid else -1.0)
+
+static func _trim(net: RoadNetwork, e: Dictionary, nid: String) -> float:
+	if _join_right(net, e, nid) != Vector3.ZERO:
+		return 0.0
+	var links: Array = net.nodes[nid]["edges"]
+	if links.size() == 1:
+		return 2.2
+	var v := _outward(e, nid)
+	var distance := float(e["half_width"]) + 0.85
+	for idx in links:
+		if idx == e["idx"]:
+			continue
+		var other: Dictionary = net.edges[idx]
+		var u := _outward(other, nid)
+		var w := float(other["half_width"])
+		distance = maxf(distance, w + 0.85)
+		if v.dot(u) > -0.99:
+			var reach := w + float(e["half_width"]) * v.dot(u)
+			distance = maxf(distance, reach / maxf(v.cross(u).length(), 0.001) + 0.5)
+	return distance
+
 static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, mark_st: SurfaceTool, counts: Dictionary) -> void:
 	var e: Dictionary = net.edges[ei]
 	var c3: PackedVector3Array = e["center"] as PackedVector3Array
@@ -51,17 +92,23 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 	var n := c3.size()
 	if n < 2:
 		return
-	var is_gravel := String(e["surface"]) == "gravel"
+	var is_gravel:= String(e["surface"]) == "gravel"
 	var road_st := gravel_st if is_gravel else asphalt_st
 	var road_key := "gravel" if is_gravel else "asphalt"
 	var tile := RoadSurfaceFactory.GRAVEL_TILE_M if is_gravel else RoadSurfaceFactory.ASPHALT_TILE_M
 	var halfw := float(e["half_width"])
 	var cols := [-1.0, -0.5, 0.0, 0.5, 1.0]
 	var nc := cols.size()
+	var rights := PackedVector3Array()
+	for i in n:
+		var axis := Vector3.ZERO
+		if i == 0 or i == n - 1:
+			axis = _join_right(net, e, e["a"] if i == 0 else e["b"])
+		rights.append(axis if axis != Vector3.ZERO else _edge_tangent_right(c3, i)[1])
 	var base := int(counts[road_key])
 	for i in n:
 		var tr := _edge_tangent_right(c3, i)
-		var right: Vector3 = tr[1]
+		var right: Vector3 = rights[i]
 		var normal: Vector3 = tr[2]
 		var p := c3[i]
 		for f in cols:
@@ -85,12 +132,12 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 	for side in [-1.0, 1.0]:
 		for i in n:
 			var tr := _edge_tangent_right(c3, i)
-			var right: Vector3 = tr[1]
+			var right: Vector3 = rights[i]
 			var normal: Vector3 = tr[2]
 			var p := c3[i]
 			# 列方向始终沿 +right 递增：左侧从外沿到内沿，右侧从内沿到外沿。
 			var lats: Array = [-halfw - sh_w, -halfw] if side < 0.0 else [halfw, halfw + sh_w]
-			var drops: Array = [-0.075, -0.018] if side < 0.0 else [-0.018, -0.075]
+			var drops: Array = [-0.075, 0.0] if side < 0.0 else [0.0, -0.075]
 			for k in 2:
 				var q := p + right * float(lats[k]) + Vector3(0.0, float(drops[k]), 0.0)
 				gravel_st.set_normal(normal)
@@ -106,26 +153,27 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 					gravel_st.add_index(idx)
 		gbase += n * 2
 	counts["gravel"] = gbase
-	if not is_gravel and float(e["length"]) > 12.0:
-		_emit_markings(net, ei, mark_st, counts)
+	if not is_gravel :
+		_emit_markings(net, ei, mark_st, counts, rights)
 
-static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, lateral: float, half_w: float, color: Color, s0: float, s1: float, step: float = 2.0) -> int:
+static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, lateral: float, half_w: float, color: Color, s0: float, s1: float, rights: PackedVector3Array) -> int:
 	var length := float(net.edges[ei]["length"])
 	var a := clampf(s0, 0.0, length)
 	var b := clampf(s1, 0.0, length)
 	if b - a < 0.3:
 		return base
-	var segs := maxi(1, int(ceil((b - a) / maxf(step, 0.5))))
-	for i in segs + 1:
-		var s := lerpf(a, b, float(i) / float(segs))
-		var cs := net.sample_edge_center(ei, s)
-		var pos: Vector3 = cs["pos"]
-		var t3: Vector3 = cs["tangent"]
-		t3 = t3.normalized() if t3.length_squared() > 1e-8 else Vector3.FORWARD
-		var tan := Vector3(t3.x, 0.0, t3.z)
-		tan = tan.normalized() if tan.length_squared() > 1e-8 else Vector3.FORWARD
-		var right := Vector3(-tan.z, 0.0, tan.x)
-		var normal := right.cross(t3).normalized()
+	var cum: PackedFloat32Array = net.edges[ei]["cum"]
+	var points: PackedVector3Array = net.edges[ei]["center"]
+	var first := maxi(0, cum.bsearch(a, false) - 1)
+	var last := mini(cum.size() - 1, cum.bsearch(b))
+	var segs := last - first
+	for i in range(first, last + 1):
+		var s := clampf(cum[i], a, b)
+		var j := mini(i, last - 1)
+		var f := inverse_lerp(cum[j], cum[j + 1], s)
+		var pos := points[j].lerp(points[j + 1], f)
+		var right := rights[j].lerp(rights[j + 1], f)
+		var normal := right.cross(points[j + 1] - points[j]).normalized()
 		if normal.y < 0.0:
 			normal = -normal
 		var center := pos + right * lateral + Vector3(0.0, MARK_LIFT, 0.0)
@@ -140,22 +188,23 @@ static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, 
 			st.add_index(idx)
 	return base + (segs + 1) * 2
 
-static func _emit_markings(net: RoadNetwork, ei: int, st: SurfaceTool, counts: Dictionary) -> void:
+static func _emit_markings(net: RoadNetwork, ei: int, st: SurfaceTool, counts: Dictionary, rights: PackedVector3Array) -> void:
 	var e: Dictionary = net.edges[ei]
 	var length := float(e["length"])
 	var halfw := float(e["half_width"])
-	var trim := 2.2
+	var trim := _trim(net, e, e["a"])
+	var finish := length - _trim(net, e, e["b"])
 	var base := int(counts["mark"])
 	var white := Color(0.80, 0.80, 0.75, 1.0)
 	var yellow := Color(0.78, 0.59, 0.16, 1.0)
 	# 两侧白色实线边线
 	for side in [-1.0, 1.0]:
-		base = _emit_ribbon(net, ei, st, base, side * (halfw - 0.36), 0.060, white, trim, length - trim, 2.4)
+		base = _emit_ribbon(net, ei, st, base, side * (halfw - 0.36), 0.060, white, trim, finish, rights)
 	# 黄色中心虚线：3.2 m 线段 + 5.2 m 间隔
 	if float(e["width"]) >= 6.0:
 		var s := trim + 1.6
-		while s + 3.2 < length - trim:
-			base = _emit_ribbon(net, ei, st, base, 0.0, 0.070, yellow, s, s + 3.2, 1.6)
+		while s + 3.2 < finish:
+			base = _emit_ribbon(net, ei, st, base, 0.0, 0.070, yellow, s, s + 3.2, rights)
 			s += 3.2 + 5.2
 	counts["mark"] = base
 
@@ -163,6 +212,8 @@ static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: Surfac
 	var node: Dictionary = net.nodes[nid]
 	var incident: Array = node["edges"] as Array
 	if incident.size() < 2:
+		return
+	if _join_right(net, net.edges[incident[0]], nid) != Vector3.ZERO:
 		return
 	var all_gravel := true
 	var max_half := 0.0
@@ -190,7 +241,7 @@ static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: Surfac
 		st.set_uv(Vector2(0.5 + cos(ang) * radius / tile, 0.5 + sin(ang) * radius / tile))
 		st.add_vertex(rp)
 	for k in seg:
-		for idx in [base, base + 2 + k, base + 1 + k]:
+		for idx in [base, base + 1 + k, base + 2 + k]:
 			st.add_index(idx)
 	counts[key] = base + seg + 2
 

@@ -21,11 +21,39 @@ func _initialize() -> void:
 	_test_concrete_textures_and_materials()
 	var net := _test_network()
 	_test_meshes(net)
+	_test_joins(net)
 	_test_underpasses(net)
 	_test_vehicle_library()
 	_test_traffic(net)
 	print("\n==== road tests: passed=%d failed=%d ====" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_joins(net: RoadNetwork) -> void:
+	var continuous := true
+	var clear := true
+	var bends := 0
+	var branches := 0
+	for nid in net.nodes:
+		var links: Array = net.nodes[nid]["edges"]
+		if links.size() == 2:
+			var a: Dictionary = net.edges[links[0]]
+			var b: Dictionary = net.edges[links[1]]
+			if a["width"] != b["width"] or a["surface"] != b["surface"]:
+				continue
+			bends += 1
+			var r := RoadMeshBuilder._join_right(net, a, nid)
+			var q := RoadMeshBuilder._join_right(net, b, nid)
+			continuous = continuous and r.length() >= 0.999 and minf((r-q).length(), (r+q).length()) < 0.0001
+			continuous = continuous and RoadMeshBuilder._trim(net, a, nid) == 0.0 and RoadMeshBuilder._trim(net, b, nid) == 0.0
+		elif links.size() >= 3:
+			branches += 1
+			for idx in links:
+				var e: Dictionary = net.edges[idx]
+				var stop := RoadMeshBuilder._trim(net, e, nid)
+				for adjacent in links:
+					clear = clear and stop > float(net.edges[adjacent]["half_width"])
+	ok(bends > 0 and continuous, "连续路段共用路面和路肩截面，白线无断口")
+	ok(branches > 0 and clear, "岔路标线退到相邻道路半宽之外")
 
 func _test_textures_and_materials() -> void:
 	print("\n[road/textures] 程序化 PBR 贴图与材质")
