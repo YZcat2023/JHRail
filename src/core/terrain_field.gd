@@ -428,11 +428,11 @@ func _grade_bed(h: float, p: Vector2) -> float:
 	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
 	if bucket == null:
 		return h
-	var on_axis := false
+	var axis_weight := 0.0
 	for c in _road_carves:
 		var lc := RoadUnderpass.local_coords(c, p.x, p.y)
-		if absf(lc.x) <= float(c["flat_s"]) + float(c["ramp_len"]) + 1.0 and absf(lc.y) < 0.5:
-			on_axis = true
+		if absf(lc.x) <= float(c["flat_s"]) + float(c["ramp_len"]) + 1.0:
+			axis_weight = maxf(axis_weight, 1.0 - smoothstep(0.0, 1.0, absf(lc.y)))
 	# 同一条路只取最近的纵断面；路口按较低路床控制。
 	var current := -1
 	var best := INF
@@ -458,8 +458,10 @@ func _grade_bed(h: float, p: Vector2) -> float:
 		# 在纵坡上为粗网格的三角插值预留高差。
 		var slope := absf(float(seg[3]) - float(seg[2])) / maxf(ab.length(), 0.001)
 		var grade := lerpf(seg[2], seg[3], t) - 0.16 - minf(0.28, slope * 2.8)
-		if on_axis:
-			grade = minf(h, lerpf(seg[2], seg[3], t) - 0.10) if d > 1.0 else h
+		# 保留下穿轴线原始坡度，同时保证其他路段的路肩也有净空。
+		if axis_weight > 0.0:
+			var cap := lerpf(seg[2], seg[3], t) - 0.09
+			grade = lerpf(grade, minf(h, cap) if d <= radius - 5.7 else h, axis_weight)
 		target = lerpf(h, grade, k)
 	return h if weight == 0.0 else minf(bed, target)
 
@@ -651,7 +653,9 @@ func ensure_baked() -> void:
 		var row := iz * COLS
 		for ix in COLS:
 			var x := -HALF + float(ix) * CELL_SIZE
-			_grid_h[row + ix] = height_at(x, z)
+			var ground := height_at(x, z)
+			# 粗格内插时，以周围道路横截面限制地形格角点，避免坡折处穿过路肩。
+			_grid_h[row + ix] = _bed_grid_limit(Vector2(x, z), ground)
 			if not tunnel_spans.is_empty():
 				var d := distance_to_track(x, z)
 				if d <= TUNNEL_WALL_HALF - 0.4:
@@ -722,6 +726,18 @@ func grid_normals() -> PackedVector3Array:
 	return _grid_n
 
 ## 渲染地形网格（4 m 栅格双线性）在该点的实际高度：护坡贴地、草层避让都按渲染面取值。
+func _bed_grid_limit(p: Vector2, ground: float) -> float:
+	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
+	if bucket == null:
+		return ground
+	for seg in bucket:
+		var a: Vector2 = seg[0]
+		var b: Vector2 = seg[1]
+		var radius := float(seg[4]) - 6.7 + 0.95 + CELL_SIZE * sqrt(2.0)
+		if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, a, b)) <= radius * radius:
+			ground = minf(ground, minf(seg[2], seg[3]) - 0.1)
+	return ground
+
 func mesh_height_at(x: float, z: float) -> float:
 	ensure_baked()
 	var fx := clampf((x + HALF) / CELL_SIZE, 0.0, float(COLS - 1))
