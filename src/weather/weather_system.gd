@@ -47,6 +47,16 @@ var quality_ssao := true
 var quality_ssr := true
 var quality_glow := true
 var quality_volumetric_fog := true
+## 太阳 4 级联按“相机到列车最近表面的距离”自适应分配，使各级联纹素在屏幕上始终接近像素大小；
+## 30 m 以上的车体不会再跨进为几百米外准备的粗纹素级联。单位为米，比例随 max_distance 固定为分数。
+const SUN_CASCADE_NEAR_SCALE := 1.6
+const SUN_CASCADE_MIN_SPLIT_M := 3.0
+const SUN_CASCADE_RATIO_2 := 2.8
+const SUN_CASCADE_RATIO_3 := 2.4
+const SUN_CASCADE_CAP_1 := 0.22
+const SUN_CASCADE_CAP_2 := 0.42
+const SUN_CASCADE_CAP_3 := 0.68
+var _shadow_focus_m := 12.0
 
 # Independent stream: gusts must not change weather events or rotate the cloud map.
 var _gust_rng := RandomNumberGenerator.new()
@@ -188,12 +198,11 @@ func _build() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 230.0
 	sun.directional_shadow_fade_start = 0.85
-	sun.directional_shadow_split_2 = 0.20
-	sun.directional_shadow_split_1 = 30.0 / sun.directional_shadow_max_distance
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 0.65
 	sun.shadow_blur = 0.55
 	add_child(sun)
+	_refresh_sun_split_m()
 
 	_build_clouds3()
 
@@ -580,6 +589,60 @@ func _refresh_windshield_visible() -> void:
 	if windshield_layer != null:
 		windshield_layer.visible = (_view_mode == 1) and _ws_wet > 0.02
 
+## 把 4 级联切分距离（米）换算成 DirectionalLight3D 需要的 max_distance 分数。
+static func cascade_distances_m(focus: float, max_distance: float) -> Vector3:
+	var maxd := maxf(max_distance, 1.0)
+	var d1 := clampf(maxf(focus, 0.0) * SUN_CASCADE_NEAR_SCALE, SUN_CASCADE_MIN_SPLIT_M, maxd * SUN_CASCADE_CAP_1)
+	var d2 := clampf(d1 * SUN_CASCADE_RATIO_2, d1 + 2.0, maxd * SUN_CASCADE_CAP_2)
+	var d3 := clampf(d2 * SUN_CASCADE_RATIO_3, d2 + 4.0, maxd * SUN_CASCADE_CAP_3)
+	return Vector3(d1, d2, d3)
+
+func _refresh_sun_split_m() -> void:
+	if sun == null:
+		return
+	var maxd := maxf(sun.directional_shadow_max_distance, 1.0)
+	var d := cascade_distances_m(_shadow_focus_m, maxd)
+	sun.directional_shadow_split_1 = d.x / maxd
+	sun.directional_shadow_split_2 = d.y / maxd
+	sun.directional_shadow_split_3 = d.z / maxd
+
+## 主程序切换阴影档位时调用：max_distance 改变后按当前焦点距离重算各级联，而不是沿用会漂移的固定分数。
+func set_shadow_max_distance(max_distance: float) -> void:
+	if sun == null:
+		return
+	sun.directional_shadow_max_distance = max_distance
+	_refresh_sun_split_m()
+
+func _train_surface_distance(cam_pos: Vector3) -> float:
+	if _train == null or not is_instance_valid(_train):
+		return _shadow_focus_m
+	if _train.has_method("vehicle_count") and _train.has_method("vehicle_world_transform") and _train.has_method("vehicle_pick_bounds"):
+		var n := int(_train.call("vehicle_count"))
+		var best := INF
+		for i in n:
+			var tf: Transform3D = _train.call("vehicle_world_transform", i)
+			var box: AABB = _train.call("vehicle_pick_bounds", i)
+			var p := tf.affine_inverse() * cam_pos
+			var lo := box.position
+			var hi := box.position + box.size
+			var nearest := Vector3(clampf(p.x, lo.x, hi.x), clampf(p.y, lo.y, hi.y), clampf(p.z, lo.z, hi.z))
+			best = minf(best, p.distance_to(nearest))
+		if best < INF:
+			return best
+	return cam_pos.distance_to(_train.global_position)
+
+func _update_sun_shadow_focus(cam_pos: Vector3) -> void:
+	var focus := _train_surface_distance(cam_pos)
+	# 司机室向前看、车内视角：焦点取前方中近景，避免被本车头/内饰表面拉到 0 m 而让整个视野落入最远级联。
+	if _view_mode == 1:
+		focus = maxf(focus, 16.0)
+	elif _view_mode == 4:
+		focus = maxf(focus, 10.0)
+	# 死区：只有相机与车体表面的距离变化超过 25% 才改级联，避免拖动视角时级联连续滑动导致阴影抖动。
+	if focus > _shadow_focus_m * 1.25 or focus < _shadow_focus_m * 0.8:
+		_shadow_focus_m = focus
+		_refresh_sun_split_m()
+
 func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	if view_mode >= 0:
 		_view_mode = view_mode
@@ -587,6 +650,7 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	if cam == null:
 		return
 	var cp := cam.global_position
+	_update_sun_shadow_focus(cp)
 	if puddles != null:
 		puddles.set_camera(cp)
 	var rail_y := _train.global_position.y if _train != null else 0.0

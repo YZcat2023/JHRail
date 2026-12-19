@@ -31,14 +31,24 @@ static func write(path: String, value: Variant) -> void:
 	f.store_32(hash(bytes))
 	f.close()
 
+## 倒角深度基准（米）：按网格自身最大尺寸分级。螺栓/五金件 1.5 mm 级，家具与车辆厘米级，建筑封顶 5 cm。
+## 以前所有物体统一 min(0.05, 边高*0.42)，等于 5 cm 的螺丝和 30 m 车体共用同一个倒角，近看只有一条贴平面的亮暗带。
+static func base_depth_m(scale_m: float) -> float:
+	return clampf(0.0115 * pow(maxf(scale_m, 0.02), 0.62), 0.0035, 0.06)
+
+static func mesh_scale_m(source: Mesh) -> float:
+	var aabb := source.get_aabb()
+	return maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+
 static func strips(source: Mesh) -> ArrayMesh:
 	var data := source.get_faces()
 	if data.is_empty():
 		return null
-	var path := key("edges-v4-", data.to_byte_array())
+	var wide := mesh_scale_m(source)
+	var path := key("edges-v5-", data.to_byte_array())
 	var baked: Variant = read(path)
 	if not baked is Array:
-		baked = _generate(data)
+		baked = _generate(data, base_depth_m(wide))
 		write(path,baked)
 	if baked.is_empty():
 		return null
@@ -46,7 +56,7 @@ static func strips(source: Mesh) -> ArrayMesh:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,baked)
 	return result
 
-static func _generate(points: PackedVector3Array) -> Array:
+static func _generate(points: PackedVector3Array, base_depth: float) -> Array:
 	var pairs := {}
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -69,24 +79,39 @@ static func _generate(points: PackedVector3Array) -> Array:
 				continue
 			found = true
 			var seed_value := hash([a,b])
-			_side(st,a,b,c,n,other[0],seed_value,false)
-			_side(st,b,a,other[1],other[0],n,seed_value,true)
+			_side(st,a,b,c,n,other[0],seed_value,false,base_depth)
+			_side(st,b,a,other[1],other[0],n,seed_value,true,base_depth)
 	return st.commit_to_arrays() if found else []
 
-static func _side(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3,adj: Vector3,seed_value: int,flip: bool) -> void:
+static func edge_segments(length_m: float) -> int:
+	return clampi(ceili(length_m / 0.16), 2, 48)
+
+## 一条边上的倒角深度序列（米）：3~10 个深浅不同的“段”，段间平滑过渡、每个截面再抖 ±8%，
+## 这样同一条直边上同时存在宽窄不一的倒角，而不是整条边一个死值。
+static func edge_depth_profile(rng: RandomNumberGenerator, segments: int, altitude: float, base_depth: float) -> PackedFloat32Array:
+	var knot_count := clampi(int(round(float(segments) / 3.0)), 2, 10)
+	var knots: Array[float] = []
+	for i in knot_count + 1:
+		knots.append(rng.randf_range(0.32, 1.0))
+	var profile := PackedFloat32Array()
+	for k in segments + 1:
+		var t := float(k) / float(maxi(segments, 1)) * float(knot_count)
+		var i0 := clampi(int(floor(t)), 0, knot_count)
+		var i1 := clampi(i0 + 1, 0, knot_count)
+		var level := lerpf(knots[i0], knots[i1], smoothstep(0.0, 1.0, t - float(i0)))
+		level = clampf(level * rng.randf_range(0.92, 1.08), 0.22, 1.0)
+		profile.append(minf(base_depth * level, altitude * 0.5))
+	return profile
+
+static func _side(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3,adj: Vector3,seed_value: int,flip: bool,base_depth: float) -> void:
 	var length_m := a.distance_to(b)
 	var altitude := (b-a).normalized().cross(c-a).length()
-	var width := minf(0.05,altitude*0.42)
-	var inset := width/maxf(altitude,0.000001)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
-	var segments := clampi(ceili(length_m/0.16),1,32)
-	var profile := PackedFloat32Array()
-	for k in segments+1:
-		# Fixed broad wear zones, with occasional nearly untouched sections.
-		var level := rng.randf()
-		profile.append(0.04 + 0.96*smoothstep(0.23,0.72,level))
+	rng.seed = seed_value ^ (0x51ed27 if flip else 0)
+	var segments := edge_segments(length_m)
+	var profile := edge_depth_profile(rng, segments, altitude, base_depth)
 	var phase := rng.randf_range(0,100)
+	var denom := maxf(base_depth, 0.000001)
 	for k in segments:
 		for idx in [0,1,2,2,1,3]:
 			var step_id: int = k+(idx%2)
@@ -94,7 +119,8 @@ static func _side(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3,ad
 			var along := 1.0-ratio if flip else ratio
 			var p := a.lerp(b,ratio)
 			var v := 1.0 if idx>=2 else 0.0
+			var depth := profile[segments-step_id if flip else step_id]
 			st.set_normal(n)
-			st.set_color(Color(adj.x*0.5+0.5,adj.y*0.5+0.5,adj.z*0.5+0.5,profile[segments-step_id if flip else step_id]))
+			st.set_color(Color(adj.x*0.5+0.5,adj.y*0.5+0.5,adj.z*0.5+0.5,clampf(depth/denom,0.0,1.0)))
 			st.set_uv(Vector2(along*length_m+phase,v))
-			st.add_vertex(p.lerp(c,v*inset))
+			st.add_vertex(p.lerp(c,v*(depth/maxf(altitude,0.000001))))

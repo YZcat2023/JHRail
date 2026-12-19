@@ -11,7 +11,8 @@ extends Node3D
 const OPEN_GRASS_PRESET := "meadow"
 const QUALITIES: Array[String] = ["off", "low", "medium", "high", "ultra"]
 const DEFAULT_QUALITY := "medium"
-const MASK_SIZE := 512
+## 1024：遮罩一个像素约 0.98 m。512 时像素 1.95 m，路基肩这 3~7 m 的范围只有两三个像素，草边只能靠“拉到 15 m 才满密度”来掩盖。
+const MASK_SIZE := 1024
 const MASK_RECT := Rect2(-TerrainField.HALF, -TerrainField.HALF, TerrainField.WORLD_SIZE, TerrainField.WORLD_SIZE)
 ## 高度图 251×251、间距 4 m，像素中心落在 -500 + 4i 的地形顶点上：
 ## 矩形向四周各扩半格（4 m 间距 → 共扩 4 m），shader 的双线性采样才与地形网格完全重合。
@@ -20,9 +21,10 @@ const HEIGHT_RECT := Rect2(
 	-TerrainField.HALF - TerrainField.CELL_SIZE * 0.5,
 	TerrainField.WORLD_SIZE + TerrainField.CELL_SIZE,
 	TerrainField.WORLD_SIZE + TerrainField.CELL_SIZE)
-## 道砟坡脚约 3 + 3 = 6 m：5.6 m 起有草，15 m 外满密度。
-const GRASS_START_M := 5.6
-const GRASS_FULL_M := 15.0
+## 道砟坡脚在轨心 2.95 m（Ballast.build 的 toe）。路基肩就要长草：3.15 m 起有草，7 m 外满密度；
+## 以前写成 5.6 m 起、15 m 才满密度，路基肩到 15 m 之间基本是秃的。
+const GRASS_START_M := 3.15
+const GRASS_FULL_M := 7.0
 const FLOAT_LAYER_KEYS: Array[String] = ["density", "blade_height", "blade_width", "clumping", "dryness", "seed_heads", "backlight", "arch", "flexibility", "tile_size"]
 const COLOR_LAYER_KEYS: Array[String] = ["root_color", "tip_color", "dry_color", "head_color", "head_color_2"]
 

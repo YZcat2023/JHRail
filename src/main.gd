@@ -763,17 +763,14 @@ func _apply_shadow_quality() -> void:
 	if weather != null and weather.sun != null:
 		weather.sun.shadow_enabled = on
 		if on:
-			weather.sun.directional_shadow_max_distance = float(tier["max_distance"])
-			weather.sun.directional_shadow_split_1 = 30.0 / weather.sun.directional_shadow_max_distance
+			weather.set_shadow_max_distance(float(tier["max_distance"]))
 			weather.sun.shadow_contact_shadows_allow = bool(tier["contact"])
 	var vp := get_viewport()
 	if vp != null:
 		vp.positional_shadow_atlas_size = int(tier["pos"])
 	if not on:
 		return
-	# Keep a high-density atlas across the full 30 m near cascade.
-	var sun_atlas := 8192 if on else int(tier["atlas"])
-	RenderingServer.directional_shadow_atlas_set_size(sun_atlas, false)
+	RenderingServer.directional_shadow_atlas_set_size(int(tier["atlas"]), false)
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(tier["soft"]))
 
 func _apply_texture_quality() -> void:

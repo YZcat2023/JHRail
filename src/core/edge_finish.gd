@@ -27,7 +27,8 @@ func _attach(ref: WeakRef) -> void:
 	if not finishes.has("default"):
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://src/core/edge_finish.gdshader")
-		mat.render_priority = -127
+		# 共面叠加：排在不透明物体之后画，再靠顶点级深度偏置压住本体。
+		mat.render_priority = 127
 		finishes["default"] = mat
 	var layer: GeometryInstance3D
 	if obj is MeshInstance3D:
