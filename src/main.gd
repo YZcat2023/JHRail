@@ -764,6 +764,7 @@ func _apply_shadow_quality() -> void:
 		weather.sun.shadow_enabled = on
 		if on:
 			weather.sun.directional_shadow_max_distance = float(tier["max_distance"])
+			weather.sun.directional_shadow_split_1 = 30.0 / weather.sun.directional_shadow_max_distance
 			weather.sun.shadow_contact_shadows_allow = bool(tier["contact"])
 	var vp := get_viewport()
 	if vp != null:

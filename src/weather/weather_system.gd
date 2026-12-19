@@ -188,9 +188,8 @@ func _build() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 230.0
 	sun.directional_shadow_fade_start = 0.85
-	sun.directional_shadow_split_1 = 0.025
-	# Retain near density; avoid jumping directly from 5.75 to 46 m at medium.
-	sun.directional_shadow_split_2 = 0.09
+	sun.directional_shadow_split_2 = 0.20
+	sun.directional_shadow_split_1 = 30.0 / sun.directional_shadow_max_distance
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 0.65
 	sun.shadow_blur = 0.55
