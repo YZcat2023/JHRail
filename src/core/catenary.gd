@@ -47,6 +47,16 @@ func build(root: Node3D, track: TrackPath, spacing: float, concrete: Material, w
 			"Bands": mm.mesh = box
 			"Insulators": node.material_override = ceramic
 			"ContactWire", "MessengerWire", "Droppers": node.material_override = wire
+		if key not in ["ContactWire", "MessengerWire", "Droppers"]:
+			var coat := ShaderMaterial.new()
+			coat.shader = preload("res://src/weather/mast_snow.gdshader")
+			coat.set_shader_parameter("mast", key == "Masts")
+			coat.set_shader_parameter("band", key == "Bands")
+			PropMeshFactory.register_snow_material(coat)
+			var base := node.material_override.duplicate() as Material
+			coat.next_pass = base.next_pass
+			base.next_pass = coat
+			node.material_override = base
 		mm.instance_count = batches[key].size()
 		for k in mm.instance_count:
 			mm.set_instance_transform(k, batches[key][k])

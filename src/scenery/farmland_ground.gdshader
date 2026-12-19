@@ -15,7 +15,13 @@ uniform float season = 1.0;
 uniform float wetness = 0.0;
 uniform float frost = 0.0;
 
+uniform float snow_cover = 0.0;
+uniform float snow_thickness_m = 0.13;
+uniform float retention = 0.93;
+uniform sampler2D snow_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+#include "res://src/weather/surface_snow.gdshaderinc"
 varying vec3 world_pos;
+varying float farm_up;
 
 float hash21(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -50,6 +56,7 @@ vec2 field_warp(vec2 p) {
 }
 
 void vertex() {
+	farm_up = (MODEL_NORMAL_MATRIX * NORMAL).y;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -160,5 +167,14 @@ void fragment() {
 	float water_rough = mix(0.36, 0.13, flood * (0.35 + 0.65 * water_l));
 	ROUGHNESS = mix(mix(0.80, 0.56, w), water_rough, water_mix);
 	SPECULAR = mix(mix(0.30, 0.42, w), mix(0.38, 0.52, flood), water_mix);
+	if (snow_cover > 0.0) {
+		vec3 tint, sn;
+		float rough, amount;
+		surface_snow(VIEW_MATRIX, world_pos, farm_up, tint, sn, rough, amount);
+		ALBEDO = mix(col, tint, amount);
+		NORMAL = normalize(mix(NORMAL, sn, amount));
+		ROUGHNESS = mix(ROUGHNESS, rough, amount);
+		SPECULAR = mix(SPECULAR, 0.28, amount);
+	}
 	ALPHA = clamp(mask, 0.0, 1.0);
 }

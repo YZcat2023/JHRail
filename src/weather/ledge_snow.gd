@@ -97,7 +97,42 @@ static func _patch(st: SurfaceTool, sky: TriangleMesh, box: AABB, pitch: float) 
 					weight += 1.0
 			smooth[k] = total/weight
 		edge = smooth
+	var cells := PackedByteArray()
+	cells.resize(points.size())
 	var triangles := 0
+	for k in points.size():
+		if normals[k].y == 0 or k <= nx or k%nx == 0:
+			continue
+		var a := k-nx-1
+		var b := k-nx
+		var c := k-1
+		if normals[a].y == 0 or normals[b].y == 0 or normals[c].y == 0:
+			continue
+		var hi := maxf(maxf(points[a].y,points[b].y),maxf(points[c].y,points[k].y))
+		var lo := minf(minf(points[a].y,points[b].y),minf(points[c].y,points[k].y))
+		if hi-lo > seam or maxf(maxf(edge[a],edge[b]),maxf(edge[c],edge[k])) == 0:
+			continue
+		cells[k] = 1
+	# Only relax exposed contour edges, never blur the texture or the interior.
+	var rim := {}
+	for k in cells.size():
+		if not cells[k]:
+			continue
+		var a := k-nx-1
+		for pair in [[k-nx,a,a+1],[k+1,a+1,k],[k+nx,k,k-1],[k-1,k-1,a]]:
+			if pair[0] < cells.size() and cells[pair[0]]:
+				continue
+			for j: int in [pair[1],pair[2]]:
+				if not rim.has(j):
+					rim[j] = []
+				rim[j].append(pair[1] if j == pair[2] else pair[2])
+	for iteration in 4:
+		var adjusted := points.duplicate()
+		for k: int in rim:
+			var neighbors: Array = rim[k]
+			if neighbors.size() == 2:
+				adjusted[k] = points[k].lerp((points[neighbors[0]]+points[neighbors[1]])*0.5,0.45)
+		points = adjusted
 	for k in points.size():
 		if normals[k].y == 0:
 			continue
@@ -106,20 +141,27 @@ static func _patch(st: SurfaceTool, sky: TriangleMesh, box: AABB, pitch: float) 
 		st.set_normal(normals[k])
 		st.set_uv(Vector2(smoothstep(0.58,0.96,normals[k].y),edge[k]))
 		st.add_vertex(points[k]-Vector3.UP*0.001)
-		if k <= nx or k%nx == 0:
+		if not cells[k]:
 			continue
 		var a := k-nx-1
 		var b := k-nx
 		var c := k-1
-		if ids[a]<0 or ids[b]<0 or ids[c]<0:
-			continue
-		var hi := maxf(maxf(points[a].y,points[b].y),maxf(points[c].y,points[k].y))
-		var lo := minf(minf(points[a].y,points[b].y),minf(points[c].y,points[k].y))
-		if hi-lo > seam or maxf(maxf(edge[a],edge[b]),maxf(edge[c],edge[k])) == 0:
-			continue
 		triangles += 2
 		for j: int in [a,b,k,a,k,c]:
 			st.add_index(ids[j])
+	# Stitch each exposed edge back into its supporting surface.
+	var foot := {}
+	for k: int in rim:
+		foot[k] = count
+		count += 1
+		st.set_uv(Vector2.ZERO)
+		st.set_normal(normals[k])
+		st.add_vertex(points[k]-Vector3.UP*pitch*0.4)
+	for k: int in rim:
+		for j: int in rim[k]:
+			if j > k:
+				for id: int in [ids[k],ids[j],foot[j],ids[k],foot[j],foot[k]]:
+					st.add_index(id)
 	return triangles
 
 static func _finish(st: SurfaceTool, target: ArrayMesh) -> void:

@@ -9,7 +9,6 @@ const Catalog = preload("res://src/scenery/farmland_catalog.gd")
 const CropMeshes = preload("res://src/scenery/farmland_crop_meshes.gd")
 const GROUND_SHADER = preload("res://src/scenery/farmland_ground.gdshader")
 const CROP_SHADER = preload("res://src/scenery/crop.gdshader")
-const SNOW_SHADER = preload("res://src/weather/patch_snow.gdshader")
 
 const CAP := 96
 const MASK_SIZE := 384
@@ -47,7 +46,6 @@ var _mask_tex: ImageTexture
 var _coverage_noise: FastNoiseLite
 var _ground_mesh_instance: MeshInstance3D
 var _ground_mat: ShaderMaterial
-var _snow_mat: ShaderMaterial
 var _crop_nodes: Dictionary = {}    # key → [LOD0节点, LOD1节点, LOD2节点]
 var _crop_mats: Dictionary = {}     # key → 共享材质（三层 LOD 共用）
 var _crop_meshes: Dictionary = {}   # key → [LOD0网格, LOD1网格, LOD2网格]
@@ -210,9 +208,8 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 	if _ground_mat != null:
 		_ground_mat.set_shader_parameter("wetness", _wet)
 		_ground_mat.set_shader_parameter("frost", _frost)
-	if _snow_mat != null:
-		_snow_mat.set_shader_parameter("snow_cover", _snow)
-		_snow_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+		_ground_mat.set_shader_parameter("snow_cover", _snow)
+		_ground_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
 
 func set_wind(strength01: float, dir: Vector2) -> void:
 	var s := clampf(strength01, 0.0, 1.0)
@@ -557,17 +554,12 @@ func _build_ground() -> void:
 	_ground_mat.set_shader_parameter("mask_height_bias", 0.045)
 	_apply_ground_static_uniforms()
 	mesh.surface_set_material(0, _ground_mat)
-	_snow_mat = ShaderMaterial.new()
-	_snow_mat.shader = SNOW_SHADER
-	_snow_mat.set_shader_parameter("retention", 0.93)
-	_snow_mat.set_shader_parameter("snow_cover", _snow)
-	_snow_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
+	_ground_mat.set_shader_parameter("retention", 0.93)
+	_ground_mat.set_shader_parameter("snow_cover", _snow)
+	_ground_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)
 	var snow_tex := load("res://assets/textures/terrain/snow_ground_Diffuse_2k.jpg") as Texture2D
 	if snow_tex != null:
-		_snow_mat.set_shader_parameter("snow_tex", snow_tex)
-	_ground_mat.next_pass = _snow_mat
-	if ClassDB.class_exists("PropMeshFactory") or true:
-		PropMeshFactory.register_snow_material(_snow_mat)
+		_ground_mat.set_shader_parameter("snow_tex", snow_tex)
 	_ground_mesh_instance = MeshInstance3D.new()
 	_ground_mesh_instance.name = "FarmlandGround"
 	_ground_mesh_instance.mesh = mesh
