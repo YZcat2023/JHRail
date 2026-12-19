@@ -148,6 +148,9 @@ func car(i:int,p:Array):
 	for z in [-axle,axle]:
 		for j in 17:
 			zlist.append(z+(r+.04)*cos(PI*j/16))
+	if i==0:
+		for j in range(1,10):
+			zlist.append(-l+.095*j/10)
 	zlist.sort()
 	var prev := []
 	for z in zlist:
@@ -156,6 +159,12 @@ func car(i:int,p:Array):
 		var nose := clampf((p[4]-z)/(l+p[4]),0,1)
 		var top := belt-nose*(.24 if i==1 else .14 if i in [3,5] else .09)
 		var x := w-.065*clampf((absf(z)-l+.095)/.095,0,1)
+		if i==0:
+			var t := clampf((absf(z)-l+.095)/.095,0,1)
+			x=w-.065*(1.-sqrt(1.-t*t))
+			top-=.026*t*t*t
+		if i==0 and absf(z)>1.752:
+			arch=maxf(arch,.314)
 		var row := [Vector3(x-.045,arch,z),Vector3(x,arch+.038,z)]
 		if i==0:
 			var flare := .023*smoothstep(.185,.33,arch)
@@ -180,7 +189,7 @@ func car(i:int,p:Array):
 					quad(prev[j]*m,row[j]*m,row[j+1]*m,prev[j+1]*m,color,0,Vector3(s,1 if j>=2 else 0,0))
 				quad(prev[0]*m,row[0]*m,row[0]*m-Vector3(s*.19,0,0),prev[0]*m-Vector3(s*.19,0,0),dark,2,Vector3.DOWN)
 		prev=row
-	box(Vector3(0,.36,0),Vector3(w*2-.37,.35,l*2-.04),dark)
+	box(Vector3(0,.36,0),Vector3(w*2-.37,.35,l*2-(.35 if i==0 else .04)),dark)
 	for s in [-1.,1.]:
 		for z in [-axle,axle]:
 			var c := Vector3(0,r,z)
@@ -208,6 +217,8 @@ func car(i:int,p:Array):
 		rod(mirror,mirror-Vector3(.16*s,.065,0),.026,dark,2)
 		box(mirror,Vector3(.165,.098,.083),bumper)
 		box(mirror+Vector3(0,0,.046),Vector3(.16,.087,.006),STEEL,1)
+		if i==0:
+			continue
 		var z:float=s*l
 		var y := belt-(.36 if i==1 and s<0 else .208 if s<0 else .15)
 		box(Vector3(0,(y+.28)*.5,z-s*.05),Vector3(2*w-.13,y-.08,.1),paint,0)
@@ -224,7 +235,8 @@ func car(i:int,p:Array):
 			var outer := w-.071
 			box(Vector3(side*(outer+grille)*.5,y,z+s*.014),Vector3(outer-grille,.146,.038),LENS if s<0 else RED,4)
 			box(Vector3(side*(grille+.034 if i==0 and s<0 else outer-.034),y,z+s*.036),Vector3(.066,.134,.009),AMBER,4)
-	cabin(p,w,h,belt,van,i)
+	if i!=0:
+		cabin(p,w,h,belt,van,i)
 	if i==0:
 		detail_sedan(w,l,r,axle)
 
@@ -511,19 +523,95 @@ func detail_sedan(w:float,l:float,r:float,axle:float):
 		for z in [-.896,.013,.947]:
 			rod(n*(w+.008)+Vector3(0,.302,z),n*(w+.008)+Vector3(0,.829,z),.004,trim,2)
 		box(n*(w+.008)+Vector3(0,.624,-1.053),Vector3(.014,.041,.085),AMBER,4)
-		for z in [-l,l]:
-			box(n*(w-.015)+Vector3(0,.37,z-signf(z)*.179),Vector3(.056,.156,.418),BLACK)
-			rod(Vector3(-w,.446,z+signf(z)*.056),Vector3(w,.446,z+signf(z)*.056),.009,STEEL)
-			box(n*.666+Vector3(0,.368,z+signf(z)*.061),Vector3(.167,.046,.009),Color("b45018"),4)
-		box(n*.677+Vector3(0,.672,-l-.035),Vector3(.212,.153,.014),trim)
-		box(n*.677+Vector3(0,.672,-l-.044),Vector3(.199,.133,.009),STEEL,3)
-		for j in 24:
-			var x := .583+j*.0081
-			rod(n*x+Vector3(0,.616,-l-.05),n*x+Vector3(0,.724,-l-.05),.003,Color("afb5b2") if j%3 else LENS,4,6)
-		box(n*.672+Vector3(0,.69,-l-.052),Vector3(.187,.018,.004),Color("e5e6e1"),4)
+	_sedan_shell(l)
 	rod(Vector3(0,.67,-l-.036),Vector3(0,.67,-l-.052),.068,STEEL,3,32)
 	rod(Vector3(0,.67,-l-.052),Vector3(0,.67,-l-.054),.058,BLACK,2,32)
 	for j in [-1.,1.]:
 		rod(Vector3(.047*j,.699,-l-.056),Vector3(.019*j,.626,-l-.056),.006,STEEL)
 		rod(Vector3(.019*j,.626,-l-.056),Vector3(0,.665,-l-.056),.006,STEEL)
 		rod(Vector3(.021*j,.715,-l-.056),Vector3(0,.674,-l-.056),.006,STEEL)
+# Shared roof and screen perimeter; crown falls away towards the gutters.
+func _crown(u:float,v:float) -> Vector3:
+	return Vector3(.666*u,1.426-.034*u*u-.025*pow(u,8)-.018*v*v,.2+v*(.618-.046*u*u))
+
+func _sedan_shell(l:float):
+	for side in [-1.,1.]:
+		var n := Vector3(side,0,0)
+		for j in 16:
+			var u:float=side*j/16.
+			var t:float=side*(j+1)/16.
+			for m in 12:
+				var v := m/6.-1.
+				quad(_crown(u,v),_crown(t,v),_crown(t,v+1./6),_crown(u,v+1./6),paint,0,Vector3.UP)
+		var a := Vector3(.79*side,.881,-.98)
+		var b := _crown(side,-1)
+		var c := _crown(side,1)
+		var d := Vector3(.79*side,.881,1.57)
+		quad(a,b,c,d,Color("537174"),1,n)
+		rod(a,b,.033,paint,0,16)
+		rod(c,d,.056,paint,0,16)
+		rod(a,d,.018,BLACK,2)
+		for j in 12:
+			var v := j/6.-1.
+			rod(_crown(side,v),_crown(side,v+1./6),.018,paint,0)
+		for z in [.036,.867]:
+			rod(Vector3(.79*side,.88,z),Vector3(.666*side,1.34,minf(.733,z+.042)),.032,BLACK,2)
+		for end in [-1.,1.]:
+			var out := Vector3(0,0,end)
+			var low := a if end<0 else d
+
+			for j in 16:
+				var u:float=side*j/16.
+				var t:float=side*(j+1)/16.
+				var p := _crown(u,end)
+				var q := _crown(t,end)
+				var f := Vector3(.79*u,.881+.027*(1-u*u),low.z)
+				var g := Vector3(.79*t,.881+.027*(1-t*t),low.z)
+				quad(p,q,g,f,Color("526c70"),1,out)
+				rod(p,q,.018,paint,0)
+				rod(p.lerp(f,.048)+out*.006,q.lerp(g,.048)+out*.006,.012,BLACK,2)
+				rod(f,g,.016,BLACK,2)
+			if end<0:
+				rod(Vector3(.74*side,.909,-.981),Vector3(.056*side,.936,-.981),.011,BLACK,2)
+			# Sweep the bumper section round each corner to the wheel opening.
+			var path := [Vector3(0,0,end*(l+.077))]
+			var normals := [out]
+			for j in 13:
+				var angle := PI*j/24
+				var normal := n*sin(angle)+out*cos(angle)
+				path.append(n*.719+out*(l-.083)+normal*.16)
+				normals.append(normal)
+			path.append(n*.879+out*1.755)
+			normals.append(n)
+			var profile := [Vector2(-.12,.518),Vector2(-.027,.518),Vector2(-.005,.506),Vector2(0,.482),Vector2(0,.462),Vector2(-.004,.452),Vector2(0,.443),Vector2(-.004,.343),Vector2(-.018,.307),Vector2(-.057,.252),Vector2(-.135,.245)]
+			for j in path.size()-1:
+				var prev := Vector3.ZERO
+				var last := Vector3.ZERO
+				for k in profile.size():
+					var p:Vector3=path[j]+normals[j]*profile[k].x+Vector3.UP*profile[k].y
+					var q:Vector3=path[j+1]+normals[j+1]*profile[k].x+Vector3.UP*profile[k].y
+					if k>0:
+						quad(prev,last,q,p,STEEL if k==4 else Color("202125") if k<8 else Color("312d2b"),3 if k==4 else 2,normals[j]+Vector3.UP*(1 if k<=2 else -1 if k>=9 else 0))
+					prev=p
+					last=q
+			var face := out*l
+			box(face+Vector3(0,.592,0)-out*.04,Vector3(1.578,.365,.08),BLACK)
+			box(face+Vector3(0,.411,0)+out*.081,Vector3(.454,.134,.018),Color("202329"))
+			box(face+n*.618+Vector3.UP*.391+out*.081,Vector3(.173,.053,.012),Color("ab4b17"),4)
+			box(face+n*.632+Vector3.UP*.656+out*.014,Vector3(.31,.192,.039),Color("121318"))
+			box(face+n*.669+Vector3.UP*.658+out*.036,Vector3(.209,.157,.016),STEEL,3)
+			for j in 25:
+				var x := .569+j*.0082
+				for m in 6:
+					var y := .589+m*.023
+					var shade := .42+.44*absf(cos(m*.78))+.09*cos(j*2.4)
+					var center := face+n*x+Vector3.UP*y+out*.048
+					var dx := n*.00415
+					var dy := Vector3.UP*.0115
+					quad(center-dx-dy,center+dx-dy,center+dx+dy,center-dx+dy,Color(shade,shade,shade*.98) if end<0 else RED,4,out)
+			box(face+n*.519+Vector3.UP*.656+out*.04,Vector3(.061,.143,.02),Color("d59a28"),4)
+			for j in 4:
+				box(face+n*.238+Vector3.UP*(.564+j*.056)+out*.018,Vector3(.476,.025,.029),Color("36373b"))
+			for j in 3:
+				box(face+n*.236+Vector3.UP*(.271+j*.019)+out*.062,Vector3(.472,.01,.012),BLACK)
+	rod(Vector3(.33,1.412,.596),Vector3(.33,1.774,.786),.005,BLACK,2)
