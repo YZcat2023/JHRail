@@ -188,10 +188,13 @@ func _build() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 230.0
 	sun.directional_shadow_fade_start = 0.85
-	sun.directional_shadow_split_1 = 0.025
+	# Keep thin roof equipment in the first two cascades at chase distances.
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.15
+	sun.directional_shadow_split_3 = 0.38
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 0.65
-	sun.shadow_blur = 0.55
+	sun.shadow_blur = 1.0
 	add_child(sun)
 
 	_build_clouds3()

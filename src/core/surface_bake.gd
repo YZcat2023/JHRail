@@ -35,7 +35,7 @@ static func strips(source: Mesh) -> ArrayMesh:
 	var data := source.get_faces()
 	if data.is_empty():
 		return null
-	var path := key("edges-", data.to_byte_array())
+	var path := key("edges-v4-", data.to_byte_array())
 	var baked: Variant = read(path)
 	if not baked is Array:
 		baked = _generate(data)
@@ -76,14 +76,16 @@ static func _generate(points: PackedVector3Array) -> Array:
 static func _side(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3,adj: Vector3,seed_value: int,flip: bool) -> void:
 	var length_m := a.distance_to(b)
 	var altitude := (b-a).normalized().cross(c-a).length()
-	var width := minf(0.035,altitude*0.32)
+	var width := minf(0.05,altitude*0.42)
 	var inset := width/maxf(altitude,0.000001)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var segments := clampi(ceili(length_m/0.16),1,32)
 	var profile := PackedFloat32Array()
 	for k in segments+1:
-		profile.append(rng.randf_range(0.12,1.0))
+		# Fixed broad wear zones, with occasional nearly untouched sections.
+		var level := rng.randf()
+		profile.append(0.04 + 0.96*smoothstep(0.23,0.72,level))
 	var phase := rng.randf_range(0,100)
 	for k in segments:
 		for idx in [0,1,2,2,1,3]:
