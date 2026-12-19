@@ -46,7 +46,6 @@ var selected_point := 0
 
 var root: Control
 var backdrop: ColorRect
-var tabbar_host: HBoxContainer
 var tab_buttons: Dictionary = {}
 var panel_title: Label
 var panel_subtitle: Label
@@ -170,77 +169,98 @@ func _build_shell() -> void:
 	root = Control.new()
 	root.name = "RouteEditorRoot"
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	# 左侧 1/4 侧栏：只占画面左边 25%，右侧留出三维场景。
 	backdrop = ColorRect.new()
+	backdrop.name = "RouteEditorColumnTint"
 	backdrop.color = Color(0.012, 0.020, 0.034, 0.34)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_right = 0.25
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_bottom = 1.0
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(backdrop)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 26)
-	margin.add_theme_constant_override("margin_right", 26)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
+	margin.name = "RouteEditorColumn"
+	margin.anchor_left = 0.0
+	margin.anchor_right = 0.25
+	margin.anchor_top = 0.0
+	margin.anchor_bottom = 1.0
+	margin.offset_left = 0.0
+	margin.offset_top = 0.0
+	margin.offset_right = 0.0
+	margin.offset_bottom = 0.0
+	margin.grow_horizontal = Control.GROW_DIRECTION_END
+	margin.custom_minimum_size = Vector2(392, 0)
+	margin.mouse_filter = Control.MOUSE_FILTER_STOP
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	root.add_child(margin)
-	var main_v := JHRailEditorKit.make_vbox(margin, 10)
+	var main_v := JHRailEditorKit.make_vbox(margin, 8)
 	main_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	var top := JHRailEditorKit.make_hbox(main_v, 12)
-	top.custom_minimum_size = Vector2(0, 52)
-	var brand := JHRailEditorKit.make_hbox(top, 9)
+	var top := JHRailEditorKit.make_hbox(main_v, 8)
+	top.custom_minimum_size = Vector2(0, 40)
+	var brand := JHRailEditorKit.make_hbox(top, 7)
 	brand.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	brand.add_child(JHRailEditorKit.make_icon("route", 26))
+	brand.add_child(JHRailEditorKit.make_icon("route", 22))
 	var brand_v := JHRailEditorKit.make_vbox(brand, 0)
 	brand_v.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	brand_v.add_child(JHRailEditorKit.make_label(fonts, "线路编辑", 18, JHRailEditorKit.COL_TEXT, true))
-	brand_v.add_child(JHRailEditorKit.make_label(fonts, "JHRail · LINE WORKSHOP", 10, JHRailEditorKit.COL_FAINT, false, false, true))
+	brand_v.add_child(JHRailEditorKit.make_label(fonts, "线路编辑", 16, JHRailEditorKit.COL_TEXT, true))
+	brand_v.add_child(JHRailEditorKit.make_label(fonts, "JHRail · LINE WORKSHOP", 9, JHRailEditorKit.COL_FAINT, false, false, true))
 	top.add_child(JHRailEditorKit.make_spacer())
-	var tabbar := JHRailEditorKit.make_tabbar(top)
-	tabbar_host = tabbar["host"]
-	for td in TABS:
-		var tab: JHRailEditorKit.EditorTab = JHRailEditorKit.EditorTab.new()
-		tab.configure(String(td["name"]), String(td["icon"]), fonts)
-		tab.pressed.connect(_on_tab_pressed.bind(String(td["id"])))
-		tabbar_host.add_child(tab)
-		tab_buttons[String(td["id"])] = tab
-	top.add_child(JHRailEditorKit.make_spacer())
-	var actions := JHRailEditorKit.make_hbox(top, 8)
+	var actions := JHRailEditorKit.make_hbox(top, 6)
 	actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	save_btn.configure("保存", "save", 104, 42, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 13, 18)
+	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
 	actions.add_child(save_btn)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	back_btn.configure("返回", "back", 96, 42, JHRailEditorKit.LOOK_BTN, fonts, 13, 18)
+	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	back_btn.pressed.connect(close_editor)
 	actions.add_child(back_btn)
 
-	panel_glass = JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_PANEL, 22, 16)
+	# 书签栏：窄栏里排成 4×2 网格，不再横向铺开。
+	var tabbar := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_TABBAR, 4.0, 4.0)
+	var tab_grid := GridContainer.new()
+	tab_grid.columns = 4
+	tab_grid.add_theme_constant_override("h_separation", 4)
+	tab_grid.add_theme_constant_override("v_separation", 4)
+	tab_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tabbar.add_child(tab_grid)
+	for td in TABS:
+		var tab: JHRailEditorKit.EditorTab = JHRailEditorKit.EditorTab.new()
+		tab.configure(String(td["name"]), String(td["icon"]), fonts)
+		tab.custom_minimum_size = Vector2(0, 36)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.pressed.connect(_on_tab_pressed.bind(String(td["id"])))
+		tab_grid.add_child(tab)
+		tab_buttons[String(td["id"])] = tab
+
+	panel_glass = JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_PANEL, 14, 10)
 	panel_glass.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var panel_v := JHRailEditorKit.make_vbox(panel_glass, 10)
+	var panel_v := JHRailEditorKit.make_vbox(panel_glass, 8)
 	panel_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var ph := JHRailEditorKit.make_hbox(panel_v, 12)
-	var ptv := JHRailEditorKit.make_vbox(ph, 1)
-	panel_title = JHRailEditorKit.make_label(fonts, "", 23, JHRailEditorKit.COL_TEXT, true)
-	panel_subtitle = JHRailEditorKit.make_label(fonts, "", 12, JHRailEditorKit.COL_MUTED, false, true)
-	ptv.add_child(panel_title)
-	ptv.add_child(panel_subtitle)
-	status_label = JHRailEditorKit.make_label(fonts, "线路草稿已载入", 12, JHRailEditorKit.COL_ACCENT)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	status_label.custom_minimum_size = Vector2(360, 0)
+	var ph := JHRailEditorKit.make_vbox(panel_v, 2)
+	panel_title = JHRailEditorKit.make_label(fonts, "", 19, JHRailEditorKit.COL_TEXT, true)
+	panel_subtitle = JHRailEditorKit.make_label(fonts, "", 11, JHRailEditorKit.COL_MUTED, false, true)
+	status_label = JHRailEditorKit.make_label(fonts, "线路草稿已载入", 11, JHRailEditorKit.COL_ACCENT, false, true)
+	ph.add_child(panel_title)
+	ph.add_child(panel_subtitle)
 	ph.add_child(status_label)
 	JHRailEditorKit.make_divider(panel_v)
 	panel_scroll = ScrollContainer.new()
 	panel_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel_scroll.custom_minimum_size = Vector2(0, 560)
+	panel_scroll.custom_minimum_size = Vector2(0, 300)
 	JHRailEditorKit.style_scroll(panel_scroll)
 	panel_v.add_child(panel_scroll)
-	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 12)
+	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 10)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 func _set_status(text: String) -> void:
@@ -424,26 +444,26 @@ func _make_section(parent: Node, title: String, subtitle: String = "") -> VBoxCo
 		v.add_child(JHRailEditorKit.make_label(fonts, subtitle, 12, JHRailEditorKit.COL_MUTED, false, true))
 	return v
 
-func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, step_v: float, value: float, fmt: String, cb: Callable) -> Dictionary:
-	var row := JHRailEditorKit.make_hbox(parent, 10)
+func _slider_row(parent: Node, label_text: String, sl: JHRailEditorKit.GlassSlider, value_label: Label) -> VBoxContainer:
+	var v := JHRailEditorKit.make_vbox(parent, 4)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var head := JHRailEditorKit.make_hbox(v, 8)
 	var l := JHRailEditorKit.make_label(fonts, label_text, 12, JHRailEditorKit.COL_MUTED)
-	l.custom_minimum_size = Vector2(120, 0)
-	row.add_child(l)
-	var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(min_v, max_v, step_v, value)
-	sl.custom_minimum_size = Vector2(180, 30)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(l)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.custom_minimum_size = Vector2(84, 0)
+	head.add_child(value_label)
+	sl.custom_minimum_size = Vector2(0, 26)
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.size_flags_stretch_ratio = 1.0
-	row.add_child(sl)
-	_bind_preview_slider(sl)
-	var sl_gap := Control.new()
-	sl_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sl_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl_gap.size_flags_stretch_ratio = 3.0
-	row.add_child(sl_gap)
+	v.add_child(sl)
+	return v
+
+func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, step_v: float, value: float, fmt: String, cb: Callable) -> Dictionary:
+	var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(min_v, max_v, step_v, value)
 	var vl := JHRailEditorKit.make_label(fonts, fmt % value, 13, JHRailEditorKit.COL_TEXT, true, false, true)
-	vl.custom_minimum_size = Vector2(100, 0)
-	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	row.add_child(vl)
+	var row := _slider_row(parent, label_text, sl, vl)
+	_bind_preview_slider(sl)
 	sl.value_changed.connect(func(v: float):
 		vl.text = fmt % v
 		cb.call(v)
@@ -452,21 +472,19 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 
 # ---------------------------------------------------------------- 1. 铁路
 func _build_railway_panel(parent: VBoxContainer) -> void:
-	var h := JHRailEditorKit.make_hbox(parent, 16, true)
-	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var stack := JHRailEditorKit.make_vbox(parent, 12)
+	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plan = JHRailRoutePlanCanvas.new()
 	plan.fonts = fonts
-	plan.custom_minimum_size = Vector2(600, 520)
+	plan.custom_minimum_size = Vector2(0, 240)
 	plan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	plan.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	plan.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	plan.set_points(doc.control_points, selected_point)
 	plan.point_selected.connect(_on_plan_point_selected)
 	plan.points_preview_changed.connect(_on_plan_preview)
 	plan.edit_committed.connect(_on_plan_committed)
-	h.add_child(plan)
-	var right := JHRailEditorKit.make_vbox(h, 10)
-	right.custom_minimum_size = Vector2(330, 0)
-	right.size_flags_horizontal = Control.SIZE_SHRINK_END
+	stack.add_child(plan)
+	var right := JHRailEditorKit.make_vbox(stack, 10)
 
 	var st := _make_section(right, "线形统计", "由当前控制点实时计算，不使用随机线形。")
 	var grid := GridContainer.new()
@@ -662,8 +680,8 @@ func _build_ground_panel(parent: VBoxContainer) -> void:
 	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ch.add_child(sw)
 	var cv := JHRailEditorKit.make_vbox(ch, 2)
-	cv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(active_spec["name"]), String(active_spec["hint"])], 14, JHRailEditorKit.COL_TEXT, true))
-	cv.add_child(JHRailEditorKit.make_label(fonts, "贴图类别：%s；季节只改变冷暖明暗，不改变地表类型。" % String(active_spec["texture"]), 12, JHRailEditorKit.COL_MUTED))
+	cv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(active_spec["name"]), String(active_spec["hint"])], 14, JHRailEditorKit.COL_TEXT, true, true))
+	cv.add_child(JHRailEditorKit.make_label(fonts, "贴图类别：%s；季节只改变冷暖明暗，不改变地表类型。" % String(active_spec["texture"]), 12, JHRailEditorKit.COL_MUTED, false, true))
 
 	var sec2 := _make_section(parent, "地形起伏与轨道整平", "调整后重建高度层与轨道走廊；自然山体高出轨顶达到「隧道触发高差」且持续成段时自动生成隧道（石砌/混凝土洞门交替）。")
 	_add_slider(sec2, "起伏强度", 0.0, 10.0, 0.05, float(doc.ground.get("relief_strength", 1.0)), "%.2f ×", func(v: float): doc.ground["relief_strength"] = v; _queue_ground_preview())
@@ -701,7 +719,7 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent, "景物库检索", "输入名称、别名或标签筛选景物；每条可单独设置布置权重。")
 	var srow := JHRailEditorKit.make_hbox(sec, 8)
 	srow.add_child(JHRailEditorKit.make_icon("search", 18))
-	_scenery_search_edit = JHRailEditorKit.make_line_edit(fonts, scenery_search, 420, 14)
+	_scenery_search_edit = JHRailEditorKit.make_line_edit(fonts, scenery_search, 150, 14)
 	_scenery_search_edit.placeholder_text = "搜索景物名称、别名或标签…"
 	_scenery_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scenery_search_edit.text_changed.connect(_on_scenery_search_changed)
@@ -791,64 +809,330 @@ func _fill_scenery_results() -> void:
 		var id := String(e["id"])
 		var def: Dictionary = e["def"]
 		var card := JHRailEditorKit.make_card(_scenery_results_host, 14.0, 10.0)
-		var row := JHRailEditorKit.make_hbox(card, 12)
+		var row := JHRailEditorKit.make_vbox(card, 6)
 		var lv := JHRailEditorKit.make_vbox(row, 1)
 		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lv.size_flags_stretch_ratio = 3.0
 		var cn := String(CATEGORY_NAMES.get(String(e["category"]), String(e["category"])))
 		lv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(e["display"]), cn], 14, JHRailEditorKit.COL_TEXT, true))
 		lv.add_child(JHRailEditorKit.make_label(fonts, "ID %s · 原始权重 %.2f" % [id, float(def.get("weight", 1.0))], 11, JHRailEditorKit.COL_FAINT, false, false, true))
 		var weights: Dictionary = doc.scenery.get("weights", {})
 		var w := float(weights.get(id, 1.0))
 		var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 3.0, 0.05, w)
-		sl.custom_minimum_size = Vector2(180, 30)
-		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sl.size_flags_stretch_ratio = 1.0
-		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		_bind_preview_slider(sl)
+		var srow := JHRailEditorKit.make_hbox(row, 8)
+		sl.custom_minimum_size = Vector2(0, 26)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var wl := JHRailEditorKit.make_label(fonts, "%.2f ×" % w, 13, JHRailEditorKit.COL_TEXT, true, false, true)
 		wl.custom_minimum_size = Vector2(64, 0)
 		wl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(sl)
-		row.add_child(wl)
+		srow.add_child(sl)
+		srow.add_child(wl)
 		sl.value_changed.connect(func(v: float):
 			wl.text = "%.2f ×" % v
 			_on_prop_weight_changed(id, v)
 		)
 
 # ---------------------------------------------------------------- 4. 绿植
+const VEG_GRASS_NAMES := {
+	"steppe": "草原针茅", "feather_grass": "羽茅", "prairie": "北美高草", "meadow": "草甸",
+	"wildflowers": "野花", "lawn": "草坪", "fescue_tussock": "羊茅丛", "rye": "黑麦",
+	"reeds": "芦苇", "winter_stubble": "冬枯茬",
+}
+const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["erase", "橡皮"]]
+const VEG_GROUP_KIND_NAMES := {"tree": "树组", "grass": "草组"}
+
 func _build_vegetation_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent, "草丛质量", "控制 OpenGrass 质量档位；关闭后仅保留地表贴图。")
+	var tool := doc.vegetation_tool()
+	var mode := String(tool.get("mode", "tree_brush"))
+
+	var tip := _make_section(parent, "画刷工具", "在右侧主视角里对地表作画：左键拖动刷、单击单株；右键转视角、滚轮缩放、中键移机位。改动实时进世界并随线路文档保存。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
-	sec.add_child(flow)
-	for qid in ["off", "low", "medium", "high", "ultra"]:
-		var key := String(qid)
-		_make_pill(flow, String(JHRailRouteDoc.GRASS_QUALITY_NAMES.get(key, key)), doc.grass_quality == key, func(): _on_grass_quality(key))
-	var gstats := ""
-	if main_ref != null and main_ref.grass != null:
-		var gs: Dictionary = main_ref.grass.get_stats()
-		gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0))]
-	sec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, false, true))
+	tip.add_child(flow)
+	for pair in VEG_TOOLS:
+		var key := String(pair[0])
+		_make_pill(flow, String(pair[1]), mode == key, _on_veg_tool.bind(key))
+	tip.add_child(JHRailEditorKit.make_label(fonts, _veg_tool_hint(mode), 12, JHRailEditorKit.COL_MUTED, false, true))
 
-	var den := _make_section(parent, "林木与建筑密度", "分别控制乔木、近轨杂物与民居的生成倍率，不改变线形。")
+	var stats := _make_section(parent, "已画内容", "手植树木、草区和禁植区都记录世界坐标；橡皮擦过的区域永远不再自动长树。")
+	var stat_lbl := JHRailEditorKit.make_label(fonts, _veg_stats_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
+	stat_lbl.name = "VegStats"
+	stats.add_child(stat_lbl)
+
+	var tree_sec := _make_section(parent, "树刷 / 单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。单株模式点击一次种一株。")
+	var species_opts: Array = [{"id": "", "name": "— 不指定树种 —"}]
+	for e in _veg_tree_entries():
+		species_opts.append({"id": String(e["id"]), "name": String(e["display"])})
+	var species_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
+	species_row.add_child(JHRailEditorKit.make_label(fonts, "树种", 12, JHRailEditorKit.COL_MUTED))
+	_make_dropdown(species_row, species_opts, String(tool.get("tree_species", "")), _on_veg_tree_species, 230)
+	var tree_groups: Array = [{"id": "", "name": "— 不用组（按单种）—"}]
+	for g in doc.vegetation_groups("tree"):
+		tree_groups.append({"id": String(g.get("id", "")), "name": "%s · %d 种" % [String(g.get("name", "")), int((g.get("members", []) as Array).size())]})
+	var group_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
+	group_row.add_child(JHRailEditorKit.make_label(fonts, "树组", 12, JHRailEditorKit.COL_MUTED))
+	_make_dropdown(group_row, tree_groups, String(tool.get("tree_group", "")), _on_veg_tree_group, 230)
+	_add_slider(tree_sec, "画刷半径", 1.5, 40.0, 0.5, float(tool.get("radius", 10.0)), "%.1f m", _on_veg_radius)
+	_add_slider(tree_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
+	_add_slider(tree_sec, "单株缩放", 0.3, 3.0, 0.05, float(tool.get("scale", 1.0)), "%.2f ×", _on_veg_scale)
+
+	var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
+	var grass_opts: Array = [{"id": "", "name": "— 不指定草种 —"}]
+	for pid in OpenGrassPresets.GRASSES.keys():
+		var key2 := String(pid)
+		grass_opts.append({"id": "gs_" + key2, "name": String(VEG_GRASS_NAMES.get(key2, key2))})
+	var grass_row := JHRailEditorKit.make_hbox(grass_sec, 10, true)
+	grass_row.add_child(JHRailEditorKit.make_label(fonts, "草种", 12, JHRailEditorKit.COL_MUTED))
+	_make_dropdown(grass_row, grass_opts, String(tool.get("grass_group", "")), _on_veg_grass_group, 230)
+	grass_sec.add_child(JHRailEditorKit.make_label(fonts, "草区半径与密度沿用上面的画刷半径 / 丰度。", 11, JHRailEditorKit.COL_FAINT, false, true))
+
+	var groups_sec := _make_section(parent, "组编辑", "组是独立的自建集合：成员自己选、丰度自己调；树组给树刷用，草组给草刷用。")
+	var new_row := JHRailEditorKit.make_hbox(groups_sec, 8)
+	var btn_tree: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+	btn_tree.configure("新建树组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+	btn_tree.pressed.connect(_on_veg_new_group.bind("tree"))
+	new_row.add_child(btn_tree)
+	var btn_grass: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+	btn_grass.configure("新建草组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+	btn_grass.pressed.connect(_on_veg_new_group.bind("grass"))
+	new_row.add_child(btn_grass)
+	JHRailEditorKit.make_label(fonts, "可在下方逐个增删成员并调丰度。", 11, JHRailEditorKit.COL_FAINT, false, true)
+	if doc.vegetation_groups("").is_empty():
+		groups_sec.add_child(JHRailEditorKit.make_label(fonts, "还没有组：点「新建树组 / 新建草组」开始。", 12, JHRailEditorKit.COL_MUTED, false, true))
+	for g in doc.vegetation_groups(""):
+		_veg_group_row(groups_sec, g)
+
+	var den := _make_section(parent, "自动散布（底色）", "保留自动随机作底：乔木、近轨杂物与民居仍按倍率整段随机生成；画刷在其上叠加。")
 	_add_slider(den, "乔木密度", 0.0, 2.0, 0.05, float(doc.scenery.get("tree_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["tree_density"] = v; _queue_scenery_preview())
 	_add_slider(den, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
 	_add_slider(den, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
 
-	var trees := _make_section(parent, "树种权重", "仅列出目录中归类为树木/灌木的景物。")
-	var tree_entries: Array = []
-	for e in _catalog_entries():
-		var c := String(e["category"])
-		if c == "tree" or c == "bush" or c == "vegetation":
-			tree_entries.append(e)
+	var trees := _make_section(parent, "自动散布树种权重", "仅列出目录中归类为树木/灌木的景物；只影响自动随机部分，不影响画刷选种。")
+	var tree_entries: Array = _veg_tree_entries()
 	if tree_entries.is_empty():
 		trees.add_child(JHRailEditorKit.make_label(fonts, "当前景物目录没有独立树种条目；可通过「景物」书签查看全部条目。", 12, JHRailEditorKit.COL_MUTED, false, true))
 	else:
 		for e in tree_entries:
 			var id := String(e["id"])
 			_add_slider(trees, String(e["display"]), 0.0, 3.0, 0.05, float(doc.scenery.get("weights", {}).get(id, 1.0)), "%.2f ×", func(v: float): _on_prop_weight_changed(id, v))
+
+	var sec := _make_section(parent, "草丛质量", "控制 OpenGrass 质量档位；关闭后仅保留地表贴图（手绘草区一并关闭）。")
+	var qflow := HFlowContainer.new()
+	qflow.add_theme_constant_override("h_separation", 8)
+	qflow.add_theme_constant_override("v_separation", 8)
+	sec.add_child(qflow)
+	for qid in ["off", "low", "medium", "high", "ultra"]:
+		var key3 := String(qid)
+		_make_pill(qflow, String(JHRailRouteDoc.GRASS_QUALITY_NAMES.get(key3, key3)), doc.grass_quality == key3, func(): _on_grass_quality(key3))
+	var gstats := ""
+	if main_ref != null and main_ref.grass != null:
+		var gs: Dictionary = main_ref.grass.get_stats()
+		gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
+	sec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, false, true))
+
+func _veg_tree_entries() -> Array:
+	var out: Array = []
+	for e in _catalog_entries():
+		var c := String(e["category"])
+		if c == "tree" or c == "bush" or c == "vegetation":
+			out.append(e)
+	return out
+
+func _veg_tool_hint(mode: String) -> String:
+	match mode:
+		"tree_single":
+			return "单株：左键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
+		"grass_brush":
+			return "草刷：左键拖动画草区；草种/草组决定草型，丰度换算成该组草层密度。"
+		"erase":
+			return "橡皮：左键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。"
+		_:
+			return "树刷：左键拖动按树种/组随机撒树与灌木；组内丰度是加权概率。"
+
+func _veg_stats_text() -> String:
+	var n_trees := doc.painted_trees().size()
+	var n_grass := doc.grass_zones().size()
+	var n_clear := doc.keep_clear_areas().size()
+	var n_groups := doc.vegetation_groups("").size()
+	return "手植树木 %d 株 · 草区 %d 个 · 禁植区 %d 处 · 自建组 %d 个" % [n_trees, n_grass, n_clear, n_groups]
+
+func _refresh_vegetation_stats() -> void:
+	if panel_content == null:
+		return
+	var lbl := panel_content.find_child("VegStats", true, false) as Label
+	if lbl != null:
+		lbl.text = _veg_stats_text()
+
+func _veg_ensure_tool() -> Dictionary:
+	return doc.vegetation_tool()
+
+func _on_veg_tool(mode: String) -> void:
+	_veg_ensure_tool()["mode"] = mode
+	_set_status("画刷 → %s" % _veg_tool_hint(mode).get_slice("：", 0))
+	if main_ref != null and main_ref.vegetation_brush != null:
+		main_ref.vegetation_brush.set_active_on(true)
+	_rebuild_panel()
+
+func _on_veg_tree_species(id: String) -> void:
+	var t := _veg_ensure_tool()
+	t["tree_species"] = id
+	if id != "":
+		t["tree_group"] = ""
+	_set_status("树刷树种 → %s" % (id if id != "" else "未指定"))
+	_rebuild_panel()
+
+func _on_veg_tree_group(id: String) -> void:
+	var t := _veg_ensure_tool()
+	t["tree_group"] = id
+	if id != "":
+		t["tree_species"] = ""
+	_set_status("树刷组 → %s" % (String(doc.vegetation_group(id).get("name", id)) if id != "" else "不用组"))
+	_rebuild_panel()
+
+func _on_veg_grass_group(id: String) -> void:
+	var t := _veg_ensure_tool()
+	t["grass_group"] = id
+	if id.begins_with("gs_"):
+		var pid := id.substr(3)
+		var gid := "grass_single_" + pid
+		doc.upsert_vegetation_group({"id": gid, "name": "单种草：%s" % String(VEG_GRASS_NAMES.get(pid, pid)), "kind": "grass", "members": [{"id": pid, "abundance": 1.0}]})
+		t["grass_group"] = gid
+	_set_status("草刷组 → %s" % (String(doc.vegetation_group(t.get("grass_group", "")).get("name", "")) if String(t.get("grass_group", "")) != "" else "未指定"))
+	_rebuild_panel()
+
+func _on_veg_radius(v: float) -> void:
+	_veg_ensure_tool()["radius"] = clampf(v, 1.5, 40.0)
+
+func _on_veg_density(v: float) -> void:
+	_veg_ensure_tool()["density"] = clampf(v, 0.0, 1.0)
+
+func _on_veg_scale(v: float) -> void:
+	_veg_ensure_tool()["scale"] = clampf(v, 0.3, 3.0)
+
+func _on_veg_new_group(kind: String) -> void:
+	var n := 0
+	for g in doc.vegetation_groups(kind):
+		n += 1
+	var gid := "%s_%d" % ["tg" if kind == "tree" else "gg", Time.get_ticks_msec()]
+	var name := "%s %d" % [String(VEG_GROUP_KIND_NAMES.get(kind, "组")), n + 1]
+	doc.upsert_vegetation_group({"id": gid, "name": name, "kind": kind, "members": []})
+	_set_status("已新建 %s（%s）：请添加成员并调丰度" % [name, gid])
+	_rebuild_panel()
+
+func _on_veg_delete_group(id: String) -> void:
+	doc.remove_vegetation_group(id)
+	var t := _veg_ensure_tool()
+	if String(t.get("tree_group", "")) == id:
+		t["tree_group"] = ""
+	if String(t.get("grass_group", "")) == id:
+		t["grass_group"] = ""
+	_veg_refresh_world()
+	_set_status("已删除组 %s" % id)
+	_rebuild_panel()
+
+func _on_veg_member_abundance(gid: String, member_id: String, v: float) -> void:
+	var g: Dictionary = doc.vegetation_group(gid)
+	if g.is_empty():
+		return
+	var members: Array = g.get("members", [])
+	for m in members:
+		if m is Dictionary and String((m as Dictionary).get("id", "")) == member_id:
+			(m as Dictionary)["abundance"] = clampf(v, 0.0, 10.0)
+	doc.upsert_vegetation_group(g)
+	_veg_refresh_world()
+
+func _on_veg_member_add(gid: String, member_id: String) -> void:
+	if member_id == "":
+		return
+	var g: Dictionary = doc.vegetation_group(gid)
+	if g.is_empty():
+		return
+	var members: Array = g.get("members", [])
+	for m in members:
+		if m is Dictionary and String((m as Dictionary).get("id", "")) == member_id:
+			return
+	members.append({"id": member_id, "abundance": 1.0})
+	g["members"] = members
+	doc.upsert_vegetation_group(g)
+	_veg_refresh_world()
+	_rebuild_panel()
+
+func _on_veg_member_remove(gid: String, member_id: String) -> void:
+	var g: Dictionary = doc.vegetation_group(gid)
+	if g.is_empty():
+		return
+	var kept: Array = []
+	for m in g.get("members", []):
+		if m is Dictionary and String((m as Dictionary).get("id", "")) != member_id:
+			kept.append(m)
+	g["members"] = kept
+	doc.upsert_vegetation_group(g)
+	_veg_refresh_world()
+	_rebuild_panel()
+
+func _veg_group_row(parent: Node, g: Dictionary) -> void:
+	var gid := String(g.get("id", ""))
+	var kind := String(g.get("kind", "tree"))
+	var card := JHRailEditorKit.make_card(parent, 12.0, 8.0)
+	var v := JHRailEditorKit.make_vbox(card, 5)
+	var head := JHRailEditorKit.make_hbox(v, 8)
+	head.add_child(JHRailEditorKit.make_label(fonts, "%s · %s" % [String(g.get("name", gid)), String(VEG_GROUP_KIND_NAMES.get(kind, kind))], 13, JHRailEditorKit.COL_TEXT, true))
+	var cnt := JHRailEditorKit.make_label(fonts, "%d 个成员" % (g.get("members", []) as Array).size(), 11, JHRailEditorKit.COL_MUTED)
+	cnt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(cnt)
+	var del: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+	del.configure("删除组", "delete", 92, 28, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+	del.pressed.connect(_on_veg_delete_group.bind(gid))
+	head.add_child(del)
+	for m in g.get("members", []):
+		if not (m is Dictionary):
+			continue
+		var md: Dictionary = m
+		var mid := String(md.get("id", ""))
+		var row := JHRailEditorKit.make_hbox(v, 8)
+		var nm := mid
+		if kind == "grass":
+			nm = String(VEG_GRASS_NAMES.get(mid, mid))
+		else:
+			for e in _veg_tree_entries():
+				if String(e["id"]) == mid:
+					nm = String(e["display"])
+					break
+		var nl := JHRailEditorKit.make_label(fonts, nm, 12, JHRailEditorKit.COL_TEXT)
+		nl.custom_minimum_size = Vector2(132, 0)
+		row.add_child(nl)
+		var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 5.0, 0.05, float(md.get("abundance", 1.0)))
+		sl.custom_minimum_size = Vector2(150, 28)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(sl)
+		_bind_preview_slider(sl)
+		var vl := JHRailEditorKit.make_label(fonts, "%.2f" % float(md.get("abundance", 1.0)), 12, JHRailEditorKit.COL_ACCENT, true, false, true)
+		vl.custom_minimum_size = Vector2(56, 0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(vl)
+		sl.value_changed.connect(func(val: float):
+			vl.text = "%.2f" % val
+			_on_veg_member_abundance(gid, mid, val)
+		)
+		var rm: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+		rm.configure("移除", "close", 72, 28, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+		rm.pressed.connect(_on_veg_member_remove.bind(gid, mid))
+		row.add_child(rm)
+	var add_row := JHRailEditorKit.make_hbox(v, 8)
+	add_row.add_child(JHRailEditorKit.make_label(fonts, "加入成员", 11, JHRailEditorKit.COL_MUTED))
+	var opts: Array = [{"id": "", "name": "— 选择 —"}]
+	if kind == "grass":
+		for pid2 in OpenGrassPresets.GRASSES.keys():
+			opts.append({"id": String(pid2), "name": String(VEG_GRASS_NAMES.get(String(pid2), String(pid2)))})
+	else:
+		for e in _veg_tree_entries():
+			opts.append({"id": String(e["id"]), "name": String(e["display"])})
+	_make_dropdown(add_row, opts, "", func(mid: String): _on_veg_member_add(gid, mid), 210)
+
+func _veg_refresh_world() -> void:
+	if main_ref != null and main_ref.has_method("_schedule_vegetation_refresh"):
+		main_ref._schedule_vegetation_refresh()
 
 func _on_grass_quality(q: String) -> void:
 	doc.grass_quality = q
@@ -862,7 +1146,7 @@ func _build_signal_panel(parent: VBoxContainer) -> void:
 	var info := _make_section(parent, "闭塞与布置方式", "自动闭塞 · 三显示色灯信号机；按线路周长均分闭塞分区。")
 	var row := JHRailEditorKit.make_hbox(info, 10, true)
 	row.add_child(JHRailEditorKit.make_label(fonts, "信号制式", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(row, [{"id": "auto_block", "name": "自动闭塞 · 三显示"}], "auto_block", func(_id): pass, 230)
+	_make_dropdown(row, [{"id": "auto_block", "name": "自动闭塞 · 三显示"}], "auto_block", func(_id): pass, 200)
 	info.add_child(JHRailEditorKit.make_label(fonts, "信号机按反向行车方向布置在分区入口前，首架位置可按线路比例偏移。", 12, JHRailEditorKit.COL_MUTED, false, true))
 
 	var sec := _make_section(parent, "分区参数", "分区数量与偏移改动后立即重新布置信号机。")
@@ -870,7 +1154,7 @@ func _build_signal_panel(parent: VBoxContainer) -> void:
 	_add_slider(sec, "首架位置偏移", 0.0, 95.0, 5.0, float(doc.signal_layout.get("offset_ratio", 0.35)) * 100.0, "%.0f%%", func(v: float): doc.signal_layout["offset_ratio"] = clampf(v / 100.0, 0.0, 0.95); _apply_signal_layout(); _refresh_signal_formula())
 	var formula := _make_section(parent, "分区计算", "")
 	formula.name = "SignalFormula"
-	var fl := JHRailEditorKit.make_label(fonts, _signal_formula_text(), 13, JHRailEditorKit.COL_ACCENT, true, false, true)
+	var fl := JHRailEditorKit.make_label(fonts, _signal_formula_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
 	fl.name = "SignalFormulaLabel"
 	formula.add_child(fl)
 	var cur_count := 0
@@ -901,9 +1185,8 @@ func _apply_signal_layout() -> void:
 # ---------------------------------------------------------------- 6. 水系
 func _build_water_panel(parent: VBoxContainer) -> void:
 	_ensure_water_preview()
-	var h := JHRailEditorKit.make_hbox(parent, 14, true)
-	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var left := JHRailEditorKit.make_vbox(h, 8)
+	var stack := JHRailEditorKit.make_vbox(parent, 12)
+	var left := JHRailEditorKit.make_vbox(stack, 8)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var toolbar := HFlowContainer.new()
 	toolbar.add_theme_constant_override("h_separation", 6)
@@ -913,36 +1196,16 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		var tid := String(tool[0])
 		var pb := _make_pill(toolbar, String(tool[1]), water_tool == tid, func(): _on_water_tool(tid))
 		_water_tool_buttons[tid] = pb
+	left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	left.add_child(water_view)
 	water_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	water_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var bar := JHRailEditorKit.make_hbox(left, 12)
-	bar.add_child(JHRailEditorKit.make_label(fonts, "工具半径", 12, JHRailEditorKit.COL_MUTED))
-	var rsl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(8, 34, 1, water_radius)
-	rsl.custom_minimum_size = Vector2(150, 28)
-	bar.add_child(rsl)
-	var rvl := JHRailEditorKit.make_label(fonts, "%.0f m" % water_radius, 12, JHRailEditorKit.COL_TEXT, true, false, true)
-	bar.add_child(rvl)
-	rsl.value_changed.connect(func(v: float):
-		water_radius = v
-		rvl.text = "%.0f m" % v
-	)
-	bar.add_child(JHRailEditorKit.make_label(fonts, "深度/抬升量", 12, JHRailEditorKit.COL_MUTED))
-	var dsl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.5, 4.0, 0.1, water_depth)
-	dsl.custom_minimum_size = Vector2(150, 28)
-	bar.add_child(dsl)
-	var dvl := JHRailEditorKit.make_label(fonts, "%.1f m" % water_depth, 12, JHRailEditorKit.COL_TEXT, true, false, true)
-	bar.add_child(dvl)
-	dsl.value_changed.connect(func(v: float):
-		water_depth = v
-		dvl.text = "%.1f m" % v
-	)
+	_add_slider(left, "工具半径", 8, 34, 1, water_radius, "%.0f m", func(v: float): water_radius = v)
+	_add_slider(left, "深度/抬升量", 0.5, 4.0, 0.1, water_depth, "%.1f m", func(v: float): water_depth = v)
 	var hint := "状态：%s" % (water_status if water_status != "" else water_world_hint)
 	left.add_child(JHRailEditorKit.make_label(fonts, hint, 12, JHRailEditorKit.COL_ACCENT, false, true))
 
-	var right := JHRailEditorKit.make_vbox(h, 10)
-	right.custom_minimum_size = Vector2(390, 0)
-	right.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var right := JHRailEditorKit.make_vbox(stack, 10)
 	var wind_sec := _make_section(right, "风场（实时驱动水面）", "风越大浪越高，水面波光越明显；风场与天气的风速同一量纲。")
 	_add_slider(wind_sec, "风速", 0.0, 100.0, 2.0, water_wind * 100.0, "%.0f%%", func(v: float): water_wind = clampf(v / 100.0, 0.0, 1.0))
 	var bodies_sec := _make_section(right, "水体列表", "湖泊为静水；河流由起点→终点生成河道后才解锁流速。")
@@ -961,30 +1224,18 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 			var del_btn := _make_pill(bh, "删除", false, func(): _on_water_delete(b.id))
 			del_btn.custom_minimum_size = Vector2(60, 28)
 			_water_body_rows[b.id] = bcard
-			var row_lv := JHRailEditorKit.make_hbox(bv, 8)
-			row_lv.add_child(JHRailEditorKit.make_label(fonts, "水位", 12, JHRailEditorKit.COL_MUTED))
 			var lv_min := b.level_min_m
 			var lv_max := maxf(b.level_max_m, lv_min + 0.05)
 			var lv_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(lv_min, lv_max, 0.05, b.water_level_m)
-			lv_sl.custom_minimum_size = Vector2(160, 28)
-			row_lv.add_child(lv_sl)
 			var lv_l := JHRailEditorKit.make_label(fonts, "%.2f m" % b.water_level_m, 12, JHRailEditorKit.COL_TEXT, true, false, true)
-			lv_l.custom_minimum_size = Vector2(62, 0)
-			lv_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			row_lv.add_child(lv_l)
+			_slider_row(bv, "水位", lv_sl, lv_l)
 			lv_sl.value_changed.connect(func(v: float):
 				lv_l.text = "%.2f m" % v
 				_on_water_level_changed(b.id, v)
 			)
-			var row_tb := JHRailEditorKit.make_hbox(bv, 8)
-			row_tb.add_child(JHRailEditorKit.make_label(fonts, "浑浊度", 12, JHRailEditorKit.COL_MUTED))
 			var tb_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 1.0, 0.02, b.turbidity)
-			tb_sl.custom_minimum_size = Vector2(160, 28)
-			row_tb.add_child(tb_sl)
 			var tb_l := JHRailEditorKit.make_label(fonts, "%d%%" % int(round(b.turbidity * 100.0)), 12, JHRailEditorKit.COL_TEXT, true, false, true)
-			tb_l.custom_minimum_size = Vector2(62, 0)
-			tb_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			row_tb.add_child(tb_l)
+			_slider_row(bv, "浑浊度", tb_sl, tb_l)
 			tb_sl.value_changed.connect(func(v: float):
 				tb_l.text = "%d%%" % int(round(v * 100.0))
 				_on_water_turbidity_changed(b.id, v)
@@ -992,16 +1243,10 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 			if b is WaterRiver:
 				var rv := b as WaterRiver
 				var unlocked := rv.is_flow_unlocked()
-				var row_fl := JHRailEditorKit.make_hbox(bv, 8)
-				row_fl.add_child(JHRailEditorKit.make_label(fonts, "流速", 12, JHRailEditorKit.COL_MUTED))
 				var fl_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 8.0, 0.1, rv.flow_speed_mps() if unlocked else 0.0)
-				fl_sl.custom_minimum_size = Vector2(160, 28)
 				fl_sl.set_enabled(unlocked)
-				row_fl.add_child(fl_sl)
 				var fl_l := JHRailEditorKit.make_label(fonts, "%.1f m/s" % rv.flow_speed_mps() if unlocked else "锁定", 12, JHRailEditorKit.COL_TEXT if unlocked else JHRailEditorKit.COL_FAINT, true, false, true)
-				fl_l.custom_minimum_size = Vector2(62, 0)
-				fl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-				row_fl.add_child(fl_l)
+				_slider_row(bv, "流速", fl_sl, fl_l)
 				if unlocked:
 					fl_sl.value_changed.connect(func(v: float):
 						fl_l.text = "%.1f m/s" % v
@@ -1032,7 +1277,7 @@ func _ensure_water_preview() -> void:
 		return
 	water_view = SubViewportContainer.new()
 	water_view.name = "WaterView"
-	water_view.custom_minimum_size = Vector2(660, 430)
+	water_view.custom_minimum_size = Vector2(0, 220)
 	water_view.stretch = true
 	water_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	water_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1359,7 +1604,10 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	_add_slider(sec2, "风速", 0.0, 100.0, 1.0, float(doc.env.get("wind_pct", 20.0)), "%.0f%%", func(v: float): doc.env["wind_pct"] = v; _preview_env())
 	_add_slider(sec2, "时间流速", 0.0, 10.0, 0.1, float(doc.env.get("time_flow_x", 1.0)), "%.1f ×", func(v: float): doc.env["time_flow_x"] = v; _preview_env())
 	var sec3 := _make_section(parent, "解耦说明", "天气只决定云、雨、雪粒子与雾；积雪厚度单独驱动地表雪层覆盖，不会在下雪停止或切换到晴天时被清空。")
-	var chip_row := JHRailEditorKit.make_hbox(sec3, 8)
+	var chip_row := HFlowContainer.new()
+	chip_row.add_theme_constant_override("h_separation", 8)
+	chip_row.add_theme_constant_override("v_separation", 8)
+	sec3.add_child(chip_row)
 	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "积雪覆盖 = 厚度单独映射", JHRailEditorKit.COL_ACCENT))
 	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "雪天 ≠ 必须有积雪", JHRailEditorKit.COL_GOOD))
 	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "晴天 / 暖天可保留积雪", JHRailEditorKit.COL_GOOD))
@@ -1390,22 +1638,19 @@ func _city_area_list() -> Array:
 	return raw
 
 func _build_city_panel(parent: VBoxContainer) -> void:
-	var h := JHRailEditorKit.make_hbox(parent, 16, true)
-	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	var areas := _city_area_list()
 	selected_city = clampi(selected_city, -1, areas.size() - 1)
 	city_canvas = JHRailCityAreaCanvas.new()
 	city_canvas.fonts = fonts
-	city_canvas.custom_minimum_size = Vector2(600, 520)
+	city_canvas.custom_minimum_size = Vector2(0, 240)
 	city_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	city_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	city_canvas.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	city_canvas.set_data(areas, doc.control_points, selected_city)
 	city_canvas.selection_changed.connect(_on_city_select)
 	city_canvas.areas_changed.connect(_on_city_areas_changed)
-	h.add_child(city_canvas)
-	_city_side_host = JHRailEditorKit.make_vbox(h, 10)
-	_city_side_host.custom_minimum_size = Vector2(330, 0)
-	_city_side_host.size_flags_horizontal = Control.SIZE_SHRINK_END
+	stack.add_child(city_canvas)
+	_city_side_host = JHRailEditorKit.make_vbox(stack, 10)
 	_fill_city_side()
 
 func _fill_city_side() -> void:
@@ -1428,7 +1673,7 @@ func _fill_city_side() -> void:
 		var w := float(a.get("x1", 0.0)) - float(a.get("x0", 0.0))
 		var d := float(a.get("z1", 0.0)) - float(a.get("z0", 0.0))
 		var st_name := String(CitySystem.AREA_STYLE_NAMES.get(String(a.get("style", "auto")), "自动"))
-		var lbl := JHRailEditorKit.make_label(fonts, "区域 %d · %.0f×%.0f m · %s" % [i + 1, w, d, st_name], 12, JHRailEditorKit.COL_TEXT, i == selected_city, false, true)
+		var lbl := JHRailEditorKit.make_label(fonts, "区域 %d · %.0f×%.0f m · %s" % [i + 1, w, d, st_name], 12, JHRailEditorKit.COL_TEXT, i == selected_city, true, true)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)
 		var idx := i
