@@ -7,20 +7,16 @@ from pathlib import Path
 import struct
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2] / "assets/models/pedestrians"
 # Relative face width, jaw width and nose projection (metres).
 PORTRAITS = {
-    "elder_f_granny": (1.04, 1.05, -.002),
-    "elder_m_veteran": (.99, .95, .003),
     "migrant_f_braid": (1.02, .94, .001),
     "migrant_m_blue": (1.05, 1.07, .002),
     "migrant_m_duo": (.96, .97, .004),
     "migrant_m_pole": (1.01, .94, .001),
     "migrant_m_red": (.97, .95, -.001),
-    "migrant_m_worker_jacket": (.97, 1.04, .003),
-    "migrant_m_worker_overall": (1.03, .95, -.002),
     "traveler_f_maroon": (.96, .93, .002),
     "traveler_f_white": (1.04, 1.01, -.002),
     "traveler_m_office": (.96, 1.03, .003),
@@ -40,24 +36,16 @@ def tailor(name, image):
     shirt = (y < 218) | ((x > 370) & (y > 285) & (y < 470))
     logo = (x - 404)**2 + (y - 119)**2 < 41**2
     pixels[logo] = pixels[y[logo], x[logo] - 70]
-    tint = {"elder_f_granny": [53, 71, 88], "migrant_f_braid": [68, 91, 111],
+    tint = {"migrant_f_braid": [68, 91, 111],
             "traveler_f_maroon": [137, 65, 66], "traveler_f_white": [204, 198, 178]}[name]
     value = pixels.mean(2)
     shade = np.clip(value / np.median(value[85:145, 305:359]), .42, 1.35)
     pixels[shirt] = shade[shirt, None] * tint
     if name == "traveler_f_white":
         pixels[shirt & (x % 23 < 4)] *= [.45, .55, .63]
-    if name in ("elder_f_granny", "migrant_f_braid"):
+    if name == "migrant_f_braid":
         pixels[~shirt] = (value[~shirt, None] * .45 + 17) * [.84, .92, 1.]
     im = Image.fromarray(np.clip(pixels, 0, 255).astype("uint8"))
-    pen = ImageDraw.Draw(im)
-    if name == "elder_f_granny":
-        for u in range(16, 500, 19):
-            for v in range(18, 210, 18):
-                pen.ellipse((u, v, u+2, v+2), fill=(127, 145, 151))
-        pen.rectangle((265, 114, 483, 121), fill=(40, 55, 74))
-        for u in range(284, 477, 29):
-            pen.ellipse((u, 115, u+4, 119), fill=(171, 175, 168))
     return im
 
 
@@ -108,10 +96,6 @@ def fit(entry, raw):
             image.putalpha(alpha)
         elif i == 4 and "female_casualsuit01" in mat["name"]:
             image = tailor(name, image)
-        elif i == 3 and name == "elder_f_granny":
-            rgb = np.array(image.convert("RGBA"))
-            rgb[:, :, :3] = rgb[:, :, :3].astype(float) * .85 + 43
-            image = Image.fromarray(rgb)
         else:
             continue
         stream = io.BytesIO()
@@ -135,7 +119,7 @@ def fit(entry, raw):
     z -= front * np.maximum(0, z-ez-.008)*.6
     if "female_casualsuit01" in mats[4]["name"]:
         x, y, z = suit.T
-        loose = {"elder_f_granny": .16, "migrant_f_braid": .105,
+        loose = {"migrant_f_braid": .105,
                  "traveler_f_maroon": .045, "traveler_f_white": .08}[name]
         waist = np.exp(-((y/ey-.67)/.13)**2)
         x *= 1 + loose * waist * np.clip((.205-abs(x))/.055, 0, 1)

@@ -80,50 +80,6 @@
       ]
     },
     {
-      "id": "migrant_m_worker_overall",
-      "label": "工地工人·旧蓝背带工装·橙安全帽",
-      "role": "worker",
-      "file": "migrant_m_worker_overall.glb",
-      "height_m": 1.68,
-      "tris": 17085,
-      "file_kb": 1956,
-      "carry": "none",
-      "luggage": [],
-      "headgear": "helmet_orange",
-      "hand_l": [
-        0.278,
-        -0.202,
-        0.965
-      ],
-      "hand_r": [
-        -0.278,
-        -0.202,
-        0.965
-      ]
-    },
-    {
-      "id": "migrant_m_worker_jacket",
-      "label": "工地工人·旧棉衣·橙安全帽",
-      "role": "worker",
-      "file": "migrant_m_worker_jacket.glb",
-      "height_m": 1.636,
-      "tris": 15345,
-      "file_kb": 1774,
-      "carry": "none",
-      "luggage": [],
-      "headgear": "helmet_orange",
-      "hand_l": [
-        0.278,
-        -0.202,
-        0.946
-      ],
-      "hand_r": [
-        -0.278,
-        -0.202,
-        0.946
-      ]
-    },
-    {
       "id": "migrant_f_braid",
       "label": "中年女民工·旧蓝套装·白蓝编织袋",
       "role": "migrant",
@@ -241,54 +197,6 @@
         -0.278,
         -0.202,
         0.957
-      ]
-    },
-    {
-      "id": "elder_m_veteran",
-      "label": "老年男子·旧灰蓝外套·帆布包·布帽",
-      "role": "elder",
-      "file": "elder_m_veteran.glb",
-      "height_m": 1.604,
-      "tris": 13802,
-      "file_kb": 1828,
-      "carry": "r",
-      "luggage": [
-        "duffel"
-      ],
-      "headgear": "cap_grey",
-      "hand_l": [
-        0.278,
-        -0.202,
-        0.947
-      ],
-      "hand_r": [
-        -0.278,
-        -0.202,
-        0.947
-      ]
-    },
-    {
-      "id": "elder_f_granny",
-      "label": "老年女子·暗蓝外套·旧布包",
-      "role": "elder",
-      "file": "elder_f_granny.glb",
-      "height_m": 1.475,
-      "tris": 14390,
-      "file_kb": 1774,
-      "carry": "l",
-      "luggage": [
-        "duffel"
-      ],
-      "headgear": "",
-      "hand_l": [
-        0.278,
-        -0.202,
-        0.938
-      ],
-      "hand_r": [
-        -0.278,
-        -0.202,
-        0.938
       ]
     },
     {

@@ -53,12 +53,15 @@ func _first_mesh_aabb(node: Node) -> AABB:
 	return total
 
 func _test_catalog_and_assets() -> void:
-	print("\n[pedestrians/catalog] 13 个 2000s 东亚行人 GLB")
+	print("\n[pedestrians/catalog] 9 个 2000s 东亚行人 GLB")
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(PedestrianSystem.CATALOG_PATH))
 	ok(parsed is Dictionary, "catalog.json 可解析")
 	var variants: Array = (parsed as Dictionary).get("variants", []) if parsed is Dictionary else []
-	ok(variants.size() == 13, "目录共 13 个变体")
+	ok(variants.size() == 9, "目录共 9 个变体")
 	var roles := {}
+	for weights in [PedestrianSystem.W_CITY_OLD, PedestrianSystem.W_CITY_SHOP, PedestrianSystem.W_CITY_SITE, PedestrianSystem.W_STATION, PedestrianSystem.W_STATION_YARD, PedestrianSystem.W_STATION_WORK, PedestrianSystem.W_LANDMARK]:
+		for role in weights:
+			ok(variants.any(func(v): return v["role"] == role), "刷新角色有对应模型：" + str(role))
 	var all_ok := true
 	var total_kb := 0
 	for raw in variants:
@@ -84,8 +87,8 @@ func _test_catalog_and_assets() -> void:
 			print("    bad asset: ", id, " skel=", sk != null, " meshes=", meshes, " h=", ab.size.y)
 		if inst != null:
 			inst.free()
-	ok(all_ok, "13 个 GLB 均可加载/实例化，带 Skeleton3D 与 Mesh，身高级别 1.2–2.1m")
-	ok(roles.has("migrant") and roles.has("worker") and roles.has("traveler") and roles.has("office") and roles.has("elder"), "角色覆盖 migrant/worker/traveler/office/elder")
+	ok(all_ok, "9 个 GLB 均可加载/实例化，带 Skeleton3D 与 Mesh，身高级别 1.2–2.1m")
+	ok(roles.has("migrant") and roles.has("traveler") and roles.has("office"), "角色覆盖 migrant/traveler/office")
 	print("    catalog variants=%d, declared size=%d KB, roles=%s" % [variants.size(), total_kb, str(roles.keys())])
 
 func _make_world() -> Dictionary:
@@ -156,7 +159,7 @@ func _test_system_world(world: Dictionary) -> void:
 	var st := ps.get_stats()
 	print("    stats: ", st)
 	var srcs: Dictionary = st["candidate_sources"] as Dictionary
-	ok(int(st["catalog"]) == 13 and int(st["pool"]) == 24, "系统读取 13 变体并建 24 槽位对象池")
+	ok(int(st["catalog"]) == 9 and int(st["pool"]) == 24, "系统读取 9 变体并建 24 槽位对象池")
 	ok(int(st["candidates"]) >= 12, "系统收集到 %d 个刷新点" % int(st["candidates"]))
 	ok(int(srcs.get("city_sidewalk", 0)) >= 2 and int(srcs.get("city_storefront", 0)) >= 1, "城市人行道与店前刷新点存在 (%s)" % str(srcs))
 	ok(int(srcs.get("station_yard", 0)) >= 1 and int(srcs.get("station_hall_front", 0)) >= 1 and int(srcs.get("station_board", 0)) >= 1, "老站台/站房/站牌刷新点存在")

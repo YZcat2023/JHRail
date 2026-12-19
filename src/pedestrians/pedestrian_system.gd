@@ -1,6 +1,6 @@
 class_name PedestrianSystem
 extends Node3D
-## 2000 年代东亚行人库运行时：MakeHuman hm08 (MPFB2) 生成的 13 个行人变体。
+## 2000 年代东亚行人库运行时：MakeHuman hm08 (MPFB2) 生成的 9 个行人变体。
 ## 刷新点：城市人行道 / 店前 / 工地门口、老站台/站房/站牌、millennium 与 old_flats 建筑外围。
 ## 省资源做法：26 个对象池槽位；只给镜头 95m 内的刷新点实例化 GLB，130m 外回收。
 
@@ -14,13 +14,13 @@ const SIDEWALK_Y_OFFSET := CityPavingBuilder.TILE_Y + 0.017
 const GROUND_OFFSET := 0.055
 const STATION_FLOOR_OFFSET := 0.017
 
-const W_CITY_OLD := {"migrant": 0.33, "traveler": 0.27, "elder": 0.19, "office": 0.18, "worker": 0.03}
-const W_CITY_SHOP := {"migrant": 0.26, "traveler": 0.28, "elder": 0.22, "office": 0.22, "worker": 0.02}
-const W_CITY_SITE := {"worker": 0.52, "migrant": 0.38, "traveler": 0.05, "elder": 0.05}
-const W_STATION := {"traveler": 0.39, "migrant": 0.33, "elder": 0.18, "office": 0.10}
-const W_STATION_YARD := {"traveler": 0.28, "migrant": 0.42, "elder": 0.20, "office": 0.10}
-const W_STATION_WORK := {"worker": 0.38, "migrant": 0.37, "traveler": 0.18, "elder": 0.07}
-const W_LANDMARK := {"migrant": 0.34, "traveler": 0.22, "elder": 0.22, "office": 0.17, "worker": 0.05}
+const W_CITY_OLD := {"migrant": 0.33, "traveler": 0.27, "office": 0.18}
+const W_CITY_SHOP := {"migrant": 0.26, "traveler": 0.28, "office": 0.22}
+const W_CITY_SITE := {"migrant": 0.38, "traveler": 0.05}
+const W_STATION := {"traveler": 0.39, "migrant": 0.33, "office": 0.10}
+const W_STATION_YARD := {"traveler": 0.28, "migrant": 0.42, "office": 0.10}
+const W_STATION_WORK := {"migrant": 0.37, "traveler": 0.18}
+const W_LANDMARK := {"migrant": 0.34, "traveler": 0.22, "office": 0.17}
 
 const ROLE_SPEED := {"migrant": 0.94, "worker": 0.98, "traveler": 1.0, "office": 1.12, "elder": 0.74}
 
