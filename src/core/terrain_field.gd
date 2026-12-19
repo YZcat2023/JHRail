@@ -428,10 +428,11 @@ func _grade_bed(h: float, p: Vector2) -> float:
 	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
 	if bucket == null:
 		return h
+	var on_axis := false
 	for c in _road_carves:
 		var lc := RoadUnderpass.local_coords(c, p.x, p.y)
-		if absf(lc.x) <= float(c["flat_s"]) + float(c["ramp_len"]) + 1.0 and absf(lc.y) <= float(c["flat_outer"]):
-			return h
+		if absf(lc.x) <= float(c["flat_s"]) + float(c["ramp_len"]) + 1.0 and absf(lc.y) < 0.5:
+			on_axis = true
 	# 同一条路只取最近的纵断面；路口按较低路床控制。
 	var current := -1
 	var best := INF
@@ -454,7 +455,11 @@ func _grade_bed(h: float, p: Vector2) -> float:
 		best = d
 		var k := 1.0 - smoothstep(radius, radius + BED_BLEND, d)
 		weight = maxf(weight, k)
-		var grade := lerpf(seg[2], seg[3], t) - 0.14
+		# 在纵坡上为粗网格的三角插值预留高差。
+		var slope := absf(float(seg[3]) - float(seg[2])) / maxf(ab.length(), 0.001)
+		var grade := lerpf(seg[2], seg[3], t) - 0.16 - minf(0.28, slope * 2.8)
+		if on_axis:
+			grade = minf(h, lerpf(seg[2], seg[3], t) - 0.10) if d > 1.0 else h
 		target = lerpf(h, grade, k)
 	return h if weight == 0.0 else minf(bed, target)
 

@@ -32,7 +32,7 @@ func _initialize() -> void:
 		for v in vertices:
 			gap = minf(gap, v.y - net._field.height_at(v.x, v.z))
 			baked_gap = minf(baked_gap, v.y - net._field.mesh_height_at(v.x, v.z))
-		print(key, " baked gap ", baked_gap)
+		ok(baked_gap > 0.0, "%s baked gap %.4f" % [key, baked_gap])
 		ok(gap > 0.0, "%s 地形净空 %.4f m (%d 点)" % [key, gap, vertices.size()])
 	_test_underpasses(net)
 	_test_vehicle_library()
