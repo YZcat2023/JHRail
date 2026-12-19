@@ -21,6 +21,7 @@ import importlib
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -658,6 +659,8 @@ def main():
     with open(os.path.join(OUT_DIR, "catalog.json"), "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, indent=2)
     print("[ped] wrote catalog with %d variants -> %s" % (len(results), OUT_DIR))
+    # Use the same external Python + Pillow environment as prep_textures.py.
+    subprocess.run([os.environ.get("PED_PYTHON", "python"), os.path.join(HERE, "fit_pedestrians.py")], check=True)
 
 if __name__ == "__main__":
     main()

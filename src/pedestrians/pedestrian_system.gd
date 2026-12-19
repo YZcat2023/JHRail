@@ -557,6 +557,9 @@ func _activate_agent(ag: Dictionary, ci: int, _focus: Vector3) -> void:
 		inst.free()
 		return
 	wrapper.add_child(inst)
+	# Preserve the rig and its anchors: scale the complete character about the soles.
+	var stature := 0.98 + float(posmod(hash(String(def["id"])), 10)) * 0.01
+	inst.scale *= stature * (1.025 if role == "elder" else 1.06)
 	var sk := _prepare_skeleton(inst)
 	_record_materials(inst)
 	ag["instance"] = inst
@@ -688,7 +691,8 @@ func update_system(dt: float, focus: Vector3) -> void:
 			ag["dir_sign"] = dirsgn
 			var rd: Vector3 = c.get("dir", Vector3.FORWARD) as Vector3
 			ag["yaw"] = atan2(rd.x * dirsgn, rd.z * dirsgn)
-			var stride := 0.62 if String(ag.get("role", "")) == "elder" else 0.74
+			# One full phase spans two steps (left contact to left contact).
+			var stride := 1.00 if String(ag.get("role", "")) == "elder" else 1.24
 			ag["phase"] = fposmod(float(ag.get("phase", 0.0)) + step * float(ag.get("speed", 1.0)) / stride * TAU, TAU)
 			_place_agent_now(ag)
 		else:
@@ -757,11 +761,11 @@ func _carry_pose(actions: Dictionary, ag: Dictionary, is_walk: bool, s: float) -
 		actions["lowerarm_r"] = Vector3(0.0, 0.0, 1.18)
 	elif carry == "l":
 		# 左手提大包：这一侧手臂基本固定，另一侧照常摆。
-		actions["upperarm_l"] = Vector3(-0.06, 0.0, 0.11)
-		actions["lowerarm_l"] = Vector3(-0.10, 0.0, 0.0)
+		actions["upperarm_l"] = Vector3(0.025 * s, 0.0, 0.12)
+		actions["lowerarm_l"] = Vector3(-0.035, 0.0, 0.0)
 	elif carry == "r":
-		actions["upperarm_r"] = Vector3(-0.06, 0.0, -0.11)
-		actions["lowerarm_r"] = Vector3(-0.10, 0.0, 0.0)
+		actions["upperarm_r"] = Vector3(-0.025 * s, 0.0, -0.12)
+		actions["lowerarm_r"] = Vector3(-0.035, 0.0, 0.0)
 
 func _animate_agent(ag: Dictionary, dt: float) -> void:
 	var skel := ag.get("skeleton", null) as Skeleton3D
@@ -779,7 +783,7 @@ func _animate_agent(ag: Dictionary, dt: float) -> void:
 		var s := sin(p)
 		var c := cos(p)
 		var elder := role == "elder"
-		var leg_amp := 0.33 if elder else 0.45
+		var leg_amp := 0.30 if elder else 0.37
 		var arm_amp := 0.28 * (1.16 if role == "office" else (0.86 if elder else 1.0))
 		var arm_l := arm_amp
 		var arm_r := arm_amp
@@ -795,10 +799,13 @@ func _animate_agent(ag: Dictionary, dt: float) -> void:
 		actions["head"] = Vector3(-0.035 if elder else 0.0, s * 0.055, sin(p * 0.5) * 0.018)
 		actions["thigh_l"] = Vector3(-s * leg_amp, 0.0, 0.012)
 		actions["thigh_r"] = Vector3(s * leg_amp, 0.0, -0.012)
-		actions["calf_l"] = Vector3(maxf(0.0, -c) * 0.62 * (leg_amp / 0.45), 0.0, 0.0)
-		actions["calf_r"] = Vector3(maxf(0.0, c) * 0.62 * (leg_amp / 0.45), 0.0, 0.0)
-		actions["foot_l"] = Vector3(-maxf(0.0, -c) * 0.10, 0.0, 0.0)
-		actions["foot_r"] = Vector3(-maxf(0.0, c) * 0.10, 0.0, 0.0)
+		# Facing +Z: the left thigh swings forward when cos(phase) is positive.
+		var bend_l := maxf(0.0, c) * leg_amp * 1.35
+		var bend_r := maxf(0.0, -c) * leg_amp * 1.35
+		actions["calf_l"] = Vector3(bend_l, 0.0, 0.0)
+		actions["calf_r"] = Vector3(bend_r, 0.0, 0.0)
+		actions["foot_l"] = Vector3(s * leg_amp - bend_l * 0.65, 0.0, 0.0)
+		actions["foot_r"] = Vector3(-s * leg_amp - bend_r * 0.65, 0.0, 0.0)
 		actions["upperarm_l"] = Vector3(s * arm_l * 0.86, 0.0, 0.035)
 		actions["upperarm_r"] = Vector3(-s * arm_r * 0.86, 0.0, -0.035)
 		actions["lowerarm_l"] = Vector3(-0.13 - maxf(0.0, -s) * 0.30 * arm_l, 0.0, 0.0)
@@ -810,8 +817,6 @@ func _animate_agent(ag: Dictionary, dt: float) -> void:
 			wrapper.position.y += (absf(c) - 0.5) * 0.035 * (leg_amp / 0.45) + (0.012 if elder else 0.0)
 	else:
 		var clk := float(ag.get("clock", 0.0))
-		if dt > 0.0:
-			ag["clock"] = clk + dt
 		var sway := sin(clk * 0.43 + p)
 		actions["pelvis"] = Vector3(0.0, 0.0, sway * 0.018)
 		actions["spine_01"] = Vector3(0.015, sway * 0.022, sway * 0.018)
