@@ -287,6 +287,24 @@ static func _apply_interior_file(spec: VehicleSpec, raw_path: String, manifest_d
 	elif ext == "tscn" or ext == "scn" or ext == "glb" or ext == "gltf":
 		spec.interior_scene = path
 
+static func _apply_smoke_data(pv: PoweredVehicle, data: Dictionary) -> void:
+	# smoke: { "position": [x,y,z], "type": "diesel"|"steam", "size": 0.1..1.0 }
+	# 也接受平铺的 smoke_position / smoke_type / smoke_size。
+	var smoke: Dictionary = data.get("smoke", {}) if data.get("smoke", {}) is Dictionary else {}
+	var has_smoke := not smoke.is_empty() or data.has("smoke_position") or data.has("smoke_type") or data.has("smoke_size")
+	if not has_smoke:
+		return
+	pv.smoke_configured = true
+	pv.smoke_position = _vec3(smoke.get("position", data.get("smoke_position", pv.smoke_position)), pv.smoke_position)
+	var raw_type := String(smoke.get("type", data.get("smoke_type", pv.traction_type))).strip_edges().to_lower()
+	match raw_type:
+		"exhaust", "black", "fuel":
+			raw_type = "diesel"
+		"white", "vapor", "vapour":
+			raw_type = "steam"
+	pv.smoke_type = raw_type if raw_type in ["diesel", "steam"] else (pv.traction_type if pv.traction_type in ["diesel", "steam"] else "")
+	pv.smoke_size = clampf(_num(smoke, ["size"], _num(data, ["smoke_size"], pv.smoke_size)), 0.1, 1.0)
+
 static func _apply_bogey_data(spec: VehicleSpec, v) -> void:
 	if v == null:
 		return
@@ -363,6 +381,7 @@ static func _spec_from_data(requested_id: String, data: Dictionary) -> VehicleSp
 		pv.power_w = _num(trac, ["power_kw"], _num(data, ["power_kw"], pv.power_w / 1000.0)) * 1000.0
 		pv.max_traction_n = _num(trac, ["max_traction_kn"], _num(data, ["max_traction_kn"], pv.max_traction_n / 1000.0)) * 1000.0
 		pv.adhesion_dry = _num(trac, ["adhesion_dry"], _num(data, ["adhesion_dry"], pv.adhesion_dry))
+		_apply_smoke_data(pv, data)
 	elif spec is TrailerVehicle:
 		var tv := spec as TrailerVehicle
 		tv.payload_kg = _num(data, ["payload_kg"], tv.payload_kg)

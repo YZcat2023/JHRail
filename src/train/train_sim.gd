@@ -29,6 +29,9 @@ var brake := 0.0
 var independent := 0.0
 var direction := 1
 var travel_sign := 1
+# 司机台操纵状态：电力/动车组升弓、内燃机起机。默认已就绪，保持旧存档与测试的行为不变。
+var pantograph_up := true
+var engine_running := true
 
 func select_direction(value: int) -> bool:
 	if v > 0.0 or throttle > 0.0 or absi(value) > 1:
@@ -37,6 +40,51 @@ func select_direction(value: int) -> bool:
 	if value != 0:
 		travel_sign = value
 	return true
+
+## 当前编组需要的司机台操纵项："pantograph"（升弓）/ "engine"（起机）/ ""（无需操纵）。
+func traction_control() -> String:
+	for vh in consist.vehicles:
+		if not (vh is PoweredVehicle):
+			continue
+		match (vh as PoweredVehicle).traction_type:
+			"electric", "emu":
+				return "pantograph"
+			"diesel":
+				return "engine"
+			_:
+				return ""
+	return ""
+
+func traction_control_label() -> String:
+	match traction_control():
+		"pantograph":
+			return "升弓"
+		"engine":
+			return "起机"
+	return ""
+
+func traction_control_enabled() -> bool:
+	match traction_control():
+		"pantograph":
+			return pantograph_up
+		"engine":
+			return engine_running
+	return true
+
+func set_traction_control(enabled: bool) -> void:
+	match traction_control():
+		"pantograph":
+			pantograph_up = enabled
+		"engine":
+			engine_running = enabled
+
+func toggle_traction_control() -> bool:
+	set_traction_control(not traction_control_enabled())
+	return traction_control_enabled()
+
+## 升弓落下或内燃机未起机时，牵引力不可用。
+func traction_ready() -> bool:
+	return traction_control_enabled()
 
 func cylinder_ratio() -> float:
 	return 1.0 if emergency else maxf(brake, independent)
@@ -122,7 +170,7 @@ func adhesion_coefficient() -> float:
 	return clampf(mu, 0.08, 0.36)
 
 func _commanded_traction_n() -> float:
-	if direction == 0 or emergency or throttle <= 0.0:
+	if direction == 0 or emergency or throttle <= 0.0 or not traction_ready():
 		return 0.0
 	var total := 0.0
 	for vh in consist.vehicles:
@@ -201,6 +249,8 @@ func set_state(p_s: float, p_v: float) -> void:
 func reset() -> void:
 	direction = 1
 	travel_sign = 1
+	pantograph_up = true
+	engine_running = true
 	independent = 0.0
 	s = 0.0
 	v = 0.0

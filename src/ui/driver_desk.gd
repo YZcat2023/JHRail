@@ -129,13 +129,45 @@ func dial(o: Vector2,r: float,value: float,limit: int,unit: String,second := -1.
 		text(o.x,o.y+50,'%.1f'%value,16,Color('cce9d5'))
 
 const LAMPS := ['前照灯','副照灯','标志灯','仪表灯','司机室灯']
+const SWITCH_SPACING := 52.0
+
+## 第 6 个开关随牵引类型变化：电力/动车组＝升弓，内燃＝起机，蒸汽与拖车没有。
+func _traction_kind() -> String:
+	return hud.driver_sim.traction_control() if hud.driver_sim != null else ""
+
+func _switch_count() -> int:
+	return 6 if _traction_kind() != "" else 5
+
+func _switch_x(i: int, count: int) -> float:
+	return size.x * 0.5 + (float(i) - (count - 1) * 0.5) * SWITCH_SPACING
+
+func _switch_label(i: int) -> String:
+	if i < LAMPS.size():
+		return LAMPS[i]
+	return hud.driver_sim.traction_control_label() if hud.driver_sim != null else ""
+
+func _switch_on(i: int) -> bool:
+	if i < LAMPS.size():
+		return bool(hud.lamps[i])
+	return hud.driver_sim.traction_control_enabled() if hud.driver_sim != null else true
+
+func _toggle_switch(i: int) -> void:
+	if i < LAMPS.size():
+		hud.lamps[i] = not hud.lamps[i]
+		hud.lamp_changed.emit(i, hud.lamps[i])
+	elif hud.driver_sim != null:
+		hud.driver_sim.toggle_traction_control()
+	if hud.instruments != null:
+		hud.instruments.queue_redraw()
+	queue_redraw()
 
 func switches() -> void:
 	for x in [8,322]:
 		for y in [9,99]: screw(x,y)
-	for i in 5:
-		var x := 41+62*i
-		var on: bool = hud.lamps[i]
+	var count := _switch_count()
+	for i in count:
+		var x := _switch_x(i, count)
+		var on := _switch_on(i)
 		box(Rect2(x-10,22,22,50),Color('8c9193'),2)
 		box(Rect2(x-10,21,21,49),Color('101214'),2)
 		box(Rect2(x-8,24,17,43),Color('303336'),1)
@@ -149,8 +181,8 @@ func switches() -> void:
 		box(Rect2(x-11,y+1,19,16),Color('22262a'),2)
 		box(Rect2(x-10,y+3,18,3),Color('747a7d'),1)
 		box(Rect2(x-10,y+5,18,2),WHITE,1)
-		draw_rect(Rect2(x-31.5,78.5,57,18),Color('d2d6d6'),false,1.0)
-		text(x-3,92,LAMPS[i],12)
+		draw_rect(Rect2(x-24,78.5,48,18),Color('d2d6d6'),false,1.0)
+		text(x,92,_switch_label(i),12)
 
 func electric_meter(power_kw: float) -> void:
 	# Ideal input current, ignoring losses and power factor; no live line-voltage model.
@@ -338,12 +370,10 @@ func _gui_input(event: InputEvent) -> void:
 	if sim==null or hud.is_overlay_open(): return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if bank:
-			var idx := floori((event.position.x-7)/62.0)
-			if event.pressed and idx>=0 and idx<5:
-				hud.lamps[idx] = not hud.lamps[idx]
-				hud.lamp_changed.emit(idx,hud.lamps[idx])
-				hud.instruments.queue_redraw()
-				queue_redraw()
+			var count := _switch_count()
+			var idx := roundi((event.position.x - _switch_x(0, count)) / SWITCH_SPACING)
+			if event.pressed and idx>=0 and idx<count:
+				_toggle_switch(idx)
 			return
 		drag = -1
 		hud._on_touch_hold('emergency',false)

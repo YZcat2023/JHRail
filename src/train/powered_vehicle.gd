@@ -6,6 +6,15 @@ var traction_type: String = "electric"   # electric / diesel / steam / emu
 var power_w: float = 3780.0e3
 var max_traction_n: float = 430.0e3
 var adhesion_dry: float = 0.32
+# 排气/蒸汽烟：由插件清单的 smoke 段解析。位置为车辆本地坐标（原点=车体中心轨面，
+# +y 向上，车头朝 -z），大小 0.1..1.0 控制烟团尺度与浓度。
+var smoke_configured := false
+var smoke_type := ""        # diesel | steam
+var smoke_position := Vector3(0.0, 4.0, 0.0)
+var smoke_size: float = 0.5
+
+func has_smoke() -> bool:
+	return smoke_configured and (smoke_type == "diesel" or smoke_type == "steam")
 
 func _init() -> void:
 	kind = "powered"

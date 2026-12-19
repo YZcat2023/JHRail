@@ -45,6 +45,8 @@ var _clip_anims: Array = []
 var _anim_time := 0.0
 var _exterior_window_root: Node3D
 var _window_rain_items: Array = []
+var smoke_particles: GPUParticles3D
+var _smoke_process: ParticleProcessMaterial
 
 func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	sim = p_sim
@@ -95,6 +97,7 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	if model_loaded:
 		_build_roof_snow()
 	_setup_plugin_parts()
+	_setup_smoke()
 	if model_loaded:
 		_build_exterior_window_rain()
 	_add_lights()
@@ -998,6 +1001,88 @@ func _setup_audio() -> void:
 	horn_player.volume_db = -4.0
 	add_child(horn_player)
 
+## 按插件清单的 smoke 段建立排气/蒸汽烟粒子：位置为车辆本地坐标，size 0.1..1.0 控制烟团尺度。
+func _setup_smoke() -> void:
+	var pv := _primary_powered_vehicle()
+	if pv == null or not pv.has_smoke():
+		return
+	var steam := pv.smoke_type == "steam"
+	var sz := clampf(pv.smoke_size, 0.1, 1.0)
+	_smoke_process = ParticleProcessMaterial.new()
+	_smoke_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	_smoke_process.emission_sphere_radius = 0.08 + 0.22 * sz
+	_smoke_process.direction = Vector3(0.0, 1.0, 0.0)
+	_smoke_process.spread = 18.0 if steam else 10.0
+	_smoke_process.initial_velocity_min = 1.2 + 1.8 * sz
+	_smoke_process.initial_velocity_max = 2.2 + 2.6 * sz
+	_smoke_process.gravity = Vector3(0.0, 1.5 if steam else 0.9, 0.0)
+	_smoke_process.damping_min = 0.25
+	_smoke_process.damping_max = 0.55
+	_smoke_process.scale_min = 0.35 + 0.9 * sz
+	_smoke_process.scale_max = 0.75 + 2.0 * sz
+	_smoke_process.angle_min = -180.0
+	_smoke_process.angle_max = 180.0
+	_smoke_process.lifetime_randomness = 0.35
+	_smoke_process.color = Color(0.92, 0.94, 0.94, 0.55) if steam else Color(0.17, 0.17, 0.16, 0.5)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	ramp.add_point(0.18, Color(1.0, 1.0, 1.0, 0.75))
+	ramp.add_point(0.55, Color(1.0, 1.0, 1.0, 0.38))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	_smoke_process.color_ramp = ramp_tex
+
+	smoke_particles = GPUParticles3D.new()
+	smoke_particles.name = "ExhaustSmoke"
+	smoke_particles.position = pv.smoke_position
+	smoke_particles.amount = int(round(18.0 + 30.0 * sz))
+	smoke_particles.lifetime = 3.4 if steam else 4.2
+	smoke_particles.local_coords = false
+	smoke_particles.visibility_aabb = AABB(Vector3(-24.0, -4.0, -24.0), Vector3(48.0, 36.0, 48.0))
+	smoke_particles.process_material = _smoke_process
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = _smoke_texture()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	quad.material = mat
+	smoke_particles.draw_pass_1 = quad
+	add_child(smoke_particles)
+
+func _smoke_texture() -> ImageTexture:
+	var size_px := 64
+	var img := Image.create_empty(size_px, size_px, false, Image.FORMAT_RGBA8)
+	var c := (size_px - 1) * 0.5
+	for y in size_px:
+		for x in size_px:
+			var d := Vector2(float(x) - c, float(y) - c).length() / c
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a * a))
+	return ImageTexture.create_from_image(img)
+
+func _update_smoke(_delta: float) -> void:
+	if smoke_particles == null or sim == null:
+		return
+	var pv := _primary_powered_vehicle()
+	if pv == null:
+		return
+	var running := true
+	var load := 1.0
+	if pv.smoke_type == "diesel":
+		running = sim.engine_running
+		load = 0.35 + 0.65 * clampf(sim.throttle, 0.0, 1.0)
+		if sim.max_speed_mps > 0.0:
+			load = minf(1.0, load + 0.2 * clampf(sim.v / sim.max_speed_mps, 0.0, 1.0))
+	else:
+		load = 0.25 + 0.75 * maxf(clampf(sim.throttle, 0.0, 1.0), clampf(sim.v / maxf(sim.max_speed_mps, 1.0), 0.0, 1.0))
+	smoke_particles.emitting = running
+	smoke_particles.amount_ratio = clampf(load, 0.15, 1.0)
+
 func blow_horn() -> bool:
 	if horn_player == null or horn_player.stream == null:
 		return false
@@ -1012,6 +1097,7 @@ func is_horn_playing() -> bool:
 
 func _process(delta: float) -> void:
 	_update_engine_audio(delta)
+	_update_smoke(delta)
 	_update_wheel_roll()
 	_update_plugin_animations(delta)
 
@@ -1020,7 +1106,7 @@ func _update_engine_audio(delta: float) -> void:
 		return
 	var target_pitch := 0.78
 	var target_db := -60.0
-	if sim != null and sim.motored_count > 0:
+	if sim != null and sim.motored_count > 0 and sim.traction_ready():
 		var speed_ratio := clampf(sim.v / maxf(sim.max_speed_mps, 1.0), 0.0, 1.0)
 		var throttle := clampf(sim.throttle, 0.0, 1.0)
 		target_pitch = 0.78 + speed_ratio * 0.68 + throttle * 0.12
