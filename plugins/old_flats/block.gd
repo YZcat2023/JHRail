@@ -11,21 +11,40 @@ var width_scale := 1.0
 var side := 1
 var room := 0
 
-func box(x:float,y:float,z:float,w:float,h:float,d:float,tint:String,kind:int=WALL, pitch:float=0.0) -> void:
+func box(x:float,y:float,z:float,w:float,h:float,d:float,tint:String,kind:int=WALL, pitch:float=0.0, shell:bool=false) -> void:
 	var scale := Vector3(w,h,d)
 	var center := Vector3(x,y,z)
 	var slope := Basis(Vector3.RIGHT,pitch)
 	var turn := Basis(Vector3.UP, PI if side < 0 else 0.0)
 	var color := Color(tint).srgb_to_linear()
 	for i in cube[Mesh.ARRAY_INDEX]:
+		var normal:Vector3 = cube[Mesh.ARRAY_NORMAL][i]
+		if shell and normal.z != 0.0:
+			continue # Front and back are emitted per bay with their actual sill.
 		st.set_color(color)
 		st.set_normal(turn * slope * cube[Mesh.ARRAY_NORMAL][i])
 		var local:Vector3 = cube[Mesh.ARRAY_VERTEX][i]
 		st.set_uv(Vector2(local.x+0.5,local.y+0.5))
-		st.set_uv2(Vector2(kind,room))
+		st.set_uv2(Vector2(-h if shell and normal.x != 0.0 else kind,room))
 		var point:Vector3 = turn * (center + slope * (scale * cube[Mesh.ARRAY_VERTEX][i]))
 		point.x *= width_scale
 		st.add_vertex(point)
+
+# Negative UV2.x marks the main wall and carries its roof height.
+# UV stores horizontal offset and distance below this bay's sill underside.
+func wall_bay(x:float, y:float, height:float, paint:String, sill_y:float, sill_width:float) -> void:
+	var color := Color(paint).srgb_to_linear()
+	for i in cube[Mesh.ARRAY_INDEX]:
+		if cube[Mesh.ARRAY_NORMAL][i].z != 1.0:
+			continue
+		var local:Vector3 = cube[Mesh.ARRAY_VERTEX][i]
+		var dx := local.x*3.6
+		var py := y+3.0 if local.y>0 else (0.0 if y<1.0 else y)
+		st.set_color(color)
+		st.set_normal(Vector3(0,0,side))
+		st.set_uv(Vector2(dx,sill_y-py))
+		st.set_uv2(Vector2(-height,sill_width*0.5))
+		st.add_vertex(Vector3(side*(x+dx)*width_scale,py,side*4.0))
 
 func make(spec:Dictionary, variant:int, seed_value:int, mat:Material) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -37,7 +56,7 @@ func make(spec:Dictionary, variant:int, seed_value:int, mat:Material) -> ArrayMe
 	var span := (2*half+1)*3.6
 	width_scale = minf(1.0,20.0/span)
 	var height := 3.0 * floors + 0.4
-	box(0,height/2,0,span,height,8,paint)
+	box(0,height/2,0,span,height,8,paint,WALL,0.0,true)
 	box(0,-0.15,0,span+0.1,1.6,8.1,"77756b")
 	box(0,height,0,span+0.6,0.22,8.8,CEMENT)
 	if spec.roof in ["tile","sheet"]:
@@ -72,6 +91,7 @@ func make(spec:Dictionary, variant:int, seed_value:int, mat:Material) -> ArrayMe
 				room += 1
 				var x := col*3.6
 				if col==0 and f==0:
+					wall_bay(x,y,height,paint,0.0,0.0)
 					box(0,1.45,4.09,1.95,2.5,0.18,"36443e",METAL)
 					box(0,2.99,4.8,3.25,0.18,1.7,CEMENT)
 					box(0,2.82,4.39,0.65,0.12,0.22,TRIM,LAMP)
@@ -102,7 +122,10 @@ func make(spec:Dictionary, variant:int, seed_value:int, mat:Material) -> ArrayMe
 					box(x+w*(k/(4.0 if col!=0 else 2.0)-0.5),y+1.81,z+0.1,0.048,1.66,0.065,TRIM,METAL)
 				for dy in [1.0,2.23,2.62]:
 					box(x,y+dy,z+0.1,w+0.05,0.052,0.08,TRIM,METAL)
-				box(x,y+0.94,z+0.06,3.59 if spec.get("columns",false) else w+0.17,0.12,0.48,CEMENT)
+				var sill_width := 3.59 if spec.get("columns",false) else w+0.17
+				var sill_y := y+0.94
+				box(x,sill_y,z+0.06,sill_width,0.12,0.48,CEMENT)
+				wall_bay(x,y,height,paint,sill_y-0.06,0.0 if balcony else sill_width)
 				var barred:bool = rng.randf()<spec.cage
 				if not open and (balcony or barred):
 					box(x,y+2.71,z-0.31 if balcony else z+0.16,w+0.21,0.09,1.62 if balcony else 0.74,RUST,METAL)

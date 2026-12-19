@@ -16,7 +16,7 @@ float rand1(float v){return fract(sin(v)*4375.123);}
 void fragment(){
  vec2 q=abs(n.y)>0.5?p.xz:vec2(abs(n.x)>0.5?p.z:p.x,p.y);
  q+=seed*13.0;
- float kind=round(UV2.x);
+ float kind=max(0.0,round(UV2.x));
  float id=UV2.y+seed*76.0;
  float r=rand1(id+17.0);
  vec3 base=COLOR.rgb;
@@ -25,7 +25,20 @@ void fragment(){
   vec3 grain=texture(plaster,q*0.33).rgb;
   float patches=texture(dirt,q*0.135).r;
   float damp=1.0-smoothstep(0.3,2.1,p.y+patches*0.7);
-  float grime=clamp(patches*0.45+damp*0.63,0.,0.93);
+  float runoff=0.0;
+  if(UV2.x<0.0){
+   float streak=texture(dirt,q*vec2(1.13,0.073)).r;
+   // The 0.22 m roof slab is centered at the wall top.
+   float drop=-UV2.x-0.11-p.y;
+   float eave=smoothstep(0.44,0.82,streak)*(1.0-smoothstep(0.0,0.65+2.4*patches,drop));
+   float sill=0.0;
+   if(abs(n.z)>0.9 && UV2.y>0.0 && UV.y>=0.0){
+    float corner=abs(abs(UV.x)-UV2.y);
+    sill=(1.0-smoothstep(0.015,0.145,corner))*(1.0-smoothstep(0.0,0.32+0.54*streak,UV.y));
+   }
+   runoff=0.38*eave+0.36*sill;
+  }
+  float grime=clamp(patches*0.45+damp*0.63+runoff,0.,0.93);
   base*=mix(vec3(1.0),vec3(0.36,0.27,0.19),min(1.,age*grime))*(0.68+grain*1.3);
   if(kind<0.5){
    base*=1.0+0.075*smoothstep(0.45,0.92,age*(patches*0.65+grain.r*0.6));
