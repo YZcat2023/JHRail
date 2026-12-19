@@ -40,10 +40,9 @@ const BALLAST_BASE := -0.77
 const BALLAST_BENCH_TOP := -0.763      # 道砟外侧平台面（base + 0.007）
 const BALLAST_BENCH_LIP := -0.752      # 平台内沿一行（base + 0.018）
 const BALLAST_TOE_BASE := 2.95
-const SLEEPER_TOP := -0.17              # 与 TrackBuilder.SLEEPER_TOP 一致
 const SLEEPER_HALF := 1.30
 const SLEEPER_SPACING := 0.6
-const SLEEPER_HALF_LEN := 0.105        # 0.13 m 半长扣除 ±0.025 m 排布抖动后的保守内区
+const SLEEPER_HALF_LEN := 0.093        # 枕中半宽扣除纵向抖动
 const RAIL_HALF_GAUGE := 0.7175
 const RAIL_TOP_HALF := 0.05
 
@@ -284,7 +283,7 @@ func _build_ground_grid() -> void:
 	_grid_ready = true
 
 ## 返回任意 (x, z) 处受雨面的真实高度、法线与类别（rail/sleeper/ballast_top/ballast_slope/ballast_bench/terrain）。
-## 轨枕按实际 0.6 m 间距与 0.26 m 长判定，不再把整条带都当成轨枕面；道砟平台按其噪声后的真实边界判定。
+## 轨枕按默认间距与枕面保守内区判定；道砟平台按其噪声后的真实边界判定。
 func _surface_at(x: float, z: float) -> Dictionary:
 	if not _grid_ready:
 		return _terrain_surface(x, z)
@@ -325,7 +324,7 @@ func _surface_at(x: float, z: float) -> Dictionary:
 		var on_sleeper := absf(lat_h) <= SLEEPER_HALF and absf(s_est - sleeper_center) <= SLEEPER_HALF_LEN
 		if on_sleeper:
 			kind = "sleeper"
-			py = SLEEPER_TOP
+			py = TrackBuilder.sleeper_height(lat_h)
 		elif a <= w_top:
 			kind = "ballast_top"
 			py = BALLAST_TOP
@@ -344,6 +343,9 @@ func _surface_at(x: float, z: float) -> Dictionary:
 		return {"y": c.y + py, "normal": Vector3.UP, "kind": kind, "lat": lat_h, "s": s_est}
 	var y := c.y + lat_h * ax.y + py * ay.y
 	var n := ay
+	if kind == "sleeper":
+		var slope := (TrackBuilder.sleeper_height(lat_h + 0.001) - TrackBuilder.sleeper_height(lat_h - 0.001)) / 0.002
+		n = (ay - ax * slope).normalized()
 	if kind == "ballast_slope":
 		var dh := (BALLAST_BENCH_LIP - BALLAST_TOP) / maxf(w1 - w_top, 0.01)
 		n = (ax * signf(lat_h) + ay * dh).normalized().cross(fw).normalized()

@@ -6,7 +6,12 @@ const Ballast := preload("res://src/core/ballast.gd")
 const BALLAST_TOP := -0.37
 const BALLAST_BASE := -0.77
 const CORRIDOR_Y := -0.76
-const SLEEPER_TOP := -0.17
+const SLEEPER_TOP := -0.187 # 轨底 -0.175，下垫 12 mm
+const SLEEPER_PROFILE := [
+	Vector2(0.30, -0.252), Vector2(0.34, -0.249),
+	Vector2(0.49, -0.191), Vector2(0.52, SLEEPER_TOP),
+	Vector2(0.93, SLEEPER_TOP), Vector2(1.26, -0.209), Vector2(1.30, -0.232)
+]
 const RAIL_HALF_GAUGE := 0.7175
 const MAST_SPACING := 45.0
 
@@ -68,24 +73,21 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	# --- 轨枕：沿弧长连续排布 + 微小随机抖动 ---
 	var spacing := sleeper_spacing
 	var count := int(track.length / spacing)
-	var sleeper_box := BoxMesh.new()
-	sleeper_box.size = Vector3(2.6, 0.2, 0.26)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = sleeper_box
+	mm.mesh = _sleeper_mesh()
 	mm.instance_count = count
 	var srng := RandomNumberGenerator.new()
 	srng.seed = 9917
 	for i in count:
 		var s := (float(i) + 0.5) * spacing
-		var fr := track.sample_transform(s)
-		var jitter := Transform3D(Basis(Vector3.UP, srng.randf_range(-0.018, 0.018)), Vector3(srng.randf_range(-0.02, 0.02), SLEEPER_TOP - 0.1, srng.randf_range(-0.025, 0.025)))
-		mm.set_instance_transform(i, fr * jitter)
+		mm.set_instance_transform(i, track.sample_transform(s + srng.randf_range(-0.012, 0.012)))
 	var sleepers := MultiMeshInstance3D.new()
 	sleepers.name = "Sleepers"
 	sleepers.multimesh = mm
 	sleepers.material_override = sleeper_mat
 	root.add_child(sleepers)
+	_add_fasteners(root, mm)
 
 	# --- 线路附属：接触网 / 围栏（按允许弧长区段成段布置；缺省为接触网铺满整环、围栏关闭）---
 	var accessories: Dictionary = options.get("accessories", {}) if options.get("accessories", {}) is Dictionary else {}
@@ -124,6 +126,101 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 			"sleeper_spacing": sleeper_spacing, "mast_spacing": mast_spacing,
 		},
 	}
+
+static func sleeper_height(x: float) -> float:
+	var prev: Vector2 = SLEEPER_PROFILE[0]
+	for p: Vector2 in SLEEPER_PROFILE:
+		if absf(x) <= p.x:
+			return prev.y if p == prev else lerpf(prev.y, p.y, inverse_lerp(prev.x, p.x, absf(x)))
+		prev = p
+	return prev.y
+
+# 新Ⅲ型外形：沿枕长放样，顶缘倒角，底部埋入道床。
+static func _sleeper_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var sections := SLEEPER_PROFILE.duplicate()
+	for p: Vector2 in SLEEPER_PROFILE:
+		sections.push_front(Vector2(-p.x, p.y))
+	var last := PackedVector3Array()
+	for p: Vector2 in sections:
+		var x := p.x
+		var h := p.y
+		var w := 0.105 if absf(x) <= 0.34 else 0.119
+		var ring := PackedVector3Array([
+			Vector3(x,-0.417,-0.15), Vector3(x,h-0.014,-w-0.014),
+			Vector3(x,h,-w), Vector3(x,h,w),
+			Vector3(x,h-0.014,w+0.014), Vector3(x,-0.417,0.15)])
+		if not last.is_empty():
+			for j in ring.size():
+				var k := (j + 1) % ring.size()
+				for v: Vector3 in [last[j],ring[j],ring[k],last[j],ring[k],last[k]]:
+					st.set_uv(Vector2(v.x, v.z if j == 2 or j == 5 else v.y))
+					st.add_vertex(v)
+		if is_equal_approx(absf(x), 1.30):
+			var cap := ring.duplicate()
+			if x > 0:
+				cap.reverse()
+			for j in range(1,ring.size()-1):
+				for v: Vector3 in [cap[0],cap[j],cap[j+1]]:
+					st.set_uv(Vector2(v.z,v.y))
+					st.add_vertex(v)
+		last = ring
+	st.generate_normals()
+	st.generate_tangents()
+	st.index()
+	return st.commit()
+
+# 垫板、扣座、螺帽和弯折弹条共享一套近景网格，分段裁剪。
+static func _add_fasteners(root: Node3D, ties: MultiMesh) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pad := BoxMesh.new()
+	pad.size = Vector3(0.18,0.012,0.20)
+	var seat := BoxMesh.new()
+	seat.size = Vector3(0.089,0.031,0.15)
+	var nut := CylinderMesh.new()
+	nut.radial_segments = 6
+	nut.rings = 0
+	nut.top_radius = 0.025
+	nut.bottom_radius = 0.025
+	nut.height = 0.044
+	var rod := CylinderMesh.new()
+	rod.radial_segments = 6
+	rod.rings = 0
+	rod.top_radius = 0.010
+	rod.bottom_radius = 0.010
+	rod.cap_top = false
+	rod.cap_bottom = false
+	for x: float in [-RAIL_HALF_GAUGE, RAIL_HALF_GAUGE]:
+		st.append_from(pad,0,Transform3D(Basis.IDENTITY,Vector3(x,-0.181,0)))
+		for d: float in [-1.0,1.0]:
+			st.append_from(seat,0,Transform3D(Basis.IDENTITY,Vector3(x+d*0.121,-0.1715,0)))
+			st.append_from(nut,0,Transform3D(Basis.IDENTITY,Vector3(x+d*0.121,-0.134,0)))
+			var path := [Vector3(0.068,-0.148,-0.048),Vector3(0.133,-0.126,-0.046),
+				Vector3(0.155,-0.148,0),Vector3(0.133,-0.126,0.046),Vector3(0.068,-0.148,0.048)]
+			for i in range(1,path.size()):
+				var axis: Vector3 = path[i] - path[i-1]
+				var mid: Vector3 = (path[i] + path[i-1]) * 0.5
+				axis.x *= d
+				rod.height = axis.length() + 0.009
+				var rot := Basis(Quaternion(Vector3.UP,axis.normalized()))
+				st.append_from(rod,0,Transform3D(rot,Vector3(x+d*mid.x,mid.y,mid.z)))
+	var mesh := st.commit()
+	mesh.surface_set_material(0,_simple_mat(Color(0.19,0.155,0.135),0.48,0.72))
+	for start in range(0,ties.instance_count,64):
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = mesh
+		batch.instance_count = mini(64,ties.instance_count-start)
+		for i in batch.instance_count:
+			batch.set_instance_transform(i,ties.get_instance_transform(start+i))
+		var clips := MultiMeshInstance3D.new()
+		clips.name = "Fasteners_%d" % start
+		clips.multimesh = batch
+		clips.visibility_range_end = 90.0
+		root.add_child(clips)
 
 static func _normalize_tunnel_blocks(raw: Variant, length: float) -> Array:
 	var out: Array = []
