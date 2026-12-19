@@ -118,18 +118,26 @@ func roof(w: float, z: float, y: float, rise: float) -> void:
 		tile.uv1_scale = Vector3(5,2,1)
 		var slope := atan2(rise,run)
 		var length := sqrt(run*run+rise*rise)
-		# Continuous gable infill, with sloped edges hidden inside the roof deck.
+		# Match the roof plane at each wall, including asymmetric overhangs.
+		var rear_h := rise*(run-mid-z)/run
+		var front_h := rise*(run+mid-z)/run
+		box(wall,0,y+rear_h/2,-z+.12,w,rear_h,.24)
+		box(wall,0,y+front_h/2,z-.12,w,front_h,.24)
 		for side: float in [-1.,1.]:
-			var st := batch(wall)
-			var a := Vector3(side*w/2,y-.015,-z)
-			var b := Vector3(side*w/2,y-.015,z)
-			var peak := Vector3(side*w/2,y+rise,mid)
-			var tri := PackedVector3Array([a,Vector3(a.x,y+rise*(run-mid-z)/run,-z),peak, a,peak,b, peak,Vector3(b.x,y+rise*(run+mid-z)/run,z),b])
-			if side<0: tri.reverse()
-			for v in tri:
-				st.set_normal(Vector3.RIGHT*side)
-				st.set_uv(Vector2(v.z,v.y))
-				st.add_vertex(v)
+			# Append indexed faces like the BoxMeshes in the same wall batch.
+			var gable := SurfaceTool.new()
+			gable.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var x_end := side*w/2
+			for v: Vector3 in [Vector3(x_end,y,-z), Vector3(x_end,y+rear_h,-z),
+					Vector3(x_end,y+rise,mid), Vector3(x_end,y+front_h,z), Vector3(x_end,y,z)]:
+				gable.set_normal(Vector3.RIGHT*side)
+				gable.set_uv(Vector2(v.z,v.y))
+				gable.add_vertex(v)
+			var indices := PackedInt32Array([0,1,2, 0,2,4, 2,3,4])
+			if side>0: indices.reverse()
+			for idx in indices:
+				gable.add_index(idx)
+			batch(wall).append_from(gable.commit(),0,Transform3D.IDENTITY)
 			box(tile,0,y+rise/2,mid+side*run/2,span,.13,length,side*slope)
 			var cols := ceili(span/.19)
 			for i in cols:
