@@ -33,11 +33,11 @@ func drum(x,y,z,r,h,tint,front=false):
 		st.set_uv(arr[Mesh.ARRAY_TEX_UV][i]*Vector2(4,2))
 		st.add_vertex(origin + Vector3(x,y,z) + rot * arr[Mesh.ARRAY_VERTEX][i])
 
-func sign_text(mesh,line,pos,width,height,tint):
+func sign_text(mesh,line,pos,width,height,tint,custom_font: Font = null):
 	var label := TextMesh.new()
 	var font := SystemFont.new()
 	font.font_names = ["Microsoft YaHei","SimHei","Noto Sans CJK SC"]
-	label.font = font
+	label.font = custom_font if custom_font != null else font
 	label.font_size = 96
 	label.text = line
 	label.depth = .03
@@ -93,7 +93,6 @@ func flat_station():
 	block(0,15,6,1,"e6e3d9",STEEL)
 	box(0,3.58,.56,15.6,.41,7.7,"bdbab0")
 	for x in [-6,0,6]: box(x,1.73,4.22,.23,3.46,.22,STONE)
-	for x in [-1,1]: box(x,4.1,3.7,.06,.85,.06,DARK)
 	for x in [-5.7,-4.3]:
 		for z in [5,6.4]: box(x,1.15,z,.09,2.3,.09,"d7d7ce")
 		box(x,1.17,5.7,.04,2.15,1.36,"67838a")
@@ -204,9 +203,15 @@ func crossing():
 		for j in 22:
 			box(s*7,6,-4.2+j*.4,.18,.21,.4,DARK if j%2 else "ffcc26")
 
+## flat: pass {"name": "站名", "font": font_resource}. Blank names omit supports too.
 func build(key: String, info: Dictionary = {}) -> Mesh:
+	batches.clear()
+	var station_name := str(info.get("name", "")).strip_edges()
 	match key:
-		"flat": flat_station()
+		"flat":
+			flat_station()
+			if not station_name.is_empty():
+				for x in [-1,1]: box(x,4.1,3.7,.06,.85,.06,DARK)
 		"radio": radio()
 		"mountain": mountain()
 		"heritage": heritage()
@@ -215,7 +220,8 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 	var mesh := finish_mesh()
 	match key:
 		"flat":
-			sign_text(mesh,"苏　雄",Vector3(0,4.42,3.81),2.42,.79,RED)
+			if not station_name.is_empty():
+				sign_text(mesh,station_name,Vector3(0,4.42,3.81),2.42,.79,RED,info.get("font"))
 			sign_text(mesh,"安全生产",Vector3(5,1.98,5.72),1.76,.23,RED)
 		"mountain": sign_text(mesh,"山 间 站",Vector3(-5,3.1,3.79),3.6,.47,WOOD)
 		"heritage":
