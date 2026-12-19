@@ -19,13 +19,14 @@ func box(x:float,y:float,z:float,w:float,h:float,d:float,tint:String,kind:int=WA
 	var color := Color(tint).srgb_to_linear()
 	for i in cube[Mesh.ARRAY_INDEX]:
 		var normal:Vector3 = cube[Mesh.ARRAY_NORMAL][i]
-		if shell and normal.z != 0.0:
+		# Packed BoxMesh normals have small residuals on perpendicular axes.
+		if shell and absf(normal.z) > 0.5:
 			continue # Front and back are emitted per bay with their actual sill.
 		st.set_color(color)
 		st.set_normal(turn * slope * cube[Mesh.ARRAY_NORMAL][i])
 		var local:Vector3 = cube[Mesh.ARRAY_VERTEX][i]
 		st.set_uv(Vector2(local.x+0.5,local.y+0.5))
-		st.set_uv2(Vector2(-h if shell and normal.x != 0.0 else kind,room))
+		st.set_uv2(Vector2(-h if shell and absf(normal.x) > 0.5 else kind,room))
 		var point:Vector3 = turn * (center + slope * (scale * cube[Mesh.ARRAY_VERTEX][i]))
 		point.x *= width_scale
 		st.add_vertex(point)
@@ -35,7 +36,7 @@ func box(x:float,y:float,z:float,w:float,h:float,d:float,tint:String,kind:int=WA
 func wall_bay(x:float, y:float, height:float, paint:String, sill_y:float, sill_width:float) -> void:
 	var color := Color(paint).srgb_to_linear()
 	for i in cube[Mesh.ARRAY_INDEX]:
-		if cube[Mesh.ARRAY_NORMAL][i].z != 1.0:
+		if cube[Mesh.ARRAY_NORMAL][i].z < 0.5:
 			continue
 		var local:Vector3 = cube[Mesh.ARRAY_VERTEX][i]
 		var dx := local.x*3.6
