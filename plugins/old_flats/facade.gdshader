@@ -24,20 +24,8 @@ void fragment(){
  if(kind<1.5){
   vec3 grain=texture(plaster,q*0.33).rgb;
   float patches=texture(dirt,q*0.135).r;
-  // Sample a different drainage pattern at each slab, not a continuous wet band.
-  float drop=mod(0.29-p.y,3.0);
-  vec2 lip=vec2(q.x*0.71,(q.y+drop)*0.173+n.x*0.31);
-  vec2 footprint=q*vec2(0.71,0.173);
-  float flow=smoothstep(0.46,0.84,textureGrad(dirt,lip,dFdx(footprint),dFdy(footprint)).r);
-  float streak=texture(dirt,q*vec2(1.37,0.095)).r;
-  float trail=flow*(1.0-smoothstep(0.0,0.32+1.65*flow,drop));
-  float bay=abs(mod(p.x+1.8,3.6)-1.8);
-  float corner=1.0-smoothstep(0.0,0.16,abs(bay-(abs(p.x)<1.8?0.68:1.21)));
-  float sill=mod(1.28-p.y,3.0);
-  float run=abs(n.z)*corner*(1.0-smoothstep(0.0,0.35+patches,sill));
-  float runoff=(trail*0.33+run*0.38)*smoothstep(0.2,0.8,streak);
   float damp=1.0-smoothstep(0.3,2.1,p.y+patches*0.7);
-  float grime=clamp(patches*0.45+streak*0.12+runoff+damp*0.63,0.,0.93);
+  float grime=clamp(patches*0.45+damp*0.63,0.,0.93);
   base*=mix(vec3(1.0),vec3(0.36,0.27,0.19),min(1.,age*grime))*(0.68+grain*1.3);
   if(kind<0.5){
    base*=1.0+0.075*smoothstep(0.45,0.92,age*(patches*0.65+grain.r*0.6));
