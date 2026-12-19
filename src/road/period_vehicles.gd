@@ -709,10 +709,12 @@ func _sedan_shell(l:float):
 			box(face+Vector3(0,.411,0)+out*.081,Vector3(.454,.134,.018),Color("202329"))
 			box(face+n*.618+Vector3.UP*.391+out*.081,Vector3(.173,.053,.012),Color("ab4b17"),4)
 			if end<0:
-				headlamp(face+n*.643+Vector3.UP*.649+out*.014,.286,.212)
+				_classic_optic(face+n*.649+Vector3.UP*.649+out*.013,.268,.196,false)
+				_classic_optic(face+n*.456+Vector3.UP*.649+out*.013,.107,.202,true)
 			else:
 				box(face+n*.668+Vector3.UP*.656+out*.02,Vector3(.219,.158,.032),RED,4)
-			box(face+n*.448+Vector3.UP*.649+out*.006,Vector3(.095,.207,.016),Color("d59a28"),4)
+			if end>0:
+				box(face+n*.448+Vector3.UP*.649+out*.006,Vector3(.095,.207,.016),Color("d59a28"),4)
 			for j in 4:
 				box(face+n*.199+Vector3.UP*(.564+j*.056)+out*.018,Vector3(.396,.025,.029),Color("36373b"))
 			for j in 3:
@@ -763,3 +765,56 @@ func headlamp(at:Vector3,width:float,height:float,sections:int=1,circular:=false
 		var b:=at+Vector3(x+dx,0,-.006+.022*(x+dx)*(x+dx)/width/width+.00055*((j+1)%2))
 		var y:=Vector3.UP*height*.49
 		quad(a-y,b-y,b+y,a+y,Color("92a6b1") if j%3 else Color("d5e1e2"),5,Vector3.FORWARD)
+
+# Rounded rectangular pressed-glass units, with the outer edge set back.
+func _classic_optic(p:Vector3,w:float,h:float,amber:bool):
+	var side:=signf(p.x)
+	var depth:=.062 if not amber else .044
+	var silver:=Color("ebece9") if not amber else Color("ffc02b")
+	var rim:=Color("adaca3") if not amber else Color("805416")
+	var edge:=PackedVector3Array()
+	for j in 48:
+		var t:=TAU*j/48.
+		var u:=signf(cos(t))*pow(absf(cos(t)),.29)
+		var v:=signf(sin(t))*pow(absf(sin(t)),.29)
+		edge.append(Vector3(u*w*.5-side*.006*v,v*h*.5,.009*u*side+.004*v))
+	for j in 48:
+		var a:=edge[j]
+		var b:=edge[(j+1)%48]
+		var r:=p+Vector3.BACK*depth
+		var q:=r
+		for k in range(1,10):
+			var f:=k/9.
+			var c:=p+Vector3.BACK*lerpf(depth,.003,f*f)
+			var x:=c+a*f*.91
+			var y:=c+b*f*.91
+			var shade:=silver.darkened(.18 if k in [3,7] else .0)
+			quad(r,x,y,q,shade,6,Vector3.FORWARD)
+			r=x
+			q=y
+		quad(r,p+a,p+b,q,rim,3,Vector3.FORWARD)
+		quad(p+a,p+b,p+b*1.055,p+a*1.055,BLACK,2,Vector3.FORWARD)
+		quad(p+a*1.055,p+b*1.055,p+b*1.055+Vector3.BACK*.074,p+a*1.055+Vector3.BACK*.074,BLACK,2,a+b)
+	# Rolled horizontal facets shield the bulb and break up the sky reflection.
+	for j in range(-3,4):
+		var y:=j*h*.102
+		var a:=p+Vector3(-w*.395,y,.024+absf(y)*.12)
+		var b:=a+Vector3.RIGHT*w*.79
+		var rise:=Vector3(0,h*.064,.006 if j%2 else -.005)
+		quad(a,b,b+rise,a+rise,silver if j%2 else rim,6,Vector3.FORWARD)
+	var bulb:=p+Vector3(0,-.021 if amber else 0.,.019)
+	rod(bulb+Vector3.BACK*.018,bulb,.018,silver,3,20,.012)
+	rod(bulb,bulb+Vector3.FORWARD*.006,.012,silver,4,20,.006)
+	var strips:=40 if amber else 104
+	for j in strips:
+		var ends:=[]
+		for k in [j,j+1]:
+			var u:float=2.*k/strips-1.
+			var height:=h*.5*(1.-.143*pow(absf(u),12))
+			var z:float=.009*u*side-.012+.004*u*u+.00051*(k%2)
+			var delta:=Vector3(-side*.006,height,.004)
+			var center:=p+Vector3(u*w*.5,0,z)
+			ends.append(center-delta)
+			ends.append(center+delta)
+		var tint:=Color("ffac09") if amber else Color("c7d4da")
+		quad(ends[0],ends[2],ends[3],ends[1],tint.darkened(.31 if j%2 else .0),5,Vector3.FORWARD)
