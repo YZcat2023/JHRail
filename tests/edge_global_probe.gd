@@ -4,6 +4,25 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	const Cache := preload("res://src/core/surface_bake.gd")
+	var boxes: Array[AABB] = [AABB(Vector3.ZERO, Vector3(2,1,3))]
+	var dirt := PropMeshFactory._ledge_map(boxes)
+	if dirt == null:
+		quit(1)
+		return
+	for label in ["BirdAgent","Pedestrian"]:
+		var actor := Node3D.new()
+		actor.name = label
+		root.add_child(actor)
+		var part := MeshInstance3D.new()
+		part.mesh = BoxMesh.new()
+		actor.add_child(part)
+		actor.visible = false
+		await process_frame
+		await process_frame
+		if part.has_meta("edge_applied"):
+			quit(1)
+			return
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	camera.position.z = 9.0
@@ -54,5 +73,6 @@ func _run() -> void:
 			if absf(frames[0].get_pixel(x,y).r - frames[1].get_pixel(x,y).r) > 0.006:
 				counts[int(3.0*x/frames[0].get_width())] += 1
 	print("Body / sleepers / tree changed pixels: ", counts)
+	print("cache hits/builds ",Cache.hits,"/",Cache.builds)
 	print("Silhouette changes: ", silhouette_changes)
 	quit(0 if counts[0] > 20 and counts[1] > 20 and counts[2] == 0 and silhouette_changes == 0 else 1)

@@ -384,6 +384,11 @@ static func _attach_vehicle_beads_after(base: Material) -> void:
 
 # Only complete texels inside a solid lower rim can deposit on the adjacent wall.
 static func _ledge_map(boxes: Array[AABB]) -> Texture2D:
+	const Cache := preload("res://src/core/surface_bake.gd")
+	var path := Cache.key("grime-",var_to_bytes(boxes))
+	var bytes: Variant = Cache.read(path)
+	if bytes is PackedByteArray and bytes.size() == 512*512*8:
+		return ImageTexture.create_from_image(Image.create_from_data(512,512,false,Image.FORMAT_RGBAH,bytes))
 	var image := Image.create(512, 512, false, Image.FORMAT_RGBAH)
 	boxes.sort_custom(func(a: AABB, b: AABB): return a.position.y > b.position.y)
 	for box in boxes:
@@ -400,6 +405,7 @@ static func _ledge_map(boxes: Array[AABB]) -> Texture2D:
 		var front := box.end[axis] if positive else -box.position[axis]
 		if x1 > x0:
 			image.fill_rect(Rect2i(x0, side * 128 + bottom, x1 - x0, top - bottom), Color(y, front, front - box.size[axis], 1))
+	Cache.write(path,image.get_data())
 	return ImageTexture.create_from_image(image)
 
 # Intersect the spans of the front and rear lower edges. Never bridge holes
