@@ -33,7 +33,7 @@ func drum(x,y,z,r,h,tint,front=false):
 		st.set_uv(arr[Mesh.ARRAY_TEX_UV][i]*Vector2(4,2))
 		st.add_vertex(origin + Vector3(x,y,z) + rot * arr[Mesh.ARRAY_VERTEX][i])
 
-func sign_text(mesh,line,pos,width,height,tint,custom_font: Font = null):
+func sign_text(mesh,line,pos,width,height,tint,custom_font: Font = null,rotation_basis := Basis.IDENTITY):
 	var label := TextMesh.new()
 	var font := SystemFont.new()
 	font.font_names = ["Microsoft YaHei","SimHei","Noto Sans CJK SC"]
@@ -43,7 +43,7 @@ func sign_text(mesh,line,pos,width,height,tint,custom_font: Font = null):
 	label.depth = .03
 	var bounds := label.get_aabb()
 	if bounds.size.x <= 0 or bounds.size.y <= 0: return
-	var basis := Basis.from_scale(Vector3(width/bounds.size.x,height/bounds.size.y,1))
+	var basis := rotation_basis * Basis.from_scale(Vector3(width/bounds.size.x,height/bounds.size.y,1))
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.append_from(label,0,Transform3D(basis,pos-basis*bounds.get_center()))
@@ -218,9 +218,10 @@ func crossing():
 		box(x,.1,0,1.2,.2,8,"88847d")
 		box(x,1.99,s*4.42,.15,4,.15,STEEL)
 		for t in [-1,1]:
-			beam(Vector3(x,3.15,s*4.42-t*.68),Vector3(x,4.06,s*4.42+t*.68),.16,CREAM)
-			box(x,2.75,s*4.42+t*.19,.1,.095,.45,STEEL)
-			signal_head(Vector3(x,2.75,s*4.42+t*.38),s)
+			box(x+s*.11,3.36,s*4.42,.042,1.65,.27,"eeeade",0,t*PI/4)
+		box(x+s*.11,2.08,s*4.42,.05,.42,.98,"eeeade")
+		beam(Vector3(x,2.4,s*4.42),Vector3(x+s*.34,2.71,s*4.42),.085,DARK)
+		signal_head(Vector3(x+s*.15,2.92,s*4.42),s)
 		for j in 10:
 			var z = j*.8-4
 			box(x,.75,z,.066,1.1,.066,CREAM)
@@ -253,6 +254,18 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 		"crossing": crossing()
 	var mesh := finish_mesh()
 	match key:
+		"crossing":
+			for s in [-1,1]:
+				var face := Basis(Vector3.UP,s*PI/2)
+				var pole := Vector3(s*4.2,0,s*4.42)
+				for t in [-1,1]:
+					for u in [-1,1]:
+						var glyph := ("小" if t==1 else "心") if u==1 else ("火" if t==1 else "车")
+						var point := pole+face*Vector3(u*t*.435,3.36+u*.435,.138)
+						sign_text(mesh,glyph,point,.185,.185,"191919",null,face*Basis(Vector3.BACK,-t*PI/4))
+				for row in 2:
+					var point := pole+face*Vector3(0,2.18-row*.2,.144)
+					sign_text(mesh,["红灯停车","灭灯停用"][row],point,.73,.15,"191919",null,face)
 		"flat":
 			if not station_name.is_empty():
 				sign_text(mesh,station_name,Vector3(0,4.42,3.81),2.42,.79,RED,info.get("font"))
