@@ -389,6 +389,8 @@ func _test_route_editor_ui() -> void:
 	# 景物搜索：命中、空态、清除
 	ed._on_tab_pressed("scenery")
 	await process_frame
+	var scenery_filter_cats: Array = ed._scenery_filter_categories()
+	ok(not scenery_filter_cats.has("tree") and scenery_filter_cats.has("building"), "景物检索分类条不显示「树木」控件（树木归入绿植书签）")
 	ed._on_scenery_search_changed("松")
 	var hit_count := ed._scenery_results_host.get_child_count()
 	ok(hit_count >= 1 and ed.scenery_search == "松", "景物搜索按名称/别名/标签过滤命中")

@@ -30,6 +30,8 @@ const CATEGORY_NAMES := {
 	"": "全部", "building": "建筑", "rock": "岩石", "near": "近轨杂物", "prop": "近轨杂物",
 	"tree": "树木", "bush": "灌木", "custom": "自定义",
 }
+## 景物检索的分类控件不显示树木：树木归入「绿植」书签（2026-12-19 用户要求）。
+const SCENERY_FILTER_HIDDEN_CATEGORIES := ["tree"]
 const PROP_NAME_MAP := {
 	"rock": "山岩", "house": "民居", "tree_pine": "松树", "tree_oak": "阔叶树", "tree": "乔木",
 	"bush": "灌木", "grass": "草丛", "pole": "电线杆", "fence": "围栏", "sign": "路牌",
@@ -712,12 +714,9 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	flow.add_theme_constant_override("h_separation", 6)
 	flow.add_theme_constant_override("v_separation", 6)
 	sec.add_child(flow)
-	var cats: Array = [""]
-	for e in _catalog_entries():
-		var c := String(e["category"])
-		if not cats.has(c):
-			cats.append(c)
-	for c in cats:
+	if SCENERY_FILTER_HIDDEN_CATEGORIES.has(scenery_category):
+		scenery_category = ""
+	for c in _scenery_filter_categories():
 		var cid := String(c)
 		_make_pill(flow, String(CATEGORY_NAMES.get(cid, cid)), scenery_category == cid, func(): _on_scenery_category(cid))
 	var stats := _make_section(parent, "布置概览", "")
@@ -730,6 +729,16 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	_add_slider(stats, "景物总密度", 0.4, 1.6, 0.05, float(doc.scenery.get("density", 1.0)), "%.2f ×", func(v: float): doc.scenery["density"] = v; _queue_scenery_preview())
 	_scenery_results_host = JHRailEditorKit.make_vbox(parent, 8)
 	_fill_scenery_results()
+
+func _scenery_filter_categories() -> Array:
+	var cats: Array = [""]
+	for e in _catalog_entries():
+		var c := String(e["category"])
+		if SCENERY_FILTER_HIDDEN_CATEGORIES.has(c):
+			continue
+		if not cats.has(c):
+			cats.append(c)
+	return cats
 
 func _on_scenery_search_changed(text_value: String) -> void:
 	scenery_search = text_value
