@@ -74,6 +74,8 @@ func _edge_box(key: String, mat: Material, center: Vector3, size: Vector3, basis
 	var h := size * 0.5
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([center, size])
+	# Diagnostic exaggeration. Set to 1.0 for the normal profile.
+	const EDGE_GAIN := 10.0
 	var radius := minf(0.06, minf(size.x, size.z) * 0.16)
 	var lip := minf(radius, size.y * 0.28)
 	var corners := [Vector3(-h.x,0,h.z), Vector3(h.x,0,h.z), Vector3(h.x,0,-h.z), Vector3(-h.x,0,-h.z)]
@@ -123,6 +125,9 @@ func _edge_box(key: String, mat: Material, center: Vector3, size: Vector3, basis
 				p.y = lerpf(-h.y, h.y, float(row - 1) / steps_y)
 				if row == 1 or top:
 					p.y -= side * minf(h.y * 0.85, depth + chip)
+			if EDGE_GAIN > 1.0:
+				var amplitude := minf(minf(size.x, size.z) * 0.15, 0.04 * (EDGE_GAIN - 1.0))
+				p.y += amplitude * sin(outline[i].x * 1.8 + outline[i].z * 1.7 + center.x)
 			ring.append(p)
 		for i in ring.size():
 			var j := (i + 1) % ring.size()
@@ -132,7 +137,7 @@ func _edge_box(key: String, mat: Material, center: Vector3, size: Vector3, basis
 				# The cap is convex: each corner cut exceeds the lip width.
 				var first := a if top else b
 				var last := b if top else a
-				var origin := Vector3(0, a.y, 0)
+				var origin := Vector3(0, side * h.y, 0)
 				tri(key, mat, center + basis * origin, center + basis * first, center + basis * last, color, Vector2.ZERO, Vector2(first.x, first.z) * uv_scale, Vector2(last.x, last.z) * uv_scale)
 			if row > 0:
 				var axis := Vector3.RIGHT if inset[i].z != 0 else Vector3.BACK
