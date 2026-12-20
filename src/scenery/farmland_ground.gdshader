@@ -110,6 +110,17 @@ void fragment() {
 	// 垄沟与跨行微地形：远处根据屏幕导数淡出，防止摩尔纹。
 	float across = dot(p, vec2(-row.y, row.x));
 	float along = dot(p, row);
+	// 同步 FarmlandField 的植株留空范围，横埂止于纵沟。
+	vec2 offset = p - field_centers[owner];
+	vec2 span = vec2(14.0 + float(owner % 7) * 1.5, 36.0 + float(owner % 5) * 5.0);
+	vec2 plot = vec2(dot(offset, vec2(-row.y, row.x)), dot(offset, row)) / span + 0.5;
+	plot.y += floor(plot.x) * 0.37;
+	vec2 bank_dist = abs(plot - round(plot)) * span;
+	vec2 pixel = max(vec2(0.025), 0.5 * vec2(fwidth(across), fwidth(along)));
+	vec2 width = vec2(0.69, 0.42) + 0.12 * (mid - 0.5);
+	vec2 banks = clamp((width + pixel - bank_dist) / (2.0 * pixel), vec2(0.0), min(vec2(1.0), width / pixel));
+	float ditch = clamp((0.26 + pixel.x - bank_dist.x) / (2.0 * pixel.x), 0.0, min(1.0, 0.26 / pixel.x));
+	float plot_seed = hash21(floor(plot) + field_centers[owner]);
 	float wobble = spacing * (0.09 * sin(along * 0.31) + 0.07 * (mid - 0.5));
 	float wave = 0.5 + 0.5 * cos((across + wobble) * 6.2831853 / spacing);
 	float lod = clamp(fwidth(across) / spacing * 1.7, 0.0, 1.0);
@@ -165,10 +176,11 @@ void fragment() {
 	float bed = cos(6.2831853 * bed_phase) * (1.0 - smoothstep(0.16, 0.52, footprint / bed_width));
 	float vigor = smoothstep(0.0, 1.0, canopy.a);
 	float cover = vigor * (1.0 - flood);
-	float shade = clamp(0.65 + 0.34 * (mid - 0.5) + 0.46 * (broad - 0.5)
-		+ 0.09 * bed + 0.24 * (ridge - 0.5), 0.29, 1.05);
+	float shade = clamp(0.36 + 0.24 * (mid - 0.5) + 0.27 * (broad - 0.5)
+		+ 0.032 * bed + 0.16 * (ridge - 0.5), 0.15, 0.68);
+	canopy.rgb *= mix(vec3(0.53, 0.77, 1.15), vec3(1.17, 1.04, 0.84), plot_seed);
 	col *= 1.0 - cover * ridge * 0.38;
-	float takeover = smoothstep(10.0, 43.0, dist);
+	float takeover = smoothstep(8.0, 35.0, dist + 9.0 * (broad - 0.5));
 	float planted = mix(0.08, 0.94, takeover) * cover;
 	planted *= mix(1.0, 0.52 + 0.40 * ridge, paddy);
 	col = mix(col, canopy.rgb * shade, planted);
@@ -181,6 +193,12 @@ void fragment() {
 	vec3 bund_col = vec3(0.052, 0.042, 0.028) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
 	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - max(paddy, flood * 0.65) * 0.75);
 	bund_col = mix(bund_col, vec3(0.050, 0.085, 0.032), grass * 0.50);
+	float shoulder = max(banks.x, banks.y);
+	vec3 bank = mix(bund_col, vec3(0.032, 0.060, 0.014), smoothstep(0.29, 0.64, mid));
+	col = mix(col, bank * (0.58 + 0.65 * micro), shoulder);
+	float channel_water = max(max(paddy, flood), wetness);
+	col = mix(col, mix(soil * 0.45, water_col * 0.62, channel_water), ditch);
+	water_mix = water_mix * (1.0 - shoulder) + ditch * channel_water;
 	col = mix(col, bund_col, bund);
 
 	// 梯田梯壁 / 田埂唇边：湿土夹草的压实面，不画水纹、不反光。

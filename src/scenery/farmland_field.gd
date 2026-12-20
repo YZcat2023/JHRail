@@ -1099,6 +1099,15 @@ func _rebuild_instances(center: Vector2) -> void:
 				if mask_at(px, pz) < 0.68:
 					continue
 				var fd: Dictionary = fields[oi]
+				# 与地表着色器共用分畦坐标。按条带错开横埂，保留纵沟两侧的草肩。
+				var axis := Vector2.from_angle(float(fd["row_angle"]))
+				var offset := Vector2(px - float(fd["x"]), pz - float(fd["z"]))
+				var strip_width := 14.0 + float(oi % 7) * 1.5
+				var strip_pos := offset.dot(Vector2(-axis.y, axis.x)) / strip_width + 0.5
+				var run_length := 36.0 + float(oi % 5) * 5.0
+				var run_pos := offset.dot(axis) / run_length + 0.5 + floorf(strip_pos) * 0.37
+				if absf(strip_pos - roundf(strip_pos)) * strip_width < 0.75 or absf(run_pos - roundf(run_pos)) * run_length < 0.48:
+					continue
 				var ci := int(fd["crop_idx"])
 				var crop: Dictionary = Catalog.CROPS[ci]
 				var cid := String(crop["id"])
