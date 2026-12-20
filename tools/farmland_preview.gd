@@ -20,6 +20,10 @@ func _preview() -> void:
 	var farm := FarmlandField.new()
 	root.add_child(farm)
 	farm.setup(field, Callable(), [], 20261916, "medium", "north")
+	var view_m := float(args[2]) if args.size() > 2 else 470.0
+	var radii := FarmlandField.global_radii(view_m)
+	farm.set_lod_radii(radii.x, radii.y)
+	root.mesh_lod_threshold = clampf(376.0 / maxf(view_m, 1.0), 0.30, 2.0)
 	farm.set_season(season)
 	var target := Vector3.ZERO
 	var best := -1.0
@@ -50,6 +54,7 @@ func _preview() -> void:
 	cam.position = target + Vector3(-36, 13, 18)
 	cam.look_at(target)
 	farm.update_streaming(cam.position, true)
+	print("LOD radii=", farm.lod_near_m(), "/", farm.lod_mid_m(), " counts=", farm.get_stats()["lod_counts"])
 	print("farm ready ms=", Time.get_ticks_msec())
 	for i in 6:
 		await process_frame

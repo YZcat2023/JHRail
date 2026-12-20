@@ -146,6 +146,9 @@ func set_quality(q: String) -> void:
 	_apply_quality()
 
 ## 全局 LOD 驱动的近/中景半径；草地与农田不再各自拥有独立 LOD 档。
+static func global_radii(view_m: float) -> Vector2:
+	return Vector2(clampf(view_m * 0.064, 14.0, 44.0), clampf(view_m * 0.13, 32.0, 90.0))
+
 func set_lod_radii(near_m: float, mid_m: float) -> void:
 	var nr := near_m if near_m > 0.0 else -1.0
 	var mr := mid_m if mid_m > nr and nr > 0.0 else -1.0
@@ -272,7 +275,7 @@ func update_streaming(center_pos: Vector3, force: bool = false) -> void:
 	if field == null or quality == "off":
 		return
 	var c := Vector2(center_pos.x, center_pos.z)
-	var threshold := 16.0 if quality == "medium" else (21.0 if quality == "high" else 11.0)
+	var threshold := clampf(lod_near_m() * 0.32, 5.0, 12.0)
 	if not force and c.distance_squared_to(_last_center) < threshold * threshold:
 		return
 	_last_center = c

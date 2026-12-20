@@ -756,10 +756,10 @@ func _lod_grass_radius() -> float:
 	return clampf(roundf(object_load_distance * 0.14), 28.0, 150.0)
 
 func _lod_farmland_near() -> float:
-	return clampf(object_load_distance * 0.04, 10.0, 40.0)
+	return FarmlandField.global_radii(object_load_distance).x
 
 func _lod_farmland_mid() -> float:
-	return clampf(object_load_distance * 0.098, 26.0, 90.0)
+	return FarmlandField.global_radii(object_load_distance).y
 
 func _apply_lod_targets() -> void:
 	if scenery != null:
@@ -771,7 +771,7 @@ func _apply_lod_targets() -> void:
 	var vp := get_viewport()
 	if vp != null:
 		# 网格 LOD 阈值随全局 LOD 联动：视距越短，切低模越积极。
-		vp.mesh_lod_threshold = clampf(470.0 / maxf(object_load_distance, 1.0), 0.35, 2.5)
+		vp.mesh_lod_threshold = clampf(376.0 / maxf(object_load_distance, 1.0), 0.30, 2.0)
 
 func _apply_shadow_quality() -> void:
 	var tier: Dictionary = SHADOW_TIERS.get(shadow_quality, SHADOW_TIERS["medium"])
