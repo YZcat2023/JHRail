@@ -97,6 +97,7 @@ func setup(p_field: TerrainField, p_road_mask: Callable, p_pads: Array = [], p_s
 	_rebuild_mask()
 	_build_ground()
 	_build_terraces()
+	_build_bunds()
 	_build_crop_nodes()
 	_last_center = Vector2(1.0e9, 1.0e9)
 	_season = -1
@@ -558,6 +559,8 @@ func _build_ground() -> void:
 	_ground_mat = ShaderMaterial.new()
 	_ground_mat.shader = GROUND_SHADER
 	_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
+	_ground_mat.set_shader_parameter("soil_detail", preload("res://assets/textures/terrain/forrest_ground_01_Diffuse_2k.jpg"))
+	_ground_mat.set_shader_parameter("soil_normal", preload("res://assets/textures/terrain/forrest_ground_01_nor_gl_2k.jpg"))
 	_ground_mat.set_shader_parameter("mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))
 	_ground_mat.set_shader_parameter("warp_phase", _warp_phase)
 	_ground_mat.set_shader_parameter("field_count", fields.size())
@@ -804,6 +807,72 @@ func _build_terraces() -> void:
 		_terrace_nodes.append(mi)
 		_terrace_verts += n * n
 
+# 在扭曲域裁剪两田心的垂直平分线，每条共享边只建一次。
+func _build_bunds() -> void:
+	var mesh := SurfaceTool.new()
+	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var offset := 0
+	for i in fields.size():
+		var a := Vector2(_field_x[i], _field_z[i])
+		for j in range(i + 1, fields.size()):
+			var b := Vector2(_field_x[j], _field_z[j])
+			if a.distance_squared_to(b) > 300.0 * 300.0:
+				continue
+			var mid := (a + b) * 0.5
+			var axis := (b - a).normalized().orthogonal()
+			var lo := -155.0
+			var hi := 155.0
+			for k in fields.size():
+				if k == i or k == j:
+					continue
+				var c := Vector2(_field_x[k], _field_z[k])
+				var limit := mid.distance_squared_to(c) - mid.distance_squared_to(a)
+				var rate := 2.0 * axis.dot(c - a)
+				if rate > 0.0001:
+					hi = minf(hi, limit / rate)
+				elif rate < -0.0001:
+					lo = maxf(lo, limit / rate)
+				elif limit < 0.0:
+					hi = lo
+				if hi <= lo:
+					break
+			if hi <= lo:
+				continue
+			var steps := ceili((hi - lo) / 0.9)
+			var previous := Vector2.ZERO
+			for s in steps + 1:
+				var q := mid + axis * lerpf(lo, hi, float(s) / steps)
+				var point := q
+				for iteration in 5:
+					point = q - warp_at(point.x, point.y)
+				if s > 0:
+					_add_bund_segment(mesh, previous, point, axis.orthogonal(), offset)
+					offset += 8
+				previous = point
+	if offset == 0:
+		return
+	var banks := MeshInstance3D.new()
+	banks.name = "FieldBunds"
+	banks.mesh = mesh.commit()
+	banks.material_override = _ground_mat
+	add_child(banks)
+
+func _add_bund_segment(mesh: SurfaceTool, a: Vector2, b: Vector2, side: Vector2, offset: int) -> void:
+	const PROFILE := [-0.46, -0.23, 0.23, 0.46]
+	for pt: Vector2 in [a, b]:
+		var h := 0.23 + 0.035 * sin(pt.x * 0.83 + pt.y * 0.56)
+		for lane in 4:
+			var edge := lane == 0 or lane == 3
+			var p := pt + side * float(PROFILE[lane])
+			var y := field.mesh_height_at(p.x, p.y) + (0.01 if edge else h + 0.045)
+			var slope := (-1.0 if lane < 2 else 1.0) * (1.0 if edge else 0.32)
+			mesh.set_normal(Vector3(side.x * slope, 1.0, side.y * slope).normalized())
+			mesh.set_color(Color(0.0, 0.0 if edge else 1.0, 0.0))
+			mesh.add_vertex(Vector3(p.x, y, p.y))
+	for lane in 3:
+		for index in [0, 1, 4, 4, 1, 5]:
+			mesh.add_index(offset + lane + index)
+
 func _build_crop_nodes() -> void:
 	for arr_v in _crop_nodes.values():
 		for n in (arr_v as Array):
@@ -956,7 +1025,7 @@ func _rebuild_instances(center: Vector2) -> void:
 				_cell_info[ck] = info
 			var oi0 := int(info.x)
 			var bnd0 := info.y
-			if oi0 < 0 or bnd0 < 1.8:
+			if oi0 < 0:
 				continue
 			if info.z < 0.66:
 				continue
@@ -965,7 +1034,9 @@ func _rebuild_instances(center: Vector2) -> void:
 			var spacing0 := maxf(float(crop0.get("spacing", 1.8)), 0.25)
 			var max_copies := maxi(int(crop0.get("max_copies", 3)), 1)
 			var dense := max_copies > 3
-			var cell_lod := 0 if cell_d2 <= near_r2 else (1 if cell_d2 <= mid_r2 else 2)
+			# 以世界格固定的过渡偏差打散层级切换，避免整圈同时换模。
+			var lod_dist2 := cell_d2 * (0.76 + 0.52 * _hash01(gx, gz, 173))
+			var cell_lod := 0 if lod_dist2 <= near_r2 else (1 if lod_dist2 <= mid_r2 else 2)
 			var ring_mult := float((LOD_DENSITY_DENSE if dense else LOD_DENSITY_NORMAL)[cell_lod])
 			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale * ring_mult, 0.0, float(max_copies))
 			if stages[oi0] <= 0.02:
@@ -1020,7 +1091,7 @@ func _rebuild_instances(center: Vector2) -> void:
 					var clsp := classify_at(px, pz)
 					oi = int(clsp[0])
 					bnd_i = float(clsp[1])
-				if oi != oi0 or bnd_i < 1.75:
+				if oi != oi0 or bnd_i < 1.30:
 					continue
 				var stage := stages[oi]
 				if stage <= 0.02:
@@ -1039,7 +1110,7 @@ func _rebuild_instances(center: Vector2) -> void:
 				var grow := 0.48 + 0.52 * stage
 				var rv := _hash01(roundi(px * 10), roundi(pz * 10), 71)
 				var s := grow * (0.86 + 0.28 * rv) * float(LOD_SCALE[lod_i])
-				var yaw := _hash01(gx + cpy * 13, gz - cpy * 17, 83) * TAU
+				var yaw := _hash01(roundi(px * 10), roundi(pz * 10), 83) * TAU
 				if cid == "rice" and rice_method != "direct":
 					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * (0.20 if cid == "rice" else 0.42)
 				# 贴地：普通田用原地形高度；只有真正的梯田田块才走梯级高度求值。

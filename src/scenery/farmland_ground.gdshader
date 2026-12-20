@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled, depth_draw_always;
 
+uniform sampler2D soil_detail : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D soil_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D farm_mask : filter_linear, repeat_disable;
 uniform vec4 mask_rect = vec4(-500.0, -500.0, 1000.0, 1000.0);
 uniform vec2 warp_phase = vec2(0.0, 0.0);
@@ -66,7 +68,7 @@ void fragment() {
 	vec2 uv = (p - mask_rect.xy) / mask_rect.zw;
 	if (uv != clamp(uv, vec2(0.0), vec2(1.0))) { discard; }
 	float mask = texture(farm_mask, uv).r;
-	if (mask < 0.01) { discard; }
+	if (mask < 0.5) { discard; }
 	// 梯田网格顶点色：1=台面，<1=梯壁/田埂（普通地表网格无顶点色 → COLOR=白 → bund_v=0）。
 	float bund_v = clamp(1.0 - COLOR.r, 0.0, 1.0);
 
@@ -124,12 +126,24 @@ void fragment() {
 	soil *= 0.76 + 0.42 * broad + 0.16 * (mid - 0.5);
 	float furrow_strength = mix(0.18, 0.62, clamp(bare + veg * 0.72, 0.0, 1.0));
 	vec3 dry_soil = soil * mix(0.80, 1.24, ridge * furrow_strength + (1.0 - furrow_strength) * 0.45);
-	dry_soil *= 0.66 + 0.64 * micro;
+	// 只提取地表照片的明暗和细碎法线，土色仍由每块田和湿度控制。
+	vec2 soil_uv = p * 0.24 + vec2(broad, mid) * 0.13;
+	float grain = dot(texture(soil_detail, soil_uv).rgb, vec3(0.30, 0.58, 0.12));
+	vec2 clods = texture(soil_normal, soil_uv).rg * 2.0 - 1.0;
+	dry_soil *= (0.80 + 0.38 * micro) * clamp(0.55 + 2.3 * sqrt(grain), 0.55, 1.65);
 
-	// 收割地：短茬根与拖拉机压痕，让裸地仍保留参数化田块记忆。
-	float stubble = bare * smoothstep(0.58, 0.88, vnoise(p * 9.0 + vec2(2.0, 5.0))) * 0.18;
-	dry_soil = mix(dry_soil, vec3(0.10, 0.078, 0.040), stubble * (1.0 - paddy));
-
+	// 收割后散落的短秸秆：随行向偏转，亚像素时淡出。
+	vec2 cell = vec2(along, across) * 3.4;
+	vec2 id = floor(cell);
+	float seed = hash21(id);
+	vec2 local = fract(cell) - 0.5;
+	local -= 0.33 * (vec2(hash21(id + 7.0), hash21(id - 4.0)) - 0.5);
+	float angle = (seed - 0.5) * 2.6;
+	vec2 axis = vec2(cos(angle), sin(angle));
+	float edge = length(local - axis * clamp(dot(local, axis), -0.26, 0.26));
+	float aa = max(fwidth(cell.x) + fwidth(cell.y), 0.001);
+	float straw = (1.0 - smoothstep(0.01, 0.024 + aa * 0.35, edge)) * (1.0 - smoothstep(0.04, 0.27, aa));
+	dry_soil = mix(dry_soil, vec3(0.22, 0.128, 0.043), straw * bare * step(0.42, seed) * 0.70);
 	// 水深由低频泥滩决定，水纹与播种方向无关。
 	float basin = 0.58 * broad + 0.34 * mid + 0.08 * micro;
 	float water_l = smoothstep(0.22, 0.60, basin);
@@ -141,21 +155,21 @@ void fragment() {
 	float dry = 1.0 - max(paddy, flood);
 	float slope = sin((across + wobble) * 6.2831853 / spacing) * (1.0 - lod);
 	vec2 bump = vec2(-row.y, row.x) * slope * (0.10 + 0.23 * mid);
-	bump += (vec2(micro, vnoise(p * 8.6)) - 0.5) * 0.46 * (1.0 - smoothstep(5.0, 24.0, dist));
+	bump += vec2(clods.x, -clods.y) * 0.82 * (1.0 - smoothstep(5.0, 24.0, dist));
 	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(bump.x, 0.0, bump.y) * dry);
 	vec4 canopy = field_canopy[owner];
 	float cover = smoothstep(0.12, 0.90, canopy.a) * dry;
 	float shade = clamp(0.36 + 0.58 * mid + 0.46 * micro + 0.52 * (broad - 0.5), 0.24, 1.26);
 	col *= 1.0 - cover * ridge * 0.38;
-	col = mix(col, canopy.rgb * shade, cover * (0.22 + 0.68 * smoothstep(7.0, 35.0, dist)));
+	col = mix(col, canopy.rgb * shade, cover * (0.08 + 0.79 * smoothstep(9.0, 31.0, dist)));
 
 	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
-	float bund_w = 1.10 + 0.34 * vnoise(p * 0.16 + 4.0);
-	float bund = 1.0 - smoothstep(bund_w * 0.50, bund_w, boundary);
+	float bund_w = 0.78;
+	float bund = 1.0 - step(bund_w, boundary);
 	vec3 bund_col = vec3(0.052, 0.042, 0.028) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
 	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - max(paddy, flood * 0.65) * 0.75);
 	bund_col = mix(bund_col, vec3(0.050, 0.085, 0.032), grass * 0.50);
-	col = mix(col, bund_col, bund * 0.90);
+	col = mix(col, bund_col, bund);
 
 	// 梯田梯壁 / 田埂唇边：湿土夹草的压实面，不画水纹、不反光。
 	vec3 terr_bund = vec3(0.050, 0.040, 0.024) * (0.80 + 0.42 * broad + 0.20 * (micro - 0.5));
@@ -163,6 +177,13 @@ void fragment() {
 	terr_bund = mix(terr_bund, vec3(0.050, 0.088, 0.030), tgrass * 0.62);
 	col = mix(col, terr_bund, bund_v * 0.92);
 
+	// 实体田埂：蓝通道标记，绿通道从坡脚到埂顶。
+	if (COLOR.b < 0.5) {
+		vec3 clay = vec3(0.090, 0.054, 0.027);
+		vec3 turf = vec3(0.055, 0.094, 0.023);
+		col = mix(clay, turf, smoothstep(0.38, 0.63, tgrass + 0.28 * (1.0 - COLOR.g)));
+		col *= (0.55 + 0.60 * COLOR.g) * (0.52 + 2.4 * sqrt(grain));
+	}
 	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
 	float w = clamp(wetness, 0.0, 1.0);
 	col *= mix(1.0, 0.67, w * (1.0 - paddy * 0.6));
@@ -191,5 +212,5 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, rough, amount);
 		SPECULAR = mix(SPECULAR, 0.28, amount);
 	}
-	ALPHA = clamp(mask, 0.0, 1.0);
+
 }
