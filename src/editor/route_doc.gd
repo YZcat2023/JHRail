@@ -29,6 +29,8 @@ var year := "2000.12"
 var accent := "vermilion"
 var control_points: Array[Vector2] = []
 var speed_limit_kmh := 90.0
+var bed_style := "standard"
+var sleeper_style := "concrete"
 var sleeper_spacing_m := 0.6
 var mast_spacing_m := 45.0
 var ground := {"surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
@@ -309,6 +311,7 @@ func to_dict() -> Dictionary:
 		"kind": "jhrail_route", "version": 1,
 		"route_id": route_id, "code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
 		"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
+		"bed_style": bed_style, "sleeper_style": sleeper_style,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
 		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
 		"vegetation": _vegetation_doc_dict(),
@@ -332,6 +335,8 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	if doc.control_points.size() < 6:
 		doc.reset_default_loop()
 	doc.speed_limit_kmh = float(d.get("speed_limit_kmh", doc.speed_limit_kmh))
+	doc.bed_style = String(d.get("bed_style", doc.bed_style))
+	doc.sleeper_style = String(d.get("sleeper_style", doc.sleeper_style))
 	doc.sleeper_spacing_m = clampf(float(d.get("sleeper_spacing_m", doc.sleeper_spacing_m)), 0.45, 1.0)
 	doc.mast_spacing_m = clampf(float(d.get("mast_spacing_m", doc.mast_spacing_m)), 25.0, 90.0)
 	var g: Dictionary = d.get("ground", {})

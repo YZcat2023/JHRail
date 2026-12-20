@@ -34,7 +34,9 @@ func check_layout(p: Turnout) -> void:
 	# Catch a mixed indexed/non-indexed surface discarding the fixed rails.
 	var faces := p.get_child(0).get_node("RunningFaces") as MeshInstance3D
 	assert(faces.mesh.surface_get_array_index_len(0) <= 0)
-	assert(faces.mesh.surface_get_array_len(0) > 1000)
+	# One six-vertex polished strip per segment; the section has no bevel strips.
+	var segments := ceili(p.heel/0.4) + ceili((p.finish-p.heel)/0.4)
+	assert(faces.mesh.surface_get_array_len(0) >= 6*(segments+4))
 	assert(is_equal_approx(faces.get_aabb().size.z,p.finish+3.0))
 	for i in 49:
 		var s := p.heel * i/48

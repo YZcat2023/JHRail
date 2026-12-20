@@ -12,7 +12,13 @@ const SLEEPER_PROFILE := [
 	Vector2(0.49, -0.191), Vector2(0.52, SLEEPER_TOP),
 	Vector2(0.93, SLEEPER_TOP), Vector2(1.26, -0.209), Vector2(1.30, -0.232)
 ]
-const RAIL_HALF_GAUGE := 0.7175
+const Finish := preload("res://src/core/track_finish.gd")
+const RAIL_HALF_GAUGE := TrackPath.GAUGE / 2.0
+const RAIL_BODY := [
+	Vector2(-0.036,0), Vector2(-0.05,-0.045), Vector2(-0.02,-0.11),
+	Vector2(-0.075,-0.16), Vector2(-0.075,-0.175), Vector2(0.075,-0.175),
+	Vector2(0.075,-0.16), Vector2(0.02,-0.11), Vector2(0.05,-0.045), Vector2(0.036,0)
+]
 const MAST_SPACING := 45.0
 
 static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
@@ -20,16 +26,11 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	var mast_spacing := clampf(float(options.get("mast_spacing", MAST_SPACING)), 25.0, 90.0)
 	var root := Node3D.new()
 	root.name = "Track"
-	var mats := {}
-	var ballast_mat := Ballast.material()
-	mats["ballast"] = ballast_mat
-	var sleeper_mat := _simple_mat(Color(0.52, 0.50, 0.46), 0.0, 0.9)
-	SurfaceNormalManager.apply_builtin(sleeper_mat, "track_sleeper")
-	mats["sleeper"] = sleeper_mat
-	var rail_shiny := _simple_mat(Color(0.76, 0.78, 0.82), 1.0, 0.24)
-	mats["rail"] = rail_shiny
-	var rail_rust := _simple_mat(Color(0.30, 0.20, 0.13), 0.35, 0.82)
-	mats["rail_rust"] = rail_rust
+	var mats := Finish.materials(options.get("bed_style","standard"), options.get("sleeper_style","concrete"))
+	var ballast_mat: StandardMaterial3D = mats.ballast
+	var sleeper_mat: StandardMaterial3D = mats.sleeper
+	var rail_shiny: StandardMaterial3D = mats.rail
+	var rail_rust: StandardMaterial3D = mats.rail_rust
 	var mast_mat := _simple_mat(Color(0.58, 0.60, 0.61), 0.0, 0.88)
 	mats["mast"] = mast_mat
 	var wire_mat := _simple_mat(Color(0.10, 0.10, 0.11), 0.6, 0.45)
@@ -39,7 +40,7 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	mats["fence"] = fence_mat
 	var fence_rail_mat := _simple_mat(Color(0.33, 0.34, 0.35), 0.55, 0.58)
 	mats["fence_rail"] = fence_rail_mat
-	for surface in [rail_rust, rail_shiny, mast_mat, fence_mat, fence_rail_mat]:
+	for surface in [mast_mat, fence_mat, fence_rail_mat]:
 		PropMeshFactory.attach_runoff(surface)
 
 	# --- 道砟：梯形断面沿连续中心线扫掠 ---
@@ -52,18 +53,15 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	# --- 钢轨：沿连续曲线扫掠真实截面（轨头亮面 + 轨腰/轨底锈面），随曲率超高侧倾 ---
 	for side in [-1.0, 1.0]:
 		var lat: float = side * RAIL_HALF_GAUGE
-		var top_prof := [Vector2(lat - 0.036, 0.0), Vector2(lat + 0.036, 0.0)]
+		var body_prof := []
+		for point: Vector2 in RAIL_BODY:
+			body_prof.append(point + Vector2(lat,0))
+		var top_prof := [body_prof.front(),body_prof.back()]
 		var top := MeshInstance3D.new()
 		top.name = "RailTop_%s" % ("L" if side < 0 else "R")
 		top.mesh = _build_sweep(track, top_prof, 1.5, 0.4)
 		top.material_override = rail_shiny
 		root.add_child(top)
-		var body_prof := [
-			Vector2(lat - 0.036, 0.0), Vector2(lat - 0.05, -0.045), Vector2(lat - 0.02, -0.11),
-			Vector2(lat - 0.075, -0.16), Vector2(lat - 0.075, -0.175), Vector2(lat + 0.075, -0.175),
-			Vector2(lat + 0.075, -0.16), Vector2(lat + 0.02, -0.11), Vector2(lat + 0.05, -0.045),
-			Vector2(lat + 0.036, 0.0),
-		]
 		var body := MeshInstance3D.new()
 		body.name = "RailBody_%s" % ("L" if side < 0 else "R")
 		body.mesh = _build_sweep(track, body_prof, 1.5, 0.5)
@@ -75,13 +73,18 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	var count := int(track.length / spacing)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = _sleeper_mesh()
+	var timber: bool = mats.sleeper_style == "wood"
+	mm.use_colors = timber
+	mm.mesh = Finish.bearer(2.65,0) if timber else _sleeper_mesh()
 	mm.instance_count = count
 	var srng := RandomNumberGenerator.new()
 	srng.seed = 9917
 	for i in count:
 		var s := (float(i) + 0.5) * spacing
 		mm.set_instance_transform(i, track.sample_transform(s + srng.randf_range(-0.012, 0.012)))
+		if timber:
+			var tone := 0.80 + 0.38 * fposmod(i * 0.618034,1.0)
+			mm.set_instance_color(i,Color(tone,tone,tone))
 	var sleepers := MultiMeshInstance3D.new()
 	sleepers.name = "Sleepers"
 	sleepers.multimesh = mm

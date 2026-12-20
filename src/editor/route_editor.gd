@@ -513,10 +513,20 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	del_btn.configure("删除选中点", "delete", 134, 36, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	del_btn.pressed.connect(_on_remove_point)
 	prow.add_child(del_btn)
-	JHRailEditorKit.make_label(fonts, "操作：拖拽白色手柄移动控制点；松手后立即按 Catmull-Rom 样条重建线路并重铺地形。", 11, JHRailEditorKit.COL_FAINT, false, true)
+	right.add_child(JHRailEditorKit.make_label(fonts, "操作：拖拽白色手柄移动控制点；松手后立即按 Catmull-Rom 样条重建线路并重铺地形。", 11, JHRailEditorKit.COL_FAINT, false, true))
 
 	var tr := _make_section(right, "轨道与限速", "轨道结构间距直接影响轨枕与接触网支柱数量。")
 	_add_slider(tr, "线路限速", 40, 160, 5, doc.speed_limit_kmh, "%.0f km/h", func(v: float): doc.speed_limit_kmh = v)
+	var bed_row := JHRailEditorKit.make_hbox(tr, 10, true)
+	bed_row.add_child(JHRailEditorKit.make_label(fonts, "路基风格", 12, JHRailEditorKit.COL_MUTED))
+	_make_dropdown(bed_row, TrackBuilder.Finish.BEDS, doc.bed_style, func(value: String):
+		doc.bed_style = value
+		_queue_train_preview())
+	var tie_row := JHRailEditorKit.make_hbox(tr, 10, true)
+	tie_row.add_child(JHRailEditorKit.make_label(fonts, "枕木风格", 12, JHRailEditorKit.COL_MUTED))
+	_make_dropdown(tie_row, TrackBuilder.Finish.TIES, doc.sleeper_style, func(value: String):
+		doc.sleeper_style = value
+		_queue_train_preview())
 	_add_slider(tr, "轨枕间距", 0.45, 1.0, 0.05, doc.sleeper_spacing_m, "%.2f m", func(v: float): doc.sleeper_spacing_m = v; _queue_train_preview())
 	_add_slider(tr, "支柱间距", 25, 90, 1, doc.mast_spacing_m, "%.0f m", func(v: float): doc.mast_spacing_m = v; _queue_train_preview())
 

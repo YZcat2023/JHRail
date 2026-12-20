@@ -230,7 +230,7 @@ func _build_world() -> void:
 	add_child(slope_protection)
 	var hr := field.height_range()
 	print("[world] 地形: %d 三角形, 栅格 %dx%d, 自然起伏 %.2f..%.2f m, 距开始 %.2fs" % [terrain.triangle_count, field.cols, field.rows, hr.x, hr.y, float(Time.get_ticks_msec() - t0) / 1000.0])
-	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
+	track_nodes = TrackBuilder.build(track, _saved_track_options())
 	add_child(track_nodes["root"])
 	_rebuild_tunnels()
 	grass = GrassField.new()
@@ -650,7 +650,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	terrain.name = "Terrain"
 	add_child(terrain)
 	terrain.build(field, track)
-	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
+	track_nodes = TrackBuilder.build(track, _saved_track_options())
 	add_child(track_nodes["root"])
 	_rebuild_tunnels()
 	if grass != null:
@@ -1692,12 +1692,12 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 		terrain.attach_patch_snow(sleeper_mat, 0.60)
 	PropMeshFactory.update_wet_surfaces(w)
 	var frost_tint := Color(0.80, 0.86, 0.94)
-	ballast_mat.albedo_color = PropMeshFactory.wet_color(Color(0.58, 0.56, 0.53), w, 0.28).lerp(frost_tint, fr*0.72)
+	ballast_mat.albedo_color = PropMeshFactory.wet_color(mats.bed_color, w, 0.28).lerp(frost_tint, fr*0.72)
 	ballast_mat.roughness = lerpf(0.96, 0.86, w)
 	ballast_mat.metallic_specular = lerpf(0.29, 0.33, w)
 	rail_mat.roughness = lerpf(0.24, 0.07, w)
 	rail_mat.albedo_color = PropMeshFactory.wet_color(Color(0.76,0.78,0.82), w, 0.07).lerp(frost_tint, fr*0.45)
-	sleeper_mat.albedo_color = PropMeshFactory.wet_color(Color(0.52,0.50,0.46), w, 0.25).lerp(frost_tint, fr*0.5)
+	sleeper_mat.albedo_color = PropMeshFactory.wet_color(mats.tie_color, w, 0.25).lerp(frost_tint, fr*0.5)
 	sleeper_mat.roughness = lerpf(0.9, 0.72, w)
 	if terrain != null:
 		terrain.set_season(int(weather_model.season))
@@ -2295,7 +2295,9 @@ func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 	field.apply_terrain_params(doc.terrain_params())
 	var tunnel_changed := _tunnel_span_signature() != tunnel_sig_before
 	var spacing_changed := not is_equal_approx(_editor_built_sleeper, float(doc.sleeper_spacing_m)) or not is_equal_approx(_editor_built_mast, float(doc.mast_spacing_m))
-	if spacing_changed or tunnel_changed:
+	var finish: Dictionary = track_nodes["materials"]
+	var style_changed := doc.bed_style != String(finish.bed_style) or doc.sleeper_style != String(finish.sleeper_style)
+	if spacing_changed or tunnel_changed or style_changed:
 		_rebuild_track_node(doc)
 	_rebuild_tunnels()
 	terrain.rebuild(field)
@@ -2315,12 +2317,21 @@ func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 	if spacing_changed:
 		print("[editor] 轨道结构已重铺：轨枕 %.2f m / 支柱 %.0f m → %d 根轨枕 / %d 根支柱" % [float(doc.sleeper_spacing_m), float(doc.mast_spacing_m), int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"])])
 
+func _saved_track_options() -> Dictionary:
+	var opts := {"tunnel_spans": field.tunnel_spans}
+	var saved := JHRailRouteDoc.load_saved(current_route_id)
+	if saved != null:
+		opts["bed_style"] = saved.bed_style
+		opts["sleeper_style"] = saved.sleeper_style
+	return opts
+
 func _track_build_options(doc: JHRailRouteDoc, p_track: TrackPath) -> Dictionary:
 	var acc := {}
 	for spec in JHRailRouteDoc.ACCESSORY_SPECS:
 		var aid := String(spec["id"])
 		acc[aid] = {"enabled": doc.accessory_enabled(aid), "spans": doc.accessory_allowed_spans(p_track, aid)}
 	return {
+		"bed_style": doc.bed_style, "sleeper_style": doc.sleeper_style,
 		"sleeper_spacing": float(doc.sleeper_spacing_m),
 		"mast_spacing": float(doc.mast_spacing_m),
 		"accessories": acc,

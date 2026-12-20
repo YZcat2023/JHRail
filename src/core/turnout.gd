@@ -3,7 +3,7 @@ extends Node3D
 ## Left/right layout: https://www.mlzp.cc/portal.php?mod=view&aid=220
 const Ballast := preload("res://src/core/ballast.gd")
 const NUMBERS := [6, 9, 12, 18]
-const G := 0.7175
+const G := TrackBuilder.RAIL_HALF_GAUGE
 const THROW := 0.15
 const TIP := 0.041
 const GAP := 0.12 # rail centre separation at check rails and wings
@@ -14,6 +14,9 @@ const CASE := Color("48534e")
 const PIN := Color("969285")
 @export_enum("6:6", "9:9", "12:12", "18:18") var number: int = 9
 @export var left_hand := false
+# Supply TrackBuilder.build(...).materials before entering the tree to share
+# route textures and live weather changes. Demo defaults to aged timber.
+var track_materials: Dictionary = {}
 var travel := 0.0
 var target := 0.0
 var heel: float
@@ -35,10 +38,12 @@ func _ready() -> void:
 	if left_hand:
 		frame.scale.x = -1
 	_unit.size = Vector3.ONE
+	if track_materials.is_empty():
+		track_materials = TrackBuilder.Finish.materials("aged","wood")
 	_bed(frame)
 	_fixed(frame)
 	_machine()
-	_flush(frame)
+	_flush(frame, "drive")
 	frame.add_child(_moving)
 	_moving.name = "DriveAndStretcher"
 	_link(0, _moving)
@@ -57,7 +62,7 @@ func _ready() -> void:
 			_rail(Vector2(_closed(side,a),a) - Vector2(blade.position.x,heel),
 				Vector2(_closed(side,b),b) - Vector2(blade.position.x,heel),
 				_width(a), _width(b), side, i == 0)
-		_flush(blade)
+		_flush(blade, "rail")
 	_pose()
 
 func request_route(branch: bool) -> bool:
@@ -115,27 +120,36 @@ func _link(s: float, bar: Node3D) -> void:
 func _bed(parent: Node3D) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var steps := ceili(finish + 3)
-	for i in range(steps + 1):
+	var steps := ceili((finish+3)*3)
+	var noise := FastNoiseLite.new()
+	noise.frequency = 1.2
+	const ROWS := 19
+	for i in range(steps+1):
 		var s := lerpf(-3, finish, float(i)/steps)
-		var edge := 1.96 + maxf(_offset(s), 0.72 * clampf(2.0-absf(s),0,1))
-		for x: float in [-2.55,-1.96,edge,edge+0.59]:
-			var y := -0.72 if x < -2 or x > edge else -0.263
-			st.set_uv(Vector2(x,s) / Ballast.TILE)
+		var left := -1.72 + noise.get_noise_2d(-2,s)*0.09
+		var right := 1.72 + maxf(_offset(s),0.82*smoothstep(0,1,2-absf(s))) + noise.get_noise_2d(2,s)*0.09
+		for j in ROWS:
+			var x := lerpf(left,right,clampf((j-2.0)/(ROWS-5),0,1))
+			var slope := maxi(2-j,j-ROWS+3)
+			if slope > 0:
+				x += signf(j-2)*[0.0,0.33,1.23][slope]
+			var n := noise.get_noise_2d(x,s)
+			var y := TrackBuilder.BALLAST_TOP + n*0.026
+			if slope > 0:
+				y -= 0.09 if slope == 1 else 0.39
+			var shade := 0.87 + 0.12*n - maxf(slope,0)*0.08
+			st.set_color(Color(shade,shade,shade))
+			st.set_uv(Vector2(x+n*0.04,s)/Ballast.TILE)
 			st.add_vertex(Vector3(x,y,-s))
-		if i > 0:
-			for j in 3:
-				var k := (i-1)*4+j
-				for idx in [k,k+4,k+1,k+1,k+4,k+5]:
+			if i and j:
+				var k := i*ROWS+j
+				for idx in [k-ROWS-1,k-1,k-ROWS,k-ROWS,k-1,k]:
 					st.add_index(idx)
 	st.generate_normals()
 	st.generate_tangents()
 	var bed := MeshInstance3D.new()
 	bed.mesh = st.commit()
-	var gravel := Ballast.material()
-	gravel.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-	gravel.albedo_color = Color("c4ac99")
-	bed.material_override = gravel
+	bed.material_override = track_materials.ballast
 	parent.add_child(bed)
 
 func _seat(x: float, s: float, width: float, slide := false) -> void:
@@ -148,11 +162,20 @@ func _seat(x: float, s: float, width: float, slide := false) -> void:
 			_box(bolt-side*0.025, -0.146, s, 0.064, 0.022, 0.045, IRON)
 
 func _fixed(frame: Node3D) -> void:
+	var ties := SurfaceTool.new()
+	ties.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var concrete := TrackBuilder._sleeper_mesh()
 	for i in range(-5, floori(finish/0.6)):
 		var s := (i + 0.5) * 0.6
 		var d := _offset(s)
 		var extra := 1.1 if i in [-1, 0] else 0.0
-		_box((d+extra)/2, -0.28, s, 2.65+d+extra, 0.186, 0.24, Color("49362e") if i % 3 else Color("584538"))
+		var length := 2.65+d+extra
+		var xf := Transform3D(Basis.IDENTITY,Vector3((d+extra)/2,0,-s))
+		# Long bearers need a flat seat across all four rails.
+		if track_materials.sleeper_style == "concrete" and d+extra == 0:
+			ties.append_from(concrete,0,xf)
+		else:
+			ties.append_from(TrackBuilder.Finish.bearer(length,i),0,xf)
 		var frog := absf(s-crossing) < number*0.24 + 0.6
 		for side: float in [-1,1]:
 			var x := -G if side < 0 else G+d
@@ -172,6 +195,11 @@ func _fixed(frame: Node3D) -> void:
 		elif s >= heel:
 			_seat(G,s,0.28)
 			_seat(d-G,s,0.28)
+	var sleepers := MeshInstance3D.new()
+	sleepers.name = "Sleepers"
+	sleepers.mesh = ties.commit()
+	sleepers.material_override = track_materials.sleeper
+	frame.add_child(sleepers)
 	# Indexed boxes and unindexed swept rails must use different surfaces.
 	_flush(frame)
 	_rail(Vector2(-G,-3),Vector2(-G,0))
@@ -184,7 +212,7 @@ func _fixed(frame: Node3D) -> void:
 	_curve(-G,heel,throat)
 	_rail(Vector2(G,heel),Vector2(G,throat))
 	_frog(throat)
-	_flush(frame)
+	_flush(frame, "rail")
 
 func _curve(x: float, start: float, end: float, trim := 0.0) -> void:
 	var steps := ceili((end-start)/0.4)
@@ -233,18 +261,11 @@ func _machine() -> void:
 	_box(2.276,-0.023,0,0.09,0.135,0.16,IRON)
 
 # Sweep a continuous flanged section. The running face alone is polished.
-const SECTION := [
-	Vector2(-0.059,-0.175), Vector2(-0.059,-0.161), Vector2(-0.01,-0.145),
-	Vector2(-0.01,-0.052), Vector2(-0.036,-0.042), Vector2(-0.036,-0.006),
-	Vector2(-0.031,0), Vector2(0.031,0), Vector2(0.036,-0.006),
-	Vector2(0.036,-0.042), Vector2(0.01,-0.052), Vector2(0.01,-0.145),
-	Vector2(0.059,-0.161), Vector2(0.059,-0.175)
-]
-
 func _rail(a: Vector2, b: Vector2, wa := 1.0, wb := 1.0,
 		trim := 0.0, cap_a := false, cap_b := false) -> void:
 	# Plane the facing feet so a closed blade can actually meet its stock rail.
-	var section := PackedVector2Array(SECTION)
+	var section := PackedVector2Array(TrackBuilder.RAIL_BODY)
+	section.reverse()
 	if trim != 0:
 		for k in section.size():
 			if section[k].x * trim > 0.036:
@@ -258,18 +279,29 @@ func _rail(a: Vector2, b: Vector2, wa := 1.0, wb := 1.0,
 			triangles.reverse()
 		for k in triangles:
 			var pt := section[k]
+			cap.set_uv(pt * 0.5)
 			cap.add_vertex(Vector3(at.x + pt.x * (wa if cap_a else wb), pt.y, -at.y))
-	for i in SECTION.size():
-		var tint := HEAD if i in [5,6,7] else STEEL
+	var body_u := 0.0
+	for j in section.size()-1:
+		body_u += section[j].distance_to(section[j+1])
+	for i in section.size():
+		var tint := HEAD if i == section.size()-1 else STEEL
 		var mesh := _surface(tint)
 		var p: Vector2 = section[i]
-		var q: Vector2 = section[(i+1)%SECTION.size()]
+		var q: Vector2 = section[(i+1)%section.size()]
 		var u := Vector3(a.x+p.x*wa,p.y,-a.y)
 		var v := Vector3(a.x+q.x*wa,q.y,-a.y)
 		var w := Vector3(b.x+p.x*wb,p.y,-b.y)
 		var z := Vector3(b.x+q.x*wb,q.y,-b.y)
 		mesh.set_normal((v-u).cross(w-u).normalized())
-		for vertex in [u,w,v,v,w,z]:
+		# Match TrackBuilder sweep UVs even when a route uses textured steel.
+		var scale_uv := 0.4 if tint == HEAD else 0.5
+		var u0 := 0.0 if tint == HEAD else body_u
+		body_u -= p.distance_to(q)
+		var u1 := q.x-p.x if tint == HEAD else body_u
+		for vertex: Vector3 in [u,w,v,v,w,z]:
+			var across := u0 if vertex == u or vertex == w else u1
+			mesh.set_uv(Vector2(across,-vertex.z)*scale_uv)
 			mesh.add_vertex(vertex)
 
 func _surface(tint: Color) -> SurfaceTool:
@@ -282,17 +314,26 @@ func _surface(tint: Color) -> SurfaceTool:
 func _box(x: float, y: float, s: float, w: float, h: float, l: float, tint: Color) -> void:
 	_surface(tint).append_from(_unit,0,Transform3D(Basis.from_scale(Vector3(w,h,l)),Vector3(x,y,-s)))
 
-func _flush(parent: Node3D) -> void:
+func _flush(parent: Node3D, kind := "") -> void:
 	for tint in _batches:
 		var node := MeshInstance3D.new()
 		var mesh: SurfaceTool = _batches[tint]
-		if tint == HEAD:
+		if kind == "rail" and tint == HEAD:
 			node.name = "RunningFaces"
+		if kind == "rail":
+			mesh.generate_tangents()
 		node.mesh = mesh.commit()
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = tint
-		mat.metallic = 0.55 if tint == HEAD else 0.0
-		mat.roughness = 0.32 if tint == HEAD else 0.83
-		node.material_override = mat
+		if kind == "rail":
+			node.material_override = track_materials.rail if tint == HEAD else track_materials.rail_rust
+		elif kind == "drive":
+			var paint := ShaderMaterial.new()
+			paint.shader = preload("res://src/core/point_machine.gdshader")
+			paint.set_shader_parameter("paint",tint)
+			node.material_override = paint
+		else:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = tint
+			mat.roughness = 0.83
+			node.material_override = mat
 		parent.add_child(node)
 	_batches.clear()
