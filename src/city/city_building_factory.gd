@@ -51,7 +51,7 @@ static func build_shop(batch: CityBatch, mats: Dictionary, field: TerrainField, 
 	var back := CityLayout.to_world3(xf, uc, v_back, base_y)
 	var facing := CityLayout.basis_yaw(xf) * Basis(Vector3.UP, PI if side < 0 else 0.0)
 	if sign_parent != null:
-		preload("res://src/scenery/wall_ivy.gd").grow(sign_parent, Transform3D(facing, back), bw, body_h, int(spec.get("floors", 2)), hash([rng.seed, back, "ivy"]), 0.0, 0.0, field)
+		preload("res://src/scenery/wall_ivy.gd").grow(sign_parent, Transform3D(facing, back), bw, body_h + parapet_h + 0.08, int(spec.get("floors", 2)), hash([rng.seed, back, "ivy"]))
 
 	# ---- 底层立面（贴面层）
 	var base_col := wall_col.lerp(Color(0.56, 0.55, 0.52), 0.35)

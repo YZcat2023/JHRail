@@ -21,13 +21,11 @@ func populate(chunks: Array, pads: Array, field: TerrainField, world_seed: int) 
 			var kind := int(String(item.type).trim_prefix("house_")) if item.type != "house" else 0
 			var floors := House.floor_count(kind)
 			var rear := Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0.4, -float(House.DEPTHS[kind]) * 0.5))
-			var pad_y := field.height_at(xf.origin.x, xf.origin.z)
-			var ground_y := (pad_y - xf.origin.y) / xf.basis.y.length() - 0.4
 			var rise := float(House.RISES[kind])
 			var overhang := 1.63 if kind in [2,4,7] else 0.65
 			var run := (float(House.DEPTHS[kind]) + overhang + 0.56) * 0.5
 			var roof := Vector2(run, rise) if rise > 0.0 else Vector2.ZERO
-			Ivy.grow(chunk.root, xf * rear, House.WIDTHS[kind], floors * 3.1, floors, hash([world_seed, xf.origin, "ivy"]), ground_y, 0.06, null, roof)
+			Ivy.grow(chunk.root, xf * rear, House.WIDTHS[kind], floors * 3.1 + (0.105 if rise == 0.0 else 0.0), floors, hash([world_seed, xf.origin, "ivy"]), roof, 0.56)
 			if xf.basis.get_scale().abs().length_squared() > 3.31 or xf.origin.y > field.height_at(xf.origin.x, xf.origin.z) + 0.1:
 				continue
 			var p := Vector2(xf.origin.x, xf.origin.z)
@@ -88,10 +86,10 @@ func _build(yard: Node3D, rng: RandomNumberGenerator) -> void:
 	yard.add_child(mesh)
 	for side: float in [-1.0, 1.0]:
 		var flank := Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(side * (X + 0.095), 0, 0))
-		Ivy.grow(yard, flank, 2.0 * Z - 0.4, h, 0, hash([rng.seed, side, "flank"]), -0.055)
+		Ivy.grow(yard, flank, 2.0 * Z - 0.4, h + 0.08, 0, hash([rng.seed, side, "flank"]))
 		var front := Transform3D(Basis.IDENTITY, Vector3(side * ((X + GATE) * 0.5 + 0.1), 0, Z + 0.095))
-		Ivy.grow(yard, front, X - GATE - 0.4, h, 0, hash([rng.seed, side, "front"]), -0.055)
-	Ivy.grow(yard, Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0, -Z - 0.095)), 2.0 * X, h, 0, hash([rng.seed, "back"]), -0.055)
+		Ivy.grow(yard, front, X - GATE - 0.4, h + 0.08, 0, hash([rng.seed, side, "front"]))
+	Ivy.grow(yard, Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0, -Z - 0.095)), 2.0 * X, h + 0.08, 0, hash([rng.seed, "back"]))
 	if rng.randf() < 0.6:
 		if not vehicles.catalog_loaded:
 			vehicles.load_catalog()
