@@ -110,7 +110,7 @@ const CROPS := [
 	{"id": "taro", "name": "芋头", "group": "蔬菜", "archetype": "taro", "height": 1.12, "spacing": 1.45, "weight": 5, "row": true, "row_spacing": 0.62,
 		"leaf": [0.21, 0.46, 0.17], "mature": [0.47, 0.51, 0.22], "fruit_color": [0.56, 0.39, 0.25], "flower": [0.86, 0.80, 0.45], "soil": [0.28, 0.22, 0.15],
 		"stages": [0.25, 0.86, 1.0, 0.0], "bloom": [0.0, 0.0, 0.0, 0.0], "fruit": [0.0, 0.3, 0.9, 0.0], "ripe": [0.0, 0.05, 0.7, 0.0], "geom": {"leaves": 7, "height": 1.1}},
-	{"id": "lotus", "name": "莲藕", "group": "水生蔬菜", "archetype": "lotus", "height": 1.15, "spacing": 2.15, "weight": 4, "row": false, "row_spacing": 1.5,
+	{"id": "lotus", "name": "莲藕", "group": "水生蔬菜", "archetype": "lotus", "height": 1.15, "spacing": 1.04, "weight": 4, "row": false, "row_spacing": 1.5,
 		"leaf": [0.22, 0.48, 0.20], "mature": [0.48, 0.44, 0.22], "fruit_color": [0.72, 0.61, 0.35], "flower": [0.93, 0.54, 0.65], "soil": [0.19, 0.17, 0.12],
 		"stages": [0.34, 0.90, 0.95, 0.0], "bloom": [0.1, 0.9, 0.25, 0.0], "fruit": [0.0, 0.35, 0.9, 0.0], "ripe": [0.0, 0.0, 0.8, 0.0], "geom": {"leaves": 6, "height": 1.12}},
 ]

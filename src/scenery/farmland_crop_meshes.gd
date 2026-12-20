@@ -2,7 +2,7 @@ class_name FarmlandCropMeshes
 extends RefCounted
 ## 按作物 archetype 生成低面数但可近看的写实植株网格（非水密，适合 MultiMesh）。
 ## UV.y = 根部 0 → 顶端 1，用于风摆与积雪；UV2.x = 部件类型：
-## 0 叶片/植株、1 花、2 穗/荚/果实、3 茎秆/支架、4 枯叶、5 菜心/叶柄。
+## 0 叶片/植株、1 花、2 穗/荚/果实、3 茎秆/支架、4 枯叶、5 菜心/叶柄、6 荷叶、7 花梗、8 荷花、9 花心。
 
 const Catalog = preload("res://src/scenery/farmland_catalog.gd")
 
@@ -125,9 +125,9 @@ static func _corn(b: B, crop: Dictionary, g: Dictionary) -> void:
 	b.tube([Vector3.ZERO, Vector3(0.025, h * 0.5, 0), Vector3(-0.01, h * 0.92, 0.02)], 0.036, gc.darkened(0.25), 3, 6)
 	var leaves := int(g.get("leaves", 9))
 	for i in b.n(leaves):
-		var y := h * (0.14 + 0.78 * float(i) / float(maxi(leaves - 1, 1)))
+		var y := h * (0.14 + 0.78 * float(i) / float(maxi(b.n(leaves) - 1, 1)))
 		var yaw := float(i) * 2.4 + rng.randf_range(-0.2, 0.2)
-		b.leaf(Vector3(0.0, y, 0.0), yaw, rng.randf_range(0.66, 0.94), rng.randf_range(0.065, 0.095), rng.randf_range(0.04, 0.18), 0.05, gc, 0, 5)
+		b.leaf(Vector3(0.0, y, 0.0), yaw, rng.randf_range(0.66, 0.94), rng.randf_range(0.10, 0.15), rng.randf_range(0.12, 0.34), 0.05, gc, 0, 5)
 	for i in b.n(int(g.get("ears", 2))):
 		var yaw := 0.8 + float(i) * PI + rng.randf_range(-0.25, 0.25)
 		var dir := Vector3(cos(yaw), 0, sin(yaw))
@@ -377,22 +377,33 @@ static func _taro(b: B, crop: Dictionary, g: Dictionary, gc: Color, fc: Color) -
 static func _lotus(b: B, crop: Dictionary, g: Dictionary, gc: Color, _fc: Color, flc: Color) -> void:
 	var rng := _rng(crop)
 	var h := float(g.get("height", 1.1))
-	for i in b.n(int(g.get("leaves", 6))):
-		var ya := TAU * float(i) / float(maxi(int(g.get("leaves", 6)), 1)) + rng.randf_range(-0.3, 0.3)
+	var count := [7, 5, 3][b.detail] as int
+	var sides := [16, 9, 6][b.detail] as int
+	for i in count:
+		var ya := float(i) * 2.4
 		var dir := Vector3(cos(ya), 0, sin(ya))
-		var top := dir * rng.randf_range(0.12, 0.38) + Vector3(0, h * rng.randf_range(0.48, 0.98), 0)
-		b.tube([dir * 0.03, top], 0.014, gc.darkened(0.08), 3, 4)
-		b.leaf(top, ya, rng.randf_range(0.34, 0.52), rng.randf_range(0.30, 0.46), rng.randf_range(0.02, 0.06), 0.04, gc, 0, 5)
-	for i in b.n(2):
+		var level := 0.08 if i % 3 == 0 else rng.randf_range(0.38, 0.84)
+		var top := dir * rng.randf_range(0.24, 0.64) + Vector3.UP * h * level
+		b.tube([dir * 0.03, top], 0.012, gc, 3, 3)
+		var radius := rng.randf_range(0.26, 0.41) * (1.0 + b.detail * 0.17)
+		var center := b._v(top, Vector3.UP, gc, 6, 0.0, level)
+		for j in sides:
+			var a := TAU * j / sides
+			var radial := Vector3(cos(a), 0, sin(a))
+			var lip := 0.14 + 0.08 * sin(5.0 * a + ya) + 0.19 * dir.dot(radial)
+			var edge := top + radius * (radial + Vector3.UP * lip)
+			b._v(edge, Vector3.UP - radial * lip, gc, 6, 1.0, level)
+			b.idx.append_array(PackedInt32Array([center, center + 1 + j, center + 1 + (j + 1) % sides]))
+	for i in 1:
 		var ya := 0.8 + float(i) * 2.7
 		var dir := Vector3(cos(ya), 0, sin(ya))
 		var base := dir * rng.randf_range(0.10, 0.24) + Vector3(0, h * rng.randf_range(0.72, 0.94), 0)
-		b.tube([dir * 0.02, base], 0.012, gc.darkened(0.10), 3, 4)
-		for k in b.n(7):
+		b.tube([dir * 0.02, base], 0.012, gc.darkened(0.10), 7, 4)
+		for k in 7:
 			var pa := TAU * float(k) / 7.0
 			var pd := Vector3(cos(pa), 0, sin(pa))
-			b.leaf(base, pa, 0.20, 0.085, 0.17, 0.04, flc, 1, 3)
-		b.sphere(base + Vector3(0, 0.06, 0), 0.045, Color(0.88, 0.77, 0.34), 2, Vector3(1, 0.9, 1), 4, 7)
+			b.leaf(base, pa, 0.15, 0.085, 0.14, 0.04, flc, 8, 3)
+		b.sphere(base + Vector3(0, 0.06, 0), 0.045, Color(0.88, 0.77, 0.34), 9, Vector3(1, 0.9, 1), 4, 7)
 
 # ---------------------------------------------------------------- mesh builder
 class B extends RefCounted:

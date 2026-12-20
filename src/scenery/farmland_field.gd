@@ -58,6 +58,7 @@ var _terrace_nodes: Array = []
 var _field_x := PackedFloat32Array()
 var _field_z := PackedFloat32Array()
 var _cell_info: Dictionary = {}     # 作物格缓存：key → (owner, 边界间距, 遮罩)，跨重建复用
+var _dry_cache: Dictionary = {}
 var _cell_quality := ""
 var _terrace_verts := 0
 var _season := -1
@@ -129,6 +130,7 @@ func refresh_pads(p_pads: Array = []) -> void:
 	pads = p_pads if p_pads != null else []
 	_rebuild_mask()
 	_cell_info.clear()
+	_dry_cache.clear()
 	if _ground_mat != null:
 		_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
 	_last_center = keep_center
@@ -229,6 +231,7 @@ func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
 	if ns == _season:
 		return
+	_dry_cache.clear()
 	_season = ns
 	_apply_crop_season()
 	_update_ground_state()
@@ -369,6 +372,7 @@ func classify_at(x: float, z: float) -> Array:
 func _generate_fields() -> void:
 	fields.clear()
 	_cell_info.clear()
+	_dry_cache.clear()
 	_cell_quality = ""
 	var rng := RandomNumberGenerator.new()
 	rng.seed = base_seed * 7919 + 3107
@@ -459,8 +463,16 @@ func _update_ground_state() -> void:
 		return
 	var states := PackedFloat32Array()
 	states.resize(CAP)
+	var canopy := PackedVector4Array()
+	canopy.resize(CAP)
 	for i in fields.size():
 		states[i] = _field_state(i)
+		var crop: Dictionary = Catalog.CROPS[int(fields[i]["crop_idx"])]
+		var leaf := Catalog.color3(crop["leaf"]).srgb_to_linear()
+		var mature := Catalog.color3(crop["mature"]).srgb_to_linear()
+		var tint := leaf.lerp(mature, Catalog.season_value(crop, "ripe", maxi(_season, 0)))
+		canopy[i] = Vector4(tint.r, tint.g, tint.b, _field_stage(i))
+	_ground_mat.set_shader_parameter("field_canopy", canopy)
 	_ground_mat.set_shader_parameter("field_state", states)
 
 func _rebuild_mask() -> void:
@@ -861,6 +873,36 @@ func _hash01(a: int, b: int, salt: int = 0) -> float:
 	n = (n ^ (n >> 16)) & 0x7fffffff
 	return float(n & 0xffffff) / 16777216.0
 
+# 世界坐标行列格；半开区间分配给流式格，避免相邻格重复播种。
+func _dry_sites(origin: Vector2, width: float, fd: Dictionary, crop: Dictionary, lod: int) -> PackedVector2Array:
+	var sites := PackedVector2Array()
+	var axis := Vector2.from_angle(float(fd["row_angle"]))
+	var cross_row := axis.orthogonal()
+	var pitch := float(crop["row_spacing"])
+	var step := clampf(float(crop["spacing"]) * 0.31, 0.36, 0.66)
+	if crop["archetype"] == "cereal":
+		step = 0.41
+	elif crop["id"] == "corn":
+		step = 0.42
+	var stride := 1 if lod == 0 else (3 if lod == 1 else 8)
+	var row_stride := 1 if lod == 0 else (2 if lod == 1 else 8)
+	var box := Rect2(origin, Vector2.ONE * width)
+	var mid := box.get_center()
+	var extent := width * 0.5 * (absf(axis.x) + absf(axis.y))
+	var u := mid.dot(axis)
+	var v := mid.dot(cross_row)
+	for j in range(ceili((v - extent) / (pitch * row_stride)), floori((v + extent) / (pitch * row_stride)) + 1):
+		var row := j * row_stride
+		for i in range(ceili((u - extent) / (step * stride)), floori((u + extent) / (step * stride)) + 1):
+			var col := i * stride
+			var pos := axis * (col * step) + cross_row * (row * pitch)
+			if not box.has_point(pos):
+				continue
+			var along := col * step + (_hash01(col, row, 51) - 0.5) * step * 0.38
+			var across := pitch * (row - 0.09 * sin(along * 0.31) + (_hash01(col, row, 87) - 0.5) * 0.18)
+			sites.append(axis * along + cross_row * across)
+	return sites
+
 func _rebuild_instances(center: Vector2) -> void:
 	if field == null or quality == "off":
 		return
@@ -880,7 +922,11 @@ func _rebuild_instances(center: Vector2) -> void:
 		stages[i] = _field_stage(i)
 	if _cell_quality != quality:
 		_cell_info.clear()
+		_dry_cache.clear()
 		_cell_quality = quality
+	# 限制长途驾驶时的缓存占用。
+	if _dry_cache.size() > 28000:
+		_dry_cache.clear()
 	var bins: Dictionary = {}
 	var total := 0
 	var gx0 := int(floor((center.x - radius) / spacing))
@@ -922,16 +968,35 @@ func _rebuild_instances(center: Vector2) -> void:
 			var cell_lod := 0 if cell_d2 <= near_r2 else (1 if cell_d2 <= mid_r2 else 2)
 			var ring_mult := float((LOD_DENSITY_DENSE if dense else LOD_DENSITY_NORMAL)[cell_lod])
 			var prob := clampf(pow(spacing / spacing0, 2.0) * dens_scale * ring_mult, 0.0, float(max_copies))
-			var copies := int(ceil(prob))
+			if stages[oi0] <= 0.02:
+				continue
+			var planted: bool = bool(crop0["row"]) and crop0["id"] != "rice"
+			var sites := PackedVector2Array()
+			var cached: Array = []
+			var cache_key := ck * 3 + cell_lod
+			if planted:
+				var plant_id := String(crop0["id"])
+				if not bins.has(plant_id):
+					bins[plant_id] = [[], [], []]
+				if _dry_cache.has(cache_key):
+					(bins[plant_id][cell_lod] as Array).append_array(_dry_cache[cache_key])
+					total += (_dry_cache[cache_key] as Array).size()
+					continue
+				_dry_cache[cache_key] = cached
+				sites = _dry_sites(Vector2(bx, bz) - Vector2.ONE * spacing * 0.5, spacing, crop0_fd, crop0, cell_lod)
+			var copies := sites.size() if planted else int(ceil(prob))
 			var spread := spacing * (0.98 if dense else 0.86)
 			var reuse_owner := bnd0 > (spacing * 1.65 if dense else spacing * 1.25)
 			for cpy in copies:
 				var is_extra := cpy >= int(floor(prob))
-				if is_extra and _hash01(gx, gz, 31 + cpy) > (prob - floor(prob)):
+				if not planted and is_extra and _hash01(gx, gz, 31 + cpy) > (prob - floor(prob)):
 					continue
 				var px := bx + (_hash01(gx, gz, 47 + cpy * 7) - 0.5) * spread
 				var pz := bz + (_hash01(gx, gz, 59 + cpy * 7) - 0.5) * spread
-				if String(crop0["id"]) == "rice" and String(crop0_fd.get("rice_method", "transplant")) == "transplant":
+				if planted:
+					px = sites[cpy].x
+					pz = sites[cpy].y
+				elif String(crop0["id"]) == "rice" and String(crop0_fd.get("rice_method", "transplant")) == "transplant":
 					# 育秧移栽：穴位按行距×穴距对齐，成行成穴只留很小抖动；直播则保持散撒随机。
 					var ang0 := float(crop0_fd["row_angle"])
 					var vdir := Vector2(cos(ang0), sin(ang0))
@@ -947,15 +1012,15 @@ func _rebuild_instances(center: Vector2) -> void:
 				var dx := px - center.x
 				var dz := pz - center.y
 				var d2 := dx * dx + dz * dz
-				if d2 > r2:
+				if not planted and d2 > r2:
 					continue
 				var oi := oi0
 				var bnd_i := bnd0
-				if cpy > 0 and not reuse_owner:
+				if not reuse_owner or (planted and bnd0 < spacing * 3.0):
 					var clsp := classify_at(px, pz)
 					oi = int(clsp[0])
 					bnd_i = float(clsp[1])
-				if oi < 0 or bnd_i < 1.75:
+				if oi != oi0 or bnd_i < 1.75:
 					continue
 				var stage := stages[oi]
 				if stage <= 0.02:
@@ -970,20 +1035,23 @@ func _rebuild_instances(center: Vector2) -> void:
 				var rice_method := String(fd.get("rice_method", "transplant")) if cid == "rice" else ""
 				if cid == "rice":
 					node_key = "rice@" + rice_method
-				var lod_i := 0 if d2 <= near_r2 else (1 if d2 <= mid_r2 else 2)
+				var lod_i := cell_lod if planted else (0 if d2 <= near_r2 else (1 if d2 <= mid_r2 else 2))
 				var grow := 0.48 + 0.52 * stage
-				var rv := _hash01(gx * 3 + cpy, gz * 5 + cpy, 71)
+				var rv := _hash01(roundi(px * 10), roundi(pz * 10), 71)
 				var s := grow * (0.86 + 0.28 * rv) * float(LOD_SCALE[lod_i])
 				var yaw := _hash01(gx + cpy * 13, gz - cpy * 17, 83) * TAU
-				if bool(crop.get("row", false)) and not (cid == "rice" and rice_method == "direct"):
+				if cid == "rice" and rice_method != "direct":
 					yaw = float(fd["row_angle"]) + (_hash01(gx + cpy * 9, gz + cpy * 5, 97) - 0.5) * (0.20 if cid == "rice" else 0.42)
 				# 贴地：普通田用原地形高度；只有真正的梯田田块才走梯级高度求值。
 				var py := (ground_height_at(px, pz, oi) if _terrace_owner.has(oi) else field.mesh_height_at(px, pz)) + 0.025
-				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s), Vector3(px, py, pz))
+				var breadth := (1.0 if lod_i == 0 else (1.35 if lod_i == 1 else 1.65)) if planted else 1.0
+				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(breadth, 1.0, breadth) * s), Vector3(px, py, pz))
 				if not bins.has(node_key):
 					bins[node_key] = [[], [], []]
 				var lod_bins: Array = bins[node_key]
 				(lod_bins[lod_i] as Array).append(xf)
+				if planted:
+					cached.append(xf)
 				total += 1
 	var kinds := 0
 	var tri_total := 0

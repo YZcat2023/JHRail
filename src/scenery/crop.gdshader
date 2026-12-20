@@ -41,8 +41,11 @@ void vertex() {
 
 void fragment() {
 	int part = int(v_part + 0.5);
-	if (part == 1 && bloom < 0.35) { discard; }
-	if (part == 2 && fruit < 0.25) { discard; }
+	// 藕田花梗、花瓣和花心按同一株的花期一起出现。
+	if (part >= 7 && hash21(floor(v_root * 3.2)) >= bloom * 0.31) { discard; }
+	if (part >= 7) { part = part == 7 ? 3 : part - 7; }
+	if (v_part < 7.0 && part == 1 && bloom < 0.35) { discard; }
+	if (v_part < 7.0 && part == 2 && fruit < 0.25) { discard; }
 
 	float rnd = hash21(floor(v_root * 2.7));
 	float fine = hash21(floor(v_root * 17.3) + vec2(3.1, 7.7));
@@ -50,6 +53,7 @@ void fragment() {
 	leaf *= 0.82 + 0.30 * rnd + 0.09 * (fine - 0.5);
 	vec3 stem = mix(stem_color, mature_color * 0.72, ripe * 0.48);
 	vec3 c = leaf;
+	if (part == 6) { c *= mix(0.58, 1.24, UV.x); }
 	if (part == 1) {
 		c = flower_color * (0.86 + 0.28 * rnd);
 		c = mix(c, c * vec3(0.75, 0.68, 0.48), clamp(ripe * 0.5, 0.0, 0.5));
@@ -59,7 +63,7 @@ void fragment() {
 	} else if (part == 3) {
 		c = stem * (0.82 + 0.28 * rnd);
 	} else if (part == 5) {
-		c = mix(stem_color * 1.25, vec3(0.80, 0.83, 0.63), 0.60) * (0.88 + 0.16 * rnd);
+		c = mix(leaf, vec3(0.38, 0.51, 0.16), 0.35) * (0.88 + 0.16 * rnd);
 	}
 	// 行内色差：同块田的远看色调略有起伏，避免像塑料模型。
 	float macro = 0.94 + 0.10 * sin(v_root.x * 0.11 + v_root.y * 0.07);

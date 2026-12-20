@@ -9,6 +9,7 @@ uniform ivec2 field_grid = ivec2(9, 10);
 uniform vec2 field_centers[96];
 uniform vec2 field_rows[96];
 uniform vec3 field_colors[96];
+uniform vec4 field_canopy[96];
 uniform float field_state[96];
 uniform float field_row_spacing[96];
 uniform float season = 1.0;
@@ -107,11 +108,11 @@ void fragment() {
 	// 垄沟与跨行微地形：远处根据屏幕导数淡出，防止摩尔纹。
 	float across = dot(p, vec2(-row.y, row.x));
 	float along = dot(p, row);
-	float wobble = sin(along * 0.11 + broad * 5.0) * 0.11;
-	float wave = 0.5 + 0.5 * sin((across + wobble) * 6.2831853 / spacing);
+	float wobble = spacing * (0.09 * sin(along * 0.31) + 0.07 * (mid - 0.5));
+	float wave = 0.5 + 0.5 * cos((across + wobble) * 6.2831853 / spacing);
 	float lod = clamp(fwidth(across) / spacing * 1.7, 0.0, 1.0);
 	wave = mix(wave, 0.5, lod);
-	float ridge = smoothstep(0.32, 0.68, wave);
+	float ridge = mix(0.5, wave, 0.52 + 0.42 * mid);
 
 	// field_state: 0=收割裸地/留茬，1=旱作，2=水田/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
 	float paddy = step(1.5, state) * step(state, 2.5);
@@ -119,26 +120,34 @@ void fragment() {
 	float flood = step(3.5, state);
 	float bare = 1.0 - smoothstep(0.45, 1.45, state);
 	// 基础土色统一压深到湿润深褐土（原目录土色过亮会晒成白沙）
-	vec3 soil = field_colors[owner] * vec3(0.095, 0.100, 0.140);
+	vec3 soil = field_colors[owner] * vec3(0.112, 0.098, 0.101);
 	soil *= 0.76 + 0.42 * broad + 0.16 * (mid - 0.5);
 	float furrow_strength = mix(0.18, 0.62, clamp(bare + veg * 0.72, 0.0, 1.0));
 	vec3 dry_soil = soil * mix(0.80, 1.24, ridge * furrow_strength + (1.0 - furrow_strength) * 0.45);
-	dry_soil *= 0.84 + 0.28 * micro;
+	dry_soil *= 0.66 + 0.64 * micro;
 
 	// 收割地：短茬根与拖拉机压痕，让裸地仍保留参数化田块记忆。
-	float stubble = bare * smoothstep(0.58, 0.88, vnoise(p * 9.0 + vec2(2.0, 5.0))) * 0.34;
+	float stubble = bare * smoothstep(0.58, 0.88, vnoise(p * 9.0 + vec2(2.0, 5.0))) * 0.18;
 	dry_soil = mix(dry_soil, vec3(0.10, 0.078, 0.040), stubble * (1.0 - paddy));
 
-	// 水田：泥面 + 浅水反射。
-	vec3 mud = dry_soil * vec3(0.85, 0.92, 0.78);
-	float water_l = smoothstep(0.30, 0.84, wave + (mid - 0.5) * 0.32);
-	vec3 water_col = mix(vec3(0.040, 0.066, 0.052), vec3(0.100, 0.150, 0.120), mid);
-	// 有苗稻田：浅水只从垄沟露出来；未播种的泡田：整片水面，只在垄沟底透一点泥。
-	float rice_w = 0.30 + water_l * 0.34;
-	float flood_w = mix(0.86, 0.985, water_l);
-	vec3 paddy_col = mix(mud, water_col, mix(rice_w, flood_w, flood));
-
-	vec3 col = mix(dry_soil, paddy_col, paddy);
+	// 水深由低频泥滩决定，水纹与播种方向无关。
+	float basin = 0.58 * broad + 0.34 * mid + 0.08 * micro;
+	float water_l = smoothstep(0.22, 0.60, basin);
+	float water_mix = mix(0.46 + 0.52 * water_l, 0.96, flood) * max(paddy, flood);
+	vec3 water_col = mix(vec3(0.026, 0.032, 0.018), vec3(0.026, 0.061, 0.047), water_l);
+	vec3 col = mix(dry_soil, mix(soil * 0.68, water_col, water_mix), max(paddy, flood));
+	// 近处垄侧受光，远处用当季冠层覆盖接替逐级减密的模型。
+	float dist = length(CAMERA_POSITION_WORLD.xz - p);
+	float dry = 1.0 - max(paddy, flood);
+	float slope = sin((across + wobble) * 6.2831853 / spacing) * (1.0 - lod);
+	vec2 bump = vec2(-row.y, row.x) * slope * (0.10 + 0.23 * mid);
+	bump += (vec2(micro, vnoise(p * 8.6)) - 0.5) * 0.46 * (1.0 - smoothstep(5.0, 24.0, dist));
+	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(bump.x, 0.0, bump.y) * dry);
+	vec4 canopy = field_canopy[owner];
+	float cover = smoothstep(0.12, 0.90, canopy.a) * dry;
+	float shade = clamp(0.36 + 0.58 * mid + 0.46 * micro + 0.52 * (broad - 0.5), 0.24, 1.26);
+	col *= 1.0 - cover * ridge * 0.38;
+	col = mix(col, canopy.rgb * shade, cover * (0.22 + 0.68 * smoothstep(7.0, 35.0, dist)));
 
 	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
 	float bund_w = 1.10 + 0.34 * vnoise(p * 0.16 + 4.0);
@@ -163,10 +172,16 @@ void fragment() {
 
 	ALBEDO = col;
 	// 水面（有苗稻田浅水 / 未播种泡田）：低粗糙度 + 高镜面反射天空；泡田水面最平滑。
-	float water_mix = max(paddy * water_l * 0.86, flood) * (1.0 - bund_v);
+	water_mix *= (1.0 - bund_v) * (1.0 - bund);
+	if (water_mix > 0.0) {
+		vec2 ripple = vec2(vnoise(p * vec2(1.6, 5.4) + TIME * 0.42),
+			vnoise(p * vec2(3.1, 0.85) - TIME * 0.31)) - 0.5;
+		vec3 tilt = vec3(ripple.x, 0.0, ripple.y) * 0.085 * water_mix;
+		NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * tilt);
+	}
 	float water_rough = mix(0.36, 0.13, flood * (0.35 + 0.65 * water_l));
-	ROUGHNESS = mix(mix(0.80, 0.56, w), water_rough, water_mix);
-	SPECULAR = mix(mix(0.30, 0.42, w), mix(0.38, 0.52, flood), water_mix);
+	ROUGHNESS = mix(mix(0.98, 0.86, w) - 0.02 * mid, water_rough, water_mix);
+	SPECULAR = mix(mix(0.045, 0.105, w), mix(0.38, 0.52, flood), water_mix);
 	if (snow_cover > 0.0) {
 		vec3 tint, sn;
 		float rough, amount;
