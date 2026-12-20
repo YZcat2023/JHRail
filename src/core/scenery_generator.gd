@@ -264,7 +264,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		var xf := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc)), pos)
 		_add_item(item_map, t, xf, true)
 		if _is_deciduous(t):
-			_add_litter_around(litter_xf, litter_custom, rng, xf, field)
+			_add_litter_around(litter_xf, litter_custom, rng, xf, field, t)
 		if String(catalog[t]["category"]) == "building":
 			houses.append(Vector2(pos.x, pos.z))
 	# 2) 建筑（低概率，随机位置，避开既有建筑）
@@ -352,7 +352,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				var txf := Transform3D(tb, wp)
 				_add_item(item_map, tt, txf)
 				if _is_deciduous(tt):
-					_add_litter_around(litter_xf, litter_custom, rng, txf, field)
+					_add_litter_around(litter_xf, litter_custom, rng, txf, field, tt)
 		# 5) 稀疏孤树/孤石，补足随机性
 		var n_single := int(round(rng.randf_range(4.0, 11.0) * density * tree_density_scale))
 		for i in n_single:
@@ -386,7 +386,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var sxf := Transform3D(sb, sp)
 			_add_item(item_map, st, sxf)
 			if _is_deciduous(st):
-				_add_litter_around(litter_xf, litter_custom, rng, sxf, field)
+				_add_litter_around(litter_xf, litter_custom, rng, sxf, field, st)
 	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。
 	var pad_margin := 0.8
 	var pad_blend := 7.0
@@ -513,16 +513,20 @@ func _ensure_litter_quad() -> QuadMesh:
 		_litter_quad.size = Vector2(0.30, 0.42)
 	return _litter_quad
 
-func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGenerator, tree_xf: Transform3D, p_field: TerrainField) -> void:
+func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGenerator, tree_xf: Transform3D, p_field: TerrainField, tree_id: String) -> void:
 	if p_field == null:
 		return
 	var ts := clampf(tree_xf.basis.get_scale().x, 0.55, 1.8)
 	var n := int(round(rng.randf_range(28.0, 42.0) * (0.80 + 0.22 * ts)))
 	var origin := tree_xf.origin
+	var bounds := (catalog[tree_id]["_mesh"] as Mesh).get_aabb()
+	var crown := minf(bounds.size.x, bounds.size.z) * 0.35 * ts
 	for _i in n:
 		var ang := rng.randf() * TAU
 		# 树冠半径内均匀散布，少量飘到冠缘外（r 用 sqrt 保持面积均匀）。
 		var r := sqrt(rng.randf()) * rng.randf_range(2.0, 5.3) * ts
+		if _i % 4 == 0:
+			r = minf(r, crown)
 		var x := origin.x + cos(ang) * r
 		var z := origin.z + sin(ang) * r
 		var y := p_field.height_at(x, z) + 0.055 + rng.randf_range(0.0, 0.030)
@@ -533,7 +537,10 @@ func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGener
 		var sc := rng.randf_range(0.78, 1.28) * (0.88 + 0.13 * ts)
 		b = b.scaled(Vector3(sc, sc, sc))
 		out_xf.append(Transform3D(b, Vector3(x, y, z)))
-		out_custom.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+		var data := Color(rng.randf(), rng.randf(), rng.randf(), rng.randf())
+		# 蓝通道：正值为离地出发高度，负值为静止的地面枯叶。
+		data.b = maxf(0.5, origin.y + bounds.end.y * ts * lerpf(0.52, 0.88, data.b) - y) if _i % 4 == 0 else -1.0
+		out_custom.append(data)
 
 func _lod_margin(base_margin: float) -> float:
 	return clampf(base_margin * load_distance / ACTIVE_METERS, 10.0, 90.0)
@@ -595,7 +602,7 @@ func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMater
 	sm.render_priority = 0
 	PropMeshFactory.register_season_material(sm)
 	PropMeshFactory.register_wind_material(sm)
-	var mmi := MultiMeshInstance3D.new()
+	var mmi := preload("res://src/weather/leaf_flight.gd").new()
 	mmi.name = "LeafLitter"
 	mmi.multimesh = mm
 	mmi.material_override = sm

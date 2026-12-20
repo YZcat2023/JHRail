@@ -152,12 +152,15 @@ func roof(w: float, z: float, y: float, rise: float) -> void:
 		box(tile,0,y+rise+.11,mid,span+.13,.2,.24)
 	eaves = PackedVector3Array([Vector3(-span/2,y,edge),Vector3(span/2,y,edge),Vector3(span/2,y,back),Vector3(-span/2,y,back)])
 
+static func floor_count(kind: int) -> int:
+	return 2 if kind in [2,4,5,7,9,10,12] else 1
+
 func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMesh:
 	groups.clear()
 	style = kind
 	var w := width if width>0 else float(WIDTHS[kind])
 	var z := (depth if depth>0 else float(DEPTHS[kind]))/2
-	var floors := 2 if kind in [2,4,5,7,9,10,12] else 1
+	var floors := floor_count(kind)
 	var top := .4+floors*3.1
 	wood = texture(3,'435748' if kind==7 else ('4b3c33' if kind>=8 else '514139'))
 	trim = texture(3,['665045','463325','513731','483324','76392e','65493e','873f40','465b47','4a3930','4f4038','3f4a4f','5a4a3c','4e3b32'][kind])

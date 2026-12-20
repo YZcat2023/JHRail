@@ -47,6 +47,12 @@ static func build_shop(batch: CityBatch, mats: Dictionary, field: TerrainField, 
 	# ---- 主体
 	batch.box(wall_key, wall_mat, CityLayout.to_world3(xf, uc, vc, (body_y0 + body_y1) * 0.5), Vector3(bw, body_y1 - body_y0, depth), CityLayout.basis_yaw(xf), wall_col, wall_uv)
 
+	# 只在无门窗的后墙生长，按原始层数排除高楼，不使用商铺模型的截断值。
+	var back := CityLayout.to_world3(xf, uc, v_back, base_y)
+	var facing := CityLayout.basis_yaw(xf) * Basis(Vector3.UP, PI if side < 0 else 0.0)
+	if sign_parent != null:
+		preload("res://src/scenery/wall_ivy.gd").grow(sign_parent, Transform3D(facing, back), bw, body_h, int(spec.get("floors", 2)), hash([rng.seed, back, "ivy"]), 0.0, 0.0, field)
+
 	# ---- 底层立面（贴面层）
 	var base_col := wall_col.lerp(Color(0.56, 0.55, 0.52), 0.35)
 	_lbox(batch, wall_key, wall_mat, xf, uc, v_front - side * 0.015, base_y + 0.3 + ground_h * 0.5 - 0.1, bw + 0.03, 0.07, ground_h - 0.2, base_col, wall_uv)
