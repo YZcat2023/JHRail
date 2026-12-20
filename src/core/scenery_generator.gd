@@ -136,6 +136,13 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	keep_clear = p_overrides.get("keep_clear", []) if p_overrides.get("keep_clear", []) is Array else []
 	_ensure_meshes()
 	catalog_fingerprint = _fingerprint()
+	if not track.curve.closed:
+		layout_signature = catalog_fingerprint
+		total_instances = 0
+		_pending_catalog_rebuild = false
+		update_streaming(0.0)
+		generated.emit(get_stats())
+		return
 	var n_chunks := maxi(int(ceil(track.length / chunk_len)), 4)
 	chunks.resize(n_chunks)
 	var manual_by_chunk := {}
@@ -232,6 +239,11 @@ func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
 	return rng.randf_range(sr.x, sr.y)
 
 func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_road: bool = false) -> void:
+	if not track.curve.closed and not ignore_road:
+		var p := xf.origin
+		if absf(p.x) < 55 and absf(p.z + 117) < 110: return
+		if absf(p.x) < 140 and absf(p.z - 111) < 110: return
+		if field.distance_to_track(p.x, p.z) < 6.0: return
 	if not ignore_road and road_clearance_query.is_valid():
 		var cat := String((catalog.get(type_id, {}) as Dictionary).get("category", ""))
 		var clr := 13.0 if cat == "building" else (7.5 if cat == "tree" else 3.0)
@@ -268,7 +280,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		if String(catalog[t]["category"]) == "building":
 			houses.append(Vector2(pos.x, pos.z))
 	# 2) 建筑（低概率，随机位置，避开既有建筑）
-	var building_ids := _ids_in_category("building")
+	var building_ids := _ids_in_category("building") if track.curve.closed else []
 	if not building_ids.is_empty() and house_density_scale > 0.01 and rng.randf() < clampf(0.56 * density * house_density_scale, 0.0, 0.95):
 		for b in (1 + (1 if rng.randf() < 0.25 else 0)):
 			var bs := s0 + rng.randf_range(10.0, chunk_len - 10.0)
@@ -387,7 +399,18 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			_add_item(item_map, st, sxf)
 			if _is_deciduous(st):
 				_add_litter_around(litter_xf, litter_custom, rng, sxf, field, st)
+	if not track.curve.closed and ci == 19:
+		_ridge_grove(item_map)
 	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。
+	if not track.curve.closed and ci in [0,29]:
+		var side := -1 if ci == 0 else 1
+		var styles := ["dorm","ochre","gallery","blue","peach"]
+		for j in 7:
+			for row in 2:
+				var id := "old_flat_%s_%d" % [styles[(j+row+ci)%5],(j+row)%2]
+				if catalog.has(id) and catalog[id].has("_mesh"):
+					var pos := Vector3(-273+j*32,0,side*(302-row*36))
+					_add_item(item_map,id,Transform3D(Basis(Vector3.UP,PI if side < 0 else 0),pos),true)
 	var pad_margin := 0.8
 	var pad_blend := 7.0
 	for t in item_map.keys():
@@ -614,6 +637,9 @@ func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMater
 	return sm
 
 func update_streaming(ref_s: float) -> void:
+	if track != null and not track.curve.closed:
+		_stream_line(ref_s)
+		return
 	if track == null or chunks.is_empty():
 		return
 	_last_stream_s = ref_s
@@ -663,3 +689,65 @@ func get_stats() -> Dictionary:
 
 
 
+
+func _stream_line(ref_s: float) -> void:
+	_last_stream_s = ref_s
+	var wanted := track.live_blocks(ref_s)
+	if chunks.size() == wanted.size()*5 and chunks.all(func(c): return wanted.has(c.block)):
+		return
+	var present := {}
+	building_pads.clear()
+	rain_eaves.clear()
+	for c in chunks.duplicate():
+		if wanted.has(c.block):
+			present[c.block] = true
+			continue
+		var lm: ShaderMaterial = c.litter_mat
+		if lm != null:
+			PropMeshFactory.unregister_season_material(lm)
+			PropMeshFactory.unregister_wind_material(lm)
+		c.root.queue_free()
+		chunks.erase(c)
+	for block in wanted:
+		if present.has(block): continue
+		for j in 5:
+			var ci: int = block*5+j
+			var ml := manual_placements.filter(func(m): return floori(float(m.get("s",0))/chunk_len)==ci)
+			var pad_start := building_pads.size()
+			var eaves_start := rain_eaves.size()
+			var c := _generate_chunk(ci,ml)
+			c["pads"] = building_pads.slice(pad_start)
+			c["eaves"] = rain_eaves.slice(eaves_start)
+			c["block"] = block
+			chunks.append(c)
+	building_pads.clear()
+	rain_eaves.clear()
+	for c in chunks:
+		building_pads.append_array(c.pads)
+		rain_eaves.append_array(c.eaves)
+	last_active_chunks = chunks.size()
+	total_instances = 0
+	for c in chunks: total_instances += int(c.count)
+	last_active_instances = total_instances
+
+func _ridge_grove(items: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5710
+	for layer in 2:
+		var pool := []
+		for key in (["cosmo_spruce","cosmo_spruce_b","cosmo_ash"] if layer == 0 else ["cosmo_bush","cosmo_bush_b"]):
+			if catalog.has(key) and catalog[key].has("_mesh"): pool.append(key)
+		if pool.is_empty(): continue
+		var step := 6 if layer == 0 else 4
+		for x in range(-123,124,step):
+			for z in range(10,214,step):
+				var px := x + rng.randf_range(-0.42,0.42)*step
+				var pz := z + rng.randf_range(-0.42,0.42)*step
+				if rng.randf() > density*tree_density_scale*(0.78 if layer == 0 else 0.57): continue
+				if field.natural_height_at(px,pz) < 1.2 or _in_keep_clear(px,pz): continue
+				if absf(px)>69 and minf(absf(pz-120),absf(pz-102)) < 11: continue
+				var h := field.mesh_height_at(px,pz)
+				if h < 0.7 or (field.distance_to_track(px,pz)<8 and h<9): continue
+				var size := rng.randf_range(0.83,1.38)
+				var b := Basis(Vector3.UP, rng.randf()*TAU).scaled(Vector3.ONE*size)
+				_add_item(items,pool[rng.randi()%pool.size()],Transform3D(b,Vector3(px,h-0.17,pz)),true)

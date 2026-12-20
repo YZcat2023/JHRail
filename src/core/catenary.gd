@@ -80,7 +80,7 @@ func _normalized_spans(track: TrackPath, allowed: Array) -> Array:
 	return out
 
 func _build_span(track: TrackPath, span: Vector2, spacing: float) -> int:
-	if absf(span.x) < 0.01 and absf(span.y - track.length) < 0.01:
+	if track.curve.closed and absf(span.x) < 0.01 and absf(span.y - track.length) < 0.01:
 		return _build_closed_loop(track, spacing)
 	var span_len := span.y - span.x
 	var n_spans := maxi(1, int(round(span_len / spacing)))

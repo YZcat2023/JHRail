@@ -124,6 +124,22 @@ static func create_for_route(p_route_id: String, track_length: float) -> JHRailT
 	var doc := JHRailTaskDoc.new()
 	doc.route_id = p_route_id
 	doc.reset_template(track_length)
+	if p_route_id == "qingling":
+		doc.task_id = "qingling_return"
+		doc.name = "青岭线 · 本务回送"
+		doc.briefing = "驾驶韶山1型单机由禾川回送青岭。起动两分钟后，对向单机自青岭发车。"
+		doc.prestart_hint = "确认出站信号，过桥穿隧后在青岭站停车。"
+		doc.checkpoints = [{"name":"禾川站", "s_m":track_length*0.03}, {"name":"青岭站", "s_m":track_length*0.97}]
+		for i in 2:
+			doc.fleet[i].merge({"code":"单5700" if i == 0 else "单5701", "consist":"solo",
+				"start_s":doc.checkpoints[i].s_m, "direction":1 if i == 0 else -1, "start_speed_kmh":0.0}, true)
+		doc.timetable = []
+		for i in 2:
+			for j in 2:
+				var t := doc.start_sec + 120*i + 300*j
+				doc.timetable.append({"train_id":doc.fleet[i].id, "kind":"depart" if j == 0 else "arrive",
+					"cp":j if i == 0 else 1-j, "arr":t, "dep":t, "tol":30.0})
+		doc.objectives[1].params.checkpoint = 1
 	return doc
 
 # ---------------------------------------------------------------- 时间
@@ -432,7 +448,7 @@ func validate(track_length: float) -> Array:
 		issues.append({"level": "error", "text": "必须有且仅有 1 列玩家列车（当前 %d 列）" % players})
 	if ai_n > MAX_AI_TRAINS:
 		issues.append({"level": "error", "text": "AI 列车最多 %d 列" % MAX_AI_TRAINS})
-	if opposite.size() > 0:
+	if opposite.size() > 0 and route_id != "qingling":
 		issues.append({"level": "error", "text": "单线无法会让：反向 AI 列车 %s 与其它列车在同一运营窗口重叠" % "、".join(PackedStringArray(opposite))})
 	# 时刻表逐条
 	for idx in timetable.size():
@@ -468,6 +484,7 @@ func validate(track_length: float) -> Array:
 				issues.append({"level": "warn", "text": "玩家列车 %s 还没有时刻表条目" % String(tr.get("code", ""))})
 			continue
 		evs.sort_custom(func(a, b): return int(a["cp"]) < int(b["cp"]))
+		if int(tr.get("direction",1)) < 0: evs.reverse()
 		var prev_rel := -INF
 		for e in evs:
 			var rel := relative_time(float(e.get("dep", e.get("arr", 0.0))), start_sec)

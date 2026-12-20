@@ -77,6 +77,15 @@ func build_demo(track: TrackPath = null) -> void:
 	## JHRail 1 km 地形上的默认公路网：内环（位于铁路环线内侧）+ 外环 + 4 条与铁路正交的穿心干道
 	## + 12 条断头支路。穿心干道沿铁路法线方向笔直穿过铁路，交叉角严格为 90°。
 	clear()
+	if track != null and not track.curve.closed:
+		for side in [-1,1]:
+			var id := "station_%d_" % side
+			var corners := [Vector2(-298,side*329),Vector2(-56,side*329),Vector2(-56,side*242),Vector2(-298,side*242)]
+			for i in 4:
+				add_node(id+str(i), corners[i])
+			for i in 4:
+				add_edge(id+"street"+str(i), id+str(i), id+str((i+1)%4))
+		return
 	const INNER_R := 120.0
 	const OUTER := 320.0
 	var inner_bounds: Array = []

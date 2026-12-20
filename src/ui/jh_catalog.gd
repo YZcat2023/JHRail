@@ -37,7 +37,7 @@ const ROUTES := [
 		"id": "qingling", "code": "QL-01", "year": "2000.10",
 		"name": "青岭线", "seed": 20001021, "accent": "jade",
 		"tagline": "禾川站 · 青岭站",
-		"description": "从禾川老城驶上跨线桥，沿平畴抵达青岭新城，回程穿过北岭隧道。",
+		"description": "本务回送 · 驾驶 SS1 单机驶离禾川，过桁架桥、穿北岭隧道，在青岭站停车。",
 	},
 ]
 
@@ -88,6 +88,7 @@ static func coordinate_label(route_id: String, track_len: float, s_m: float, dir
 	for i in stops.size():
 		var st_s := float(stops[i]) * track_len
 		var d := absf(wrapf(ss - st_s, -track_len * 0.5, track_len * 0.5))
+		if route_id == "qingling": d = absf(ss-st_s)
 		if d < best_d:
 			best_d = d
 			best_i = i
@@ -120,4 +121,4 @@ static func route_stats(seed_value: int) -> Dictionary:
 	}
 
 static func station_progress(route_id: String) -> Array:
-	return [0.0, 0.5] if route_id == "qingling" else STATION_PROGRESS
+	return [0.03, 0.97] if route_id == "qingling" else STATION_PROGRESS

@@ -203,7 +203,12 @@ func _total_brake_n() -> float:
 			total += clampf(cylinder_ratio() if vh is PoweredVehicle else brake, 0.0, 1.0) * vh.brake_force_n
 	return total
 
-func update(dt: float, limit_kmh: float = INF) -> void:
+## s 是首辆车中心。尽头线在物理积分内截断位移，里程表只计实际走行。
+func terminal_limits(line_length: float) -> Vector2:
+	var nose := consist.vehicles[0].length_m * 0.5
+	return Vector2(train_length_m - nose + 1.0, line_length - nose - 1.0)
+
+func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void:
 	if dt <= 0.0:
 		return
 	if speed_kmh() >= limit_kmh:
@@ -235,6 +240,22 @@ func update(dt: float, limit_kmh: float = INF) -> void:
 		v = limit_kmh / 3.6
 		throttle = 0.0
 	var ds := v * dt
+	if is_finite(line_length):
+		var bounds := terminal_limits(line_length)
+		var remaining := bounds.y-s if travel_sign>0 else s-bounds.x
+		if ds >= remaining:
+			s = bounds.y if travel_sign>0 else bounds.x
+			odometer += maxf(remaining,0)
+			throttle = 0
+			brake = 1
+			emergency = true
+			v = 0
+			slipping = false
+			last_te = 0
+			last_res = 0
+			last_accel = 0
+			last_brake = _total_brake_n()
+			return
 	s += ds * travel_sign
 	odometer += ds
 	last_te = f_te

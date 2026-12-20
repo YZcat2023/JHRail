@@ -96,7 +96,7 @@ func _draw() -> void:
 	var points := _map_points(world_points)
 	var center: Vector2 = _state.get("map_center", size * 0.5)
 	var closed := PackedVector2Array(points)
-	closed.append(points[0])
+	if _state.get("stops", STATION_PROGRESS).size() != 2: closed.append(points[0])
 
 	for sp in _state.get("stops", STATION_PROGRESS):
 		_draw_station_siding(points, center, float(sp), line_scale)

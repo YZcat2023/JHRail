@@ -60,6 +60,7 @@ var _world_loop_length := 1.0
 var _last_geo_points := PackedVector2Array()
 var _last_train_count := 0
 var _last_planned_count := 0
+var _opposing_s := 0.0
 var _last_active_progress := 0.0
 var _active_train_number: String = Consist.DEFAULT_TRAIN_NUMBER
 var _active_car_count := 4
@@ -323,6 +324,7 @@ func set_route_info(info: Dictionary) -> void:
 	queue_redraw()
 
 func update_state(d: Dictionary) -> void:
+	_opposing_s = float(d.get("opposing_s",0.0))
 	_track_length = maxf(float(d.get("track_len", _track_length)), 1.0)
 	_train_s = float(d.get("s", _train_s))
 	_speed_kmh = float(d.get("speed_kmh", _speed_kmh))
@@ -344,7 +346,7 @@ func update_state(d: Dictionary) -> void:
 		queue_redraw()
 
 func _refresh_train_counts() -> void:
-	_last_planned_count = PLANNED_TRAIN_COUNT
+	_last_planned_count = 1 if _route_id == "qingling" else PLANNED_TRAIN_COUNT
 	_last_train_count = _last_planned_count + 1
 
 func get_render_info() -> Dictionary:
@@ -464,6 +466,8 @@ func _planned_progresses() -> PackedFloat32Array:
 	return result
 
 func _planned_records() -> Array:
+	if _route_id == "qingling":
+		return [{"train_number":"单5701","label":"单5701次","car_count":1,"progress":_opposing_s/_track_length,"active":false}]
 	var progresses := _planned_progresses()
 	var out: Array = []
 	for i in mini(progresses.size(), _planned_consists.size()):
@@ -713,7 +717,7 @@ func _draw_metric_cards(area: Rect2) -> void:
 	var cards := [
 		["当前线路 / ROUTE", _route_name, _route_code],
 		["当前列车 / LIVE", _active_train_label(), "SS1 0809 · %.1f km/h" % _speed_kmh],
-		["图定运行 / TIMETABLE", _clock_text, "图定 %d 列 · 10 分钟班距" % PLANNED_TRAIN_COUNT],
+		["图定运行 / TIMETABLE", _clock_text, "对向单机 · 起动后 2 分钟" if _route_id=="qingling" else "图定 %d 列 · 10 分钟班距" % PLANNED_TRAIN_COUNT],
 	]
 	for i in cards.size():
 		var r := Rect2(area.position.x + float(i) * (cw + gap), area.position.y, cw, area.size.y)
@@ -801,7 +805,7 @@ func _draw_side_panel(rect: Rect2) -> void:
 	draw_line(Vector2(x, y), Vector2(right, y), BORDER_COLOR, 1.0)
 	y += 21.0
 	var nums: Array = []
-	for rec in _planned_consists:
+	for rec in _planned_records():
 		var item: Dictionary = rec
 		nums.append("%s次" % String(item["train_number"]))
 	if rect.size.y >= 500.0:
@@ -820,7 +824,7 @@ func _draw_side_panel(rect: Rect2) -> void:
 		y += 22.0
 		draw_string(_body(), Vector2(x, y), "各编组独立车次 · 10 分钟班距", HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
 	elif rect.size.y >= 425.0:
-		draw_string(_body(), Vector2(x, y), "图定 %d 列 · 601–608次" % PLANNED_TRAIN_COUNT, HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
+		draw_string(_body(), Vector2(x, y), "单5701次 · 单机" if _route_id=="qingling" else "图定 %d 列 · 601–608次" % PLANNED_TRAIN_COUNT, HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
 	draw_line(Vector2(x, foot_y - 12.0), Vector2(right, foot_y - 12.0), BORDER_COLOR, 1.0)
 	draw_string(_body(), Vector2(x, foot_y), "运行图时钟  %s" % _clock_text, HORIZONTAL_ALIGNMENT_LEFT, text_w, 12, TEXT_MUTED)
 	draw_string(_body(), Vector2(x, foot_y + 18.0), "滚轮缩放 · 拖拽平移 · 双击复位", HORIZONTAL_ALIGNMENT_LEFT, text_w, 10, TEXT_DIM)

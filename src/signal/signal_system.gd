@@ -38,7 +38,10 @@ func setup(p_track: TrackPath) -> void:
 	trip_count = 0
 	last_trip = {}
 	last_event = {}
-	signalling.configure(track.length, block_count_setting, offset_ratio_setting)
+	if not track.curve.closed:
+		signalling.configure(track.length, 8, 0.36)
+	else:
+		signalling.configure(track.length, block_count_setting, offset_ratio_setting)
 	_build_signal_nodes()
 	_update_visuals(true)
 
@@ -59,7 +62,10 @@ func set_layout(p_block_count: int, p_offset_ratio: float) -> void:
 		signals_root.queue_free()
 	signals_root = null
 	signal_entries.clear()
-	signalling.configure(track.length, block_count_setting, offset_ratio_setting)
+	if not track.curve.closed:
+		signalling.configure(track.length, 8, 0.36)
+	else:
+		signalling.configure(track.length, block_count_setting, offset_ratio_setting)
 	_build_signal_nodes()
 	_update_visuals(true)
 
@@ -155,7 +161,7 @@ func _build_signal_nodes() -> void:
 		group.transform = Transform3D(basis, pos)
 		signals_root.add_child(group)
 
-		var dwarf := i == 0
+		var dwarf := i == 0 and track.curve.closed
 		if dwarf:
 			_add_box(group, Vector3(.55,.76,.52), Vector3(0,ground_local+.33,0), base_mat, "Footing")
 			_add_box(group, Vector3(.44,.36,.24), Vector3(0,.47,-.07), board_mat, "Backboard")

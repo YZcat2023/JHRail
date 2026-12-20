@@ -246,10 +246,9 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	# 给三条内置线路不同的初始地表类型，便于一打开就能看到具体类型的效果
 	match doc.route_id:
 		"qingling":
-			doc.set_city_areas([
-				{"id":"hechuan", "x0":210, "x1":380, "z0":-120, "z1":120, "style":"old_town", "density":1.2},
-				{"id":"qingling", "x0":-386, "x1":-210, "z0":-105, "z1":105, "style":"auto"},
-			])
+			doc.set_accessory_enabled("catenary", true)
+			doc.set_accessory_enabled("fence", true)
+			doc.signal_layout = {"block_count":8, "offset_ratio":0.36}
 		"chengyu_1999":
 			doc.ground["surface_type"] = "alpine"
 			doc.ground["relief_strength"] = 1.35
@@ -268,7 +267,7 @@ static func default_catalog_route() -> Dictionary:
 func build_track(p_track: TrackPath) -> void:
 	if control_points.size() < 3:
 		reset_default_loop()
-	p_track.from_control_points(control_points)
+	p_track.from_control_points(control_points, TrackPath.BASE_Y, route_id == "qingling")
 
 func point_count() -> int:
 	return control_points.size()

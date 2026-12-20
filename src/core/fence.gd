@@ -7,6 +7,7 @@ const TEX := "res://assets/textures/concrete/concrete_"
 var route: TrackPath
 var spans := []
 var fixed_style := 0
+var outer_only := false
 var materials := {}
 var batches := {}
 var sector_styles := {}
@@ -24,7 +25,7 @@ func build(parent: Node3D, track: TrackPath, allowed: Array, concrete: Material,
 		if b - a <= 0.5:
 			continue
 		var n := maxi(1, roundi((b-a)/WIDTH))
-		var closed := absf(b-a-track.length) < 0.01
+		var closed := track.curve.closed and absf(b-a-track.length) < 0.01
 		spans.append([a, (b-a)/n, n, closed])
 		count += 2 * (n if closed else n+1)
 	_materials(concrete, steel)
@@ -84,7 +85,7 @@ func _refresh(_stats := {}) -> void:
 	for child in get_children():
 		child.free()
 	for span in spans:
-		for side in [-1, 1]:
+		for side in ([1] if outer_only else [-1,1]):
 			_span(span, side)
 
 func _choose(fr: Transform3D, pads: Array, field: TerrainField, variant: int) -> int:

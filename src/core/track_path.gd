@@ -27,17 +27,17 @@ var _samples: PackedVector3Array = PackedVector3Array()
 func generate(p_seed: int) -> void:
 	seed_value = p_seed
 	if p_seed == 20001021:
-		# 双站直线各 160 m，两端以半径 190 m 的半圆连接。
 		var points := []
-		for side in [1, -1]:
-			for z in [0, 40, 80]:
-				points.append(Vector2(190, z) * side)
-			for i in range(1, 16):
-				var a := PI * i / 15.0
-				points.append(Vector2(190 * cos(a), 80 + 190 * sin(a)) * side)
-			points.append(Vector2(-190, 40) * side)
-		from_control_points(points)
-		seed_value = p_seed
+		# 四段谷地直线，转弯处半径 120 m，两端独立。
+		for row in 4:
+			var sign_x := 1 if row % 2 == 0 else -1
+			for j in 21:
+				points.append(Vector2(sign_x * (-310 + 31*j), -360 + row*240))
+			if row < 3:
+				for j in range(1, 12):
+					var a := j * PI / 12
+					points.append(Vector2(sign_x * (310 + 120*sin(a)), -240 + row*240 - 120*cos(a)))
+		from_control_points(points, BASE_Y, true)
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = p_seed
@@ -65,10 +65,10 @@ func generate(p_seed: int) -> void:
 	_build_samples()
 
 ## 由用户编辑的闭合控制点多边形重建线形：Catmull-Rom 切线，无随机项。
-func from_control_points(points: Array, y: float = BASE_Y) -> void:
-	seed_value = 0
+func from_control_points(points: Array, y: float = BASE_Y, open_line := false) -> void:
+	seed_value = 20001021 if open_line else 0
 	curve = Curve3D.new()
-	curve.closed = true
+	curve.closed = not open_line
 	curve.bake_interval = 1.0
 	control_points = PackedVector3Array()
 	for raw in points:
@@ -84,6 +84,9 @@ func from_control_points(points: Array, y: float = BASE_Y) -> void:
 	for i in n_ctrl:
 		var prev := control_points[(i - 1 + n_ctrl) % n_ctrl]
 		var nxt := control_points[(i + 1) % n_ctrl]
+		if not curve.closed:
+			if i == 0: prev = control_points[i]*2 - nxt
+			if i == n_ctrl-1: nxt = control_points[i]*2 - prev
 		var tangent := (nxt - prev) / 6.0
 		curve.add_point(control_points[i], -tangent, tangent)
 	length = curve.get_baked_length()
@@ -124,6 +127,7 @@ func _build_samples() -> void:
 		var yaw0 := atan2(t0.x, t0.z)
 		var yaw1 := atan2(t1.x, t1.z)
 		var kappa := wrapf(yaw1 - yaw0, -PI, PI) / ds
+		if not curve.closed and (i == 0 or i >= _n-2): kappa = 0.0
 		_curv[i] = kappa
 		# 平衡超高：按设计速度 25 m/s 计算，限制在 ±0.12 m
 		var cant_m := clampf(kappa * GAUGE * 25.0 * 25.0 / 9.81, -0.12, 0.12)
@@ -167,7 +171,7 @@ func _map_control_points() -> void:
 		var base_s := length * float(best_i) / float(_n)
 		var refine_s := base_s
 		for step_i in range(-16, 17):
-			var s := fposmod(base_s + float(step_i) * 0.25, length)
+			var s := at_distance(base_s + float(step_i) * 0.25)
 			var p := curve.sample_baked(s, true)
 			var d2 := (p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz)
 			if d2 < best_d:
@@ -178,16 +182,23 @@ func _map_control_points() -> void:
 func control_point_offsets() -> PackedFloat32Array:
 	return control_s
 
+func at_distance(s: float) -> float:
+	return fposmod(s,length) if curve.closed else clampf(s, 0, length)
+
+func line_offset(s: float) -> float:
+	# 洞口渐变为两座单线洞，明线中心距 6.4 m。
+	return 6.4 + 11.6 * (1.0 - smoothstep(112.0, 270.0, absf(s - (length*0.5 + 498.5))))
+
 func sample_transform(s: float) -> Transform3D:
-	var u := fposmod(s, length)
+	var u := at_distance(s)
 	var p := curve.sample_baked(u, true)
-	var p_prev := curve.sample_baked(fposmod(u - 2.0, length), true)
-	var p_next := curve.sample_baked(fposmod(u + 2.0, length), true)
+	var p_prev := curve.sample_baked(at_distance(u - 2.0), true)
+	var p_next := curve.sample_baked(at_distance(u + 2.0), true)
 	var fwd := (p_next - p_prev).normalized()
 	if fwd.length() < 0.5:
 		fwd = Vector3.FORWARD
 	var f := u / length * float(_n)
-	var i0 := int(floor(f)) % _n
+	var i0 := mini(int(floor(f)), _n-1)
 	var i1 := (i0 + 1) % _n
 	var a: float = f - floor(f)
 	var roll := lerp_angle(_cant[i0], _cant[i1], a)
@@ -205,15 +216,21 @@ func offset_transform(s: float, lateral: float, height: float = 0.0) -> Transfor
 	return xf
 
 func curvature_at(s: float) -> float:
-	var u := fposmod(s, length)
+	var u := at_distance(s)
 	var f := u / length * float(_n)
-	var i0 := int(floor(f)) % _n
+	var i0 := mini(int(floor(f)), _n-1)
 	var i1 := (i0 + 1) % _n
 	return lerpf(_curv[i0], _curv[i1], f - floor(f))
 
 
 
 func ballast_radius_at(s: float) -> float:
-	var f := fposmod(s, length) * _n / length - 0.5
+	var f := at_distance(s) * _n / length - 0.5
 	var i := floori(f)
 	return lerpf(ballast_radius[posmod(i, _n)], ballast_radius[(i+1)%_n], smoothstep(0.0, 1.0, f-i))
+
+func live_blocks(s: float) -> Array:
+	var u := clampf(6.0*s/length,0.0,5.99999)
+	var i := floori(u)
+	var neighbor := i + (1 if u-i >= 0.5 else -1)
+	return [i,neighbor] if neighbor >= 0 and neighbor < 6 else [i]

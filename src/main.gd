@@ -174,7 +174,7 @@ func _parse_args() -> void:
 	initial_weather = String(args.get("weather", "partly_cloudy"))
 	initial_time = float(args.get("time", "10.5"))
 	time_scale_override = float(args.get("time-scale", "-1"))
-	consist_preset = String(args.get("consist", "passenger"))
+	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "passenger"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
 	grass_preset = String(args.get("grass", str(_prefs.get("grass_preset", GrassField.DEFAULT_QUALITY)))).to_lower()
 	traffic_count = int(args.get("traffic", "34"))
@@ -262,7 +262,8 @@ func _build_world() -> void:
 	rural_utilities.name = "RuralUtilities"
 	add_child(rural_utilities)
 
-	train_sim = TrainSim.new(Consist.by_preset(consist_preset))
+	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
+	if not track.curve.closed: train_sim.s = track.length*0.03
 	var cls := train_sim.classification()
 	print("[train] 车次 %s | 编组: %s | 共 %d 辆: 可动车辆 %d · 拖车 %d | 总重 %.0f t | 长 %.1f m" % [String(cls["train_number_label"]), consist_preset, int(cls["vehicle_count"]), int(cls["motored_count"]), int(cls["trailer_count"]), float(cls["total_mass_t"]), float(cls["train_length_m"])])
 	train_node = TrainNode.new()
@@ -317,6 +318,7 @@ func _pedestrian_seed() -> int:
 
 func _setup_plugins() -> void:
 	plugin_api = PluginAPI.new()
+	plugin_api.view_host = self
 	plugin_api.scenery = scenery
 	plugin_api.grass = grass
 	plugin_api.weather_model = weather_model
@@ -417,7 +419,7 @@ func _build_roads() -> void:
 	road_system.setup(field, traffic_count, traffic_seed)
 
 func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
-	if current_route_id == "qingling" and absf(absf(x) - 197.0) < 10.0 + clearance and absf(z) < 46.0:
+	if current_route_id == "qingling" and _reserved_line(x,z,clearance):
 		return true
 	if road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance):
 		return true
@@ -426,7 +428,7 @@ func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
 func _road_mask_only(x: float, z: float) -> float:
-	if current_route_id == "qingling" and absf(absf(x) - 197.0) < 10.0 and absf(z) < 46.0:
+	if current_route_id == "qingling" and _reserved_line(x,z,0):
 		return 0.0
 	var m := 1.0
 	if road_system != null and is_instance_valid(road_system):
@@ -628,8 +630,11 @@ func _on_route_requested(route_id: String, seed_value: int) -> void:
 func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if track == null or field == null:
 		return
+	var was_return := current_route_id == "qingling"
 	current_route_id = route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
 	current_route_doc = null
+	if was_return or current_route_id == "qingling":
+		current_task_doc = null
 	if current_task_doc != null:
 		current_task_doc.route_id = current_route_id
 	track_seed = seed_value
@@ -662,6 +667,15 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
+	if not track.curve.closed:
+		train_sim.s = track.length*0.03
+		if track_nodes.has("stream"): track_nodes.stream.restart()
+	if was_return or not track.curve.closed:
+		consist_preset = "solo" if not track.curve.closed else String(args.get("consist", "passenger"))
+		train_sim.set_consist(Consist.single_ss1("单5700") if not track.curve.closed else Consist.by_preset(consist_preset))
+		train_node.trailer_visual.setup(track, train_sim.consist)
+		train_node._dress_trailer_visual(train_node.trailer_visual)
+		cam_rig.handle_consist_changed()
 	train_node.clear_detached_cuts()
 	train_node.set_track(track)
 	if signal_system != null:
@@ -1031,6 +1045,9 @@ func _on_train_reset_requested() -> void:
 	if weather != null and weather.impacts != null:
 		weather.impacts.refresh_vehicles()
 	train_sim.reset()
+	if not track.curve.closed:
+		train_sim.s = track.length*0.03
+		if track_nodes.has("stream"): track_nodes.stream.restart()
 	if signal_system != null:
 		signal_system.set_parked_segments([])
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
@@ -1114,6 +1131,7 @@ func _hud_data() -> Dictionary:
 		"active_chunks": int(st["active_chunks"]), "chunks": int(st["chunks"]),
 		"plugins_on": plugins.enabled_count(), "plugins_valid": plugins.valid_count(), "plugins_total": plugins.plugins.size(),
 		"fps": _fps_measured, "camera": CameraRig.MODE_NAMES[cam_rig.mode], "track_len": track.length, "s": train_sim.s,
+		"opposing_s":track_nodes.stream.ai_s if track_nodes.has("stream") else 0.0,
 		"model_mode": String(train_node.model_info.get("mode", "-")),
 		"train_number": String(cls["train_number"]), "train_number_label": String(cls["train_number_label"]),
 		"vehicle_count": int(cls["vehicle_count"]), "motored_count": int(cls["motored_count"]), "trailer_count": int(cls["trailer_count"]),
@@ -1147,7 +1165,9 @@ func _process(delta: float) -> void:
 			train_sim.emergency = true
 		var prev_head := train_sim.s
 		var guided := signal_system != null and signal_system.guide_limit_active(prev_head)
-		train_sim.update(step, BlockSignalling.GUIDE_KMH if guided else INF)
+		train_sim.update(step, BlockSignalling.GUIDE_KMH if guided else INF, INF if track.curve.closed else track.length)
+		if track_nodes.has("stream"):
+			track_nodes.stream.advance(train_sim,step)
 		var detached_events: Array = train_node.step_detached(step)
 		if not detached_events.is_empty():
 			couple_events.append_array(detached_events)
@@ -1336,7 +1356,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_camera_mode_requested(CameraRig.Mode.CHASE)
 					get_viewport().set_input_as_handled()
 			KEY_T:
-				weather_model.time_scale = 0.0 if weather_model.time_scale > 0.05 else 0.4
+				weather_model.time_scale = 0.0 if weather_model.time_scale > 0.0 else 1.0 / 3600.0
 				print("[ui] time_scale=", weather_model.time_scale)
 			KEY_BRACKETLEFT:
 				weather_model.cycle(-1)
@@ -1989,6 +2009,9 @@ func get_or_create_task_doc() -> JHRailTaskDoc:
 		if String(current_task_doc.route_id) != current_route_id:
 			current_task_doc.route_id = current_route_id
 		return current_task_doc
+	if current_route_id == "qingling":
+		current_task_doc = JHRailTaskDoc.create_for_route(current_route_id, track.length)
+		return current_task_doc
 	if JHRailTaskDoc.has_saved("morning_first"):
 		var saved := JHRailTaskDoc.load_saved("morning_first")
 		if saved != null:
@@ -2248,6 +2271,9 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 		snow_field.reset_for_track(track, field)
 	if train_sim != null:
 		train_sim.reset()
+		if not track.curve.closed:
+			train_sim.s = track.length*0.03
+			if track_nodes.has("stream"): track_nodes.stream.restart()
 	if train_node != null:
 		train_node.clear_detached_cuts()
 		train_node.set_track(track)
@@ -2355,6 +2381,7 @@ func _rebuild_tunnels() -> void:
 	tunnels = null
 	if track == null or field == null:
 		return
+	if not track.curve.closed: return
 	var res := TunnelGenerator.build(track, field, {"plaque_text": _tunnel_plaque_text()})
 	tunnels = res["root"] as Node3D
 	add_child(tunnels)
@@ -2476,6 +2503,11 @@ func _city_build_and_wet() -> void:
 		pedestrians.rebuild()
 
 func _prepare_city_from_saved_route() -> void:
+	if current_route_id == "qingling":
+		if is_instance_valid(city_system):
+			city_system.queue_free()
+			city_system = null
+		return
 	# 开局 / 切换线路：按当前线路已保存文档里的城市区域规划并生成；没有文档或没有区域就清空。
 	_ensure_city_system()
 	if field == null:
@@ -2496,6 +2528,7 @@ func _prepare_city_from_saved_route() -> void:
 
 ## 编辑器「城市」页实时预览 / 保存后重建：只在 doc.city 划定的矩形区域内生成随机城市。
 func apply_editor_city(doc: JHRailRouteDoc) -> void:
+	if current_route_id == "qingling": return
 	if doc == null or field == null:
 		return
 	current_route_doc = doc
@@ -2538,7 +2571,7 @@ func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow
 	weather_model.set_manual("wind", clampf(wind_pct / 100.0, 0.0, 1.0))
 	weather_model.set_snow_thickness_m(scm / 100.0)
 	weather_model.set_snow_cover(clampf(scm / 26.0, 0.0, 1.0))
-	weather_model.time_scale = 0.012 * maxf(time_flow_x, 0.0)
+	weather_model.time_scale = maxf(time_flow_x, 0.0) / 3600.0
 	if terrain != null:
 		terrain.set_season(s)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
@@ -2625,3 +2658,6 @@ func _run_editor_capture(kind: String) -> void:
 			await _wait_frames(4)
 		await _wait_frames(30)
 		await _save_capture_png("editor_route_%s" % String(tab))
+
+func _reserved_line(x: float, z: float, margin: float) -> bool:
+	return (x > -318-margin and x < -42+margin and absf(z)>230-margin) or (absf(x)<55+margin and absf(z+117)<110+margin) or field.distance_to_track(x,z)<5.5+margin

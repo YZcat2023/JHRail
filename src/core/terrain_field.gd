@@ -125,6 +125,10 @@ func _build_layers() -> void:
 
 func _detect_tunnel_spans() -> void:
 	tunnel_spans.clear()
+	if track != null and not track.curve.closed:
+		var mid := track.length*0.5 + 498.5
+		tunnel_spans.append({"s0":mid-80, "s1":mid+80, "length":160.0})
+		return
 	if track == null or track.length <= 1.0 or _layers.is_empty():
 		return
 	var step := 2.0
@@ -358,7 +362,7 @@ func _bilinear(arr: PackedFloat32Array, x: float, z: float) -> float:
 func natural_height_at(x: float, z: float) -> float:
 	if seed_value == 20001021 + 17:
 		# 南岸平畴，北侧山脊只在回程弧顶跨越铁路。
-		var ridge := Vector2(x / 108.0, (z + 269.0) / 92.0).length()
+		var ridge := Vector2(x / 128.0, (z - 111.0) / 108.0).length()
 		return 31.0 * (1.0 - smoothstep(0.0, 1.0, ridge))
 	var h := 0.0
 	for layer in _layers:
@@ -370,6 +374,14 @@ func natural_height_at(x: float, z: float) -> float:
 ## - 自然地面高于轨面时（山体挖方）按 1:CUT_RUN_PER_RISE 形成工程切坡，直到与自然坡面相交；
 ## - 自然地面低于轨面时（填方）沿用原平滑过渡带。
 func _corridor_height(hn: float, x: float, z: float) -> float:
+	if track != null and not track.curve.closed:
+		if absf(z + 117) < 106:
+			return -8.0 * (1.0 - smoothstep(36, 50, absf(x))) * (1.0 - smoothstep(75, 105, absf(z+117)))
+		if absf(z-111) < 110 and absf(x) < 135:
+			var lateral := minf(absf(z-120), absf(z-102))
+			var portal := 1.0 - smoothstep(79, 82, absf(x))
+			return hn * maxf(portal, smoothstep(7.6, 26, lateral))
+
 	var d := distance_to_track(x, z)
 	var base_h := hn
 	if d <= FLAT_RADIUS:
@@ -582,7 +594,12 @@ func in_bounds(x: float, z: float, margin: float = 0.0) -> bool:
 	return absf(x) <= HALF - margin and absf(z) <= HALF - margin
 
 func distance_to_track(x: float, z: float) -> float:
-	return _bilinear(_track_dist, x, z)
+	var d := _bilinear(_track_dist, x, z)
+	if track != null and not track.curve.closed and d < 25:
+		var u := _nearest_track_s(x,z)
+		var p := track.point_at(u, -track.line_offset(u))
+		return minf(d, Vector2(p.x-x,p.z-z).length())
+	return d
 
 # ---------------------------------------------------------------- 建筑地基约束
 func add_pad(x: float, z: float, y: float, radius: float, blend: float = 7.0) -> void:

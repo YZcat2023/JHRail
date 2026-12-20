@@ -90,3 +90,38 @@ func get_train_speed_kmh() -> float:
 
 func write_log(msg: String) -> void:
 	logs.append("[%s] %s" % [current_plugin_id, msg])
+
+## 仅返回游戏内当前驾驶相机的三维画面，不包含桌面、HUD 或文件写入。
+var view_host: Node
+var _render_busy := false
+
+func capture_driver_view(size := Vector2i(640,360)) -> Dictionary:
+	if size.x < 1 or size.y < 1:
+		return {"error":ERR_INVALID_PARAMETER}
+	if _render_busy: return {"error":ERR_BUSY}
+	if not is_instance_valid(view_host) or not view_host.is_inside_tree() or DisplayServer.get_name()=="headless":
+		return {"error":ERR_UNAVAILABLE}
+	var cam := view_host.get_viewport().get_camera_3d()
+	if cam == null or not cam.current or train_sim == null: return {"error":ERR_UNAVAILABLE}
+	if absf(cam.global_basis.z.y)>0.84: return {"error":ERR_UNAVAILABLE}
+	_render_busy = true
+	var vp := SubViewport.new()
+	vp.size = size
+	vp.world_3d = cam.get_world_3d()
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	view_host.add_child(vp)
+	var eye := Camera3D.new()
+	vp.add_child(eye)
+	eye.global_transform = cam.global_transform
+	eye.set_perspective(cam.fov, cam.near, cam.far)
+	eye.cull_mask = cam.cull_mask
+	eye.environment = cam.environment
+	eye.current = true
+	var at_s := train_sim.s
+	await RenderingServer.frame_post_draw
+	_render_busy = false
+	if not is_instance_valid(vp): return {"error":ERR_UNAVAILABLE}
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	if img == null or img.is_empty() or img.get_size() != size: return {"error":ERR_CANT_ACQUIRE_RESOURCE}
+	return {"error":OK, "image":img, "s_m":at_s}

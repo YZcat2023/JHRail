@@ -39,7 +39,7 @@ static func _build(track: TrackPath, top: float, base: float, shell: bool) -> Ar
 	var stride := offsets.size() * 2
 	for i in range(steps + 1):
 		var t := float(i) / steps
-		var s := track.length * t if i < steps else 0.0
+		var s := track.length * t if i < steps or not track.curve.closed else 0.0
 		var fr := track.sample_transform(s)
 		var radius := track.ballast_radius_at(s)
 		var right := fr.basis.x.slide(Vector3.UP).normalized()

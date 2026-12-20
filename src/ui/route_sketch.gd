@@ -111,9 +111,9 @@ func _draw() -> void:
 		rail_a.append(base[k] + nrm * 2.1)
 		rail_b.append(base[k] - nrm * 2.1)
 	var closed := PackedVector2Array(base)
-	closed.append(base[0])
-	rail_a.append(rail_a[0])
-	rail_b.append(rail_b[0])
+	if path.curve.closed: closed.append(base[0])
+	if path.curve.closed: rail_a.append(rail_a[0])
+	if path.curve.closed: rail_b.append(rail_b[0])
 	# 道床底影 + 双轨 + 轨枕
 	draw_polyline(closed, Color(bg_color.lightened(0.26), 0.55), 5.2, true)
 	draw_polyline(rail_a, line_color, 1.25, true)
