@@ -29,6 +29,9 @@ void vertex() {
 	v_t = UV.y;
 	v_part = UV2.x;
 	vec3 root = MODEL_MATRIX[3].xyz;
+	// 以整株根部为锚点，远景由地表冠层接替，避免稀疏的大叶片悬在田面上。
+	float retreat = smoothstep(31.0, 65.0, distance(root.xz, CAMERA_POSITION_WORLD.xz));
+	VERTEX = mix(VERTEX, root, retreat);
 	v_root = root.xz;
 	vec2 wd = normalize(wind_dir + vec2(0.0001, 0.0));
 	vec2 side = vec2(-wd.y, wd.x);

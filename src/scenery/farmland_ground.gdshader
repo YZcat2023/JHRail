@@ -158,14 +158,26 @@ void fragment() {
 	bump += vec2(clods.x, -clods.y) * 0.82 * (1.0 - smoothstep(5.0, 24.0, dist));
 	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(bump.x, 0.0, bump.y) * dry);
 	vec4 canopy = field_canopy[owner];
-	float cover = smoothstep(0.12, 0.90, canopy.a) * dry;
-	float shade = clamp(0.36 + 0.58 * mid + 0.46 * micro + 0.52 * (broad - 0.5), 0.24, 1.26);
+	// 单行不足一像素时保留成组垄带；在田界处也按屏幕足迹滤波。
+	float footprint = fwidth(across);
+	float bed_width = spacing * max(3.0, ceil(2.4 / spacing));
+	float bed_phase = (across + wobble) / bed_width;
+	float bed = cos(6.2831853 * bed_phase) * (1.0 - smoothstep(0.16, 0.52, footprint / bed_width));
+	float vigor = smoothstep(0.0, 1.0, canopy.a);
+	float cover = vigor * (1.0 - flood);
+	float shade = clamp(0.65 + 0.34 * (mid - 0.5) + 0.46 * (broad - 0.5)
+		+ 0.09 * bed + 0.24 * (ridge - 0.5), 0.29, 1.05);
 	col *= 1.0 - cover * ridge * 0.38;
-	col = mix(col, canopy.rgb * shade, cover * (0.08 + 0.79 * smoothstep(9.0, 31.0, dist)));
+	float takeover = smoothstep(10.0, 43.0, dist);
+	float planted = mix(0.08, 0.94, takeover) * cover;
+	planted *= mix(1.0, 0.52 + 0.40 * ridge, paddy);
+	col = mix(col, canopy.rgb * shade, planted);
+	water_mix *= 1.0 - planted;
 
 	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
 	float bund_w = 0.78;
-	float bund = 1.0 - step(bund_w, boundary);
+	float edge_px = max(0.02, 0.5 * fwidth(boundary));
+	float bund = clamp((bund_w + edge_px - boundary) / (2.0 * edge_px), 0.0, min(1.0, bund_w / edge_px));
 	vec3 bund_col = vec3(0.052, 0.042, 0.028) * (0.78 + 0.42 * broad + 0.16 * (micro - 0.5));
 	float grass = smoothstep(0.55, 0.82, fbm(p * 0.26 + 31.0)) * (1.0 - max(paddy, flood * 0.65) * 0.75);
 	bund_col = mix(bund_col, vec3(0.050, 0.085, 0.032), grass * 0.50);
