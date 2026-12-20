@@ -43,6 +43,25 @@ static func _wood(st: SurfaceTool, a: Vector3, b: Vector3, r0: float, r1: float)
 			st.set_normal(n)
 			st.add_vertex(a + n * r0 if corner < 2 else b + n * r1)
 
+# 从同一个分叉点延伸连续木质枝段，端点也是下一级枝条的起点。
+static func _limb(st: SurfaceTool, start: Vector3, end: Vector3, r0: float, r1: float, noise: FastNoiseLite, phase: float) -> void:
+	var count := maxi(3, ceili(start.distance_to(end) / 0.065))
+	var last := start
+	var radius := r0
+	var curve := noise.get_noise_2d(phase, 1.8)
+	var curl := noise.get_noise_2d(phase, 3.2)
+	for i in range(1, count + 1):
+		var t := float(i) / count
+		var point := start.lerp(end, t)
+		var bow := sin(PI * t) * minf(0.18, 0.27 * start.distance_to(end))
+		point.x += bow * (curve + 0.52 * curl * cos(PI * t))
+		point.z += absf(bow) * 0.13
+		var next := lerpf(r0, r1, t)
+		var overlap := (point - last).normalized() * radius * 0.18
+		_wood(st, last - overlap, point + overlap, radius, next)
+		last = point
+		radius = next
+
 static func grow(parent: Node3D, frame: Transform3D, width: float, height: float, floors: int, key: int, ground_y := 0.0, plinth := 0.0, terrain: TerrainField = null, roof := Vector2.ZERO) -> void:
 	if floors < 0 or floors > MAX_FLOORS or height > 20.0 or width < 1.0 or height < 0.8:
 		return
@@ -72,8 +91,11 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 	var mount := frame
 	if hang:
 		mount = frame * Transform3D(Basis(Vector3.UP, PI), Vector3(0,0,-0.19))
-	for i in 3:
+	var trunk_x := root + 0.16 * reach * drift.get_noise_2d(1.7, 4.9)
+	for i in (1 if mature else 3):
 		var x := clampf(root + (i - 1) * reach * 0.54 + rng.randf_range(-0.19,0.19) * reach, -limit, limit)
+		if mature:
+			x = trunk_x
 		var y := ground_y
 		if terrain != null:
 			var world := frame * Vector3(x, 0, 0.09)
@@ -83,6 +105,27 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 		var neck := Vector3(x + bend, minf(y + 0.10, 0.02), plinth + 0.032)
 		var lip := Vector3(x - bend * 0.45, 0.034, plinth + 0.024)
 		var fork := Vector3(x, 0.095, 0.018)
+		if mature:
+			var scale := minf(1.0, height / 3.2)
+			var radius := 0.042 + 0.037 * scale
+			toe.x = neck.x + bend * 0.35
+			lip.x = neck.x - bend * 0.5
+			neck.z = plinth + radius
+			lip.z = plinth + radius * 0.85
+			var crown := Vector3(x + bend, minf(height * 0.16, 0.72), radius * 0.83)
+			_limb(stems, toe, neck, radius * 1.4, radius, drift, 3.0)
+			_limb(stems, neck, lip, radius, radius * 0.88, drift, 7.0)
+			_limb(stems, lip, crown, radius * 0.88, radius * 0.70, drift, 11.0)
+			for arm in 3:
+				var spread := (arm - 1) * reach
+				var joint := Vector3(x + spread * 0.21 + rng.randf_range(-0.09,0.09), crown.y + minf(height * rng.randf_range(0.09,0.19), 1.1), 0.046)
+				_limb(stems, crown, joint, radius * 0.57, radius * 0.39, drift, 20.0 + arm)
+				for twig in 3:
+					var target := (arm * 3 + twig - 4) * reach / 4.0
+					var end := Vector3(lerpf(x, target, rng.randf_range(0.43,0.63)), joint.y + minf(height * rng.randf_range(0.08,0.16), 0.94), 0.029)
+					_limb(stems, joint, end, radius * 0.32, 0.013, drift, 31.0 + arm * 3 + twig)
+					forks.append(end)
+			continue
 		_wood(stems, toe, neck, 0.035, 0.024)
 		_wood(stems, toe + Vector3(0.19 + bend, 0, -0.035), neck, 0.014, 0.009)
 		var knee := neck.lerp(lip, 0.55) + Vector3(rng.randf_range(-0.075,0.075),0,0.005)
@@ -99,17 +142,23 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 		var phase := rng.randf() * TAU
 		var foot := clampf(root + span * 0.96 + rng.randf_range(-0.13, 0.13), -limit, limit)
 		var base := forks[clampi(roundi((foot - root) / (reach * 0.54)) + 1, 0, 2)]
+		if mature:
+			base = forks[clampi(roundi(foot / reach * 4.0) + 4, 0, 8)]
 		var last := base
-		var steps := ceili((high + absf(foot - base.x)) / 0.105)
+		var steps := ceili((high - base.y + absf(foot - base.x)) / 0.105)
 		var spread := rng.randf_range(0.42, 1.35)
 		for j in range(1, steps + 1):
 			var t := float(j) / steps
 			var y := lerpf(base.y, high, t)
-			var x := lerpf(base.x, foot, smoothstep(0.0, spread, y))
-			x += smoothstep(0.0, 0.56, y) * (0.82 * drift.get_noise_2d(phase * 13.0, y) + 0.48 * drift.get_noise_2d(foot, y * 0.7))
+			var progress := smoothstep(0.0, spread, y - base.y)
+			if mature:
+				progress = smoothstep(0.0, 0.74 * spread, t)
+			var x := lerpf(base.x, foot, progress)
+			x += smoothstep(0.0, 0.56, y - base.y) * (0.82 * drift.get_noise_2d(phase * 13.0, y) + 0.48 * drift.get_noise_2d(foot, y * 0.7))
 			var tip := Vector3(clampf(x, -limit, limit), y, 0.018)
-			if y < 0.68:
-				_wood(stems, last, tip, 0.012 - y * 0.008, 0.011 - y * 0.008)
+			if y - base.y < 0.68:
+				var radius := 0.013 - (y - base.y) * 0.008
+				_wood(stems, last, tip, radius, radius - 0.001)
 			var strip := Vector3(0.009, 0, 0)
 			for v: Vector3 in [last-strip, tip-strip, tip+strip, last-strip, tip+strip, last+strip]:
 				stems.set_normal(Vector3.BACK)
