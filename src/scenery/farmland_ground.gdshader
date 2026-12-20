@@ -12,6 +12,8 @@ uniform vec2 field_centers[96];
 uniform vec2 field_rows[96];
 uniform vec3 field_colors[96];
 uniform vec4 field_canopy[96];
+uniform float field_height[96];
+instance uniform bool is_canopy = false;
 uniform float field_state[96];
 uniform float field_row_spacing[96];
 uniform float season = 1.0;
@@ -58,20 +60,7 @@ vec2 field_warp(vec2 p) {
 	);
 }
 
-void vertex() {
-	farm_up = (MODEL_NORMAL_MATRIX * NORMAL).y;
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-
-void fragment() {
-	vec2 p = world_pos.xz;
-	vec2 uv = (p - mask_rect.xy) / mask_rect.zw;
-	if (uv != clamp(uv, vec2(0.0), vec2(1.0))) { discard; }
-	float mask = texture(farm_mask, uv).r;
-	if (mask < 0.5) { discard; }
-	// 梯田网格顶点色：1=台面，<1=梯壁/田埂（普通地表网格无顶点色 → COLOR=白 → bund_v=0）。
-	float bund_v = clamp(1.0 - COLOR.r, 0.0, 1.0);
-
+int field_at(vec2 p, out float boundary) {
 	vec2 q = p + field_warp(p);
 	float d1 = 1.0e9;
 	float d2 = 1.0e9;
@@ -98,7 +87,30 @@ void fragment() {
 			}
 		}
 	}
-	float boundary = sqrt(d2) - sqrt(d1);
+	boundary = sqrt(d2) - sqrt(d1);
+	return owner;
+}
+
+void vertex() {
+	farm_up = (MODEL_NORMAL_MATRIX * NORMAL).y;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (is_canopy) {
+		float edge_distance;
+		int id = field_at(world_pos.xz, edge_distance);
+		float rise = smoothstep(14.0, 42.0, distance(CAMERA_POSITION_WORLD.xz, world_pos.xz));
+		VERTEX.y += field_height[id] * rise;
+	}
+}
+
+void fragment() {
+	vec2 p = world_pos.xz;
+	vec2 uv = (p - mask_rect.xy) / mask_rect.zw;
+	if (uv != clamp(uv, vec2(0.0), vec2(1.0))) { discard; }
+	float mask = texture(farm_mask, uv).r;
+	if (mask < 0.5) { discard; }
+	float bund_v = clamp(1.0 - COLOR.r, 0.0, 1.0);
+	float boundary;
+	int owner = field_at(p, boundary);
 	float state = field_state[owner];
 	vec2 row = field_rows[owner];
 	float spacing = max(field_row_spacing[owner], 0.18);
@@ -120,7 +132,6 @@ void fragment() {
 	vec2 width = vec2(0.69, 0.42) + 0.12 * (mid - 0.5);
 	vec2 banks = clamp((width + pixel - bank_dist) / (2.0 * pixel), vec2(0.0), min(vec2(1.0), width / pixel));
 	float ditch = clamp((0.26 + pixel.x - bank_dist.x) / (2.0 * pixel.x), 0.0, min(1.0, 0.26 / pixel.x));
-	float plot_seed = hash21(floor(plot) + field_centers[owner]);
 	float wobble = spacing * (0.09 * sin(along * 0.31) + 0.07 * (mid - 0.5));
 	float wave = 0.5 + 0.5 * cos((across + wobble) * 6.2831853 / spacing);
 	float lod = clamp(fwidth(across) / spacing * 1.7, 0.0, 1.0);
@@ -176,15 +187,17 @@ void fragment() {
 	float bed = cos(6.2831853 * bed_phase) * (1.0 - smoothstep(0.16, 0.52, footprint / bed_width));
 	float vigor = smoothstep(0.0, 1.0, canopy.a);
 	float cover = vigor * (1.0 - flood);
-	float shade = clamp(0.36 + 0.24 * (mid - 0.5) + 0.27 * (broad - 0.5)
-		+ 0.032 * bed + 0.16 * (ridge - 0.5), 0.15, 0.68);
-	canopy.rgb *= mix(vec3(0.53, 0.77, 1.15), vec3(1.17, 1.04, 0.84), plot_seed);
+	float shade = 0.94 + 0.20 * (mid - 0.5) + 0.10 * sin(p.x * 0.11 + p.y * 0.07)
+		+ 0.032 * bed + 0.16 * (ridge - 0.5);
 	col *= 1.0 - cover * ridge * 0.38;
-	float takeover = smoothstep(8.0, 35.0, dist + 9.0 * (broad - 0.5));
-	float planted = mix(0.08, 0.94, takeover) * cover;
-	planted *= mix(1.0, 0.52 + 0.40 * ridge, paddy);
-	col = mix(col, canopy.rgb * shade, planted);
-	water_mix *= 1.0 - planted;
+	if (is_canopy) {
+		if (dist <= 14.0 || canopy.a <= 0.02 || bund_v > 0.1 || mask < 0.68 ||
+				boundary < 1.30 || bank_dist.x < 0.75 || bank_dist.y < 0.48) { discard; }
+		float density = smoothstep(14.0, 37.0, dist) * mix(0.48, 1.0, vigor);
+		if (micro > density + 0.24 * (ridge - 0.5)) { discard; }
+		col = canopy.rgb * shade;
+		water_mix = 0.0;
+	}
 
 	// 田埂：共享曲边上覆一条压实土/草埂；干田偏土色，水田偏深湿土。
 	float bund_w = 0.78;
@@ -216,7 +229,7 @@ void fragment() {
 	}
 	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
 	float w = clamp(wetness, 0.0, 1.0);
-	col *= mix(1.0, 0.67, w * (1.0 - paddy * 0.6));
+	col *= is_canopy ? mix(1.0, 0.74, w * 0.62) : mix(1.0, 0.67, w * (1.0 - paddy * 0.6));
 	float winter = step(2.5, season);
 	col = mix(col, col * vec3(0.90, 0.92, 0.96), winter * 0.32);
 	col = mix(col, vec3(0.68, 0.74, 0.82), clamp(frost, 0.0, 1.0) * 0.18);

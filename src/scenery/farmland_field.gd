@@ -459,6 +459,51 @@ func _update_field_counts() -> void:
 			n += 1
 	_field_active_current = n
 
+var _part_areas := {}
+
+func _lod0_tint(key: String) -> Color:
+	var mat: ShaderMaterial = _crop_mats[key]
+	if not _part_areas.has(key):
+		var mesh: ArrayMesh = _crop_meshes[key][0]
+		var arrays := mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var parts: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var areas := {}
+		for j in range(0, vertices.size() if indices.is_empty() else indices.size(), 3):
+			var a := j if indices.is_empty() else indices[j]
+			var b := j+1 if indices.is_empty() else indices[j+1]
+			var c := j+2 if indices.is_empty() else indices[j+2]
+			var part := roundi(parts[a].x)
+			var area := (vertices[b]-vertices[a]).cross(vertices[c]-vertices[a]).length()
+			areas[part] = areas.get(part, 0.0) + area
+		_part_areas[key] = areas
+	var ripe := float(mat.get_shader_parameter("ripe"))
+	var bloom := float(mat.get_shader_parameter("bloom"))
+	var fruit := float(mat.get_shader_parameter("fruit"))
+	var mature: Color = mat.get_shader_parameter("mature_color").srgb_to_linear()
+	var leaf: Color = mat.get_shader_parameter("leaf_color").srgb_to_linear().lerp(mature, ripe * 0.74)
+	var total := 0.0
+	var result := Color(0,0,0,0)
+	for id in _part_areas[key]:
+		var weight := float(_part_areas[key][id])
+		var part := int(id)
+		if part >= 7:
+			weight *= bloom * 0.31
+			part = 3 if part == 7 else part - 7
+		elif (part == 1 and bloom < 0.35) or (part == 2 and fruit < 0.25):
+			continue
+		var tint := leaf
+		match part:
+			1: tint = mat.get_shader_parameter("flower_color").srgb_to_linear() * Color.WHITE.lerp(Color(0.75,0.68,0.48), ripe * 0.5)
+			2: tint = mat.get_shader_parameter("fruit_color").srgb_to_linear().lerp(mature, maxf(0, (ripe - 0.55) * 0.45))
+			3: tint = mat.get_shader_parameter("stem_color").srgb_to_linear().lerp(mature * 0.72, ripe * 0.48)
+			5: tint = leaf.lerp(Color(0.38,0.51,0.16), 0.35)
+			6: tint *= 0.91
+		result += tint * weight
+		total += weight
+	return result / total if total > 0.0 else leaf
+
 func _update_ground_state() -> void:
 	if _ground_mat == null or fields.is_empty():
 		return
@@ -466,13 +511,24 @@ func _update_ground_state() -> void:
 	states.resize(CAP)
 	var canopy := PackedVector4Array()
 	canopy.resize(CAP)
+	var heights := PackedFloat32Array()
+	heights.resize(CAP)
+	var colors := {}
 	for i in fields.size():
 		states[i] = _field_state(i)
 		var crop: Dictionary = Catalog.CROPS[int(fields[i]["crop_idx"])]
-		var leaf := Catalog.color3(crop["leaf"]).srgb_to_linear()
-		var mature := Catalog.color3(crop["mature"]).srgb_to_linear()
-		var tint := leaf.lerp(mature, Catalog.season_value(crop, "ripe", maxi(_season, 0)))
-		canopy[i] = Vector4(tint.r, tint.g, tint.b, _field_stage(i))
+		var key := String(crop.id)
+		if key == "rice":
+			key += "@" + String(fields[i].rice_method)
+		var stage := _field_stage(i)
+		if stage <= 0.02 or not _crop_mats.has(key):
+			continue
+		if not colors.has(key):
+			colors[key] = _lod0_tint(key)
+		var tint: Color = colors[key]
+		canopy[i] = Vector4(tint.r, tint.g, tint.b, stage)
+		heights[i] = _crop_meshes[key][0].get_aabb().size.y * (0.48 + 0.52 * stage) * 0.78
+	_ground_mat.set_shader_parameter("field_height", heights)
 	_ground_mat.set_shader_parameter("field_canopy", canopy)
 	_ground_mat.set_shader_parameter("field_state", states)
 
@@ -580,7 +636,18 @@ func _build_ground() -> void:
 	_ground_mesh_instance.mesh = mesh
 	_ground_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ground_mesh_instance)
+	_attach_canopy(_ground_mesh_instance)
 	_last_ground_ms = float(Time.get_ticks_msec() - t0)
+
+func _attach_canopy(base: MeshInstance3D) -> void:
+	var layer := MeshInstance3D.new()
+	layer.name = "DistantCanopy"
+	layer.mesh = base.mesh
+	layer.material_override = _ground_mat
+	layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	layer.extra_cull_margin = 5.0
+	base.add_child(layer)
+	layer.set_instance_shader_parameter("is_canopy", true)
 
 func _apply_ground_static_uniforms() -> void:
 	if _ground_mat == null:
@@ -802,6 +869,7 @@ func _build_terraces() -> void:
 		mi.name = "TerraceHill_%d" % owner
 		mi.mesh = mesh
 		mi.material_override = _ground_mat
+		_attach_canopy(mi)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		_terrace_nodes.append(mi)
@@ -882,6 +950,7 @@ func _build_crop_nodes() -> void:
 	_crop_nodes.clear()
 	_crop_mats.clear()
 	_crop_meshes.clear()
+	_part_areas.clear()
 	_crop_tris.clear()
 	_node_crop.clear()
 	_node_method.clear()
@@ -935,6 +1004,7 @@ func _build_crop_nodes() -> void:
 			_node_crop[key] = id
 			_node_method[key] = suf.trim_prefix("@")
 	_apply_crop_season()
+	_update_ground_state()
 
 func _hash01(a: int, b: int, salt: int = 0) -> float:
 	var n: int = (a * 374761393 + b * 668265263 + salt * 1442695041 + base_seed * 1274126177) & 0x7fffffff
