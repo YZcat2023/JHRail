@@ -19,7 +19,6 @@ var _title_label: Label
 var _subtitle_label: Label
 var _seed_label: Label
 var _pause_btn: Button
-var _reseed_btn: Button
 var _close_btn: Button
 var _event_label: Label
 var _live_labels: Dictionary = {}
@@ -170,7 +169,7 @@ func _build_ui() -> void:
 	title_box.add_child(_title_label)
 	_subtitle_label = _label("7 个地理区域 · 10 个常见物种 · 丰度按生境/季节抽样 · 每只鸟按权重随机选择动作", 12, COL_MUTED)
 	title_box.add_child(_subtitle_label)
-	_seed_label = _label("种子 —", 12, COL_GOLD)
+	_seed_label = _label("观察中", 12, COL_GOLD)
 	_seed_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_seed_label)
 	_pause_btn = _make_button("暂停飞鸟", 13)
@@ -178,12 +177,6 @@ func _build_ui() -> void:
 	_pause_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_pause_btn.pressed.connect(_on_pause_pressed)
 	header.add_child(_pause_btn)
-	_reseed_btn = _make_button("重掷随机", 13)
-	_reseed_btn.custom_minimum_size = Vector2(104, 38)
-	_reseed_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_reseed_btn.tooltip_text = "换一套随机种子重新抽样：个体数、位置与动作都会跟着变"
-	_reseed_btn.pressed.connect(_on_reseed_pressed)
-	header.add_child(_reseed_btn)
 	_close_btn = _make_button("✕  返回驾驶", 13, true)
 	_close_btn.custom_minimum_size = Vector2(134, 38)
 	_close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -425,7 +418,7 @@ func refresh_header() -> void:
 	if system == null:
 		return
 	_refresh_season_labels()
-	var seed_txt := "种子 %d" % int(system.seed_value)
+	var seed_txt := "观察中"
 	_seed_label.text = seed_txt + ("  ·  已暂停" if system.paused else "")
 	_pause_btn.text = "继续飞行" if system.paused else "暂停飞鸟"
 	if system.events.is_empty():
@@ -466,11 +459,6 @@ func _on_pause_pressed() -> void:
 	system.paused = not system.paused
 	refresh_header()
 
-func _on_reseed_pressed() -> void:
-	if system == null:
-		return
-	system.reseed_random()
-	refresh_now()
 
 func _join_marks(raw) -> String:
 	var out := ""

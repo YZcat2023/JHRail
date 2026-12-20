@@ -356,6 +356,10 @@ func _bilinear(arr: PackedFloat32Array, x: float, z: float) -> float:
 
 ## 纯自然起伏（不含轨道走廊与建筑地基约束）。
 func natural_height_at(x: float, z: float) -> float:
+	if seed_value == 20001021 + 17:
+		# 南岸平畴，北侧山脊只在回程弧顶跨越铁路。
+		var ridge := Vector2(x / 108.0, (z + 269.0) / 92.0).length()
+		return 31.0 * (1.0 - smoothstep(0.0, 1.0, ridge))
 	var h := 0.0
 	for layer in _layers:
 		h += (layer[0] as FastNoiseLite).get_noise_2d(x, z) * float(layer[1])

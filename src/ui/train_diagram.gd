@@ -448,9 +448,7 @@ func _rebuild_track() -> void:
 	_last_active_progress = float(fposmod(_train_s / _track_length, 1.0))
 
 func _station_names() -> Array:
-	if STATION_SETS.has(_route_id):
-		return STATION_SETS[_route_id]
-	return ["起点站", "东环站", "南环站", "西环站"]
+	return JHCatalog.station_names(_route_id)
 
 func _planned_progresses() -> PackedFloat32Array:
 	var result := PackedFloat32Array()
@@ -566,6 +564,7 @@ func _sync_viewport_state() -> void:
 		"pan": _pan,
 		"zoom": _zoom,
 		"station_names": _station_names(),
+		"stops": JHCatalog.station_progress(_route_id),
 		"track_length": _track_length,
 		"active_train": {
 			"progress": _last_active_progress,
@@ -712,7 +711,7 @@ func _draw_metric_cards(area: Rect2) -> void:
 	var gap := 10.0
 	var cw := (area.size.x - gap * 2.0) / 3.0
 	var cards := [
-		["当前线路 / ROUTE", _route_name, "%s · SEED %d" % [_route_code, _seed_value]],
+		["当前线路 / ROUTE", _route_name, _route_code],
 		["当前列车 / LIVE", _active_train_label(), "SS1 0809 · %.1f km/h" % _speed_kmh],
 		["图定运行 / TIMETABLE", _clock_text, "图定 %d 列 · 10 分钟班距" % PLANNED_TRAIN_COUNT],
 	]

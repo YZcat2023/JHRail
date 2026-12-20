@@ -110,6 +110,10 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 			if raw_fence is Array:
 				fence_spans = raw_fence
 	# 隧道区间内不立接触网支柱/围栏，洞内由隧道生成器铺设刚性接触网。
+	if track.seed_value == 20001021:
+		_build_station_pair(root, track)
+		var mid := track.length * 0.5
+		fence_spans = _subtract_spans(fence_spans, [Vector2(0, 46), Vector2(mid - 46, mid + 46), Vector2(track.length - 46, track.length)], track.length)
 	var tunnel_blocked := _normalize_tunnel_blocks(options.get("tunnel_spans", []), track.length)
 	if not tunnel_blocked.is_empty():
 		cat_spans = _subtract_spans(cat_spans, tunnel_blocked, track.length)
@@ -371,3 +375,47 @@ static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_sca
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+static func _build_station_pair(root: Node3D, track: TrackPath) -> void:
+	const Kit = preload("res://plugins/old_station/kit.gd")
+	var deck: Mesh = Kit.new().build("deck")
+	var hall: Mesh = Kit.new().build("hall")
+	for i in 2:
+		var station := Node3D.new()
+		station.name = JHCatalog.station_names("qingling")[i]
+		root.add_child(station)
+		var xf := track.sample_transform(track.length * 0.5 * i)
+		station.position = xf.origin - Vector3.UP * TrackPath.BASE_Y
+		station.rotation.y = -PI / 2 if i == 0 else PI / 2
+		# 站台面比轨顶高 0.5 m，站房门槛接站台，实体基础落到地面。
+		var base := MeshInstance3D.new()
+		var block := BoxMesh.new()
+		block.size = Vector3(83.96, 0.64, 5.9)
+		base.mesh = block
+		base.position = Vector3(0, 0.32, -5.3)
+		var concrete := StandardMaterial3D.new()
+		concrete.albedo_color = Color("81786c")
+		base.material_override = concrete
+		station.add_child(base)
+		var footing := MeshInstance3D.new()
+		var slab := BoxMesh.new()
+		slab.size = Vector3(21, 1.27, 5.4)
+		footing.mesh = slab
+		footing.position = Vector3(0, 0.635, -11)
+		footing.material_override = concrete
+		station.add_child(footing)
+		for j in 14:
+			var tile := MeshInstance3D.new()
+			tile.mesh = deck
+			tile.position = Vector3((j - 6.5) * 6, 0.775, -5.3)
+			station.add_child(tile)
+		var building := MeshInstance3D.new()
+		building.mesh = hall
+		building.position = Vector3(0, 1.27, -10.85)
+		station.add_child(building)
+		var sign := Label3D.new()
+		sign.text = station.name
+		sign.font_size = 96
+		sign.pixel_size = 0.008
+		sign.position = Vector3(0, 5.32, -4.39)
+		station.add_child(sign)

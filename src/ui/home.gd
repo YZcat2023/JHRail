@@ -6,7 +6,7 @@ extends CanvasLayer
 ## - 所有卡片、按钮、开关与车辆页控件都使用圆角灰色毛玻璃底面。
 
 const PAGE_META := {
-	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度与随机种子。"},
+	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度。"},
 	"vehicles": {"title": "车辆", "subtitle": "查看本务机车与编组；车辆控制采用圆角灰色磨砂玻璃控件。"},
 	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
@@ -764,7 +764,6 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	sv.add_child(stats)
 	stats.add_child(_make_info_block("线路长度", "%.2f" % (float(info.get("length", 0.0)) / 1000.0), "km"))
 	stats.add_child(_make_info_block("最小曲线半径", "%.0f" % float(info.get("min_radius", 0.0)), "m"))
-	stats.add_child(_make_info_block("随机种子", str(int(info.get("seed", 0))), "", 168.0))
 	stats.add_child(_make_info_block("景物密度", "%.2f" % float(info.get("density", 1.0)), "×", 128.0))
 
 	var list_title := _make_label("环线列表", 14, COL_MUTED)
@@ -787,7 +786,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		lv.add_theme_constant_override("separation", 1)
 		row.add_child(lv)
 		lv.add_child(_make_label(String(r["name"]), 19, COL_TEXT, true))
-		lv.add_child(_make_label("%s · %s · 种子 %d" % [String(r["code"]), String(r["year"]), seed_value], 13, COL_MUTED))
+		lv.add_child(_make_label("%s · %s" % [String(r["code"]), String(r["year"])], 13, COL_MUTED))
 		var btn := _make_glass_button("正在运行" if is_current else "切换线路", "route", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
 		btn.set_active(is_current)
 		btn.disabled = is_current
@@ -807,7 +806,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	etv.add_theme_constant_override("separation", 3)
 	ev.add_child(etv)
 	etv.add_child(_make_label("环线景物", 16, COL_TEXT, true))
-	etv.add_child(_make_label("景物种子 %d · 密度 %.2f×；调整只重建当前环线的景物。" % [int(info.get("scenery_seed", 0)), float(info.get("density", 1.0))], 12, COL_MUTED, false, false, true))
+	etv.add_child(_make_label("密度 %.2f×；调整只重建当前环线的景物。" % [float(info.get("density", 1.0))], 12, COL_MUTED, false, false, true))
 	var ebtns := _make_flow(10.0, 8.0)
 	ev.add_child(ebtns)
 	var minus := _make_glass_button("密度 −", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
@@ -816,9 +815,6 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	var plus := _make_glass_button("密度 +", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
 	plus.pressed.connect(_on_density_step.bind(0.1))
 	ebtns.add_child(plus)
-	var reseed := _make_glass_button("重掷种子", "", 108.0, 40.0, LOOK_BTN, 13, 16, 10.0)
-	reseed.pressed.connect(_on_reseed_scenery)
-	ebtns.add_child(reseed)
 
 func _on_route_selected(route_id: String, seed_value: int) -> void:
 	if main_ref == null:
@@ -846,13 +842,6 @@ func _on_density_step(delta: float) -> void:
 	notice = "景物密度已调整为 %.2f×" % nxt
 	_build_page()
 
-func _on_reseed_scenery() -> void:
-	if main_ref == null:
-		return
-	if main_ref.has_method("_on_reseed_scenery_requested"):
-		main_ref._on_reseed_scenery_requested()
-	notice = "景物种子已重掷。"
-	_build_page()
 
 
 # ---------------- 车辆页 ----------------

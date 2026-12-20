@@ -26,6 +26,19 @@ var _samples: PackedVector3Array = PackedVector3Array()
 
 func generate(p_seed: int) -> void:
 	seed_value = p_seed
+	if p_seed == 20001021:
+		# 双站直线各 160 m，两端以半径 190 m 的半圆连接。
+		var points := []
+		for side in [1, -1]:
+			for z in [0, 40, 80]:
+				points.append(Vector2(190, z) * side)
+			for i in range(1, 16):
+				var a := PI * i / 15.0
+				points.append(Vector2(190 * cos(a), 80 + 190 * sin(a)) * side)
+			points.append(Vector2(-190, 40) * side)
+		from_control_points(points)
+		seed_value = p_seed
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = p_seed
 	curve = Curve3D.new()

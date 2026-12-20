@@ -1703,7 +1703,7 @@ func _fill_city_side() -> void:
 	var intro := _make_section(right, "只在框内生成", "按住左键在左侧平面图上拖出矩形，就只在这个矩形里随机生成 1990s–2000s 旧城商铺街或建筑工地：逐块压模方砖人行道（含破损/翘砖/缺砖）、临街商铺、运行时参数化随机招牌（虚构店名 + 000-xxxx 虚构号段）。不会越出矩形。")
 	intro.add_child(JHRailEditorKit.make_label(fonts, "矩形最小 18 m × 18 m；亮线是铁路线路，城市会自动避开铁路与公路。", 11, JHRailEditorKit.COL_FAINT, false, true))
 
-	var list_sec := _make_section(right, "已划定的城市区域（%d）" % areas.size(), "点「选中」或直接在画布上点矩形，可调整风格、密度或重掷外观。")
+	var list_sec := _make_section(right, "已划定的城市区域（%d）" % areas.size(), "点「选中」或直接在画布上点矩形，可调整风格和密度。")
 	if areas.is_empty():
 		list_sec.add_child(JHRailEditorKit.make_label(fonts, "还没有区域：在左侧画布上拖一个矩形试试。", 12, JHRailEditorKit.COL_MUTED, false, true))
 	for i in areas.size():
@@ -1730,14 +1730,12 @@ func _fill_city_side() -> void:
 		_make_dropdown(row2, style_opts, String(cur.get("style", "auto")), func(value: String): _on_city_style(value), 200)
 		_add_slider(sel_sec, "建筑密度", 0.4, 1.6, 0.05, float(cur.get("density", 1.0)), "%.2f ×", func(v: float): _on_city_density(v))
 		var btn_row := JHRailEditorKit.make_hbox(sel_sec, 8)
-		var reseed_btn := _make_pill(btn_row, "重掷外观", false, func(): _on_city_reseed())
-		reseed_btn.custom_minimum_size = Vector2(108, 30)
 		var del_btn := _make_pill(btn_row, "删除区域", false, func(): _on_city_delete())
 		del_btn.custom_minimum_size = Vector2(108, 30)
 	else:
 		sel_sec.add_child(JHRailEditorKit.make_label(fonts, "先在画布上点一个矩形，或拖出一个新矩形。", 12, JHRailEditorKit.COL_MUTED, false, true))
 
-	var act_sec := _make_section(right, "生成", "改完风格 / 密度 / 重掷后会自动重建；也可以手动立即生成。")
+	var act_sec := _make_section(right, "生成", "改完风格 / 密度后会自动重建；也可以手动立即生成。")
 	var apply_btn := _make_pill(act_sec, "立即生成 / 应用", true, func(): _preview_city())
 	apply_btn.custom_minimum_size = Vector2(150, 32)
 
@@ -1779,15 +1777,6 @@ func _on_city_density(v: float) -> void:
 	_city_dirty = true
 	_city_change_ms = Time.get_ticks_msec()
 
-func _on_city_reseed() -> void:
-	var areas := _city_area_list()
-	if selected_city < 0 or selected_city >= areas.size():
-		return
-	var v := int(Time.get_ticks_usec() ^ (randi() & 0x7fffffff)) & 0x7fffffff
-	(areas[selected_city] as Dictionary)["variant"] = v if v != 0 else 1
-	_sync_city_to_doc()
-	_fill_city_side()
-	_preview_city()
 
 func _on_city_delete() -> void:
 	var areas := _city_area_list()

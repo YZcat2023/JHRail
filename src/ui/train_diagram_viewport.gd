@@ -98,7 +98,7 @@ func _draw() -> void:
 	var closed := PackedVector2Array(points)
 	closed.append(points[0])
 
-	for sp in STATION_PROGRESS:
+	for sp in _state.get("stops", STATION_PROGRESS):
 		_draw_station_siding(points, center, float(sp), line_scale)
 	# 线路只画一层纯蓝色，不加发光、亮芯或描边。
 	draw_polyline(closed, RAIL_BLUE, 5.2 * line_scale, true)
@@ -188,8 +188,9 @@ func _draw_stations(points: PackedVector2Array, center: Vector2, zoom: float) ->
 	var names: Array = _state.get("station_names", [])
 	var track_length := float(_state.get("track_length", 1.0))
 	var marker_scale := clampf(sqrt(zoom), 1.0, 2.1)
-	for i in STATION_PROGRESS.size():
-		var p: float = float(STATION_PROGRESS[i])
+	var stops: Array = _state.get("stops", STATION_PROGRESS)
+	for i in stops.size():
+		var p: float = float(stops[i])
 		var s := _sample_track(points, p)
 		var pos: Vector2 = s["pos"]
 		if not Rect2(Vector2.ZERO, size).grow(10.0).has_point(pos):

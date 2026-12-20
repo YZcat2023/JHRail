@@ -144,9 +144,6 @@ func _draw() -> void:
 		var fs := 9 if h >= 96.0 else 8
 		var title := "TRACK PLAN / %s" % ("ACTIVE" if active else "PRESET")
 		draw_string(f, Vector2(pad_x - 8.0, 13.0 if h >= 96.0 else 10.5), title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, muted_color)
-		var seed_txt := "SEED %d" % seed_value
-		var tw := f.get_string_size(seed_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		draw_string(f, Vector2(w - tw - 12.0, 13.0 if h >= 96.0 else 10.5), seed_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, muted_color)
 		if h >= 96.0:
 			var bottom_y := h - 7.0
 			var len_txt := "L %.0f m  /  Rmin %.0f m" % [path.length, path.min_radius]

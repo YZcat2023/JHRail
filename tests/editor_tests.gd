@@ -458,8 +458,8 @@ func _test_route_editor_ui() -> void:
 	ok(String((ed.doc.city["areas"][0] as Dictionary)["style"]) == "construction", "城市风格可改为建筑工地（整片工地）")
 	var v_before := int((ed.doc.city["areas"][0] as Dictionary)["variant"])
 	ed.selected_city = 0
-	ed._on_city_reseed()
-	ok(int((ed.doc.city["areas"][0] as Dictionary)["variant"]) != v_before, "重掷外观会更新区域随机变体号")
+	ed._on_city_density(1.1)
+	ok(int((ed.doc.city["areas"][0] as Dictionary)["variant"]) == v_before, "调节密度保持区域变体不变")
 	ed._on_city_delete()
 	ok(ed.doc.city["areas"].is_empty(), "可删除选中城市区域")
 	# 环境解耦

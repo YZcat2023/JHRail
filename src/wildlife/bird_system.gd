@@ -152,7 +152,7 @@ func generate_world(p_enable_ui: bool = true) -> void:
 		_arrange_flocks(rid, counts)
 	_refresh_tree_perch_stats()
 	_stats_printed = true
-	print("[birds] 飞鸟系统就绪 | %s | 种子 %d | 区域 %d | 物种 %d | 个体 %d | 树栖点 %d | 随机状态机(季节/晨昏权重×随机时长×随机目标)" % [BirdCatalog.season_name(season), seed_value, BirdCatalog.REGION_ORDER.size(), by_species.size(), agents.size(), _tree_perch_count])
+	print("[birds] 飞鸟系统就绪 | %s | 区域 %d | 物种 %d | 个体 %d | 树栖点 %d | 随机状态机(季节/晨昏权重×随机时长×随机目标)" % [BirdCatalog.season_name(season), BirdCatalog.REGION_ORDER.size(), by_species.size(), agents.size(), _tree_perch_count])
 	if _enable_ui:
 		_ensure_guide_ui()
 		if _guide != null:
@@ -194,7 +194,7 @@ func generate_custom(p_defs: Array, p_seed_value: int, p_floor_y: float = 0.0, p
 				node.rotation.y = float(pi) * 1.7 + float(seed_value % 17) * 0.31
 				_perch_root.add_child(node)
 				an["variant"] = pi
-	print("[birds] 自定义展台就绪 | 种子 %d | 区域 %d | 个体 %d" % [seed_value, p_defs.size(), agents.size()])
+	print("[birds] 自定义展台就绪 | 区域 %d | 个体 %d" % [p_defs.size(), agents.size()])
 
 ## 让 7 个区域的巡飞带沿整条环线首尾相接：每个区段至少覆盖到相邻区中心的中点，
 ## 避免列车跑过半程却一段无鸟；目录里的 span_half 作为最小半长保留。

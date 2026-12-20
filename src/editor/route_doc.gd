@@ -245,6 +245,11 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 		doc.reset_default_loop()
 	# 给三条内置线路不同的初始地表类型，便于一打开就能看到具体类型的效果
 	match doc.route_id:
+		"qingling":
+			doc.set_city_areas([
+				{"id":"hechuan", "x0":210, "x1":380, "z0":-120, "z1":120, "style":"old_town", "density":1.2},
+				{"id":"qingling", "x0":-386, "x1":-210, "z0":-105, "z1":105, "style":"auto"},
+			])
 		"chengyu_1999":
 			doc.ground["surface_type"] = "alpine"
 			doc.ground["relief_strength"] = 1.35

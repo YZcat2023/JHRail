@@ -33,6 +33,12 @@ const ROUTES := [
 		"tagline": "海风蓝与银白车身的南方晨光线",
 		"description": "轻快舒缓的南方晨光线路，适合晴天、阵雨与黄昏长时间巡航。",
 	},
+	{
+		"id": "qingling", "code": "QL-01", "year": "2000.10",
+		"name": "青岭线", "seed": 20001021, "accent": "jade",
+		"tagline": "禾川站 · 青岭站",
+		"description": "从禾川老城驶上跨线桥，沿平畴抵达青岭新城，回程穿过北岭隧道。",
+	},
 ]
 
 const VEHICLE := {
@@ -61,6 +67,7 @@ const CAMERA_MODES := [
 
 const STATION_PROGRESS := [0.005, 0.255, 0.505, 0.755]
 const STATION_SETS := {
+	"qingling": ["禾川站", "青岭站"],
 	"jinghu_2000": ["千禧站", "春晓站", "长河站", "望江站"],
 	"chengyu_1999": ["渝州站", "山城站", "嘉陵站", "朝天站"],
 	"guangnan_2001": ["晨光站", "海风站", "银湾站", "南国站"],
@@ -77,8 +84,9 @@ static func coordinate_label(route_id: String, track_len: float, s_m: float, dir
 	var ss := fposmod(s_m, maxf(track_len, 1.0))
 	var best_i := 0
 	var best_d := INF
-	for i in STATION_PROGRESS.size():
-		var st_s := float(STATION_PROGRESS[i]) * track_len
+	var stops := station_progress(route_id)
+	for i in stops.size():
+		var st_s := float(stops[i]) * track_len
 		var d := absf(wrapf(ss - st_s, -track_len * 0.5, track_len * 0.5))
 		if d < best_d:
 			best_d = d
@@ -110,3 +118,6 @@ static func route_stats(seed_value: int) -> Dictionary:
 		"max_cant_deg": rad_to_deg(path.max_cant),
 		"control_points": path.control_points.duplicate(),
 	}
+
+static func station_progress(route_id: String) -> Array:
+	return [0.0, 0.5] if route_id == "qingling" else STATION_PROGRESS

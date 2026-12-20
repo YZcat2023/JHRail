@@ -157,7 +157,7 @@ func _test_hud_and_mods() -> void:
 	await process_frame
 	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and hud.pages.has("plugins"), "设置中心包含 线路 / 车辆 / 插件管理 三页")
 	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and hud.nav_buttons.has("plugins"), "侧栏三个导航入口就绪")
-	ok(hud.route_cards.size() == 3, "线路页提供 3 张预设线卡")
+	ok(hud.route_cards.size() == JHCatalog.ROUTES.size(), "线路页覆盖全部预设线")
 
 	# 驾驶菜单：半透明液态玻璃按钮 + 首页同款弹出菜单
 	ok(hud.menu_button is JHRailHomeWidgets.GlassButton and hud.menu_button.visible and hud.get("btn_center") == null and hud.get("btn_plugins") == null, "右上角改为单个半透明液态玻璃菜单按钮，旧插件/控制中心按钮已移除")
@@ -205,7 +205,7 @@ func _test_hud_and_mods() -> void:
 	ok(routed.size() == 1 and String(routed[0]["id"]) == "chengyu_1999" and int(routed[0]["seed"]) == 19991220, "点按线路卡发出正确 route_requested")
 
 	hud.set_scenery_info(123456, 1.0, 1000, 500)
-	ok(hud.scenery_seed_label.text.contains("123456") and hud.scenery_total_label.text.contains("500"), "set_scenery_info 写入种子/实例数")
+	ok(not hud.scenery_total_label.text.contains("123456") and hud.scenery_total_label.text.contains("500"), "set_scenery_info 只显示实例数")
 	var live_density: Array = []
 	hud.scenery_density_changed.connect(func(v: float) -> void: live_density.append(v))
 	hud._step_density(0.1)
@@ -215,7 +215,7 @@ func _test_hud_and_mods() -> void:
 	await create_timer(0.28).timeout
 	ok(live_density.size() == 2 and approx(float(live_density[1]), 0.85, 0.001), "滑杆拖动后防抖发出 0.85")
 	hud.update_hud({"speed_kmh": 42.0, "seed": 999, "total_instances": 777, "active_instances": 321, "track_len": 1000.0})
-	ok(hud.scenery_seed_label.text.contains("999") and hud.scenery_total_label.text.contains("777") and hud.scenery_total_label.text.contains("321"), "运行中 update_hud 持续刷新景物统计")
+	ok(not hud.scenery_total_label.text.contains("999") and hud.scenery_total_label.text.contains("777") and hud.scenery_total_label.text.contains("321"), "运行中 update_hud 持续刷新景物统计")
 
 	print("\n[signal_ui] 信号页、常驻卡片与事件转发")
 	ok(hud.pages.has("signals") and hud.nav_buttons.has("signals") and hud.signal_widget != null and hud.signal_panel != null, "设置中心包含信号页、侧栏入口、HUD 信号卡与信号面板")
@@ -870,7 +870,7 @@ func _test_main_integration() -> void:
 	ok(main.current_scenery_seed == expected_sc and int(main.scenery.get_stats()["total_instances"]) > 0, "切换后景物按线路确定性种子重生成")
 	ok(approx(main.train_sim.s, 0.0, 0.001) and approx(main.train_sim.v, 0.0, 0.001), "切换线路后列车回段清零")
 	ok(main.hud.route_hero_name.text == "成渝·山城探索线" and main.hud.route_hero_code.text.contains("19991220"), "HUD 线路 Hero 同步更新")
-	ok(main.hud.scenery_seed_label.text.contains(str(expected_sc)), "HUD 景物种子实时同步")
+	ok(not main.hud.route_metric_values.has("seed"), "HUD 只展示线路指标")
 	ok(int(main.hud.train_diagram.get_render_info()["seed"]) == 19991220 and String(main.hud.train_diagram.get_render_info()["route_id"]) == "chengyu_1999", "线路切换后运行图蓝色线路按新种子重算")
 	var main_diag: Dictionary = main.hud.train_diagram.get_render_info()
 	ok(main.train_sim.consist.train_number == "559" and String(main_diag["train_number_label"]) == "559次" and int(main_diag["active_car_count"]) == main.train_sim.consist.vehicles.size() and (main_diag["trains"] as Array).size() == JHRailTrainDiagram.PLANNED_TRAIN_COUNT + 1, "主场景编组的 559次车次与 4 节车厢同步进入运行图")

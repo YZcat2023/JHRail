@@ -7,7 +7,6 @@ extends CanvasLayer
 
 signal route_requested(route_id: String, seed_value: int)
 signal scenery_density_changed(density: float)
-signal reseed_scenery_requested
 signal camera_cycle_requested
 signal train_reset_requested
 signal horn_requested
@@ -24,7 +23,7 @@ const PAGE_META := {
 	"routes": {
 		"kicker": "CONTROL CONSOLE / 01",
 		"title": "线路",
-		"subtitle": "选择世纪环线，调整景物密度与随机种子。",
+		"subtitle": "选择世纪环线，调整景物密度。",
 	},
 	"signals": {
 		"kicker": "CONTROL CONSOLE / 02",
@@ -132,7 +131,6 @@ var density_slider: HSlider
 var density_value_label: Label
 var density_minus_btn: Button
 var density_plus_btn: Button
-var scenery_seed_label: Label
 var scenery_total_label: Label
 var route_extra_slot: VBoxContainer
 var _density_dirty := false
@@ -1132,8 +1130,7 @@ func update_hud(d: Dictionary) -> void:
 			(vehicle_live_values[key] as Label).text = String(live[key])
 	if consist_summary_label != null and d.has("motored_count"):
 		consist_summary_label.text = "编组分类 · 可动车辆 %d 辆 + 拖车 %d 辆 · 共 %d 辆 · 总重 %.0f t" % [int(d.get("motored_count", 0)), int(d.get("trailer_count", 0)), int(d.get("vehicle_count", 0)), float(d.get("total_mass_t", 0.0))]
-	if d.has("seed") and scenery_seed_label != null:
-		scenery_seed_label.text = "景物种子 %d" % int(d["seed"])
+	if scenery_total_label != null:
 		if d.has("total_instances"):
 			var total_i := int(d["total_instances"])
 			if d.has("active_instances"):
@@ -1371,7 +1368,7 @@ func _build_sidebar(parent: HBoxContainer) -> void:
 	nav_v.add_theme_constant_override("separation", 6)
 	v.add_child(nav_v)
 	var nav_defs := [
-		["routes", "01", "线路", "区段 · 景物 · 种子"],
+		["routes", "01", "线路", "区段 · 景物"],
 		["signals", "02", "信号", "闭塞 · 信号机 · 断丝"],
 		["vehicles", "03", "车辆", "机车 · 环绕 · 触屏"],
 		["plugins", "04", "插件管理", "内容插件 · 界面风格"],
@@ -1513,7 +1510,7 @@ func _build_route_page() -> ScrollContainer:
 	top.add_theme_constant_override("separation", 9)
 	hv.add_child(top)
 	top.add_child(_make_pill("当前线路", "card_jade", "jade"))
-	route_hero_code = _make_label("JH-2000 · 2000.12 · SEED 20261215", 12, "text_muted", "mono")
+	route_hero_code = _make_label("JH-2000 · 2000.12", 12, "text_muted", "mono")
 	route_hero_code.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(route_hero_code)
 	route_hero_name = _make_label("京沪·千禧试验线", 26, "text", "display")
@@ -1526,7 +1523,6 @@ func _build_route_page() -> ScrollContainer:
 	_add_route_metric(metrics, "length", "线路长度")
 	_add_route_metric(metrics, "radius", "最小曲线半径")
 	_add_route_metric(metrics, "cant", "最大超高")
-	_add_route_metric(metrics, "seed", "线路种子")
 	route_hero_sketch = JHRailRouteSketch.new()
 	route_hero_sketch.custom_minimum_size = Vector2(238.0, 130.0)
 	route_hero_sketch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1536,7 +1532,7 @@ func _build_route_page() -> ScrollContainer:
 	sec_row.add_theme_constant_override("separation", 10)
 	body.add_child(sec_row)
 	sec_row.add_child(_make_label("预设环线", 18, "text", "display"))
-	var sec_pill := _make_pill("3 条 · 固定种子可复现", "paper_alt", "text_muted")
+	var sec_pill := _make_pill("%d 条线路" % JHCatalog.ROUTES.size(), "paper_alt", "text_muted")
 	sec_row.add_child(sec_pill)
 	var sec_sp := Control.new()
 	sec_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1597,7 +1593,7 @@ func _build_route_page() -> ScrollContainer:
 	sl.add_theme_constant_override("separation", 4)
 	sh.add_child(sl)
 	sl.add_child(_make_label("景物密度", 16, "gold"))
-	sl.add_child(_make_wrap("拖动滑杆或点按加减；停手约 0.2 秒后同种子重建，避免连续重载。", 12, "text_muted"))
+	sl.add_child(_make_wrap("拖动滑杆或点按加减；停手约 0.2 秒后重建，避免连续重载。", 12, "text_muted"))
 	var slider_row := HBoxContainer.new()
 	slider_row.add_theme_constant_override("separation", 8)
 	sl.add_child(slider_row)
@@ -1629,13 +1625,8 @@ func _build_route_page() -> ScrollContainer:
 	sr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sr.add_theme_constant_override("separation", 6)
 	sh.add_child(sr)
-	scenery_seed_label = _make_label("景物种子 —", 12, "text_muted", "mono")
-	sr.add_child(scenery_seed_label)
 	scenery_total_label = _make_label("共 — 个实例", 12, "text_muted")
 	sr.add_child(scenery_total_label)
-	var reseed_btn := _make_button("重掷景物种子", "touch_primary", 54.0, 14)
-	reseed_btn.pressed.connect(func() -> void: reseed_scenery_requested.emit())
-	sr.add_child(reseed_btn)
 
 	route_extra_slot = VBoxContainer.new()
 	route_extra_slot.name = "RouteExtraSlot"
@@ -1949,10 +1940,9 @@ func set_route_info(info: Dictionary) -> void:
 	var code := String(_route_info.get("code", preset.get("code", "USER")))
 	var name := String(_route_info.get("name", preset.get("name", "自定义环线")))
 	var year := String(_route_info.get("year", preset.get("year", "——")))
-	var tagline := String(_route_info.get("tagline", preset.get("tagline", "用户指定种子的程序化环线")))
-	var seed_v := int(_route_info.get("seed", 20261215))
+	var tagline := String(_route_info.get("tagline", preset.get("tagline", "自定义环线")))
 	route_hero_name.text = name
-	route_hero_code.text = "%s · %s · SEED %d" % [code, year, seed_v]
+	route_hero_code.text = "%s · %s" % [code, year]
 	route_hero_tagline.text = tagline
 	if route_metric_values.has("length"):
 		(route_metric_values["length"] as Label).text = "%.0f m" % float(_route_info.get("length", 0.0))
@@ -1960,8 +1950,6 @@ func set_route_info(info: Dictionary) -> void:
 		(route_metric_values["radius"] as Label).text = "R %.0f m" % float(_route_info.get("min_radius", 0.0))
 	if route_metric_values.has("cant"):
 		(route_metric_values["cant"] as Label).text = "%.2f°" % float(_route_info.get("max_cant_deg", 0.0))
-	if route_metric_values.has("seed"):
-		(route_metric_values["seed"] as Label).text = "%d" % seed_v
 	header_route_pill.text = "%s · %s" % [code, name]
 	speed_route_label.text = "%s  /  %s" % [name, code]
 	if train_diagram != null:
@@ -1999,9 +1987,8 @@ func _refresh_route_cards() -> void:
 			(btn as Button).disabled = active
 
 func set_scenery_info(seed_value: int, density: float, total_instances: int, active_instances: int = -1) -> void:
-	if scenery_seed_label == null:
+	if scenery_total_label == null:
 		return
-	scenery_seed_label.text = "景物种子 %d" % seed_value
 	if active_instances >= 0:
 		scenery_total_label.text = "共 %d 个实例 · 当前加载 %d 个" % [total_instances, active_instances]
 	else:
@@ -2307,9 +2294,3 @@ func _on_open_user_dir() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		OS.shell_open(d)
 		show_toast("已打开用户修改器目录：user://gui_mods", "info")
-
-
-
-
-
-

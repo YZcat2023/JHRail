@@ -405,7 +405,7 @@ func _choose_scenery_seed() -> int:
 		return scenery_seed_cli
 	if config_seed != 0:
 		return config_seed
-	return int(Time.get_ticks_usec() & 0x7fffffff)
+	return int(hash("jhrail-route-scenery-%d" % track_seed) & 0x7fffffff)
 
 func _build_roads() -> void:
 	if road_system != null and is_instance_valid(road_system):
@@ -417,6 +417,8 @@ func _build_roads() -> void:
 	road_system.setup(field, traffic_count, traffic_seed)
 
 func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
+	if current_route_id == "qingling" and absf(absf(x) - 197.0) < 10.0 + clearance and absf(z) < 46.0:
+		return true
 	if road_system != null and is_instance_valid(road_system) and road_system.traffic_block_at(x, z, clearance):
 		return true
 	if city_system != null and is_instance_valid(city_system) and city_system.blocks_scenery(x, z, clearance):
@@ -424,6 +426,8 @@ func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
 func _road_mask_only(x: float, z: float) -> float:
+	if current_route_id == "qingling" and absf(absf(x) - 197.0) < 10.0 and absf(z) < 46.0:
+		return 0.0
 	var m := 1.0
 	if road_system != null and is_instance_valid(road_system):
 		m = road_system.grass_mask_at(x, z)
@@ -485,8 +489,7 @@ func _generate_scenery(seed: int, lightweight_preview: bool = false) -> void:
 	scenery.update_streaming(train_sim.s)
 	_rebuild_rural_utilities(seed)
 	var st := scenery.get_stats()
-	var source := "自动随机（用户未指定）" if scenery_seed_cli == 0 and config_seed == 0 else "用户指定"
-	print("[scenery] 生成 %.2fs%s | 种子 %d (%s) | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, ("（轻量预览）" if lightweight_preview and not pads_changed else ""), seed, source, int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
+	print("[scenery] 生成 %.2fs%s | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, ("（轻量预览）" if lightweight_preview and not pads_changed else ""), int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
 	if pedestrians != null and is_instance_valid(pedestrians):
 		pedestrians.rebuild()
 
@@ -536,7 +539,6 @@ func _build_ui() -> void:
 	hud.attach_weather_model(weather_model)
 	hud.route_requested.connect(_on_route_requested)
 	hud.scenery_density_changed.connect(_on_scenery_density_changed)
-	hud.reseed_scenery_requested.connect(_on_reseed_scenery_requested)
 	hud.camera_cycle_requested.connect(_on_camera_cycle_requested)
 	hud.train_reset_requested.connect(_on_train_reset_requested)
 	hud.horn_requested.connect(_on_horn_requested)
@@ -606,7 +608,7 @@ func _route_info() -> Dictionary:
 		"code": String(doc.code) if doc != null else String(preset.get("code", "USER")),
 		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义环线")),
 		"year": String(doc.year) if doc != null else String(preset.get("year", "——")),
-		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "命令行指定种子的程序化环线")),
+		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "自定义环线")),
 		"accent": String(doc.accent) if doc != null else String(preset.get("accent", "vermilion")),
 		"surface_type": String(doc.ground.get("surface_type", "meadow")) if doc != null else (String(field.surface_type) if field != null else "meadow"),
 		"seed": track_seed,
@@ -676,7 +678,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	cam_rig.set_mode(cam_rig.mode)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
 	_apply_flora_region(_resolve_flora_region())
-	var sc_seed := int(hash("jhrail-route-scenery-%d" % seed_value) & 0x7fffffff)
+	var sc_seed := _choose_scenery_seed()
 	_generate_scenery(sc_seed)
 	JHRailPrefs.save_patch({"route_id": current_route_id})
 	if hud != null:
@@ -684,7 +686,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		var st := scenery.get_stats()
 		hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
 		hud.show_toast("已切换线路：" + String(_route_info()["name"]), "success")
-	print("[world] 切换线路 %s | seed=%d | 长 %.1f m | Rmin %.1f m | 用时 %.2fs" % [current_route_id, track_seed, track.length, track.min_radius, float(Time.get_ticks_msec() - t0) / 1000.0])
+	print("[world] 切换线路 %s | 长 %.1f m | Rmin %.1f m | 用时 %.2fs" % [current_route_id, track.length, track.min_radius, float(Time.get_ticks_msec() - t0) / 1000.0])
 
 func _on_scenery_density_changed(value: float) -> void:
 	var d := clampf(snappedf(value, 0.05), 0.4, 1.6)
@@ -905,14 +907,6 @@ func set_farmland_quality(q: String) -> void:
 		farmland.set_quality(q)
 		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 	_save_quality_prefs()
-
-func _on_reseed_scenery_requested() -> void:
-	var new_seed := int(Time.get_ticks_usec() & 0x7fffffff)
-	_generate_scenery(new_seed)
-	if hud != null:
-		var st := scenery.get_stats()
-		hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
-		hud.show_toast("景物种子已重掷：%d" % new_seed, "success")
 
 func _on_camera_mode_requested(mode: int) -> void:
 	if mode == CameraRig.Mode.FREE and cam_rig.mode != CameraRig.Mode.FREE:
@@ -1350,8 +1344,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_BRACKETRIGHT:
 				weather_model.cycle(1)
 				print("[weather] → ", weather_model.type_name())
-			KEY_G:
-				_on_reseed_scenery_requested()
 			KEY_F12:
 				_save_screenshot_user()
 			KEY_1: weather_model.force(WeatherModel.Type.CLEAR, false, true)
@@ -1894,7 +1886,7 @@ func _run_capture() -> void:
 		var avg_fps := float(frames) / ((Time.get_ticks_usec() - t0) / 1000000.0)
 		var st := scenery.get_stats()
 		print("[capture] perf_fps=%.1f frames=%d" % [avg_fps, frames])
-		print("[capture] summary seed=%d scenery_total=%d scenery_active=%d chunks=%d plugins=%d/%d model=%s" % [current_scenery_seed, int(st["total_instances"]), int(st["active_instances"]), int(st["chunks"]), plugins.enabled_count(), plugins.plugins.size(), str(train_node.model_info)])
+		print("[capture] summary scenery_total=%d scenery_active=%d chunks=%d plugins=%d/%d model=%s" % [int(st["total_instances"]), int(st["active_instances"]), int(st["chunks"]), plugins.enabled_count(), plugins.plugins.size(), str(train_node.model_info)])
 		if snow_field != null:
 			var ss: Dictionary = snow_field.get_stats()
 			print("[capture] snow_probes queries=%d cache=%d hits=%d misses=%d masks=%d" % [int(ss["queries_total"]), int(ss["cache_cells"]), int(ss["hits_total"]), int(ss["misses_total"]), int(ss["collider_shapes"])])
@@ -2493,6 +2485,8 @@ func _prepare_city_from_saved_route() -> void:
 		areas = current_route_doc.city_areas()
 	else:
 		var saved := JHRailRouteDoc.load_saved(current_route_id)
+		if saved == null and current_route_id == "qingling":
+			saved = JHRailRouteDoc.from_catalog(JHCatalog.route_by_id(current_route_id), track)
 		if saved != null:
 			areas = saved.city_areas()
 	field.set_pads([])
