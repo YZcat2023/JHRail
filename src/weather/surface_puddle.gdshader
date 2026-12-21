@@ -13,6 +13,7 @@ uniform float rain_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float time_s = 0.0;
 uniform float noise_seed = 3.17;
+uniform bool road_surface = false;
 
 const float SURF_PUDDLE_SCALE = 0.55;   // 物体上的水洼略小：主体 0.2-0.5 m
 const float SURF_MACRO_SCALE = 0.05;
@@ -107,7 +108,7 @@ void vertex() {
 
 void fragment() {
 	float snow_gate = 1.0 - smoothstep(0.03, 0.16, snow_cover);
-	if (wet_amount <= 0.002 || snow_gate <= 0.001) {
+	if (max(wet_amount, standing_water) <= 0.002 || snow_gate <= 0.001) {
 		discard;
 	}
 	float up = clamp(v_world_normal.y, 0.0, 1.0);
@@ -122,12 +123,16 @@ void fragment() {
 
 	float w = smoothstep(0.05, 0.62, standing_water);
 	float threshold = mix(1.06, 0.815, w) - 0.012 * smoothstep(0.62, 0.92, standing_water);
+	if (road_surface) {
+		threshold = mix(1.06, 0.63, smoothstep(0.0, 0.55, standing_water))
+			- 0.06 * smoothstep(0.55, 1.0, standing_water);
+	}
 	float d = field - threshold;
 	float aa = max(fwidth(d), 0.0008);
 	// 缓坡（约 26° 以内，含屋顶坡面）与水平顶面才留小水洼；更陡只剩湿反光
 	float flat_k = smoothstep(0.84, 0.90, up);
 	float dist_fade = 1.0 - smoothstep(70.0, 150.0, distance(v_world_pos, CAMERA_POSITION_WORLD));
-	float puddle = smoothstep(-aa, 0.006, d) * flat_k * snow_gate * dist_fade;
+	float puddle = smoothstep(-aa, 0.006, d) * flat_k * snow_gate * dist_fade * smoothstep(0.0, 0.05, standing_water);
 
 	float break_n = 0.5 + 0.5 * fbm2((p + 7.3) * 1.7);
 	float sheen_a = sheen * mix(0.10, 0.24, break_n) * (1.0 - smoothstep(0.55, 0.85, field));

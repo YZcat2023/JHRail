@@ -325,7 +325,7 @@ static func _insert_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 	insert_after.next_pass = sm
 	mat.set_meta(SNOW_COAT_META, true)
 	_snow_coat_mats.append(sm)
-	_attach_surface_wet_after(sm)
+	attach_surface_wet_after(sm)
 	var paint_beads := vehicle_beads and is_vehicle_paint_material(mat)
 	if paint_beads:
 		_attach_vehicle_beads_after(sm)
@@ -333,7 +333,7 @@ static func _insert_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 	if not paint_beads:
 		attach_runoff(mat)
 
-static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
+static func attach_surface_wet_after(sm: Material, road_surface := false) -> void:
 	if sm == null:
 		return
 	if _chain_has_shader(sm.next_pass, "surface_puddle.gdshader"):
@@ -350,6 +350,7 @@ static func _attach_surface_wet_after(sm: ShaderMaterial) -> void:
 	wm.set_shader_parameter("snow_cover", 0.0)
 	wm.set_shader_parameter("time_s", 0.0)
 	wm.set_shader_parameter("noise_seed", 3.17)
+	wm.set_shader_parameter("road_surface", road_surface)
 	wm.next_pass = sm.next_pass
 	sm.next_pass = wm
 	_surface_wet_mats.append(wm)

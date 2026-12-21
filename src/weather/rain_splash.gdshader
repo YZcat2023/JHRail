@@ -10,14 +10,16 @@ varying vec2 impact;
 void vertex() {
 	impact = INSTANCE_CUSTOM.xy;
 }
+float frame_alpha(vec2 uv, float frame) {
+	vec2 cell = vec2(mod(frame, frame_cols), floor(frame / frame_cols));
+	return texture(splash_atlas, (uv + cell) / vec2(frame_cols, frame_rows)).a;
+}
 void fragment() {
 	float age = clamp(impact.x, 0.0, 1.0);
 	float seed = impact.y;
 	float frames = frame_cols * frame_rows;
-	float frame = min(floor(age * frames), frames - 1.0);
-	vec2 cell = vec2(mod(frame, frame_cols), floor(frame / frame_cols));
-	vec2 uv = (UV + cell) / vec2(frame_cols, frame_rows);
-	float a = texture(splash_atlas, uv).a;
+	float frame = age * (frames - 1.0);
+	float a = mix(frame_alpha(UV, floor(frame)), frame_alpha(UV, ceil(frame)), fract(frame));
 	float light = smoothstep(0.0, 0.60, daylight);
 	ALBEDO = vec3(0.34, 0.42, 0.50) * mix(0.42, 1.0, light);
 	float fade = 1.0 - smoothstep(0.84, 1.0, age);

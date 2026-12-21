@@ -692,7 +692,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 			var surf := _surface_at(x, z)
 			# 对照 3.1 m 宽的 SS1 车身：雨滴水花 3-8 cm、涟漪直径 7-16 cm，不再是几十厘米大的水柱。
 			var size := rng.randf_range(0.035, 0.080) * (0.78 + 0.42 * liquid)
-			var life := rng.randf_range(0.10, 0.19)
+			var life := rng.randf_range(0.15, 0.25)
 			var ring_size := rng.randf_range(0.07, 0.16)
 			var ring_life := rng.randf_range(0.40, 0.66)
 			_emit_ground_impact(x, z, surf, size, life, ring_size, ring_life)
@@ -732,7 +732,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 				if wn.y < 0.12:
 					continue
 				var size := rng.randf_range(0.030, 0.068)
-				var life := rng.randf_range(0.17, 0.27)
+				var life := rng.randf_range(0.21, 0.32)
 				var ring_size := rng.randf_range(0.06, 0.13)
 				var ring_life := rng.randf_range(0.28, 0.44)
 				var edge_r := maxf(size * 0.775, ring_size * 0.5) + 0.035
@@ -870,7 +870,8 @@ func _render_pools() -> void:
 	_splash_mm.visible_instance_count = _s_n
 	for i in _s_n:
 		var age_k := clampf(_s_age[i] / maxf(_s_life[i], 0.001), 0.0, 1.0)
-		var size := _s_size[i] * (0.4 + 0.6 * sqrt(age_k))
+		var pulse := smoothstep(0.0, 0.42, age_k) * (1.0 - smoothstep(0.42, 1.0, age_k))
+		var size := _s_size[i] * (0.22 + 0.78 * pulse)
 		var nrm := _s_nrm[i]
 		# 水花仍然朝向相机，但“向上”方向取受雨面法线在相机平面内的投影。
 		var up_dir := _splash_up(nrm, up, nz)

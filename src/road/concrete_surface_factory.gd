@@ -38,6 +38,7 @@ static func _make_material(prefix: String, tint: Color, normal_scale: float, spe
 	m.vertex_color_use_as_albedo = true
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	m.cull_mode = BaseMaterial3D.CULL_BACK
+	PropMeshFactory.attach_surface_wet_after(m, true)
 	return m
 
 static func create_materials(user_params: Dictionary = {}) -> Dictionary:

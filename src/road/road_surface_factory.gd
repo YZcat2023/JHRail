@@ -82,4 +82,5 @@ static func apply_snow_pass(base: Material, retention: float, snow_tex: Texture2
 	layer.set_shader_parameter("retention", retention)
 	base.next_pass = layer
 	PropMeshFactory.register_snow_material(layer)
+	PropMeshFactory.attach_surface_wet_after(layer, true)
 	return layer
