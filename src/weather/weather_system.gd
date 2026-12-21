@@ -131,6 +131,13 @@ func _build() -> void:
 	sky_dusk_mat.sun_curve = 0.18
 	sky_twilight_mat = ShaderMaterial.new()
 	sky_twilight_mat.shader = preload("res://src/weather/twilight_sky.gdshader")
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.025
+	noise.fractal_octaves = 5
+	var veil := NoiseTexture2D.new()
+	veil.seamless = true
+	veil.noise = noise
+	sky_twilight_mat.set_shader_parameter("veil_noise", veil)
 	env.sky.sky_material = sky_mat
 	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -277,8 +284,12 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	var twilight_clouds := (day > 0.0 and day < 0.74) or (day <= 0.0 and low > 0.0)
 	var night_sky := day <= 0.0 and low <= 0.0
 	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5 or night_sky
-	# 晨昏光线斜掠：云顶受光面积变小，但天空仍有大片暖色。适当减少云量，别让低角度重叠的云把整片霞光盖死；
-	# 云高/云量在接近白天阈值前淡回原值，避免和白天大气模式交接时跳变。
+	# 低太阳时由晨昏天空画高层薄云，随太阳升高逐渐交还给体积云。
+	var veil_k := 1.0 - smoothstep(0.40, 0.74, day)
+	if _sky_mode == 1:
+		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
+		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0))
+		sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)
 	var tw_amb_k := 0.0
 	var fade_night_k := 1.0
 	if twilight_clouds:
@@ -293,7 +304,7 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	var cov_scale := 0.55
 	if not twilight_clouds and day > 0.0:
 		cov_scale = lerpf(0.55, 1.0, smoothstep(0.74, 0.92, day))
-	cov *= cov_scale
+	cov *= cov_scale * smoothstep(0.55, 0.84, day)
 	# 密度：云量越高越厚；雨雪再加厚压暗（全局 density 会乘到每层 density 上）
 	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
 	clouds3.coverage = cov
