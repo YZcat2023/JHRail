@@ -200,6 +200,14 @@ func _plan_perpendicular_crossings(track: TrackPath, inner_r: float, outer_r: fl
 			var st := _crossing_line_at(track, s, inner_r, outer_r)
 			if st.is_empty():
 				continue
+			# Avoid near-coincident junctions and parallel overlap with field spurs.
+			var spacing := INF
+			for node in nodes.values():
+				var pos: Vector2 = node.pos
+				spacing = minf(spacing, pos.distance_to(st.in_pos))
+				spacing = minf(spacing, pos.distance_to(st.out_pos))
+			if spacing < 16.0:
+				continue
 			var score := minf(float(st["t_in"]), float(st["t_out"]))
 			# 期望两端坡道都尽量长：下限封顶后优先保证较短一侧。
 			score = minf(score, 92.0) + 0.02 * float(st["t_in"])

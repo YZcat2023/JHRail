@@ -55,6 +55,18 @@ func _initialize() -> void:
 	quit(1 if failed > 0 else 0)
 
 func _test_joins(net: RoadNetwork) -> void:
+	var separation := INF
+	for spur in net.edges:
+		if not spur.id.begins_with("field_spur_"):
+			continue
+		for trunk in net.edges:
+			if not trunk.id.begins_with("arterial_"):
+				continue
+			for p in spur.center2d:
+				var foot := Geometry2D.get_closest_point_to_segment(p, trunk.center2d[0], trunk.center2d[-1])
+				separation = minf(separation, p.distance_to(foot) - spur.half_width - trunk.half_width - RoadMeshBuilder.SHOULDER_GRAVEL - RoadMeshBuilder.SHOULDER_ASPHALT)
+		ok(RoadMeshBuilder._through_pair(net, spur.a).size() == 2, "%s 接入主路，不铺圆盘" % spur.id)
+	ok(separation > 0.0 and separation < INF, "田间支路和下穿干道路肩最小间距 %.2f m" % separation)
 	var continuous := true
 	var clear := true
 	var bends := 0

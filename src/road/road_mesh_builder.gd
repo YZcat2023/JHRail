@@ -78,9 +78,25 @@ static func _outward(e: Dictionary, nid: String) -> Vector3:
 	v.y = 0.0
 	return v.normalized()
 
+# A T junction keeps its through road intact, including the opposite shoulder.
+static func _through_pair(net: RoadNetwork, nid: String) -> Array:
+	var links: Array = net.nodes[nid].edges
+	if links.size() != 3:
+		return []
+	for i in 3:
+		var a: Dictionary = net.edges[links[i]]
+		var b: Dictionary = net.edges[links[(i+1)%3]]
+		if a.width == b.width and a.surface == b.surface and _outward(a,nid).dot(_outward(b,nid)) < -0.9:
+			return [a.idx, b.idx]
+	return []
+
 # 同宽连续路段在节点共用角平分截面，路肩、路面和标线都取同一横向向量。
 static func _join_right(net: RoadNetwork, e: Dictionary, nid: String) -> Vector3:
 	var links: Array = net.nodes[nid]["edges"]
+	if links.size() == 3:
+		links = _through_pair(net, nid)
+		if not links.has(e.idx):
+			return Vector3.ZERO
 	if links.size() != 2:
 		return Vector3.ZERO
 	var other: Dictionary = net.edges[links[1] if links[0] == e["idx"] else links[0]]
@@ -94,7 +110,7 @@ static func _join_right(net: RoadNetwork, e: Dictionary, nid: String) -> Vector3
 	return Vector3(-bisector.z, 0.0, bisector.x) / scale * (1.0 if e["a"] == nid else -1.0)
 
 static func _trim(net: RoadNetwork, e: Dictionary, nid: String) -> float:
-	if _join_right(net, e, nid) != Vector3.ZERO:
+	if net.nodes[nid].edges.size() == 2 and _join_right(net, e, nid) != Vector3.ZERO:
 		return 0.0
 	var links: Array = net.nodes[nid]["edges"]
 	if links.size() == 1:
@@ -120,6 +136,30 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 	var n := c3.size()
 	if n < 2:
 		return
+	# Stop the branch just under the through pavement, never draw coplanar
+	# gravel across its centre. Keep the untrimmed lane graph for traffic.
+	for nid in [e.a, e.b]:
+		var pair := _through_pair(net, nid)
+		if pair.is_empty() or pair.has(ei):
+			continue
+		var main: Dictionary = net.edges[pair[0]]
+		var cut := minf(float(main.half_width) - 0.65, float(e.length) * 0.4)
+		var start: bool = nid == e.a
+		var s := cut if start else float(e.length) - cut
+		var q: Vector3 = net.sample_edge_center(ei, s).pos
+		q.y -= 0.004
+		var j := cum.bsearch(s)
+		if start:
+			c3 = c3.slice(j-1)
+			cum = cum.slice(j-1)
+			c3[0] = q
+			cum[0] = s
+		else:
+			c3 = c3.slice(0,j+1)
+			cum = cum.slice(0,j+1)
+			c3[-1] = q
+			cum[-1] = s
+		n = c3.size()
 	var is_gravel:= String(e["surface"]) == "gravel"
 	var road_st := gravel_st if is_gravel else asphalt_st
 	var road_key := "gravel" if is_gravel else "asphalt"
@@ -201,6 +241,11 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 		for j in 3:
 			_bank_segment(bank, net._field, path[j], path[j+1], offsets[j], offsets[j+1])
 	if not is_gravel :
+		var full: PackedVector3Array = e.center
+		if full.size() != n:
+			rights.clear()
+			for i in full.size():
+				rights.append(_edge_tangent_right(full,i)[1])
 		_emit_markings(net, ei, mark_st, counts, rights)
 
 static func _emit_ribbon(net: RoadNetwork, ei: int, st: SurfaceTool, base: int, lateral: float, half_w: float, color: Color, s0: float, s1: float, rights: PackedVector3Array) -> int:
@@ -244,9 +289,24 @@ static func _emit_markings(net: RoadNetwork, ei: int, st: SurfaceTool, counts: D
 	var base := int(counts["mark"])
 	var white := Color(0.80, 0.80, 0.75, 1.0)
 	var yellow := Color(0.78, 0.59, 0.16, 1.0)
-	# 两侧白色实线边线
+	# 丁字口只在支路一侧断开白线，对侧跟随连续路肩。
 	for side in [-1.0, 1.0]:
-		base = _emit_ribbon(net, ei, st, base, side * (halfw - 0.36), 0.060, white, trim, finish, rights)
+		var begin := trim
+		var end := finish
+		for nid in [e.a, e.b]:
+			var pair := _through_pair(net, nid)
+			if not pair.has(ei):
+				continue
+			for idx in net.nodes[nid].edges:
+				if pair.has(idx):
+					continue
+				var axis := rights[0] if nid == e.a else rights[-1]
+				if axis.dot(_outward(net.edges[idx], nid)) * side < 0:
+					if nid == e.a:
+						begin = 0.0
+					else:
+						end = length
+		base = _emit_ribbon(net, ei, st, base, side * (halfw - 0.36), 0.060, white, begin, end, rights)
 	# 黄色中心虚线：3.2 m 线段 + 5.2 m 间隔
 	if float(e["width"]) >= 6.0:
 		var s := trim + 1.6
@@ -260,7 +320,7 @@ static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: Surfac
 	var incident: Array = node["edges"] as Array
 	if incident.size() < 2:
 		return
-	if _join_right(net, net.edges[incident[0]], nid) != Vector3.ZERO:
+	if not _through_pair(net, nid).is_empty() or _join_right(net, net.edges[incident[0]], nid) != Vector3.ZERO:
 		return
 	var all_gravel := true
 	var max_half := 0.0
