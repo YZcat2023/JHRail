@@ -3,7 +3,9 @@ extends RefCounted
 ## 公路网络 / 车道图：节点、边、双向右侧通行车道、交叉口选择、断头路与草地避让遮罩。
 ## 坐标系与 JHRail 一致：XZ 平面为地面，+Y 向上，单位米。
 
-const ROAD_LIFT := 0.10
+const MAX_GRADE := 0.04
+const RAMP_GRADE := 0.08
+const LEVEL_END := 6.0
 const SAMPLE_STEP := 3.2
 const GRID_CELL := 24.0
 const GRID_EXTENT := 512.0
@@ -262,7 +264,8 @@ func finalize(field: TerrainField, track: TrackPath = null) -> void:
 		underpasses = RoadUnderpass.build_underpasses(edges, ptrack)
 	if field != null:
 		field.set_road_carves(underpasses)
-	# 第三阶段：按（可能已被路堑切削的）地表采样三维中心线。
+	# 先定共享路口标高，再按弧长生成纵断面。路床只能跟随路面，不能反过来。
+	_design_nodes(field)
 	for ei in edges.size():
 		var edge: Dictionary = edges[ei]
 		var c2: PackedVector2Array = edge["center2d"] as PackedVector2Array
@@ -276,7 +279,7 @@ func finalize(field: TerrainField, track: TrackPath = null) -> void:
 			if i > 0:
 				acc += c2[i].distance_to(c2[i - 1])
 			cum[i] = acc
-			var y: float = field.height_at(c2[i].x, c2[i].y) + ROAD_LIFT
+			var y := _profile_height(edge, acc)
 			c3[i] = Vector3(c2[i].x, y, c2[i].y)
 		edge["center"] = c3
 		edge["cum"] = cum
@@ -285,7 +288,7 @@ func finalize(field: TerrainField, track: TrackPath = null) -> void:
 		edge["lane_offset"] = weight * 0.25
 		var lane_list: Array = []
 		for rev in 2:
-			var lane := _make_lane(edge, ei, rev == 1, field)
+			var lane := _make_lane(edge, ei, rev == 1)
 			var li := lanes.size()
 			lanes.append(lane)
 			_lane_by_id[lane["id"]] = li
@@ -296,7 +299,47 @@ func finalize(field: TerrainField, track: TrackPath = null) -> void:
 	_rebuild_grass_mask()
 	_built = true
 
-func _make_lane(edge: Dictionary, ei: int, reverse: bool, field: TerrainField) -> Dictionary:
+func _design_nodes(field: TerrainField) -> void:
+	for node in nodes.values():
+		var p: Vector2 = node.pos
+		node.y = field.corridor_height_at(p.x, p.y)
+	# ramp_weight 的最大导数为 1.25。先给桥下两端留足缓坡长度。
+	for c in underpasses:
+		var e: Dictionary = edges[c.edge]
+		for id in [e.a, e.b]:
+			var run := _ramp_run(e, c, id == e.a)
+			nodes[id].y = minf(nodes[id].y, RoadUnderpass.ROAD_SURFACE_BOTTOM_Y + run * RAMP_GRADE / 1.25)
+	# 只下调过高端点，沿相邻路段传播；短边两端共用同一平台。
+	for pass_index in nodes.size():
+		var changed := false
+		for e in edges:
+			var a: Dictionary = nodes[e.a]
+			var b: Dictionary = nodes[e.b]
+			var limit := maxf(0.0, e.length2d - 2.0 * LEVEL_END) * MAX_GRADE / 1.25
+			if absf(a.y - b.y) > limit + 0.000001:
+				a.y = minf(a.y, b.y + limit)
+				b.y = minf(b.y, a.y + limit)
+				changed = true
+		if not changed:
+			break
+
+func _ramp_run(e: Dictionary, c: Dictionary, start: bool) -> float:
+	var distance: float = c.s2d if start else e.length2d - c.s2d
+	return maxf(0.001, distance - c.flat_s - LEVEL_END)
+
+func _profile_height(e: Dictionary, s: float) -> float:
+	var a: float = nodes[e.a].y
+	var b: float = nodes[e.b].y
+	var crossings: Array = e.get("underpasses", [])
+	if not crossings.is_empty():
+		var c: Dictionary = crossings[0]
+		var start: bool = s < c.s2d
+		var t := (absf(s - c.s2d) - float(c.flat_s)) / _ramp_run(e, c, start)
+		return lerpf(a if start else b, RoadUnderpass.ROAD_SURFACE_BOTTOM_Y, RoadUnderpass.ramp_weight(t))
+	var x := (s - LEVEL_END) / maxf(0.001, e.length2d - 2.0 * LEVEL_END)
+	return lerpf(b, a, RoadUnderpass.ramp_weight(x))
+
+func _make_lane(edge: Dictionary, ei: int, reverse: bool) -> Dictionary:
 	var c2: PackedVector2Array = edge["center2d"]
 	var n := c2.size()
 	var pts := PackedVector3Array()
@@ -314,7 +357,7 @@ func _make_lane(edge: Dictionary, ei: int, reverse: bool, field: TerrainField) -
 			tan2 = -tan2
 		var right2 := Vector2(-tan2.y, tan2.x)
 		var p2 := c2[i] + right2 * off
-		var y: float = field.height_at(p2.x, p2.y) + ROAD_LIFT + 0.026
+		var y: float = edge.center[i].y + 0.026
 		pts[k] = Vector3(p2.x, y, p2.y)
 		if k > 0:
 			acc += pts[k].distance_to(pts[k - 1])

@@ -33,11 +33,14 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 	snow_pass_gravel = RoadSurfaceFactory.apply_snow_pass(materials["gravel"], 0.84, snow_tex)
 	var meshes := RoadMeshBuilder.build_meshes(network)
 	var names := {"asphalt": "AsphaltRoads", "gravel": "GravelRoadsAndShoulders", "mark": "LaneMarkings"}
-	for key in ["asphalt", "gravel", "mark"]:
+	names["bank"] = "RoadEmbankments"
+	for key in ["asphalt", "gravel", "mark", "bank"]:
 		var mesh: Mesh = meshes.get(key)
 		if mesh == null:
 			continue
 		var mat_key: String = "markings" if key == "mark" else key
+		if key == "bank":
+			mat_key = "gravel"
 		var mi := MeshInstance3D.new()
 		mi.name = names[key]
 		mi.mesh = mesh

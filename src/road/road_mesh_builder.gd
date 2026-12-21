@@ -2,9 +2,8 @@ class_name RoadMeshBuilder
 extends RefCounted
 ## 将 RoadNetwork 扫掠成带 UV 的路面网格、碎石路肩、车道标线、交叉口铺面、示廓桩与断头路挡板。
 
-const ROAD_LIFT := RoadNetwork.ROAD_LIFT
 const MARK_LIFT := 0.014
-const PAD_LIFT := 0.026
+const PAD_LIFT := 0.005
 const SHOULDER_ASPHALT := 0.95
 const SHOULDER_GRAVEL := 0.72
 
@@ -12,14 +11,17 @@ static func build_meshes(net: RoadNetwork) -> Dictionary:
 	var asphalt_st := SurfaceTool.new()
 	var gravel_st := SurfaceTool.new()
 	var mark_st := SurfaceTool.new()
+	var bank := SurfaceTool.new()
+	bank.begin(Mesh.PRIMITIVE_TRIANGLES)
+	net._field.ensure_baked()
 	asphalt_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	gravel_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	mark_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var counts := {"asphalt": 0, "gravel": 0, "mark": 0}
 	for ei in net.edges.size():
-		_emit_edge(net, ei, asphalt_st, gravel_st, mark_st, counts)
+		_emit_edge(net, ei, asphalt_st, gravel_st, mark_st, counts, bank)
 	for nid in net.nodes.keys():
-		_emit_junction_pad(net, String(nid), asphalt_st, gravel_st, counts)
+		_emit_junction_pad(net, String(nid), asphalt_st, gravel_st, counts, bank)
 	var meshes := {}
 	for key in ["asphalt", "gravel", "mark"]:
 		if int(counts[key]) <= 0:
@@ -28,7 +30,33 @@ static func build_meshes(net: RoadNetwork) -> Dictionary:
 		var st: SurfaceTool = asphalt_st if key == "asphalt" else (gravel_st if key == "gravel" else mark_st)
 		st.generate_tangents()
 		meshes[key] = st.commit()
+	if not net.edges.is_empty():
+		bank.generate_tangents()
+		meshes["bank"] = bank.commit()
 	return meshes
+
+# Close each exposed rim against every baked terrain triangle under its toe.
+static func _bank_segment(st: SurfaceTool, field: TerrainField, a: Vector3, b: Vector3, da: Vector3, db: Vector3) -> void:
+	var c := a + da
+	var d := b + db
+	var lo := ((Vector2(c.x, c.z).min(Vector2(d.x, d.z)) + Vector2.ONE * TerrainField.HALF) / TerrainField.CELL_SIZE).floor()
+	var hi := ((Vector2(c.x, c.z).max(Vector2(d.x, d.z)) + Vector2.ONE * TerrainField.HALF) / TerrainField.CELL_SIZE).floor()
+	var floor_y := minf(a.y, b.y)
+	for z in range(int(lo.y), int(hi.y) + 2):
+		for x in range(int(lo.x), int(hi.x) + 2):
+			floor_y = minf(floor_y, field.grid_height(x, z))
+	c.y = minf(a.y - 0.08, field.mesh_height_at(c.x,c.z) - 0.025)
+	d.y = minf(b.y - 0.08, field.mesh_height_at(d.x,d.z) - 0.025)
+	var bottom := minf(floor_y, minf(c.y,d.y)) - 0.08
+	var pts := [a,b,c,d,Vector3(c.x,bottom,c.z),Vector3(d.x,bottom,d.z)]
+	var width := a.distance_to(b)
+	for k in [0,2]:
+		var normal: Vector3 = (pts[k+2] - pts[k]).cross(pts[k+1] - pts[k]).normalized()
+		for j in [0,1,2,2,1,3]:
+			var q: Vector3 = pts[k+j]
+			st.set_normal(normal)
+			st.set_uv(Vector2(width * (j % 2), q.distance_to(pts[j % 2])) / RoadSurfaceFactory.GRAVEL_TILE_M)
+			st.add_vertex(q)
 
 static func _edge_tangent_right(c3: PackedVector3Array, i: int) -> Array:
 	var n := c3.size()
@@ -85,7 +113,7 @@ static func _trim(net: RoadNetwork, e: Dictionary, nid: String) -> float:
 			distance = maxf(distance, reach / maxf(v.cross(u).length(), 0.001) + 0.5)
 	return distance
 
-static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, mark_st: SurfaceTool, counts: Dictionary) -> void:
+static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, mark_st: SurfaceTool, counts: Dictionary, bank: SurfaceTool) -> void:
 	var e: Dictionary = net.edges[ei]
 	var c3: PackedVector3Array = e["center"] as PackedVector3Array
 	var cum: PackedFloat32Array = e["cum"] as PackedFloat32Array
@@ -130,6 +158,7 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 	var tile_g := RoadSurfaceFactory.GRAVEL_TILE_M
 	var gbase := int(counts["gravel"])
 	for side in [-1.0, 1.0]:
+		var rim := PackedVector3Array()
 		for i in n:
 			var tr := _edge_tangent_right(c3, i)
 			var right: Vector3 = rights[i]
@@ -143,7 +172,12 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 				gravel_st.set_normal(normal)
 				gravel_st.set_uv(Vector2((float(lats[k]) + halfw + sh_w) / tile_g, cum[i] / tile_g))
 				gravel_st.add_vertex(q)
+				if absf(lats[k]) > halfw:
+					rim.append(q)
 		for i in n - 1:
+			var u := i if side > 0 else i + 1
+			var v := i + 1 if side > 0 else i
+			_bank_segment(bank, net._field, rim[u], rim[v], rights[u] * side * 0.52, rights[v] * side * 0.52)
 			for c in 1:
 				var a := gbase + i * 2 + c
 				var b := a + 1
@@ -153,6 +187,19 @@ static func _emit_edge(net: RoadNetwork, ei: int, asphalt_st: SurfaceTool, grave
 					gravel_st.add_index(idx)
 		gbase += n * 2
 	counts["gravel"] = gbase
+	for i in [0, n-1]:
+		var nid: String = e.a if i == 0 else e.b
+		if net.nodes[nid].edges.size() != 1:
+			continue
+		var outward := -_outward(e,nid) * 0.52
+		var axis := rights[i] if i == 0 else -rights[i]
+		var lip := axis * (halfw + sh_w)
+		var drop := Vector3.DOWN * 0.075
+		var end := c3[i]
+		var path := [end - lip + drop, end - axis * halfw, end + axis * halfw, end + lip + drop]
+		var offsets := [-axis * 0.52, outward, outward, axis * 0.52]
+		for j in 3:
+			_bank_segment(bank, net._field, path[j], path[j+1], offsets[j], offsets[j+1])
 	if not is_gravel :
 		_emit_markings(net, ei, mark_st, counts, rights)
 
@@ -208,7 +255,7 @@ static func _emit_markings(net: RoadNetwork, ei: int, st: SurfaceTool, counts: D
 			s += 3.2 + 5.2
 	counts["mark"] = base
 
-static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, counts: Dictionary) -> void:
+static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: SurfaceTool, gravel_st: SurfaceTool, counts: Dictionary, bank: SurfaceTool) -> void:
 	var node: Dictionary = net.nodes[nid]
 	var incident: Array = node["edges"] as Array
 	if incident.size() < 2:
@@ -227,16 +274,20 @@ static func _emit_junction_pad(net: RoadNetwork, nid: String, asphalt_st: Surfac
 	var key := "gravel" if is_gravel else "asphalt"
 	var tile := RoadSurfaceFactory.GRAVEL_TILE_M if is_gravel else RoadSurfaceFactory.ASPHALT_TILE_M
 	var p2: Vector2 = node["pos"]
-	var center := Vector3(p2.x, net._field.height_at(p2.x, p2.y) + ROAD_LIFT + PAD_LIFT, p2.y)
-	var radius := max_half + 0.62
+	var center := Vector3(p2.x, node.y + PAD_LIFT, p2.y)
+	var radius := max_half + 0.95
 	var seg := 20
 	var base := int(counts[key])
 	st.set_normal(Vector3.UP)
 	st.set_uv(Vector2(0.5, 0.5))
 	st.add_vertex(center)
+	var prev := center
 	for k in seg + 1:
 		var ang := TAU * float(k) / float(seg)
 		var rp := center + Vector3(cos(ang), 0.0, sin(ang)) * radius
+		if k > 0:
+			_bank_segment(bank, net._field, rp, prev, (rp-center).normalized()*0.32, (prev-center).normalized()*0.32)
+		prev = rp
 		st.set_normal(Vector3.UP)
 		st.set_uv(Vector2(0.5 + cos(ang) * radius / tile, 0.5 + sin(ang) * radius / tile))
 		st.add_vertex(rp)
@@ -266,7 +317,7 @@ static func build_roadside_posts(net: RoadNetwork) -> Node3D:
 				var p: Vector3 = pos + right * float(side) * (float(e["half_width"]) + 1.28)
 				if net.underpass_structure_at(p.x, p.z, 0.9):
 					continue
-				p.y = pos.y - ROAD_LIFT + 0.01
+				p.y = net._field.mesh_height_at(p.x, p.z)
 				var b := Basis.looking_at(tan, Vector3.UP)
 				xfs.append(Transform3D(b, p))
 			s += 24.0

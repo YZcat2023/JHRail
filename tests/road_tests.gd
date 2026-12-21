@@ -24,6 +24,20 @@ func _initialize() -> void:
 	_test_joins(net)
 	var surfaces := RoadMeshBuilder.build_meshes(net)
 	net._field.ensure_baked()
+	var bank: PackedVector3Array = surfaces.bank.get_faces()
+	var buried := not bank.is_empty()
+	for i in range(0, bank.size(), 12):
+		for j in 9:
+			var q := bank[i+8].lerp(bank[i+11], j / 8.0)
+			buried = buried and q.y < net._field.mesh_height_at(q.x, q.z)
+	ok(buried, "路基两侧、端头和路口边坡连续埋入地形：%d 段" % (bank.size()/12))
+	var max_slopes := [0.0, 0.0]
+	for e in net.edges:
+		var kind := int(not e.get("underpasses", []).is_empty())
+		for i in range(1, e.center.size()):
+			var slope := absf(e.center[i].y - e.center[i-1].y) / maxf(0.001, e.cum[i] - e.cum[i-1])
+			max_slopes[kind] = maxf(max_slopes[kind], slope)
+	ok(max_slopes[0] <= RoadNetwork.MAX_GRADE + 0.00001 and max_slopes[1] <= RoadNetwork.RAMP_GRADE + 0.00001, "普通/下穿最大纵坡 %s" % [max_slopes])
 	for key in ["asphalt", "gravel"]:
 		var mesh: ArrayMesh = surfaces[key]
 		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
@@ -324,7 +338,7 @@ func _test_underpasses(net: RoadNetwork) -> void:
 		var p: Vector2 = c["point"]
 		var d: Vector2 = c["dir"]
 		var r: Vector2 = c["right"]
-		var road_y := field.height_at(p.x, p.y) + RoadNetwork.ROAD_LIFT
+		var road_y: float = net.sample_edge_center(ei, c.s2d).pos.y
 		var gap := RoadUnderpass.UNDERSIDE_Y - road_y
 		min_clear = minf(min_clear, gap)
 		if gap < RoadUnderpass.CLEARANCE - 0.04 or absf(road_y - RoadUnderpass.ROAD_SURFACE_BOTTOM_Y) > 0.06:
@@ -337,21 +351,19 @@ func _test_underpasses(net: RoadNetwork) -> void:
 			if lat_y > RoadUnderpass.ROAD_SURFACE_BOTTOM_Y - 0.05:
 				carve_ok = false
 		var flat_s := float(c["flat_s"])
-		var ramp_len := float(c["ramp_len"])
 		if absf(field.corridor_height_at(p.x, p.y) - fh_center) < RoadUnderpass.CARVE_DEPTH - 0.08:
 			ramp_ok = false
 		for sgn in [1.0, -1.0]:
-			var prev_drop := RoadUnderpass.CARVE_DEPTH
+			var prev_y := road_y
+			var ramp_len := net._ramp_run(net.edges[ei], c, sgn < 0)
 			for frac in [0.15, 0.3, 0.5, 0.7, 0.85, 1.0]:
 				var dist: float = flat_s + ramp_len * float(frac)
 				var ex: float = p.x + d.x * sgn * dist
 				var ez: float = p.y + d.y * sgn * dist
-				var drop := field.corridor_height_at(ex, ez) - field.height_at(ex, ez)
-				if drop < -0.03 or drop > prev_drop + 0.03:
+				var y: float = net.sample_edge_center(ei, c.s2d + sgn * dist).pos.y
+				if y < prev_y - 0.001 or field.mesh_height_at(ex,ez) >= y:
 					ramp_ok = false
-				if frac >= 1.0 and absf(drop) > 0.06:
-					ramp_ok = false
-				prev_drop = drop
+				prev_y = y
 		field.ensure_baked()
 		for zi in range(-int(float(c["half_len"])), int(float(c["half_len"])) + 1):
 			for xi in range(-4, 5):
@@ -363,7 +375,7 @@ func _test_underpasses(net: RoadNetwork) -> void:
 	ok(orthogonal_ok, "全部 4 座框架桥的桥孔轴线与铁路切线严格 90° 垂直（最大偏差 %.2f°）" % worst_angle_err)
 	ok(clearance_ok and min_clear >= RoadUnderpass.CLEARANCE - 0.04, "桥下净空满足设计值 %.2f m（实测最小 %.2f m，路面最低 %.2f m）" % [RoadUnderpass.CLEARANCE, min_clear, RoadUnderpass.ROAD_SURFACE_BOTTOM_Y])
 	ok(carve_ok, "地形高度场在桥孔与坡道路段被切至路面以下，地形网格不穿入桥孔")
-	ok(ramp_ok, "下穿前后坡道单调回升至原地面标高")
+	ok(ramp_ok, "下穿前后路面单调回升且路床不穿面")
 	ok(net.blocks_scenery((net.underpasses[0]["point"] as Vector2).x, (net.underpasses[0]["point"] as Vector2).y, 1.0), "下穿桥位与路堑范围内禁止布景")
 	var lane_dip_ok := true
 	for c in net.underpasses:
