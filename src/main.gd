@@ -466,7 +466,9 @@ func _generate_scenery(seed: int, lightweight_preview: bool = false) -> void:
 	current_scenery_seed = seed
 	var t0 := Time.get_ticks_msec()
 	var old_pads: Array = _all_pads() if lightweight_preview else []
+	var t_gen := Time.get_ticks_msec()
 	scenery.generate(track, field, seed, scenery_overrides)
+	var ms_gen := Time.get_ticks_msec() - t_gen
 	if birds != null and is_instance_valid(birds):
 		birds.bind_scenery(scenery)
 	weather.impacts.building_eaves = scenery.rain_eaves
@@ -474,24 +476,37 @@ func _generate_scenery(seed: int, lightweight_preview: bool = false) -> void:
 	var all_pads := _all_pads()
 	var pads_changed := (not lightweight_preview) or not _pads_equal(old_pads, all_pads)
 	field.set_pads(all_pads)
+	var ms_terrain := 0
+	var ms_farm := 0
+	var ms_grass := 0
 	if pads_changed:
+		var t_pads := Time.get_ticks_msec()
 		if terrain != null and is_instance_valid(terrain):
 			terrain.rebuild(field)
+		ms_terrain = Time.get_ticks_msec() - t_pads
 		_refresh_slope_protection()
+		var t_farm := Time.get_ticks_msec()
 		if farmland != null and is_instance_valid(farmland):
 			farmland.refresh_pads(all_pads)
 			var fs := farmland.get_stats()
 			print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
+		ms_farm = Time.get_ticks_msec() - t_farm
+		var t_grass := Time.get_ticks_msec()
 		if grass != null:
 			grass.refresh_terrain(field, all_pads)
+		ms_grass = Time.get_ticks_msec() - t_grass
 		if snow_field != null:
 			snow_field.set_terrain(field)
 		if weather != null:
 			weather.set_terrain(field)
 	scenery.update_streaming(train_sim.s)
+	var t_util := Time.get_ticks_msec()
 	_rebuild_rural_utilities(seed)
+	var ms_util := Time.get_ticks_msec() - t_util
 	var st := scenery.get_stats()
 	print("[scenery] 生成 %.2fs%s | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, ("（轻量预览）" if lightweight_preview and not pads_changed else ""), int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
+	var lt: Dictionary = scenery.last_timings
+	print("[scenery] 分项 ms：网格 %d | 分块 %d | 院落 %d | 总生成 %d | 地形重铺 %d | 农田遮罩 %d | 草地 %d | 杆线 %d" % [int(lt.get("mesh_ms", 0)), int(lt.get("chunk_ms", 0)), int(lt.get("yard_ms", 0)), ms_gen, ms_terrain, ms_farm, ms_grass, ms_util])
 	if pedestrians != null and is_instance_valid(pedestrians):
 		pedestrians.rebuild()
 

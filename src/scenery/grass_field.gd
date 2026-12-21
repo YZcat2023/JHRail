@@ -692,35 +692,63 @@ func _rebuild_mask() -> void:
 	var sx := MASK_RECT.size.x * inv
 	var sz := MASK_RECT.size.y * inv
 	var cut_max_d := TerrainField.FLAT_RADIUS + TerrainField.CUT_RUN_PER_RISE * 14.0
-	for iz in n:
-		var z := oz + (float(iz) + 0.5) * sz
-		var row := iz * n
-		for ix in n:
-			var x := ox + (float(ix) + 0.5) * sx
-			var d := field.distance_to_track(x, z)
-			var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
-			if m > 0.0 and road_mask_query.is_valid():
-				m *= clampf(float(road_mask_query.call(x, z)), 0.0, 1.0)
-			if m > 0.0 and not pads.is_empty():
-				for pad in pads:
-					var pd: Dictionary = pad
-					var dx := x - float(pd.get("x", 0.0))
-					var dz := z - float(pd.get("z", 0.0))
-					var r := float(pd.get("radius", 3.0))
-					var rr := r + float(pd.get("blend", 7.0)) * 0.8
-					var dist := sqrt(dx * dx + dz * dz)
-					if dist < rr:
-						m *= smoothstep(r * 0.92, rr, dist)
-						if m <= 0.0:
-							break
-			var sm := 0.0
-			# 挖方切坡护坡：格内草皮加密并压短，让混凝土骨架露出来。
-			if d > TerrainField.FLAT_RADIUS - 0.8 and d < cut_max_d:
-				if field.mesh_height_at(x, z) > TerrainField.TRACK_HEIGHT + 0.04 and field.is_cut_face(x, z):
-					sm = 1.0
-					m = maxf(m, 0.95)
-			bytes[row + ix] = int(round(clampf(m, 0.0, 1.0) * 255.0))
-			slope_bytes[row + ix] = int(round(clampf(sm, 0.0, 1.0) * 255.0))
+	# 1024² 像素逐点求距离，单线程要十几秒：按行带交给工作线程，各自写局部缓冲再拼回。
+	var pad_list: Array = pads
+	var query := road_mask_query
+	var fld := field
+	var band_rows := 16
+	var band_count := ceili(float(n) / float(band_rows))
+	var bands := {}
+	var mutex := Mutex.new()
+	var task := WorkerThreadPool.add_group_task(func(bi: int) -> void:
+		var iz0 := bi * band_rows
+		var iz1 := mini(n, iz0 + band_rows)
+		var mb := PackedByteArray()
+		var sb := PackedByteArray()
+		mb.resize((iz1 - iz0) * n)
+		sb.resize((iz1 - iz0) * n)
+		for iz in range(iz0, iz1):
+			var z := oz + (float(iz) + 0.5) * sz
+			var row := (iz - iz0) * n
+			for ix in n:
+				var x := ox + (float(ix) + 0.5) * sx
+				var d := fld.distance_to_track(x, z)
+				var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
+				if m > 0.0 and query.is_valid():
+					m *= clampf(float(query.call(x, z)), 0.0, 1.0)
+				if m > 0.0 and not pad_list.is_empty():
+					for pad in pad_list:
+						var pd: Dictionary = pad
+						var dx := x - float(pd.get("x", 0.0))
+						var dz := z - float(pd.get("z", 0.0))
+						var r := float(pd.get("radius", 3.0))
+						var rr := r + float(pd.get("blend", 7.0)) * 0.8
+						var dist := sqrt(dx * dx + dz * dz)
+						if dist < rr:
+							m *= smoothstep(r * 0.92, rr, dist)
+							if m <= 0.0:
+								break
+				var sm := 0.0
+				# 挖方切坡护坡：格内草皮加密并压短，让混凝土骨架露出来。
+				if d > TerrainField.FLAT_RADIUS - 0.8 and d < cut_max_d:
+					if fld.mesh_height_at(x, z) > TerrainField.TRACK_HEIGHT + 0.04 and fld.is_cut_face(x, z):
+						sm = 1.0
+						m = maxf(m, 0.95)
+				mb[row + ix] = int(round(clampf(m, 0.0, 1.0) * 255.0))
+				sb[row + ix] = int(round(clampf(sm, 0.0, 1.0) * 255.0))
+		mutex.lock()
+		bands[bi] = [mb, sb]
+		mutex.unlock()
+	, band_count, -1, true, "grass mask")
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for bi in band_count:
+		var pair: Array = bands[bi]
+		var mb: PackedByteArray = pair[0]
+		var sb: PackedByteArray = pair[1]
+		var off := bi * band_rows * n
+		for k in mb.size():
+			bytes[off + k] = mb[k]
+			slope_bytes[off + k] = sb[k]
 	# Clear after slope reinforcement, including the bilinear sampling fringe.
 	for pad in pads:
 		if not pad.get("yard", false):

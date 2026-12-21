@@ -43,6 +43,8 @@ var last_active_instances: int = 0
 var catalog_fingerprint: String = ""
 var _builtin_ids: PackedStringArray = PackedStringArray()
 var _pending_catalog_rebuild := false
+## 最近一次 generate() 的分项耗时（毫秒）：网格 / 分块 / 院落。
+var last_timings: Dictionary = {}
 var _litter_quad: QuadMesh
 
 ## 主程序可注入 (x, z, clearance) -> bool；返回 true 时不放置该景物（用于公路避让）。
@@ -134,7 +136,9 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	prop_weights = p_overrides.get("weights", {}) if p_overrides.get("weights", {}) is Dictionary else {}
 	manual_placements = p_overrides.get("manual", [])
 	keep_clear = p_overrides.get("keep_clear", []) if p_overrides.get("keep_clear", []) is Array else []
+	var t_mesh := Time.get_ticks_msec()
 	_ensure_meshes()
+	last_timings = {"mesh_ms": Time.get_ticks_msec() - t_mesh}
 	catalog_fingerprint = _fingerprint()
 	if not track.curve.closed:
 		layout_signature = catalog_fingerprint
@@ -157,13 +161,17 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 		manual_by_chunk[ci].append(d)
 	var sig_parts := PackedStringArray()
 	total_instances = 0
+	var t_chunks := Time.get_ticks_msec()
 	for ci in n_chunks:
 		var ml: Array = manual_by_chunk.get(ci, [])
 		var chunk := _generate_chunk(ci, ml)
 		chunks[ci] = chunk
 		total_instances += int(chunk["count"])
 		sig_parts.append("%d|%s" % [ci, String(chunk["sig"])])
+	last_timings["chunk_ms"] = Time.get_ticks_msec() - t_chunks
+	var t_yards := Time.get_ticks_msec()
 	preload("res://src/scenery/house_yards.gd").new().populate(chunks, building_pads, field, base_seed)
+	last_timings["yard_ms"] = Time.get_ticks_msec() - t_yards
 	layout_signature = "\n".join(sig_parts).sha256_text()
 	_pending_catalog_rebuild = false
 	update_streaming(0.0)
