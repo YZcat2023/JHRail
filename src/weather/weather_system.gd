@@ -60,6 +60,8 @@ var _shadow_focus_m := 12.0
 
 # Independent stream: gusts must not change weather events or rotate the cloud map.
 var _gust_rng := RandomNumberGenerator.new()
+var _veil_rng := RandomNumberGenerator.new()
+var _veil_period := -1
 var _gust_time := 0.0
 var _gust_angle := 0.0
 var _gust_target := 0.0
@@ -137,6 +139,7 @@ func _build() -> void:
 	var veil := NoiseTexture2D.new()
 	veil.seamless = true
 	veil.noise = noise
+	_veil_rng.randomize()
 	sky_twilight_mat.set_shader_parameter("veil_noise", veil)
 	env.sky.sky_material = sky_mat
 	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
@@ -287,6 +290,12 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	# 低太阳时由晨昏天空画高层薄云，随太阳升高逐渐交还给体积云。
 	var veil_k := 1.0 - smoothstep(0.40, 0.74, day)
 	if _sky_mode == 1:
+		# Draw only on entering a new dawn/dusk, never consume the weather RNG.
+		var period := int(model.time_hours >= 12.0)
+		if period != _veil_period:
+			_veil_period = period
+			sky_twilight_mat.set_shader_parameter("veil_style", _veil_rng.randi_range(0, 3))
+			sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
 		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
 		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0))
 		sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)

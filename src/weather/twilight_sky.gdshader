@@ -16,15 +16,35 @@ uniform sampler2D veil_noise : repeat_enable, filter_linear_mipmap;
 uniform vec2 veil_drift;
 uniform float veil_amount;
 uniform float veil_weight;
+uniform int veil_style;
+uniform vec2 veil_origin;
+
+// Staggered, ragged cloudlets in banks, with perspective supplied by the layer.
+float scales(vec2 p, float warp, float body, float wisps) {
+	vec2 cell = p * vec2(32.0, 23.0) + vec2(warp, body) * 1.3;
+	cell.x += floor(cell.y) * 0.5;
+	vec2 id = floor(cell);
+	vec2 jitter = fract(sin(vec2(dot(id, vec2(17.3, 31.7)), dot(id, vec2(72.1, 9.3)))) * 4375.2);
+	float radius = length(fract(cell) - 0.5 + (jitter - 0.5) * 0.24);
+	return 0.49 + (warp - 0.5) * 0.65 + (wisps - 0.5) * 0.31
+		+ (0.27 - radius) * 0.55 + (jitter.x - 0.5) * 0.08;
+}
 
 // Project onto a high wind-sheared layer. Fade distant detail into horizon haze.
-vec3 veil_light(vec3 sky_col, vec3 dir, float facing) {
-	vec2 p = dir.xz / (max(dir.y, 0.0) + 0.065) * 0.085 - veil_drift;
+vec3 veil_light(vec3 sky_col, vec3 dir, float facing, float fire) {
+	vec2 p = dir.xz / (max(dir.y, 0.0) + 0.065) * 0.085 - veil_drift + veil_origin;
 	float warp = texture(veil_noise, p * 0.52).r;
-	vec2 uv = p * vec2(1.65, 0.48) + vec2(warp * 0.038, warp * 0.016);
+	vec2 stretch = veil_style == 0 ? vec2(1.65, 0.48) :
+		(veil_style == 1 ? vec2(1.1, 0.95) : (veil_style == 2 ? vec2(2.3, 1.8) : vec2(0.78, 0.58)));
+	vec2 uv = p * stretch + vec2(warp * 0.038, warp * 0.016);
 	float body = texture(veil_noise, uv).r;
 	float wisps = texture(veil_noise, uv * 3.17 + vec2(0.31, 0.76)).r;
 	float mass = 0.46 * body + 0.32 * warp + 0.22 * wisps;
+	if (veil_style == 1) {
+		mass = scales(p, warp, body, wisps);
+	} else if (veil_style == 3) {
+		mass += 0.038;
+	}
 	float edge = mix(0.63, 0.45, veil_amount);
 	float opacity = smoothstep(edge - 0.055, edge + 0.12, mass);
 	float shade = smoothstep(edge + 0.05, edge + 0.24, mass);
@@ -32,7 +52,21 @@ vec3 veil_light(vec3 sky_col, vec3 dir, float facing) {
 	vec3 lit = mix(anti_glow_color, sun_glow_color, 0.28 + 0.72 * facing);
 	vec3 shadow = mix(zenith_color, anti_glow_color, 0.27);
 	vec3 cloud = mix(lit * (0.9 + facing * 0.28), shadow, shade);
-	return mix(sky_col, cloud, opacity * haze * veil_weight * 0.57);
+	// Thin, sun-facing fringes transmit gold; dense cores absorb the low sun.
+	float detail = texture(veil_noise, uv * 12.7).r - 0.5;
+	float depth = mass - edge + detail * 0.13 + 0.025;
+	float cover = smoothstep(-0.028, 0.048, depth);
+	float rim = 1.0 - smoothstep(0.0, 0.065, depth);
+	float exposure = (0.12 + 0.88 * facing) * clamp(0.62 + detail + 1.9 * (wisps - 0.5), 0.04, 1.2);
+	vec3 ember = mix(vec3(0.13, 0.009, 0.002), vec3(0.026, 0.001, 0.004),
+		smoothstep(0.045, 0.15, depth));
+	vec3 burning = ember + exposure * (rim * vec3(1.65, 0.19, 0.003)
+		+ pow(rim, 5.0) * vec3(1.0, 0.51, 0.018));
+	if (veil_style == 1) {
+		burning = mix(vec3(1.7, 0.84, 0.16) * (0.22 + facing), vec3(0.04, 0.045, 0.085), smoothstep(0.0, 0.19, depth));
+	}
+	vec3 normal = mix(sky_col, cloud, opacity * haze * veil_weight * 0.57);
+	return mix(normal, mix(sky_col, burning, cover * smoothstep(0.01, 0.115, dir.y)), fire);
 }
 
 void sky() {
@@ -58,7 +92,15 @@ void sky() {
 	float anti = clamp(dot(dh, -sh) * 0.5 + 0.5, 0.0, 1.0);
 	float anti_lobe = smoothstep(0.25, 0.95, anti);
 	col += anti_glow_color * anti_lobe * band * anti_strength * warm_strength;
-	col = veil_light(col, dir, broad);
+	float fire = veil_weight * smoothstep(0.35, 0.72, warm_strength);
+	vec3 dusk = mix(vec3(0.021, 0.014, 0.088), vec3(0.9, 0.072, 0.002),
+		exp(-hy * 8.5) * (0.48 + 0.52 * broad));
+	if (veil_style == 1) {
+		dusk = mix(vec3(0.009, 0.039, 0.15), vec3(0.99, 0.49, 0.05), exp(-hy * 7.0) * (0.25 + 0.75 * broad));
+	}
+	dusk += vec3(1.5, 0.31, 0.006) * core + vec3(2.5, 1.4, 0.05) * pow(sun_cos, 830.0);
+	dusk += vec3(6.0, 5.0, 2.0) * smoothstep(0.99988, 0.99996, sun_cos);
+	col = veil_light(mix(col, dusk, fire), dir, broad, fire);
 
 	float underground = clamp(-y / 0.16, 0.0, 1.0);
 	vec3 ground = mix(ground_horizon_color, ground_bottom_color, smoothstep(0.0, 1.0, underground));
