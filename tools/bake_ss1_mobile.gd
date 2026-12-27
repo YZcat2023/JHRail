@@ -85,7 +85,11 @@ class SurfaceBatch:
 		var nm := String(mi.name)
 		var emblem := nm.contains("老式路徽")
 		var error := 0.18 if not far else 0.75
-		if nm.begins_with("SS1 | 连续外蒙皮"):
+		# 章面贴着曲面车壳，通用 LOD 会把红釉压进车皮。保住搪瓷、滚边的
+		# 曲率；浮雕单独处理，不让弧拱和钢轨断面的硬边法线串到正面。
+		if emblem:
+			error = 0.006 if nm.contains("搪瓷") else 0.06
+		elif nm.begins_with("SS1 | 连续外蒙皮"):
 			error = 0.04 if not far else 0.40
 		elif nm.contains("百叶") or nm.contains("斜叶"):
 			error = 0.22 if not far else 0.65
@@ -106,16 +110,21 @@ class SurfaceBatch:
 				src[i] = data.decode_u16(i * 2) if stride == 2 else data.decode_u32(i * 4)
 		var remap := {}
 		var normal_xf := xf.basis.inverse().transposed()
-		# 打印路徽含大量细碎的布尔切面；仅这里在零件局部按约 3 mm 聚合。
-		var grid := 0.018 if not far else 0.05
+		var relief := emblem and (nm.contains("钢轨断面") or nm.contains("弧拱"))
 		var face := PackedInt32Array([0,0,0])
 		for i in src.size():
 			var id := src[i]
-			var key: Variant = Vector3i((pos[id] / grid).round()) if emblem else id
+			var key: Variant = id
+			if relief:
+				var cell := Vector3i((pos[id] / 0.018).round())
+				key = Vector4i(cell.x, cell.y, cell.z, roundi(normal[id].x))
 			if not remap.has(key):
 				remap[key] = vertices.size()
 				vertices.append(xf * pos[id])
-				normals.append((normal_xf * normal[id]).normalized())
+				var n := normal[id]
+				if relief and absf(n.x) > 0.5:
+					n = Vector3(signf(n.x), 0.0, 0.0)
+				normals.append((normal_xf * n).normalized())
 				if paint.albedo_texture != null:
 					uv.append(arrays[Mesh.ARRAY_TEX_UV][id])
 			face[i % 3] = remap[key]
@@ -210,6 +219,10 @@ func _initialize() -> void:
 	if _bake_lod0(train) != OK:
 		train.free()
 		quit(1)
+		return
+	if OS.get_cmdline_user_args().has("--lod0-only"):
+		train.free()
+		quit()
 		return
 	var batches := {}
 	var shadow := Batch.new()
