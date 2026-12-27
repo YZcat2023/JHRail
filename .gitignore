@@ -21,3 +21,6 @@ __pycache__/
 # 导出产物与临时截图目录（可由 editor 重新生成）
 build/
 1/
+
+# 本地 Android/打包工具链（模板、JDK、SDK），不入库
+.toolchain/
