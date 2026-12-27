@@ -67,11 +67,150 @@ class Batch:
 		if material != null:
 			mesh.surface_set_material(mesh.get_surface_count()-1, material)
 
+# 在本机 Godot 4.8 的导入网格里选已有简化层，实际只写入被引用的顶点。
+# 按材质和运动根合批；不用一个静态外壳取代车轮、转向架、雨刷和灯具。
+class SurfaceBatch:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var paint: StandardMaterial3D
+
+	func append(mi: MeshInstance3D, s: int, xf: Transform3D, far: bool) -> void:
+		var mesh := mi.mesh as ArrayMesh
+		var arrays := mesh.surface_get_arrays(s)
+		var pos: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normal: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var src: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var nm := String(mi.name)
+		var emblem := nm.contains("老式路徽")
+		var error := 0.18 if not far else 0.75
+		if nm.begins_with("SS1 | 连续外蒙皮"):
+			error = 0.04 if not far else 0.40
+		elif nm.contains("百叶") or nm.contains("斜叶"):
+			error = 0.22 if not far else 0.65
+		elif nm.begins_with("light_") or nm.contains("窗") or nm.contains("灯"):
+			error = 0.085 if not far else 0.32
+		var raw: Dictionary = mesh.get("_surfaces")[s]
+		var levels: Array = raw.get("lods", [])
+		for k in range(0, levels.size(), 2):
+			if float(levels[k]) > error:
+				break
+			var data: PackedByteArray = levels[k + 1]
+			var stride := 2 if pos.size() < 65536 else 4
+			if data.size() < 12 * stride:
+				break
+			src = PackedInt32Array()
+			src.resize(data.size() / stride)
+			for i in src.size():
+				src[i] = data.decode_u16(i * 2) if stride == 2 else data.decode_u32(i * 4)
+		var remap := {}
+		var normal_xf := xf.basis.inverse().transposed()
+		# 打印路徽含大量细碎的布尔切面；仅这里在零件局部按约 3 mm 聚合。
+		var grid := 0.018 if not far else 0.05
+		var face := PackedInt32Array([0,0,0])
+		for i in src.size():
+			var id := src[i]
+			var key: Variant = Vector3i((pos[id] / grid).round()) if emblem else id
+			if not remap.has(key):
+				remap[key] = vertices.size()
+				vertices.append(xf * pos[id])
+				normals.append((normal_xf * normal[id]).normalized())
+				if paint.albedo_texture != null:
+					uv.append(arrays[Mesh.ARRAY_TEX_UV][id])
+			face[i % 3] = remap[key]
+			if i % 3 == 2 and face[0] != face[1] and face[1] != face[2] and face[2] != face[0]:
+				indices.append_array(face)
+
+	func emit(mesh: ArrayMesh) -> void:
+		if indices.is_empty():
+			return
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = vertices
+		a[Mesh.ARRAY_NORMAL] = normals
+		a[Mesh.ARRAY_INDEX] = indices
+		if not uv.is_empty():
+			a[Mesh.ARRAY_TEX_UV] = uv
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(mesh.get_surface_count()-1, paint)
+
+func _bake_lod0(train: TrainNode) -> int:
+	var root := Node3D.new()
+	root.name = "SS1MobileLOD0"
+	var groups := {}
+	var paints := {}
+	var parents := {train.loco_model:root}
+	for n: Node3D in train.loco_model.find_children("*", "Node3D", true, false):
+		if not n.visible:
+			continue
+		var p := n.get_parent()
+		var parent: Node3D = parents[p]
+		if not n is MeshInstance3D:
+			var pivot := Node3D.new()
+			pivot.name = n.name
+			pivot.transform = n.transform
+			parent.add_child(pivot)
+			pivot.owner = root
+			parents[n] = pivot
+			continue
+		var mi := n as MeshInstance3D
+		var nm := String(mi.name)
+		var keep := nm.begins_with(TrainNode.SS1_HULL_PREFIX) or nm.contains("双幅前挡风窗") or nm.contains("司机室侧窗")
+		for prefix: String in TrainNode.PLUGIN_PART_PREFIXES:
+			if nm.begins_with(prefix):
+				keep = true
+		var key := nm if keep else "StaticParts"
+		if not groups.has(parent):
+			groups[parent] = {}
+		if not groups[parent].has(key):
+			var part := MeshInstance3D.new()
+			part.name = key
+			if keep:
+				part.transform = mi.transform
+			parent.add_child(part)
+			part.owner = root
+			groups[parent][key] = {"node":part,"batches":{}}
+		var group: Dictionary = groups[parent][key]
+		parents[n] = group.node
+		for i in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(i) as StandardMaterial3D
+			if not paints.has(mat):
+				paints[mat] = mat.duplicate()
+			if not group.batches.has(mat):
+				var batch := SurfaceBatch.new()
+				batch.paint = paints[mat]
+				group.batches[mat] = batch
+			group.batches[mat].append(mi, i, Transform3D.IDENTITY if keep else mi.transform, false)
+	var tris := 0
+	var surfaces := 0
+	for group_list: Dictionary in groups.values():
+		for group: Dictionary in group_list.values():
+			var mesh := ArrayMesh.new()
+			for batch: SurfaceBatch in group.batches.values():
+				batch.emit(mesh)
+				tris += batch.indices.size() / 3
+			group.node.mesh = mesh
+			surfaces += mesh.get_surface_count()
+	root.set_meta("source_hull", train.model_info.hull_size)
+	root.set_meta("source_origin", train.loco_model.position)
+	var scene := PackedScene.new()
+	var result := scene.pack(root)
+	if result == OK:
+		result = ResourceSaver.save(scene, OUT + "ss1_mobile_lod0.scn", ResourceSaver.FLAG_COMPRESS)
+	print("Baked LOD0 triangles=", tris, " surfaces=", surfaces)
+	root.free()
+	return result
+
 func _initialize() -> void:
 	var train := TrainNode.new()
 	# 烘焙只加载车壳，不调用会挂载司机室灯的完整 setup。
 	train.add_child(train.cab_lamp)
-	train._load_model()
+	train._load_model(true)
+	if _bake_lod0(train) != OK:
+		train.free()
+		quit(1)
+		return
 	var batches := {}
 	var shadow := Batch.new()
 	var scale_m := train.model_root.scale.x
@@ -118,4 +257,3 @@ func _initialize() -> void:
 		print("Baked ",item[0]," triangles=",tris," surfaces=",mesh.get_surface_count())
 	train.free()
 	quit()
-

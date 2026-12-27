@@ -4,6 +4,7 @@ extends Node3D
 ## 拖车与后续可动车辆交给 TrailerVisual 沿同一条 TrackPath 跟随；附带前照灯。
 
 const LOCO_SCENE_PATH := "res://assets/models/ss1/ss1_r24.glb"
+const MOBILE_LOD0_PATH := "res://assets/models/ss1/ss1_mobile_lod0.scn"
 const TARGET_LOCO_LENGTH := 21.5
 const SS1_HULL_PREFIX := "SS1 | 连续外蒙皮"
 const SS1_BOGIE_PAINT := ["构架", "每轴外罩", "轴箱、均衡梁", "端盖、悬挂件", "簧圈", "管路与拉杆"]
@@ -28,6 +29,7 @@ const SS1_FAR_ENTER_M := 38.0
 const SS1_FAR_EXIT_M := 32.0
 var _ss1_far: MeshInstance3D
 var _ss1_near_layers := {}
+var _ss1_roof_snow: MeshInstance3D
 var trailer_visual: TrailerVisual
 var detached_root: Node3D
 var detached_cuts: Array = []
@@ -122,8 +124,12 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	sync_to_track()
 
 func _setup_mobile_ss1() -> void:
-	# 两份烘焙网格都在 model_root 局部空间。灯具仍用换向后的实时材质；
-	# 切远景只改高模的绘制层，不隐藏动画骨架、子灯、车内视角的父节点。
+	# 车顶雪盖独立于车壳；无雪时跳过整个网格，而非提交后再由片元 discard。
+	_ss1_roof_snow = get_node_or_null("RoofSnow") as MeshInstance3D
+	if _ss1_roof_snow != null:
+		_ss1_roof_snow.visible = false
+		_ss1_roof_snow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 切远景只改 LOD0 的绘制层，不隐藏动画骨架、子灯和车内视角的父节点。
 	for part: MeshInstance3D in loco_model.find_children("*", "MeshInstance3D", true, false):
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if part.visible and not String(part.name).begins_with("light_") and not _has_same_plugin_prefix_ancestor(part, "light_"):
@@ -141,6 +147,9 @@ func _setup_mobile_ss1() -> void:
 	model_root.add_child(_ss1_far)
 
 func _update_mobile_ss1() -> void:
+	if _ss1_roof_snow != null:
+		# 与 ledge_snow.gdshader 的覆盖率阈值一致。
+		_ss1_roof_snow.visible = model_root.visible and sim.snow >= 0.035
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
@@ -220,7 +229,7 @@ func _is_plugin_part_node(node: Node) -> bool:
 		p = p.get_parent()
 	return false
 
-func _load_model() -> void:
+func _load_model(bake_source := false) -> void:
 	var primary := _primary_vehicle()
 	var scene_path := LOCO_SCENE_PATH
 	var target_length := TARGET_LOCO_LENGTH
@@ -229,9 +238,11 @@ func _load_model() -> void:
 			scene_path = primary.model_path
 		if primary.length_m > 0.0:
 			target_length = primary.length_m
-	if scene_path == "" or not ResourceLoader.exists(scene_path):
+	var baked := not bake_source and scene_path == LOCO_SCENE_PATH and preload("res://src/core/render_profile.gd").mobile_geometry()
+	var resource_path := MOBILE_LOD0_PATH if baked else scene_path
+	if resource_path == "" or not ResourceLoader.exists(resource_path):
 		return
-	var packed = load(scene_path)
+	var packed = load(resource_path)
 	if packed == null or not (packed is PackedScene):
 		return
 	loco_model = (packed as PackedScene).instantiate() as Node3D
@@ -280,7 +291,7 @@ func _load_model() -> void:
 		var lo := b.position
 		var hi := b.position + b.size
 		var ok := true
-		if not _is_plugin_part_node(mi):
+		if not baked and not _is_plugin_part_node(mi):
 			for kw in SS1_DROP_KEYWORDS:
 				if nm.find(String(kw)) >= 0:
 					ok = false
@@ -315,6 +326,9 @@ func _load_model() -> void:
 		min_y = minf(min_y, b2.position.y)
 		max_y = maxf(max_y, b2.position.y + b2.size.y)
 		tris += _count_mesh_tris(e["node"] as MeshInstance3D)
+	if baked:
+		# 简化后车壳和轮缘的极值会变化；三个层级必须保持同一轴心和轨顶高度。
+		hull.size = loco_model.get_meta("source_hull")
 	var along_x := hull.size.x >= hull.size.z
 	var raw_len := hull.size.x if along_x else hull.size.z
 	var sc := target_length / maxf(raw_len, 0.001)
@@ -322,16 +336,16 @@ func _load_model() -> void:
 	model_root.scale = Vector3.ONE * sc
 	var center := hull.position + hull.size * 0.5
 	# 最低点取轮对踏面：轮缘落在轨顶 y=0，车身被抬到正确高度。
-	loco_model.position = Vector3(-center.x, -min_y, -center.z)
+	loco_model.position = loco_model.get_meta("source_origin") if baked else Vector3(-center.x, -min_y, -center.z)
 	model_loaded = true
 	model_info = {
 		"loaded": true, "raw_size": union.size, "hull_size": hull.size, "scale": sc,
 		"meshes": kept.size(), "dropped": dropped, "tris": tris, "length": target_length,
-		"mode": "glb", "model_path": scene_path,
+		"mode": "mobile_lod0" if baked else "glb", "model_path": scene_path, "resource_path": resource_path,
 		"model_name": primary.model_name if primary != null else "",
 		"plugin_parts": _count_plugin_parts(),
 	}
-	print("[train] %s GLB loaded: meshes=%d dropped=%d tris=%d raw_aabb=%s hull=%s ground_y=%.3f scale=%.4f" % [model_info["model_name"], kept.size(), dropped, tris, str(union.size), str(hull.size), min_y * sc, sc])
+	print("[train] %s %s loaded: meshes=%d dropped=%d tris=%d raw_aabb=%s hull=%s ground_y=%.3f scale=%.4f" % [model_info["model_name"], model_info.mode, kept.size(), dropped, tris, str(union.size), str(hull.size), min_y * sc, sc])
 
 func _count_plugin_parts() -> Dictionary:
 	var out: Dictionary = {}
