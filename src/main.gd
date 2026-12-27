@@ -17,6 +17,14 @@ const SHADOW_TIERS := {
 }
 ## 贴图质量档 → Viewport.texture_mipmap_bias：正值更省带宽但远景更糊，0.0 最锐利。
 const TEXTURE_TIERS := {"low": 1.0, "medium": 0.5, "high": 0.0}
+## 手机端阴影档：图集比桌面各降一级、接触阴影一律关掉（移动 GPU 上性价比太低）。
+## 旧写法把所有非“关”档都压成同一个低档，导致选“中”也没变化；现在每档真的不同。
+const SHADOW_TIERS_MOBILE := {
+	"off": {"atlas": 2048, "soft": 0, "pos": 2048, "contact": false, "max_distance": 230.0},
+	"low": {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0},
+	"medium": {"atlas": 2048, "soft": 1, "pos": 1024, "contact": false, "max_distance": 220.0},
+	"high": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 260.0},
+}
 const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 
 
@@ -259,6 +267,12 @@ func _parse_args() -> void:
 		demo_no_farmland = true
 		if demo_house_density < 0.0:
 			demo_house_density = 2.0
+		# 手机端画质基线（只迁移一次，之后仍以设置页为准）：抗锯齿打到最低档（关闭）、阴影中档。
+		if int(_prefs.get("mobile_quality_v", 0)) < 1:
+			aa_mode = "off"
+			shadow_quality = "medium"
+			_prefs["mobile_quality_v"] = 1
+			JHRailPrefs.save_patch({"mobile_quality_v": 1, "quality_aa": aa_mode, "shadow_quality": shadow_quality})
 
 ## 进入驾驶的起始环境：6:24、云量 31%、风 70%、无雨无雪。
 ## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
@@ -1047,9 +1061,8 @@ func _apply_lod_targets() -> void:
 
 func _apply_shadow_quality() -> void:
 	var tier: Dictionary = SHADOW_TIERS.get(shadow_quality, SHADOW_TIERS["medium"])
-	if mobile_render and shadow_quality != "off":
-		# 手机端单独一档：图集减半、关软阴影过滤与接触阴影，级联压到 2 级。
-		tier = {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0}
+	if mobile_render:
+		tier = SHADOW_TIERS_MOBILE.get(shadow_quality, SHADOW_TIERS_MOBILE["medium"])
 	var on := shadow_quality != "off"
 	if weather != null and weather.sun != null:
 		weather.sun.shadow_enabled = on
