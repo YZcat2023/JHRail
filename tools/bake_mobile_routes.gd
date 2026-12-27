@@ -1,0 +1,210 @@
+extends SceneTree
+## PC-only. Bake the default Jinghu route, with a real renderer (MultiMesh buffers
+## and procedural ImageTextures are empty with the dummy RenderingServer).
+## godot_console --path . --rendering-method mobile --resolution 320x180
+##   --script res://tools/bake_mobile_routes.gd -- --mobile-render
+
+const Factory = preload("res://src/core/prop_mesh_factory.gd")
+var used := {}
+var failed := false
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var route := JHCatalog.route_by_id("jinghu_2000")
+	if route.is_empty() or not args.has("--mobile-render") or DisplayServer.get_name() == "headless" or OS.has_feature("mobile"):
+		push_error("Use the desktop mobile renderer with --mobile-render.")
+		quit(2)
+		return
+	var started := Time.get_ticks_msec()
+	var data := _bake(route)
+	if failed or data.is_empty():
+		quit(1)
+		return
+	var path := "res://assets/mobile_routes/%s.res" % route.id
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var package := Resource.new()
+	package.set_meta("route", data)
+	var result := ResourceSaver.save(package, path, ResourceSaver.FLAG_COMPRESS)
+	if result != OK:
+		push_error("Cannot save %s: %s" % [path, error_string(result)])
+		quit(1)
+		return
+	print("[route-bake] %s: %d chunks, %d materials, %d ms" % [path, data.chunks.size(), used.size(), Time.get_ticks_msec()-started])
+	quit()
+
+func _bake(route: Dictionary) -> Dictionary:
+	# Use the game's generators, not the live player's preferences, mods or save.
+	SurfaceNormalManager.configure({})
+	var w := preload("res://src/main.gd").new()
+	w.current_route_id = route.id
+	w.track_seed = route.seed
+	w.terrain_seed = route.seed + 17
+	w.mobile_render = true
+	w.demo_no_farmland = true
+	w.demo_house_density = 2.0
+	w.demo_fence = true
+	w.track = TrackPath.new()
+	w.track.generate(route.seed)
+	w.field = TerrainField.new()
+	w.field.build(w.track, w.terrain_seed)
+	w.traffic_count = 0
+	w._build_roads()
+	var roads := w.road_system
+	var opts := {"tunnel_spans": w.field.tunnel_spans, "accessories": {
+		"fence": {"enabled": true, "spans": [Vector2(0, w.track.length)]}}}
+	w.track_nodes = TrackBuilder.build(w.track, opts)
+	w.add_child(w.track_nodes.root)
+	w._rebuild_tunnels()
+	var gen := SceneryGenerator.new()
+	w.scenery = gen
+	w.add_child(gen)
+	gen.road_clearance_query = w._road_blocks_scenery
+	w.plugin_api = PluginAPI.new()
+	w.plugin_api.scenery = gen
+	w.plugin_api.weather_model = WeatherModel.new(20261215, 6.4)
+	w.plugins = PluginManager.new()
+	w.add_child(w.plugins)
+	w.plugins.setup(PackedStringArray(["res://plugins"]), "", w.plugin_api)
+	w.plugins.save_enabled = false
+	w.plugins.scan_and_activate()
+	w._apply_flora_region(w._resolve_flora_region())
+	w._load_scenery_config(false)
+	var seed_value := w._choose_scenery_seed()
+	gen.generate(w.track, w.field, seed_value, w.scenery_overrides)
+	var chunks := {}
+	for c in gen.chunks:
+		chunks[c.index] = _chunk(c, gen.rain_eaves)
+	var pads := gen.building_pads
+	w.field.set_pads(pads)
+	# LineFence normally fills its MultiMeshes on _ready, which never runs on
+	# this detached bake host. Freeze the final panels, not the live builder.
+	var fence := w.track_nodes.root.get_node("LineFence") as Node3D
+	fence.scenery = gen
+	fence._refresh()
+	Factory.register_snow_material(fence.snow_material)
+	if fence.get_child_count() == 0:
+		push_error("Missing trackside fence geometry")
+		return {}
+	fence.set_script(null)
+	var terrain := Terrain.new()
+	w.add_child(terrain)
+	terrain.build(w.field)
+	var slope := SlopeProtection.new()
+	w.add_child(slope)
+	slope.setup(w.track, w.field)
+	var grass := GrassField.new()
+	w.add_child(grass)
+	grass.road_mask_query = w._road_grass_mask
+	grass.pads = pads
+	grass.setup(w.field, w.track, "low")
+	var utilities := RuralUtilitySystem.new()
+	w.add_child(utilities)
+	utilities.build(w.track, w.field, roads.network, null, null, gen, seed_value)
+
+	var d := {
+		"version": 1, "id": route.id,
+		"track": _state(w.track), "field": _state(w.field, ["track"]),
+		"rail": _pack(w.track_nodes.root), "finish": w.track_nodes.materials, "stats": w.track_nodes.stats,
+		"tunnels": _pack(w.tunnels),
+		"terrain": _state(terrain, ["field", "mesh_instance", "_verts", "_arrays"]),
+		"ground": _pack(terrain.mesh_instance),
+		"slope": _state(slope, ["track", "field", "mesh_instance", "_verts", "_norms", "_cols", "_idx"]),
+		"protection": _pack(slope.mesh_instance),
+		"network": _state(roads.network, ["_field"]),
+		"roads": _fields(roads, ["materials", "concrete_materials", "snow_pass_asphalt", "snow_pass_gravel"]),
+		"road_mesh": _pack(roads.road_root),
+		"underpass": roads.road_root.get_path_to(roads.underpass_root),
+		"grass": _fields(grass, ["_height_tex", "_mask_tex", "_slope_tex", "_height_min", "_height_scale", "pads"]),
+		"scenery": _fields(gen, ["base_seed", "layout_signature", "catalog_fingerprint", "density",
+			"tree_density_scale", "house_density_scale", "near_density_scale", "prop_weights",
+			"manual_placements", "keep_clear", "building_pads", "total_instances", "active_region"]),
+		"catalog": gen.catalog.keys(), "chunks": chunks,
+		"utilities": _fields(utilities, ["materials", "last_stats", "_lights", "pole_spots", "lamp_spots"]),
+		"utility_mesh": _pack(utilities.utility_root)
+	}
+	d["weather"] = _weather(w.plugins)
+	w.free()
+	return d
+
+func _fields(source: Object, fields: Array) -> Dictionary:
+	var out := {}
+	for key in fields:
+		out[key] = source.get(key)
+	return out
+
+func _state(source: Object, omit: Array = []) -> Dictionary:
+	var out := {}
+	for prop in source.get_script().get_script_property_list():
+		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and prop.name not in omit:
+			out[prop.name] = source.get(prop.name)
+	return out
+
+func _chunk(c: Dictionary, eaves: Array) -> Dictionary:
+	var result := c.duplicate()
+	result.erase("root")
+	result.erase("eaves")
+	result.erase("sig")
+	result["scene"] = _pack(c.root)
+	var edges := []
+	for edge in eaves:
+		if edge.owner.get_parent() == c.root:
+			edges.append([edge.owner.name, edge.a, edge.b])
+	result["drips"] = edges
+	return result
+
+func _pack(root_node: Node) -> PackedScene:
+	if root_node == null:
+		return null
+	_own(root_node, root_node)
+	var scene := PackedScene.new()
+	if scene.pack(root_node) != OK:
+		push_error("Could not pack " + str(root_node.name))
+		failed = true
+	return scene
+
+func _own(node: Node, owner: Node) -> void:
+	if node != owner:
+		node.owner = owner
+	if node is GeometryInstance3D:
+		_mark(node.material_override)
+		_mark(node.material_overlay)
+	var mesh: Mesh
+	if node is MultiMeshInstance3D and node.multimesh != null:
+		mesh = node.multimesh.mesh
+	if node is MeshInstance3D:
+		mesh = node.mesh
+		for i in node.get_surface_override_material_count():
+			_mark(node.get_surface_override_material(i))
+	if mesh != null:
+		for i in mesh.get_surface_count():
+			_mark(mesh.surface_get_material(i))
+	for child in node.get_children():
+		_own(child, owner)
+
+func _mark(m: Material) -> void:
+	while m != null and not used.has(m):
+		used[m] = true
+		m = m.next_pass
+
+# Only keep registrations for actual geometry, never generators' unused models,
+# weak references, instance IDs, or unrelated live vehicle materials.
+func _weather(plugins: PluginManager) -> Dictionary:
+	var table := {"snow": [], "wind": [], "season": [], "wet": [], "dry": [], "mud": [], "runoff": [], "lights": {}}
+	for m in used:
+		if m is ShaderMaterial and m in Factory._snow_coat_mats: table.snow.append(m)
+		if m is ShaderMaterial and m in Factory._wind_mats: table.wind.append(m)
+		if m is ShaderMaterial and m in Factory._season_mats: table.season.append(m)
+		if m is ShaderMaterial and m in Factory._surface_wet_mats: table.wet.append(m)
+		if Factory._wet_surfaces.has(m): table.dry.append([m, Factory._wet_surfaces[m]])
+		var tail = Factory._runoff_tails.get(m.get_instance_id())
+		if tail != null: table.runoff.append([m, tail[1]])
+	for ref in Factory._mud_materials:
+		if used.has(ref.get_ref()): table.mud.append(ref.get_ref())
+	for id in ["old_flats", "millennium_buildings"]:
+		var instance = plugins.plugins.get(id, {}).get("instance")
+		if instance != null:
+			table.lights[id] = instance.materials.filter(func(m): return used.has(m))
+	return table

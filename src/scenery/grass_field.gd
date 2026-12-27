@@ -45,6 +45,7 @@ var _mask_tex: ImageTexture
 var _slope_tex: ImageTexture
 var _height_min := 0.0
 var _height_scale := 1.0
+var _baked_maps := false
 var _wind_strength := -1.0
 var _wind_dir := Vector2.ZERO
 var _weather_key := ""
@@ -73,9 +74,14 @@ const PAINTED_MASK_SIZE := 512
 const PAINTED_GROUP_MAX := 4
 
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
-func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY) -> void:
+func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY, maps: Dictionary = {}) -> void:
 	field = p_field
 	track = p_track
+	_baked_maps = not maps.is_empty()
+	if _baked_maps:
+		for key in maps:
+			set(key, maps[key])
+		_last_tex_ms = 0.0
 	if open_grass == null:
 		open_grass = OpenGrass3D.new()
 		open_grass.name = "OpenGrass"
@@ -100,6 +106,7 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 	_rebuild_painted_grass()
 
 func refresh_terrain(p_field: TerrainField, p_pads: Array = []) -> void:
+	_baked_maps = false
 	field = p_field
 	pads = p_pads if p_pads != null else []
 	_rebuild_textures()
@@ -647,6 +654,11 @@ func _set_quality(p_quality: String) -> void:
 func _rebuild_textures() -> void:
 	if field == null or open_grass == null:
 		return
+	# Changing the regional grass mix creates new layer nodes, not new terrain.
+	if _baked_maps:
+		_bind_heightmap()
+		_bind_mask()
+		return
 	var t0 := Time.get_ticks_msec()
 	_rebuild_heightmap()
 	_rebuild_mask()
@@ -671,6 +683,9 @@ func _rebuild_heightmap() -> void:
 	_height_tex = ImageTexture.create_from_image(img)
 	_height_min = lo
 	_height_scale = span
+	_bind_heightmap()
+
+func _bind_heightmap() -> void:
 	_ensure_layer_nodes()
 	for node in _layer_nodes:
 		if node == null:
@@ -765,6 +780,9 @@ func _rebuild_mask() -> void:
 	_mask_tex = ImageTexture.create_from_image(img)
 	var slope_img := Image.create_from_data(n, n, false, Image.FORMAT_R8, slope_bytes)
 	_slope_tex = ImageTexture.create_from_image(slope_img)
+	_bind_mask()
+
+func _bind_mask() -> void:
 	_snow_dirty = true
 	_ensure_layer_nodes()
 	for node in _layer_nodes:

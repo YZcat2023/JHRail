@@ -52,17 +52,7 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 	concrete_materials = ConcreteSurfaceFactory.create_materials()
 	underpass_root = RoadUnderpassBuilder.build_all(network, concrete_materials)
 	road_root.add_child(underpass_root)
-	if build_traffic and target_vehicles > 0:
-		library = RoadVehicleLibrary.new()
-		library.load_catalog()
-		traffic = RoadTrafficSystem.new()
-		traffic.name = "Traffic"
-		add_child(traffic)
-		traffic.setup(network, library, target_vehicles, p_seed)
-		traffic_root = traffic
-	else:
-		library = RoadVehicleLibrary.new()
-		library.load_catalog()
+	start_traffic(target_vehicles if build_traffic else 0, p_seed)
 	built = true
 	last_build_stats = get_stats()
 	last_build_stats["build_ms"] = Time.get_ticks_msec() - t0
@@ -71,6 +61,16 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 		int(last_build_stats["network"]["dead_ends"]), int(last_build_stats["network"]["underpasses"]),
 		float(last_build_stats["network"]["asphalt_m"]), float(last_build_stats["network"]["gravel_m"]),
 		target_vehicles, library.entry_count(), float(last_build_stats["build_ms"])])
+
+func start_traffic(target_vehicles: int, p_seed: int) -> void:
+	library = RoadVehicleLibrary.new()
+	library.load_catalog()
+	if target_vehicles > 0:
+		traffic = RoadTrafficSystem.new()
+		traffic.name = "Traffic"
+		add_child(traffic)
+		traffic.setup(network, library, target_vehicles, p_seed)
+		traffic_root = traffic
 
 func _clear_built() -> void:
 	if road_root != null and is_instance_valid(road_root):

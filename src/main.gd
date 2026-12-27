@@ -71,6 +71,8 @@ var quick_start := true
 var _emergency_latched := false
 var _emergency_moved := false
 var quick_world := false
+const MobileRoute = preload("res://src/core/mobile_route.gd")
+var _mobile_route: MobileRoute
 var quick_season := -1
 var _plugins_activated := false
 var _quick_overrides: Dictionary = {}
@@ -165,6 +167,14 @@ func _ready() -> void:
 		get_tree().quit.call_deferred(2)
 		return
 	SurfaceNormalManager.configure(args)
+	if MobileRoute.applies(self, current_route_id, track_seed):
+		_mobile_route = MobileRoute.new()
+		if not _mobile_route.read_route(track_seed):
+			push_error("京沪线路成品缺失或版本不符，请在电脑端重新烘焙。")
+			set_process(false)
+			get_tree().quit.call_deferred(2)
+			return
+		quick_world = false
 	_build_world()
 	if not profile.configure(get_viewport(), weather.env, lighting):
 		set_process(false)
@@ -421,6 +431,14 @@ func _build_world() -> void:
 	if quick_world:
 		_build_quick_world()
 		return
+	if _mobile_route != null:
+		grass = GrassField.new()
+		grass.name = "GrassField"
+		add_child(grass)
+		grass.road_mask_query = _road_grass_mask
+		_mobile_route.mount(self)
+		_build_live_world()
+		return
 	var t0 := Time.get_ticks_msec()
 	track = TrackPath.new()
 	track.generate(track_seed)
@@ -461,20 +479,21 @@ func _build_world() -> void:
 		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
 		var fs := farmland.get_stats()
 		print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
+	print("[world] 轨道连续扫掠: 轨枕 %d 根, 接触网支柱 %d 根, 围栏立柱 %d 根, 距开始 %.2fs" % [int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"]), int(track_nodes["stats"].get("fence_posts", 0)), float(Time.get_ticks_msec() - t0) / 1000.0])
+	rural_utilities = RuralUtilitySystem.new()
+	rural_utilities.name = "RuralUtilities"
+	add_child(rural_utilities)
+	_build_live_world()
+
+func _build_live_world() -> void:
 	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
 	snow_field.name = "SnowAccumulation"
 	add_child(snow_field)
 	snow_field.setup(track, field)
-	print("[world] 轨道连续扫掠: 轨枕 %d 根, 接触网支柱 %d 根, 围栏立柱 %d 根, 距开始 %.2fs" % [int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"]), int(track_nodes["stats"].get("fence_posts", 0)), float(Time.get_ticks_msec() - t0) / 1000.0])
-
 	scenery = SceneryGenerator.new()
 	scenery.name = "Scenery"
 	add_child(scenery)
 	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
-	rural_utilities = RuralUtilitySystem.new()
-	rural_utilities.name = "RuralUtilities"
-	add_child(rural_utilities)
-
 	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
 	if not track.curve.closed: train_sim.s = track.length*0.03
 	var cls := train_sim.classification()
@@ -546,9 +565,9 @@ func _setup_plugins() -> void:
 	add_child(plugins)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://plugins"))
 	plugins.setup(PackedStringArray(["res://plugins", "user://plugins"]), "user://plugins.json", plugin_api)
-	plugins.changed.connect(_on_plugins_changed)
 	_load_scenery_config()
 	if quick_world:
+		plugins.changed.connect(_on_plugins_changed)
 		# 开屏速览：只扫描插件清单（首页要显示插件列表），但不激活。
 		# 植被插件的 41 个木本模型实测要 20~25 秒，留到完整世界再建。
 		plugins.scan()
@@ -562,8 +581,13 @@ func _setup_plugins() -> void:
 		_generate_scenery(_choose_scenery_seed(), true, _quick_overrides)
 		return
 	plugins.scan_and_activate()
+	# Activation emits changed; the initial scene is attached exactly once below.
+	plugins.changed.connect(_on_plugins_changed)
 	_plugins_activated = true
 	_apply_flora_region(_resolve_flora_region())
+	if _mobile_route != null:
+		_mobile_route.bind_scenery(self)
+		return
 	_generate_scenery(_choose_scenery_seed())
 	_apply_vegetation_doc(current_route_doc, false)
 
@@ -611,7 +635,7 @@ func _apply_flora_region(region: String) -> void:
 	if rid != "":
 		print("[flora] regional_flora 未启用，保持全局植被")
 
-func _load_scenery_config() -> void:
+func _load_scenery_config(use_saved: bool = true) -> void:
 	scenery_overrides = {"density": 1.0, "manual": []}
 	config_seed = 0
 	var path := "res://config/scenery.json"
@@ -630,7 +654,7 @@ func _load_scenery_config() -> void:
 	if _prefs.has("scenery_density"):
 		scenery_overrides["density"] = clampf(float(_prefs["scenery_density"]), 0.4, 1.6)
 	# 线路文档里的自动散布参数与永久禁植区：开局就生效，不必等用户打开编辑页。
-	var saved_doc := JHRailRouteDoc.load_saved(current_route_id)
+	var saved_doc := JHRailRouteDoc.load_saved(current_route_id) if use_saved else null
 	if saved_doc != null:
 		_apply_editor_scenery_overrides(saved_doc)
 		if current_route_doc == null:
@@ -911,8 +935,20 @@ func _on_route_requested(route_id: String, seed_value: int) -> void:
 func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if track == null or field == null:
 		return
+	var next_route: MobileRoute
+	var target_id := route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
+	if MobileRoute.applies(self, target_id, seed_value):
+		next_route = MobileRoute.new()
+		if not next_route.read_route(seed_value):
+			push_error("无法读取京沪线路成品，保留当前线路。")
+			if hud != null:
+				hud.show_toast("京沪线路成品不可用", "error")
+			return
+	if _mobile_route != null:
+		_mobile_route.release(scenery)
+	_mobile_route = next_route
 	var was_return := current_route_id == "qingling"
-	current_route_id = route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
+	current_route_id = target_id
 	current_route_doc = null
 	if was_return or current_route_id == "qingling":
 		current_task_doc = null
@@ -925,6 +961,18 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		(track_nodes["root"] as Node).queue_free()
 	if terrain != null and is_instance_valid(terrain):
 		terrain.queue_free()
+	if _mobile_route != null:
+		for old in [road_system, slope_protection, rural_utilities, tunnels, city_system]:
+			if is_instance_valid(old):
+				old.queue_free()
+		city_system = null
+		_load_scenery_config()
+		_mobile_route.mount(self)
+	else:
+		_rebuild_route_geometry()
+	_reset_route_runtime(was_return, t0)
+
+func _rebuild_route_geometry() -> void:
 	track = TrackPath.new()
 	track.generate(track_seed)
 	field = TerrainField.new()
@@ -946,6 +994,8 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		grass.road_mask_query = Callable(self, "_road_grass_mask")
 		grass.setup(field, track, grass_preset)
 		grass.set_load_radius(_lod_grass_radius())
+
+func _reset_route_runtime(was_return: bool, t0: int) -> void:
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
@@ -976,8 +1026,10 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	cam_rig.set_mode(cam_rig.mode)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
 	_apply_flora_region(_resolve_flora_region())
-	var sc_seed := _choose_scenery_seed()
-	_generate_scenery(sc_seed)
+	if _mobile_route != null:
+		_mobile_route.bind_scenery(self)
+	else:
+		_generate_scenery(_choose_scenery_seed())
 	JHRailPrefs.save_patch({"route_id": current_route_id})
 	if hud != null:
 		hud.set_route_info(_route_info())
@@ -3078,6 +3130,8 @@ func ensure_full_world() -> void:
 	await _promote_with_overlay(current_route_id, track_seed, true)
 
 func request_route_switch(route_id: String, seed_value: int) -> void:
+	if _mobile_route != null and route_id == current_route_id and track_seed == seed_value and current_route_doc == null:
+		return
 	# 首页线路页调用：开屏速览时升级为完整世界；已是完整世界就按新线路重建，两者都带遮罩。
 	if quick_world:
 		_promote_with_overlay(route_id, seed_value, false)

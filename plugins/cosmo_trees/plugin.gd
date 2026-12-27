@@ -65,17 +65,22 @@ func on_unload() -> void:
 	_mesh_sets.clear()
 
 func _register_tree(id: String, preset_path: String, tree_seed: int, weight: float, scale_range: Vector2, deciduous: bool) -> void:
-	if not _build_mesh_set(id, preset_path, tree_seed, deciduous):
-		return
+	# Registration also runs on phones with prebuilt scenery. Only build a tree
+	# when a generator or the editor actually requests one of its meshes.
 	api.register_prop(id, {
-		"builder": func() -> Mesh: return _mesh_sets[id]["near"],
-		"builder_far": func() -> Mesh: return _mesh_sets[id]["far"],
+		"builder": _mesh.bind(id, preset_path, tree_seed, deciduous, "near"),
+		"builder_far": _mesh.bind(id, preset_path, tree_seed, deciduous, "far"),
 		"weight": weight,
 		"category": "tree",
 		"scale": scale_range,
 		"shadow": true,
 		"deciduous": deciduous,
 	})
+
+func _mesh(id: String, preset_path: String, tree_seed: int, deciduous: bool, lod: String) -> Mesh:
+	if not _mesh_sets.has(id) and not _build_mesh_set(id, preset_path, tree_seed, deciduous):
+		return null
+	return _mesh_sets[id][lod]
 
 func _build_mesh_set(id: String, preset_path: String, tree_seed: int, deciduous: bool) -> bool:
 	if not ResourceLoader.exists(preset_path):
