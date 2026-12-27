@@ -37,6 +37,28 @@ static func list_manifests(dir_path: String = VEHICLE_DIR) -> Array:
 			out.append(m)
 	return out
 
+## Read the catalogue once, without loading vehicle scenes. Inherited templates
+## aren't additional vehicles, and broken entries mustn't duplicate a fallback.
+static func catalog(dir_path: String = VEHICLE_DIR) -> Array[VehicleSpec]:
+	var records := _collect_records(list_manifests(dir_path))
+	var templates := {}
+	for record in records.values():
+		if record.has("base"):
+			templates[record.base] = true
+	var result: Array[VehicleSpec] = []
+	for id in records:
+		if templates.has(id) and _is_base(records[id]):
+			continue
+		var data := _resolve_record(id, records, {})
+		if _is_displayable(data):
+			result.append(_spec_from_data(id, data))
+	result.sort_custom(func(a: VehicleSpec, b: VehicleSpec) -> bool:
+		if a.kind != b.kind:
+			return a.kind == "powered"
+		return a.model_name.naturalnocasecmp_to(b.model_name) < 0
+	)
+	return result
+
 static func build(vehicle_id: String, dir_path: String = VEHICLE_DIR, fallback_override: String = "") -> VehicleSpec:
 	return build_from_manifests(list_manifests(dir_path), vehicle_id, fallback_override)
 

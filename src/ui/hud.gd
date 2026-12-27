@@ -90,6 +90,7 @@ signal lamp_changed(index: int, enabled: bool)
 signal emergency_pressed
 var lamps := [false,false,false,false,false]
 var light_bank: Control
+var center_fold: FoldButton
 var driver_sim: TrainSim
 var instruments: Control
 var levers: Control
@@ -597,24 +598,21 @@ class EnvironmentReadout extends Control:
 			caption(482,53,aspect_name,18,LED_RED)
 
 class FoldButton extends Button:
-	var right_side := false
+	var direction := Vector2.LEFT
 	func _draw() -> void:
 		var c := size*.5
-		var dx := 1 if right_side != button_pressed else -1
-		draw_colored_polygon(PackedVector2Array([c+Vector2(dx*7,0),c+Vector2(-dx*5,-9),c+Vector2(-dx*5,9)]),Color("f2f4f3"))
+		var axis := -direction if button_pressed else direction
+		var base := c - axis * 5
+		var half := axis.orthogonal() * 9
+		draw_colored_polygon(PackedVector2Array([c + axis * 7, base - half, base + half]), Color("f2f4f3"))
 
-func _add_fold_button(right_side: bool) -> void:
+func _make_fold_button(id: String, direction: Vector2, caption: String) -> FoldButton:
 	var b := FoldButton.new()
-	b.name = "FoldRight" if right_side else "FoldLeft"
-	b.right_side = right_side
+	b.name = id
+	b.direction = direction
 	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.set_anchors_preset(Control.PRESET_CENTER_RIGHT if right_side else Control.PRESET_CENTER_LEFT)
-	b.offset_left = -42 if right_side else 4
-	b.offset_right = -4 if right_side else 42
-	b.offset_top = -30
-	b.offset_bottom = 30
 	for state in ["normal","hover","pressed","hover_pressed"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("525e65ec") if state.begins_with("hover") else Color("282f34de")
@@ -622,10 +620,23 @@ func _add_fold_button(right_side: bool) -> void:
 		style.set_border_width_all(1)
 		style.border_color = Color("aab2b58c")
 		b.add_theme_stylebox_override(state,style)
-	var side := "右侧" if right_side else "左侧"
-	b.tooltip_text = "收起"+side
+	b.tooltip_text = "收起" + caption
 	b.toggled.connect(func(folded: bool):
-		b.tooltip_text = ("展开" if folded else "收起")+side
+		b.tooltip_text = ("展开" if folded else "收起") + caption
+		b.queue_redraw()
+	)
+	hud_layer_root.add_child(b)
+	return b
+
+func _add_fold_button(right_side: bool) -> void:
+	var b := _make_fold_button("FoldRight" if right_side else "FoldLeft",
+		Vector2.RIGHT if right_side else Vector2.LEFT, "右侧" if right_side else "左侧")
+	b.set_anchors_preset(Control.PRESET_CENTER_RIGHT if right_side else Control.PRESET_CENTER_LEFT)
+	b.offset_left = -42 if right_side else 4
+	b.offset_right = -4 if right_side else 42
+	b.offset_top = -30
+	b.offset_bottom = 30
+	b.toggled.connect(func(folded: bool):
 		if right_side:
 			right_folded = folded
 			signal_widget.visible = false
@@ -637,7 +648,6 @@ func _add_fold_button(right_side: bool) -> void:
 			env_display.visible = not folded
 			speed_panel.visible = not folded
 	)
-	hud_layer_root.add_child(b)
 
 func _build_hud() -> void:
 	hud_layer_root = Control.new()
@@ -753,6 +763,7 @@ func _build_hud() -> void:
 	_register_control("touch_panel", drive_touch_panel)
 	levers = _desk(drive_touch_panel, true)
 	var bank := PanelContainer.new()
+	bank.name = "CenterSwitchPanel"
 	bank.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	bank.offset_left = -165
 	bank.offset_right = 165
@@ -763,6 +774,16 @@ func _build_hud() -> void:
 	light_bank.mouse_filter = Control.MOUSE_FILTER_STOP
 	_add_fold_button(false)
 	_add_fold_button(true)
+	# Keep the tab outside the bank so it is still reachable when folded.
+	center_fold = _make_fold_button("FoldCenter", Vector2.DOWN, "中间开关面板")
+	center_fold.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	center_fold.offset_left = -42
+	center_fold.offset_right = 42
+	center_fold.offset_top = -60
+	center_fold.offset_bottom = -12
+	center_fold.toggled.connect(func(folded: bool):
+		bank.visible = _touch_drive_enabled and not folded
+	)
 
 	# HUD 装饰槽：修改器可在此绘制自建节点
 	hud_decor_slot = Control.new()
@@ -946,7 +967,8 @@ func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 	_touch_drive_enabled = enabled
 	if drive_touch_panel != null:
 		drive_touch_panel.visible = enabled and not right_folded
-		light_bank.get_parent().visible = enabled
+		center_fold.visible = enabled
+		light_bank.get_parent().visible = enabled and not center_fold.button_pressed
 	if touch_toggle_button != null:
 		touch_toggle_button.set_pressed_no_signal(enabled)
 		touch_toggle_button.text = "触屏驾驶面板：已开启" if enabled else "触屏驾驶面板：已关闭"
