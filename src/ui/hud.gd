@@ -17,8 +17,9 @@ signal signal_trip_ack_requested
 signal touch_drive_toggled(enabled: bool)
 signal theme_refreshed
 signal home_page_requested(page_id: String)
+signal plugin_window_requested
 
-const PAGE_ORDER := ["routes", "signals", "vehicles", "plugins", "diagram"]
+const PAGE_ORDER := ["routes", "signals", "vehicles", "diagram"]
 const PAGE_META := {
 	"routes": {
 		"kicker": "CONTROL CONSOLE / 01",
@@ -35,13 +36,8 @@ const PAGE_META := {
 		"title": "车辆",
 		"subtitle": "韶山1型 0809 号机车、绕车观察与触屏驾驶。",
 	},
-	"plugins": {
-		"kicker": "CONTROL CONSOLE / 04",
-		"title": "插件管理",
-		"subtitle": "内容插件与可运行完整 GDScript 的界面风格修改器。",
-	},
 	"diagram": {
-		"kicker": "CONTROL CONSOLE / 05",
+		"kicker": "CONTROL CONSOLE / 04",
 		"title": "列车运行图",
 		"subtitle": "黑底蓝图：纯蓝线条表示铁路线路，纯灰小圆角矩形是一节节编组车厢；滚轮缩放、拖拽查看 559次。",
 	},
@@ -91,6 +87,7 @@ var _menu_open := false
 var _menu_buttons: Dictionary = {}
 var _glass_fonts: JHRailHomeWidgets.Fonts
 signal lamp_changed(index: int, enabled: bool)
+signal emergency_pressed
 var lamps := [false,false,false,false,false]
 var light_bank: Control
 var driver_sim: TrainSim
@@ -172,22 +169,6 @@ class IndustrialPanel extends PanelContainer:
 			surface_kind = kind
 			queue_redraw()
 
-class CamHoldBar extends Control:
-	var progress := 0.0
-
-	func set_progress(v: float) -> void:
-		var nv := clampf(v, 0.0, 1.0)
-		if not is_equal_approx(nv, progress):
-			progress = nv
-			queue_redraw()
-
-	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.09, 0.08, 0.07, 0.85))
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.79, 0.63, 0.37, 0.9), false, 1.0)
-		var fw := maxf((size.x - 4.0) * progress, 0.0)
-		if fw > 0.0:
-			draw_rect(Rect2(Vector2(2.0, 2.0), Vector2(fw, maxf(size.y - 4.0, 0.0))), Color(0.90, 0.72, 0.40))
-
 var _style_bindings: Array = []
 var _surface_panels: Array = []
 var _color_bindings: Array = []
@@ -197,9 +178,6 @@ var _route_info: Dictionary = {}
 var _last_hud_data: Dictionary = {}
 var _camera_mode := 0
 var _touch_drive_enabled := true
-var cam_hold_panel: PanelContainer
-var cam_hold_label: Label
-var cam_hold_bar: CamHoldBar
 var coupler_hover_icon: Control
 var _camera_focus: Dictionary = {}
 
@@ -299,10 +277,7 @@ func _input(event: InputEvent) -> void:
 			open_settings_page("diagram")
 		get_viewport().set_input_as_handled()
 	elif ke.keycode == KEY_P:
-		if overlay.visible and current_page == "plugins":
-			set_overlay_visible(false)
-		else:
-			open_settings_page("plugins")
+		toggle_plugin_panel()
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
@@ -331,10 +306,16 @@ func set_root_visible(v: bool) -> void:
 		_release_touch_actions()
 
 func open_settings_page(page_id: String) -> void:
+	if page_id == "plugins":
+		plugin_window_requested.emit()
+		return
 	set_overlay_visible(true, page_id)
 
 func set_overlay_visible(v: bool, page_id: String = "") -> void:
 	if overlay == null:
+		return
+	if v and page_id == "plugins":
+		plugin_window_requested.emit()
 		return
 	if v and _menu_open:
 		set_menu_open(false)
@@ -375,16 +356,11 @@ func _build_coupler_hover_icon() -> void:
 	root.add_child(coupler_hover_icon)
 
 func toggle_plugin_panel() -> void:
-	if overlay.visible and current_page == "plugins":
-		set_overlay_visible(false)
-	else:
-		open_settings_page("plugins")
+	plugin_window_requested.emit()
 
 func set_plugin_panel_visible(v: bool) -> void:
 	if v:
-		open_settings_page("plugins")
-	else:
-		set_overlay_visible(false)
+		plugin_window_requested.emit()
 
 func _update_instrument_daylight() -> void:
 	if instrument_weather == null or light_bank == null:
@@ -765,29 +741,6 @@ func _build_hud() -> void:
 	traction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sv.add_child(traction_label)
 
-	# 视角长按进度（仅环绕视角长按车体时显示）
-	cam_hold_panel = _make_panel("hud_control")
-	cam_hold_panel.name = "CameraHoldPanel"
-	cam_hold_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	cam_hold_panel.offset_left = -160.0
-	cam_hold_panel.offset_right = 160.0
-	cam_hold_panel.offset_top = -289.0
-	cam_hold_panel.offset_bottom = -241.0
-	cam_hold_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cam_hold_panel.visible = false
-	hud_layer_root.add_child(cam_hold_panel)
-	var cam_hold_vbox := VBoxContainer.new()
-	cam_hold_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cam_hold_vbox.add_theme_constant_override("separation", 4)
-	cam_hold_panel.add_child(cam_hold_vbox)
-	cam_hold_label = _make_label("长按 1.2 秒进入车内…", 12, "text_on_dark")
-	cam_hold_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cam_hold_vbox.add_child(cam_hold_label)
-	cam_hold_bar = CamHoldBar.new()
-	cam_hold_bar.custom_minimum_size = Vector2(0.0, 8.0)
-	cam_hold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cam_hold_vbox.add_child(cam_hold_bar)
-
 	# 右下：双排驾驶面板
 	drive_touch_panel = PanelContainer.new()
 	drive_touch_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -970,6 +923,8 @@ func _on_touch_tap(action: String) -> void:
 		camera_cycle_requested.emit()
 	elif action == "horn":
 		horn_requested.emit()
+	elif action == "emergency":
+		emergency_pressed.emit()
 
 func _release_touch_actions() -> void:
 	for key in touch_actions.keys():
@@ -986,9 +941,6 @@ func apply_touch_driving(dt: float, sim: TrainSim) -> void:
 		sim.brake = clampf(sim.brake + dt * 0.85, 0.0, 1.0)
 	if bool(touch_actions.get("brake_down", false)):
 		sim.brake = clampf(sim.brake - dt * 1.0, 0.0, 1.0)
-
-func is_touch_emergency_held() -> bool:
-	return _touch_drive_enabled and bool(touch_actions.get("emergency", false)) and not is_overlay_open()
 
 func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 	_touch_drive_enabled = enabled
@@ -1018,18 +970,7 @@ func set_camera_mode(mode: int) -> void:
 func set_camera_focus(info: Dictionary) -> void:
 	_camera_focus = info
 	var m := int(info.get("mode", 0))
-	var in_focus_mode := (m == CameraRig.Mode.ORBIT or m == CameraRig.Mode.INTERIOR) and root != null and root.visible
-	var hp := float(info.get("hold_progress", 0.0))
-	var show_hold := in_focus_mode and m == CameraRig.Mode.ORBIT and hp > 0.0001
-	if cam_hold_panel != null:
-		if cam_hold_panel.visible != show_hold:
-			cam_hold_panel.visible = show_hold
-		if show_hold:
-			var tgt := String(info.get("target_name", ""))
-			var txt := ("长按 1.2 秒进入 %s…" % tgt) if tgt != "" else "长按 1.2 秒进入车内…"
-			if cam_hold_label.text != txt:
-				cam_hold_label.text = txt
-			cam_hold_bar.set_progress(hp)
+	# 长按进车的进度控件已按用户要求删除：长按机制保留，不再弹提示面板。
 
 func _vehicle_event_info() -> Dictionary:
 	return {
@@ -1292,11 +1233,10 @@ func _build_overlay() -> void:
 	var route_page := _build_route_page()
 	var signal_page := _build_signal_page()
 	var vehicle_page := _build_vehicle_page()
-	var plugins_page := _build_plugins_page()
 	train_diagram = JHRailTrainDiagram.new()
 	train_diagram.name = "TrainDiagramPage"
 	train_diagram.set_theme_ref(theme)
-	for pair in [["routes", route_page], ["signals", signal_page], ["vehicles", vehicle_page], ["plugins", plugins_page], ["diagram", train_diagram]]:
+	for pair in [["routes", route_page], ["signals", signal_page], ["vehicles", vehicle_page], ["diagram", train_diagram]]:
 		var page_id := String(pair[0])
 		var page := pair[1] as Control
 		page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1312,6 +1252,12 @@ func _build_overlay() -> void:
 	overlay_decor_slot.z_index = 20
 	shell.add_child(overlay_decor_slot)
 	_register_slot("overlay_decor", overlay_decor_slot)
+	plugins_extra_slot = VBoxContainer.new()
+	plugins_extra_slot.name = "PluginsExtraSlot"
+	plugins_extra_slot.visible = false
+	plugins_extra_slot.add_theme_constant_override("separation", 8)
+	overlay_decor_slot.add_child(plugins_extra_slot)
+	_register_slot("plugins_extra", plugins_extra_slot)
 
 func _build_sidebar(parent: HBoxContainer) -> void:
 	sidebar_panel = _make_panel("sidebar")
@@ -1371,8 +1317,7 @@ func _build_sidebar(parent: HBoxContainer) -> void:
 		["routes", "01", "线路", "区段 · 景物"],
 		["signals", "02", "信号", "闭塞 · 信号机 · 断丝"],
 		["vehicles", "03", "车辆", "机车 · 环绕 · 触屏"],
-		["plugins", "04", "插件管理", "内容插件 · 界面风格"],
-		["diagram", "05", "运行图", "黑底蓝图 · 列车位置"],
+		["diagram", "04", "运行图", "黑底蓝图 · 列车位置"],
 	]
 	for item in nav_defs:
 		var b := _make_nav_item(String(item[1]), String(item[2]), String(item[3]), String(item[0]), group)
@@ -1447,6 +1392,9 @@ func _on_nav_toggled(pressed: bool, page_id: String) -> void:
 		_set_page(page_id, true)
 
 func _set_page(page_id: String, emit_event: bool) -> void:
+	if page_id == "plugins":
+		plugin_window_requested.emit()
+		return
 	if not pages.has(page_id):
 		page_id = "routes"
 	current_page = page_id

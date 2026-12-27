@@ -8,7 +8,7 @@ const MASS := 138000.0
 const G := 9.81
 const MAX_POWER_W := 3780.0e3
 const MAX_TRACTION_N := 430.0e3
-const MAX_SPEED_MPS := 27.78
+const MAX_SPEED_MPS := 25.0  # 90 km/h：韶山1型定型最高运行速度
 const MAX_BRAKE_N := 320.0e3
 const EMERGENCY_BRAKE_N := 385.0e3
 const VEHICLE_GAP_M := Consist.VEHICLE_GAP_M
@@ -32,6 +32,11 @@ var travel_sign := 1
 # 司机台操纵状态：电力/动车组升弓、内燃机起机。默认已就绪，保持旧存档与测试的行为不变。
 var pantograph_up := true
 var engine_running := true
+# 牵引力逐级上升：手柄推到底也只是让牵引力在 TRACTION_RAMP_SECONDS 内爬满，
+# 模拟司机逐级提手柄，避免起步瞬间满牵引把车弹出去。
+const TRACTION_RAMP_SECONDS := 15.0
+const TRACTION_RAMP_DOWN_SECONDS := 8.0
+var traction_notch := 0.0
 
 func select_direction(value: int) -> bool:
 	if v > 0.0 or throttle > 0.0 or absi(value) > 1:
@@ -170,7 +175,7 @@ func adhesion_coefficient() -> float:
 	return clampf(mu, 0.08, 0.36)
 
 func _commanded_traction_n() -> float:
-	if direction == 0 or emergency or throttle <= 0.0 or not traction_ready():
+	if direction == 0 or emergency or traction_notch <= 0.0 or not traction_ready():
 		return 0.0
 	var total := 0.0
 	for vh in consist.vehicles:
@@ -179,9 +184,9 @@ func _commanded_traction_n() -> float:
 		var pv: PoweredVehicle = vh as PoweredVehicle
 		if pv.max_traction_n <= 0.0 or pv.power_w <= 0.0:
 			continue
-		var f := throttle * pv.max_traction_n
+		var f := traction_notch * pv.max_traction_n
 		if v > 0.5:
-			f = minf(f, throttle * pv.power_w / maxf(v, 1.5))
+			f = minf(f, traction_notch * pv.power_w / maxf(v, 1.5))
 		f *= clampf((pv.max_speed_mps - v) / 2.0, 0.0, 1.0)
 		total += maxf(f, 0.0)
 	return total
@@ -213,6 +218,9 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 		return
 	if speed_kmh() >= limit_kmh:
 		throttle = 0.0
+	var demand := throttle if (direction != 0 and not emergency and throttle > 0.0 and traction_ready()) else 0.0
+	var ramp := (1.0 / TRACTION_RAMP_SECONDS) if demand > traction_notch else (1.0 / TRACTION_RAMP_DOWN_SECONDS)
+	traction_notch = move_toward(traction_notch, demand, ramp * dt)
 	var mu := adhesion_coefficient()
 	last_mu = mu
 	var f_cmd := _commanded_traction_n()
@@ -220,9 +228,9 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 		f_cmd = 0.0
 	# 只有可动车辆的自重能产生黏着牵引力，拖车不计入黏着质量。
 	var f_adh := mu * motored_mass_kg * G
-	slipping = throttle > 0.25 and motored_count > 0 and f_cmd > f_adh and v < 24.0
+	slipping = traction_notch > 0.25 and motored_count > 0 and f_cmd > f_adh and v < 24.0
 	var f_te := minf(f_cmd, f_adh)
-	if throttle <= 0.001 or motored_count == 0:
+	if traction_notch <= 0.001 or motored_count == 0:
 		f_te = 0.0
 		slipping = false
 	var f_res := _total_resistance_n()
@@ -268,6 +276,7 @@ func set_state(p_s: float, p_v: float) -> void:
 	v = maxf(p_v, 0.0)
 
 func reset() -> void:
+	traction_notch = 0.0
 	direction = 1
 	travel_sign = 1
 	pantograph_up = true

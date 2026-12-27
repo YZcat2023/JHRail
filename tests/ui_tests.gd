@@ -75,13 +75,23 @@ func _remove_tree(path: String) -> void:
 	DirAccess.remove_absolute(path)
 
 func _cleanup_temp_artifacts() -> void:
-	for path in [TEST_STATE, "user://test_gui_mods_builtin_state.json"]:
+	for path in [TEST_STATE, "user://test_gui_mods_builtin_state.json", "user://test_plugin_manager_ui.json"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	var abs_src := ProjectSettings.globalize_path(USER_TEST_SRC)
 	var abs_user := ProjectSettings.globalize_path("user://")
 	if abs_src.begins_with(abs_user) and abs_src.get_file().begins_with("_jhrail_test_"):
 		_remove_tree(abs_src)
+	var abs_jhr := ProjectSettings.globalize_path("user://_jhrail_jhr_test")
+	if abs_jhr.begins_with(abs_user) and abs_jhr.get_file() == "_jhrail_jhr_test":
+		_remove_tree(abs_jhr)
+
+func _write_text(abs_path: String, text: String) -> void:
+	var f := FileAccess.open(abs_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(text)
+		f.close()
+
 
 func _test_theme() -> void:
 	print("\n[theme] 写实操作台视觉令牌与字体")
@@ -155,8 +165,12 @@ func _test_hud_and_mods() -> void:
 	hud.setup(null)
 	await process_frame
 	await process_frame
-	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and hud.pages.has("plugins"), "设置中心包含 线路 / 车辆 / 插件管理 三页")
-	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and hud.nav_buttons.has("plugins"), "侧栏三个导航入口就绪")
+	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and not hud.pages.has("plugins"), "设置中心包含 线路 / 车辆，插件页已移出侧栏")
+	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and not hud.nav_buttons.has("plugins"), "侧栏不再有插件管理导航入口")
+	var plugin_window_reqs: Array = []
+	hud.plugin_window_requested.connect(func() -> void: plugin_window_reqs.append(true))
+	hud.open_settings_page("plugins")
+	ok(plugin_window_reqs.size() == 1 and not hud.overlay.visible, "插件入口改为请求独立窗口，不再打开侧栏页")
 	ok(hud.route_cards.size() == JHCatalog.ROUTES.size(), "线路页覆盖全部预设线")
 
 	# 驾驶菜单：半透明液态玻璃按钮 + 首页同款弹出菜单
@@ -341,7 +355,7 @@ func _test_hud_and_mods() -> void:
 	await process_frame
 	await process_frame
 	ok(hud.overlay.visible and hud.current_page == "diagram" and hud.pages["diagram"].visible and hud.content_title.text == "列车运行图", "M 键可直达运行图并显示专属标题")
-	ok(not hud.pages["routes"].visible and not hud.pages["signals"].visible and not hud.pages["vehicles"].visible and not hud.pages["plugins"].visible, "运行图显示时其余页面全部隐藏")
+	ok(not hud.pages["routes"].visible and not hud.pages["signals"].visible and not hud.pages["vehicles"].visible, "运行图显示时其余页面全部隐藏")
 	var drect := diagram.get_global_rect()
 	ok(drect.size.x > 600.0 and drect.size.y > 300.0, "1600×900 下运行图画布占据主内容区 (%.0f×%.0f)" % [drect.size.x, drect.size.y])
 	hud._input(key_m)
@@ -454,13 +468,6 @@ func _test_hud_and_mods() -> void:
 	hud.set_camera_mode(2)
 	ok(hud._camera_mode == 2, "set_camera_mode 记录当前视角状态")
 
-	hud.set_overlay_visible(true, "plugins")
-	hud.gui_mod_tab_button.button_pressed = true
-	ok(hud.gui_mod_page.visible and not hud.content_plugin_page.visible, "插件管理可切到界面风格修改器子页")
-	var warn_l := _find_warning_label(hud.gui_mod_page)
-	ok(warn_l != null and warn_l.custom_minimum_size.y >= 48.0, "GDScript 安全提示位于 warning 面板内且高度足够")
-	hud.content_tab_button.button_pressed = true
-	ok(hud.content_plugin_page.visible and not hud.gui_mod_page.visible, "插件管理可切回内容插件子页")
 
 	hud.set_overlay_visible(false)
 	hud.set_touch_drive_enabled(true, false)
@@ -483,14 +490,17 @@ func _test_hud_and_mods() -> void:
 	hud._on_touch_hold("brake_up", true)
 	hud.apply_touch_driving(1.0, sim)
 	ok(approx(sim.brake, 0.85, 0.001), "按住制动+ 1 秒使制动升至 0.85")
-	hud._on_touch_hold("emergency", true)
-	ok(hud.is_touch_emergency_held(), "按住紧急键触发触屏紧急状态")
+	var emergency_events := [0]
+	hud.emergency_pressed.connect(func() -> void: emergency_events[0] += 1)
+	hud._on_touch_tap("emergency")
+	ok(emergency_events[0] == 1, "点按紧急键即发出 emergency_pressed（不需要长按）")
 	var horn_events: Array = []
 	hud.horn_requested.connect(func() -> void: horn_events.append(true))
 	hud._on_touch_tap("horn")
 	ok(horn_events.size() == 1, "点按触屏喇叭键发出 horn_requested")
 	hud.set_overlay_visible(true, "routes")
-	ok(not hud.is_touch_emergency_held(), "打开控制中心自动释放触屏按键")
+	hud._on_touch_tap("emergency")
+	ok(emergency_events[0] == 1, "控制中心打开时点按紧急键不生效")
 	var thr_before := sim.throttle
 	hud.apply_touch_driving(1.0, sim)
 	ok(approx(sim.throttle, thr_before, 0.0001), "控制中心打开时触屏驾驶不生效")
@@ -520,6 +530,22 @@ func _test_hud_and_mods() -> void:
 	hud.set_theme_preset("celadon", false)
 	ok(hud.theme.preset_id == "celadon" and hud.theme.color("vermillion").is_equal_approx(hud.theme.PRESETS["celadon"]["vermillion"]), "切换官方基调后可重算主题")
 	hud.set_theme_preset("vermilion", false)
+
+	# 司机台灯开关排：第 6 个开关随牵引类型切换升弓 / 起机。
+	hud.driver_sim = TrainSim.new(Consist.by_preset("solo"))
+	hud.light_bank.queue_redraw()
+	ok(hud.light_bank._switch_count() == 6 and hud.light_bank._switch_label(5) == "升弓" and hud.light_bank._switch_on(5), "电力机车司机台增加“升弓”开关")
+	hud.light_bank._toggle_switch(5)
+	ok(not hud.driver_sim.pantograph_up, "点按升弓开关可落弓")
+	hud.light_bank._toggle_switch(5)
+	var diesel := PoweredVehicle.new()
+	diesel.traction_type = "diesel"
+	diesel.display_name = "内燃测试"
+	hud.driver_sim = TrainSim.new([diesel])
+	ok(hud.light_bank._switch_label(5) == "起机" and hud.light_bank._switch_on(5), "内燃机车同一开关显示“起机”")
+	hud.light_bank._toggle_switch(5)
+	ok(not hud.driver_sim.engine_running, "点按起机开关可停机")
+	hud.driver_sim = null
 
 	print("\n[gui_mods] 界面风格修改器生命周期与完整 GDScript")
 	_cleanup_temp_artifacts()
@@ -563,6 +589,77 @@ func on_attach(context: JHRailGuiContext) -> void:
 	ok(not bool(mgr.mods["wrong_base"]["valid"]) and " ".join(PackedStringArray(mgr.mods["wrong_base"]["errors"])).contains("JHRailGuiMod"), "未继承 JHRailGuiMod 的入口拒绝启用")
 	ok(mgr.enabled_count() == 4, "默认启用 alpha/beta/gamma 与用户修改器（4 个）")
 
+
+	var plugin_window := JHRailPluginManagerWindow.new()
+	plugin_window.set_ui_state_path("user://test_plugin_manager_ui.json")
+	win.add_child(plugin_window)
+	plugin_window.setup(null, mgr, null)
+	await process_frame
+	ok(plugin_window.entries.size() == mgr.get_mod_list().size(), "独立插件窗口汇总自定义界面目录")
+	ok(plugin_window.group_scroll_box.get_child_count() > 0 and plugin_window._group_buttons.has("all") and plugin_window._group_buttons.has("user_source"), "独立插件窗口建立完整分组导航")
+	ok(plugin_window.grid_box.visible and not plugin_window.list_rows.visible, "插件库默认网格展示")
+	plugin_window._on_view_mode("list")
+	ok(plugin_window.list_rows.visible and not plugin_window.grid_box.visible and plugin_window.thumbnail_check.disabled, "列表模式收起缩略图并禁用缩略图开关")
+	plugin_window._on_view_mode("grid")
+	ok(plugin_window.grid_box.visible and not plugin_window.thumbnail_check.disabled, "切回网格后恢复缩略图开关")
+	var first_key := String((plugin_window.filtered_entries[0] as Dictionary).get("key", ""))
+	plugin_window._open_detail(first_key)
+	await process_frame
+	ok(plugin_window.detail_drawer.visible and plugin_window.detail_box.get_child_count() > 0, "点击插件后右侧详情抽屉展开")
+	plugin_window._open_context_menu(first_key)
+	ok(plugin_window.context_menu.item_count >= 4 and plugin_window.context_menu.get_item_text(0).contains("详细"), "右键插件卡片提供详细信息菜单")
+	plugin_window.context_menu.hide()
+	plugin_window.search_edit.text = "Alpha"
+	plugin_window._on_search_changed("Alpha")
+	ok(plugin_window.filtered_entries.size() == 1, "独立插件窗口搜索即时过滤")
+	plugin_window._select_group("enabled")
+	ok(plugin_window.filtered_entries.size() >= 1, "独立插件窗口状态分组可筛选已启用插件")
+	# ---- .JHR 插件包 / GLB 烘焙 / 新建与编辑插件 ----
+	print("\n[jhr] .JHR 插件包、GLB 与新建插件")
+	var jhr_root_abs := ProjectSettings.globalize_path("user://_jhrail_jhr_test")
+	var pack_src_abs := jhr_root_abs.path_join("src_plugin")
+	DirAccess.make_dir_recursive_absolute(pack_src_abs.path_join("models"))
+	_write_text(pack_src_abs.path_join("plugin.json"), "{\"id\": \"jhr_pack_test\", \"name\": \"包测试\", \"api_version\": 1, \"entry\": \"plugin.gd\"}")
+	_write_text(pack_src_abs.path_join("plugin.gd"), "extends JHPlugin\n")
+	_write_text(pack_src_abs.path_join("models").path_join("note.txt"), "model placeholder")
+	var pack_abs := jhr_root_abs.path_join("pack_test.jhr")
+	var pack_res := JHRailJhrPackage.pack_dir(pack_src_abs, pack_abs)
+	ok(bool(pack_res["ok"]) and int(pack_res["files"]) >= 3 and FileAccess.file_exists(pack_abs), ".JHR 打包成 ZIP 容器")
+	ok(JHRailJhrPackage.is_package(pack_abs) and JHRailJhrPackage.normalize_path(jhr_root_abs.path_join("x")).ends_with(".jhr"), ".JHR 扩展名识别并自动补全")
+	var read_back := JHRailJhrPackage.read_manifest(pack_abs)
+	ok(String(read_back.get("id", "")) == "jhr_pack_test", ".JHR 可直接读清单")
+	var unpack_abs := jhr_root_abs.path_join("unpacked")
+	var unpack_res := JHRailJhrPackage.unpack(pack_abs, unpack_abs)
+	ok(bool(unpack_res["ok"]) and FileAccess.file_exists(unpack_abs.path_join("plugin.json")) and FileAccess.file_exists(unpack_abs.path_join("models").path_join("note.txt")), ".JHR 解包还原文件结构")
+	var glb_asset := "res://assets/models/pedestrians/traveler_m_student.glb"
+	var glb_mesh = JHRailGlbPropFactory.build(glb_asset)
+	ok(glb_mesh is Mesh and JHRailGlbPropFactory.triangle_count(glb_mesh) > 0, "GLB 运行时烘焙出可渲染 Mesh")
+	var create_data := {
+		"mode": "create", "id": "test_glb_plugin", "name": "测试 GLB 插件", "version": "1.0.0",
+		"author": "测试", "category": "建筑与城市", "scenery_category": "building",
+		"tags": ["测试"], "description": "测试用", "glb_path": ProjectSettings.globalize_path(glb_asset),
+		"cover_path": "", "scale": 1.0,
+	}
+	var created_dir := plugin_window._create_plugin_from_glb(create_data, "user://_jhrail_jhr_test/plugins")
+	ok(created_dir != "" and FileAccess.file_exists(created_dir.path_join("plugin.json")) and FileAccess.file_exists(created_dir.path_join("model.glb")) and FileAccess.file_exists(created_dir.path_join("plugin.gd")), "新建插件写出 plugin.json / plugin.gd / model.glb")
+	var created_manifest = JSON.parse_string(FileAccess.get_file_as_string(created_dir.path_join("plugin.json")))
+	ok(created_manifest is Dictionary and String(created_manifest.get("managed", "")) == "jhr_plugin_manager" and String(created_manifest.get("preview_prop", "")) == "test_glb_plugin_model", "新建插件清单带托管标记与预览 prop")
+	var script_text := FileAccess.get_file_as_string(created_dir.path_join("plugin.gd"))
+	ok(script_text.contains("JHRailGlbPropFactory.build") and script_text.contains("api.register_prop"), "生成的 plugin.gd 注册 GLB 景物 builder")
+	var gen_script = load("user://_jhrail_jhr_test/plugins/test_glb_plugin/plugin.gd")
+	ok(gen_script is GDScript, "生成的插件脚本可被 GDScript 加载")
+	var edit_data := {
+		"mode": "edit", "key": "content:test_glb_plugin", "dir": "user://_jhrail_jhr_test/plugins/test_glb_plugin",
+		"managed": true, "id": "test_glb_plugin", "name": "改名后的插件", "version": "2.0.0",
+		"author": "测试2", "category": "工具", "scenery_category": "near",
+		"tags": ["改"], "description": "改过", "glb_path": "", "cover_path": "", "scale": 1.5,
+	}
+	plugin_window._save_plugin_edit(edit_data)
+	var edited = JSON.parse_string(FileAccess.get_file_as_string(created_dir.path_join("plugin.json")))
+	ok(edited is Dictionary and String(edited.get("name", "")) == "改名后的插件" and String(edited.get("version", "")) == "2.0.0" and approx(float(edited.get("scale", 0.0)), 1.5), "编辑插件改清单参数")
+	var edited_script := FileAccess.get_file_as_string(created_dir.path_join("plugin.gd"))
+	ok(edited_script.contains("const SCALE := 1.5") and edited_script.contains("near"), "编辑后重写托管插件脚本")
+	plugin_window.queue_free()
 	var ctx := hud.get_gui_mod_context()
 	ok(ctx.get_color("vermillion").is_equal_approx(Color("1a2b3c")), "alpha 覆盖 vermillion 令牌生效")
 	ok(ctx.get_color("gold").is_equal_approx(Color("4d5e6f")), "beta 层叠覆盖 gold 令牌生效")
@@ -576,17 +673,7 @@ func on_attach(context: JHRailGuiContext) -> void:
 	ok(int(alpha_inst.route_count) == 1 and int(alpha_inst.vehicle_count) == 1 and (alpha_inst.events as Array).size() == 1 and String(alpha_inst.events[0]["name"]) == "page_changed", "路线、车辆与界面事件钩子全部送达")
 	ok(ctx.get_color("warning").is_equal_approx(Color("fedcba")), "事件钩子内 context.set_color 归属到当前修改器并生效")
 
-	hud.set_overlay_visible(true, "plugins")
-	hud._set_plugin_subtab("mods", false)
-	await process_frame
-	ok(hud.gui_mod_box.get_child_count() == mgr.mods.size(), "插件页卡片数量与扫描结果一致（%d）" % mgr.mods.size())
-	var bad_dyn: Array = []
-	for node in hud.gui_mod_box.find_children("*", "Button", true, false):
-		var b := node as Button
-		if b.custom_minimum_size.y < 52.0:
-			bad_dyn.append(b.name)
-	ok(bad_dyn.is_empty(), "动态生成的修改器启停按钮也 ≥ 52px")
-	hud.set_overlay_visible(false)
+	ok(mgr.get_mod_list().size() == mgr.mods.size(), "自定义界面管理器仍完整提供列表数据")
 
 	ok(mgr.set_enabled("alpha", false), "可停用 alpha")
 	ok(not bool(mgr.mods["alpha"]["enabled"]) and not bool(mgr.mods["beta"]["enabled"]) and not bool(mgr.mods["gamma"]["enabled"]), "停用 alpha 级联停用 beta/gamma")
@@ -678,6 +765,32 @@ func _test_main_integration() -> void:
 	ok(not main._ack_signal_trip(), "未停稳时主场景拒绝冒进解锁")
 	main.train_sim.set_state(main.train_sim.s, 0.0)
 	ok(main._ack_signal_trip() and not main.signal_system.is_trip_active() and not main.train_sim.emergency, "停稳后主场景解锁冒进并恢复牵引控制")
+	# 紧急制动锁存：按一下施加，走过去再停稳后自动缓解
+	main.train_sim.set_state(main.train_sim.s, 20.0)
+	main._on_emergency_pressed()
+	main._update_emergency_latch(1.0 / 60.0)
+	ok(main._emergency_latched and main.train_sim.emergency and approx(main.train_sim.throttle, 0.0, 0.001), "按一下紧急键即锁存紧急制动，并收回牵引手柄")
+	main.train_sim.set_state(main.train_sim.s, 0.0)
+	main._update_emergency_latch(1.0 / 60.0)
+	ok(not main._emergency_latched and not main.train_sim.emergency, "紧急制动锁存后列车停稳即自动缓解")
+	# 风压表：管压与制动缸压力按时间常数跟随，不再一帧跳到目标
+	var desk = main.hud.instruments
+	main.train_sim.brake = 1.0
+	main.train_sim.independent = 0.0
+	main.train_sim.emergency = false
+	desk.reset_air()
+	desk._process(0.05)
+	ok(desk.pipe_kpa < 500.0 and desk.pipe_kpa > 460.0, "施加制动 0.05 s 后列车管压已开始下降但未跳到目标 (%.1f kPa)" % desk.pipe_kpa)
+	ok(desk.cyl_kpa > 0.0 and desk.cyl_kpa < 60.0, "制动缸压力逐步充气 (%.1f kPa)" % desk.cyl_kpa)
+	for i in 120:
+		desk._process(0.05)
+	ok(absf(desk.pipe_kpa - 360.0) < 3.0 and absf(desk.cyl_kpa - 380.0) < 8.0, "6 s 后管压/缸压稳定到 360/380 kPa (%.1f / %.1f)" % [desk.pipe_kpa, desk.cyl_kpa])
+	main.train_sim.emergency = true
+	desk._process(0.5)
+	ok(desk.pipe_kpa < 200.0 and desk.cyl_kpa > 380.0, "紧急制动时管压快速放风、制动缸升至紧急压力 (%.1f / %.1f)" % [desk.pipe_kpa, desk.cyl_kpa])
+	main.train_sim.emergency = false
+	main.train_sim.brake = 0.0
+	desk.reset_air()
 	main._on_signal_quick_test_requested("clear")
 	main.train_sim.reset()
 	main.signal_system.reset_runtime(0.0, main.train_sim.train_length_m)
@@ -1146,12 +1259,12 @@ func _test_camera_orbit_interior(main) -> void:
 	rig.update(0.9)
 	ok(rig.mode == CameraRig.Mode.ORBIT and approx(rig.hold_progress, 0.75, 0.02), "长按 0.9 秒：仍在环绕视角，进度约 0.75")
 	main._process(0.0)
-	ok(main.hud.cam_hold_panel.visible and main.hud.cam_hold_bar.progress > 0.6, "HUD 显示长按进度条")
+	ok(main.hud.find_child("CameraHoldPanel", true, false) == null, "长按进度条控件已移除（长按机制保留）")
 	rig.update(0.4)
 	ok(rig.mode == CameraRig.Mode.INTERIOR and rig.interior_target == 1, "长按满 1.2 秒：进入第 2 节车厢车内视角")
 	main._process(0.0)
 	await process_frame
-	ok(not main.hud.cam_hold_panel.visible, "入车后长按进度条隐藏")
+	ok(not rig.hold_active and is_zero_approx(rig.hold_progress), "入车后长按计时清零")
 	ok(main.hud._camera_mode == 4, "HUD 同步切换到车内视角状态")
 	ok(main.hud.get("cam_hint_panel") == null, "车内视角不再显示底部操作提示条")
 	var coach_node: Node3D = node.trailer_visual.get_vehicle_node(1)
@@ -1414,7 +1527,7 @@ func _test_camera_orbit_interior(main) -> void:
 	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5 and beacon.visible, "视角循环：车内 → 自由视角")
 	main._on_camera_cycle_requested()
 	ok(rig.mode == CameraRig.Mode.CHASE and main.hud._camera_mode == 0 and node.model_root.visible and not beacon.visible, "视角循环：自由视角 → 追尾并恢复外侧车体")
-	ok(not main.hud.cam_hold_panel.visible, "非环绕视角不显示长按进度提示")
+	ok(main.hud.find_child("CameraHoldPanel", true, false) == null, "非环绕视角也没有长按进度控件")
 
 	# --- 车内 / 追尾等其它视角同样可以空白处连点 4 下进入自由视角 ---
 	main._on_camera_mode_requested(CameraRig.Mode.INTERIOR)

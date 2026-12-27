@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_test_scenery()
 	_test_plugins()
 	_test_regional_flora()
+	_test_birds_weather()
 	_test_surface_normals()
 	_test_signals()
 	_test_farmland()
@@ -340,7 +341,7 @@ func _test_farmland() -> void:
 	ok(adj_pair.x >= 0 and adj_pair.y >= 0, "相邻采样点可找到共享同一条曲边的两块不同田 (%d ↔ %d)" % [adj_pair.x, adj_pair.y])
 
 	var ground_idx: PackedInt32Array = farm._ground_mesh_instance.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
-	ok(ground_idx.size() == 375000 and farm._ground_mat.next_pass != null, "贴地农田叠加层 125000 三角形并挂接全局积雪后处理")
+	ok(ground_idx.size() == 375000 and farm._ground_mat.next_pass == null and farm._ground_mat.get_shader_parameter("snow_tex") != null, "农田 125000 三角形，田面与雪同一材质绘制")
 	farm.set_season(3)
 	var winter := farm.get_stats()
 	ok(int(winter["active_fields"]) > 10 and int(winter["active_fields"]) < 90, "冬季有收割裸地也有越冬作物：%d/90 块仍长作物，其余露出带垄沟土壤" % int(winter["active_fields"]))
@@ -377,6 +378,34 @@ func _test_farmland() -> void:
 	var off_st := farm.get_stats()
 	ok(int(off_st["active_instances"]) == 0 and farm.grass_mask_at(probe.x, probe.y) < 0.1, "农田质量 off 仅关闭近景 3D 作物，田块土壤与草层避让仍保留")
 	farm.free()
+
+func _test_birds_weather() -> void:
+	print("\n[wildlife/birds] 雨雪天气全群撤场，雨停后恢复")
+	var bs := BirdSystem.new()
+	get_root().add_child(bs)
+	var sid := String(BirdCatalog.SPECIES_ORDER[0])
+	var spec := BirdCatalog.species(sid)
+	var arena := {
+		"center": Vector3(0.0, 8.0, 0.0), "axis_u": Vector3.RIGHT, "axis_v": Vector3.BACK,
+		"u_half": 20.0, "v_half": 30.0, "alt_min": 5.0, "alt_max": 16.0, "perches": [],
+	}
+	var ag := BirdAgent.new()
+	ag.setup(spec, BirdCatalog.region(String(spec.get("region", ""))), arena, bs, 12345)
+	bs.add_child(ag)
+	bs.agents.append(ag)
+	var cam := Vector3(0.0, 8.0, 0.0)
+	bs.update_system(0.016, cam, 1.0, 0.0, Vector3.ZERO, 10.0, 0.0)
+	ok(ag.visible, "晴天下飞鸟可见")
+	bs.update_system(0.016, cam, 1.0, 0.0, Vector3.ZERO, 10.0, 0.72)
+	ok(not ag.visible and int(bs.get_stats()["visible"]) == 0, "雨强 0.72 时飞鸟全部撤场")
+	bs.update_system(0.016, cam, 1.0, 0.0, Vector3.ZERO, 10.0, 0.88)
+	ok(not ag.visible, "雪强 0.88 时飞鸟仍撤场")
+	bs.update_system(0.016, cam, 1.0, 0.0, Vector3.ZERO, 10.0, 0.0)
+	ok(ag.visible, "雨停后飞鸟恢复可见")
+	bs.update_system(0.016, Vector3(5000.0, 8.0, 5000.0), 1.0, 0.0, Vector3.ZERO, 10.0, 0.0)
+	ok(not ag.visible, "晴天超视距仍按距离裁剪隐藏")
+	ok(approx(float(bs.get_stats()["precip"]), 0.0, 1e-6), "stats 记录当前降水强度")
+	bs.queue_free()
 
 func _finish_with_runoff() -> void:
 	_test_weather_vehicle_rain()
@@ -645,8 +674,10 @@ func _test_train() -> void:
 	ok(approx(float(mc["total_mass_t"]), 282.0, 0.01) and mixed_sim.train_length_m > 100.0, "编组总重 %.0f t、列车长 %.1f m" % [float(mc["total_mass_t"]), mixed_sim.train_length_m])
 	ok(approx(float(mc["trailer_mass_t"]), 144.0, 0.01) and approx(float(mc["motored_mass_t"]), 138.0, 0.01), "可动/拖车质量分开统计 %.0f + %.0f t" % [float(mc["motored_mass_t"]), float(mc["trailer_mass_t"])])
 	mixed_sim.throttle = 1.0
-	mixed_sim.update(0.05)
+	for i in 120:
+		mixed_sim.update(0.05)
 	ok(mixed_sim.last_te > 0.0 and mixed_sim.v > 0.0, "可动车辆牵引整列前进 (Te %.0f kN)" % (mixed_sim.last_te / 1000.0))
+	mixed_sim.set_state(0.0, 0.0)
 	var towed := TrainSim.new([TrailerVehicle.boxcar(), TrailerVehicle.passenger_coach()])
 	towed.throttle = 1.0
 	for i in 60:
@@ -662,6 +693,14 @@ func _test_train() -> void:
 	ok(mixed_sim.last_brake > brake_solo.last_brake, "拖车参与制动: 编组 %.0f kN > 单机 %.0f kN" % [mixed_sim.last_brake / 1000.0, brake_solo.last_brake / 1000.0])
 	var offsets := mixed_sim.placement_offsets()
 	ok(offsets.size() == 4 and approx(float(offsets[1]), 24.85, 0.01) and float(offsets[3]) > float(offsets[2]), "拖车沿车尾依次排布 offsets=%s" % str(offsets))
+	var ramp := TrainSim.new()
+	ramp.throttle = 1.0
+	ramp.update(0.05)
+	var full_te: float = (ramp.consist.vehicles[0] as PoweredVehicle).max_traction_n
+	ok(ramp.last_te < full_te * 0.05 and ramp.traction_notch < 0.05, "手柄推到底也只是逐级上牵引，不会一帧满牵引 (%.1f kN)" % (ramp.last_te / 1000.0))
+	for i in 400:
+		ramp.update(0.05)
+	ok(approx(ramp.traction_notch, 1.0, 0.02), "约 15 s 后牵引力爬满")
 	var t := TrainSim.new()
 	t.throttle = 1.0
 	for i in 400:
@@ -678,17 +717,27 @@ func _test_train() -> void:
 	for i in 6000:
 		top.update(0.05)
 	ok(top.speed_kmh() <= 100.5 and top.speed_kmh() > 80.0, "恒功率最高速度限制: %.1f km/h" % top.speed_kmh())
+	# 牵引力逐级上升后，先把手柄推满爬升到满牵引，再把速度归零比较各天气下的黏着上限。
 	var dry := TrainSim.new()
 	dry.throttle = 1.0
+	for i in 400:
+		dry.update(0.05)
+	dry.set_state(0.0, 0.0)
 	dry.update(0.05)
 	var wet := TrainSim.new()
 	wet.throttle = 1.0
 	wet.wetness = 1.0
+	for i in 400:
+		wet.update(0.05)
+	wet.set_state(0.0, 0.0)
 	wet.update(0.05)
 	var snowy := TrainSim.new()
 	snowy.throttle = 1.0
 	snowy.wetness = 1.0
 	snowy.snow = 1.0
+	for i in 400:
+		snowy.update(0.05)
+	snowy.set_state(0.0, 0.0)
 	snowy.update(0.05)
 	ok(dry.last_te > wet.last_te and wet.last_te > snowy.last_te, "黏着随天气下降: 干 %.0f / 湿 %.0f / 雪 %.0f kN" % [dry.last_te / 1000.0, wet.last_te / 1000.0, snowy.last_te / 1000.0])
 	ok(wet.slipping, "湿轨大牵引触发空转标记")
@@ -706,8 +755,50 @@ func _test_vehicle_plugins() -> void:
 	ok(v.interior_file.ends_with("interior_cab.json") and v.eye_local_overridden and v.orbit_anchor_overridden and v.pick_bounds_overridden, "变体省略 interior_file 时继承基型车内视角文件")
 	ok(v.eye_local.distance_to(Vector3(0.0, 2.62, -8.70)) < 0.001 and v.orbit_anchor.distance_to(Vector3(0.0, 2.0, 0.0)) < 0.001, "eye_local / orbit_anchor 解析正确 %s %s" % [str(v.eye_local), str(v.orbit_anchor)])
 	ok(v.pick_bounds.position.distance_to(Vector3(-1.75, 0.05, -10.75)) < 0.001 and v.pick_bounds.size.distance_to(Vector3(3.5, 4.0, 21.5)) < 0.001, "pick_bounds AABB 解析正确 %s" % str(v.pick_bounds))
-	ok(v.speed_unit == "km/h" and approx(v.max_speed_kmh(), 100.0, 0.01) and approx(v.mass_kg, 138000.0, 0.1), "非美国车辆默认 km/h，物理量 SI 存储")
+	ok(v.speed_unit == "km/h" and approx(v.max_speed_kmh(), 90.0, 0.01) and approx(v.mass_kg, 138000.0, 0.1), "非美国车辆默认 km/h，物理量 SI 存储；SS1 最高 90 km/h")
 	ok(ResourceLoader.exists(v.engine_sound_path) and ResourceLoader.exists(v.horn_sound_path) and v.animations.size() == 1, "SS1 插件带引擎/喇叭音频与雨刷雨量驱动动画")
+	var smoke_manifest := {
+		"schema": "jhrail.vehicle/1", "id": "smoke_demo", "model_name": "Smoke",
+		"vehicles": {
+			"diesel_base": {"role": "base", "kind": "powered", "display_name": "内燃演示", "model": "demo.glb",
+				"traction": {"type": "diesel"}, "smoke": {"position": [0.0, 3.8, -8.0], "type": "diesel", "size": 0.6}},
+			"diesel_big": {"role": "variant", "base": "diesel_base", "smoke": {"size": 2.5}},
+			"steam_base": {"role": "base", "kind": "powered", "display_name": "蒸汽演示", "model": "demo.glb",
+				"traction": {"type": "steam"}, "smoke_position": [0.0, 4.5, -6.0], "smoke_type": "white", "smoke_size": 0.01},
+		}
+	}
+	var diesel := VehicleRegistry.build_from_manifest(smoke_manifest, "diesel_base") as PoweredVehicle
+	var diesel_big := VehicleRegistry.build_from_manifest(smoke_manifest, "diesel_big") as PoweredVehicle
+	var steam := VehicleRegistry.build_from_manifest(smoke_manifest, "steam_base") as PoweredVehicle
+	ok(diesel != null and diesel.has_smoke() and diesel.smoke_type == "diesel" and approx(diesel.smoke_size, 0.6, 0.001) and diesel.smoke_position.distance_to(Vector3(0.0, 3.8, -8.0)) < 0.001, "内燃插件 smoke 段解析位置/类型/大小")
+	ok(diesel_big != null and approx(diesel_big.smoke_size, 1.0, 0.001), "smoke.size 超过 1.0 时钳制到 1.0")
+	ok(steam != null and steam.smoke_type == "steam" and approx(steam.smoke_size, 0.1, 0.001), "平铺 smoke_* 字段可用，white 归一为 steam，过小值钳制到 0.1")
+	var diesel_sim := TrainSim.new([diesel])
+	ok(diesel_sim.traction_control() == "engine" and diesel_sim.traction_control_label() == "起机" and diesel_sim.traction_ready(), "内燃机车司机台操纵项为“起机”")
+	diesel_sim.set_traction_control(false)
+	diesel_sim.throttle = 1.0
+	diesel_sim.update(0.05)
+	ok(not diesel_sim.traction_ready() and diesel_sim.last_te == 0.0, "未起机时不输出牵引力")
+	diesel_sim.set_traction_control(true)
+	diesel_sim.update(0.05)
+	ok(diesel_sim.traction_ready() and diesel_sim.last_te > 0.0, "起机后恢复牵引")
+	var electric_sim := TrainSim.new(Consist.by_preset("solo"))
+	ok(electric_sim.traction_control() == "pantograph" and electric_sim.traction_control_label() == "升弓" and electric_sim.traction_ready(), "电力机车司机台操纵项为“升弓”")
+	electric_sim.set_traction_control(false)
+	ok(not electric_sim.traction_ready() and electric_sim.toggle_traction_control() and electric_sim.pantograph_up, "落弓后不可牵引，再按一次升弓恢复")
+	var steam_sim := TrainSim.new([steam])
+	ok(steam_sim.traction_control() == "" and steam_sim.traction_control_label() == "", "蒸汽机车不显示升弓/起机开关")
+	var smoke_node := TrainNode.new()
+	smoke_node.sim = TrainSim.new([diesel])
+	get_root().add_child(smoke_node)
+	smoke_node._setup_smoke()
+	ok(smoke_node.smoke_particles != null and smoke_node.smoke_particles.position.distance_to(Vector3(0.0, 3.8, -8.0)) < 0.001, "插件 smoke 位置生成排烟粒子节点")
+	smoke_node._update_smoke(0.1)
+	var emitting_on := smoke_node.smoke_particles.emitting
+	smoke_node.sim.engine_running = false
+	smoke_node._update_smoke(0.1)
+	ok(emitting_on and not smoke_node.smoke_particles.emitting, "起机时排烟、停机时停止")
+	smoke_node.free()
 	var box := TrailerVehicle.boxcar()
 	var flat := TrailerVehicle.flatcar()
 	var coach := TrailerVehicle.passenger_coach()
@@ -1941,10 +2032,16 @@ func _test_weather_controls() -> void:
 	# 霜降低钢轨黏着
 	var dry := TrainSim.new()
 	dry.throttle = 1.0
+	for i in 400:
+		dry.update(0.05)
+	dry.set_state(0.0, 0.0)
 	dry.update(0.05)
 	var frosted := TrainSim.new()
 	frosted.throttle = 1.0
 	frosted.frost = 1.0
+	for i in 400:
+		frosted.update(0.05)
+	frosted.set_state(0.0, 0.0)
 	frosted.update(0.05)
 	ok(frosted.last_te < dry.last_te and frosted.last_mu < dry.last_mu, "霜使黏着下降: 干 μ=%.2f → 霜 μ=%.2f" % [dry.last_mu, frosted.last_mu])
 	# 随机雾事件：同种子可复现、提高雾密度、结束后衰减

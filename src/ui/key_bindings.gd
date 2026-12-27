@@ -17,7 +17,7 @@ const ACTIONS := [
 	{"id": "direction_forward", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "换向向前", "detail": "停稳且手柄回零后选择前进方向", "key": KEY_E},
 	{"id": "direction_neutral", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "换向中立", "detail": "停稳且手柄回零后回到中立位", "key": KEY_X},
 	{"id": "direction_reverse", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "换向向后", "detail": "停稳且手柄回零后选择后退方向", "key": KEY_Q},
-	{"id": "emergency", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "紧急制动", "detail": "按住施加紧急制动", "key": KEY_SPACE},
+	{"id": "emergency", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "紧急制动", "detail": "按一下施加紧急制动，列车停稳后自动缓解", "key": KEY_SPACE},
 	{"id": "horn", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "鸣笛", "detail": "单次触发机车风笛", "key": KEY_F},
 	{"id": "signal_ack", "group": GROUP_DRIVE, "group_title": "机车操作", "label": "冒进解锁", "detail": "停稳后人工确认冒进停车", "key": KEY_R},
 	{"id": "camera_cycle", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "循环视角", "detail": "在可用的观察视角间循环切换", "key": KEY_C},

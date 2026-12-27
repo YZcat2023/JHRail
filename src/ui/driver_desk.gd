@@ -214,6 +214,52 @@ func electric_meter(power_kw: float) -> void:
 	box(Rect2(357,180,42,13),Color('d6e6df'),1)
 	text(378,190,'kV     A',10,INK)
 
+## 列车管/制动缸气压跟随：目标值按手柄位置给出，实际值按时间常数逼近，
+## 避免指针一帧跳到目标、紧急时管压瞬间归零的抽搐感。
+const PIPE_RELEASE_KPA := 500.0
+const PIPE_SERVICE_REDUCTION_KPA := 140.0
+const CYL_MAX_KPA := 380.0
+const CYL_EMERGENCY_KPA := 420.0
+const TAU_PIPE_SERVICE := 0.9
+const TAU_PIPE_RELEASE := 2.6
+const TAU_PIPE_EMERGENCY := 0.5
+const TAU_CYL_APPLY := 1.4
+const TAU_CYL_RELEASE := 2.6
+const TAU_CYL_EMERGENCY := 0.7
+
+var pipe_kpa := PIPE_RELEASE_KPA
+var cyl_kpa := 0.0
+
+static func _approach_kpa(current: float, target: float, tau: float, dt: float) -> float:
+	if tau <= 0.0 or dt <= 0.0:
+		return target
+	return lerpf(current, target, 1.0 - exp(-dt / tau))
+
+func _process(delta: float) -> void:
+	var sim: TrainSim = hud.driver_sim if hud != null else null
+	if sim == null:
+		return
+	var target_pipe := PIPE_RELEASE_KPA - PIPE_SERVICE_REDUCTION_KPA * clampf(sim.brake, 0.0, 1.0)
+	var target_cyl := CYL_MAX_KPA * clampf(maxf(sim.brake, sim.independent), 0.0, 1.0)
+	var tau_pipe := TAU_PIPE_SERVICE if target_pipe < pipe_kpa else TAU_PIPE_RELEASE
+	var tau_cyl := TAU_CYL_APPLY if target_cyl > cyl_kpa else TAU_CYL_RELEASE
+	if sim.emergency:
+		target_pipe = 0.0
+		target_cyl = CYL_EMERGENCY_KPA
+		tau_pipe = TAU_PIPE_EMERGENCY
+		tau_cyl = TAU_CYL_EMERGENCY
+	var next_pipe := _approach_kpa(pipe_kpa, target_pipe, tau_pipe, delta)
+	var next_cyl := _approach_kpa(cyl_kpa, target_cyl, tau_cyl, delta)
+	if absf(next_pipe - pipe_kpa) > 0.01 or absf(next_cyl - cyl_kpa) > 0.01:
+		pipe_kpa = next_pipe
+		cyl_kpa = next_cyl
+		if is_inside_tree() and not right and not bank:
+			queue_redraw()
+
+func reset_air() -> void:
+	pipe_kpa = PIPE_RELEASE_KPA
+	cyl_kpa = 0.0
+
 func _draw() -> void:
 	if bank:
 		switches()
@@ -223,8 +269,8 @@ func _draw() -> void:
 	if not right:
 		lit = hud.lamps[3]
 		light_overlay.visible = lit
-		var pipe := 0 if sim.emergency else roundi(500-140*sim.brake)
-		var cyl := roundi(380*sim.cylinder_ratio())
+		var pipe := pipe_kpa
+		var cyl := cyl_kpa
 		plate(Rect2(9,9,416,204))
 		dial(Vector2(106,111),85,sim.speed_kmh(),120,'km/h')
 		dial(Vector2(268,111),71,pipe,600,'kPa',cyl)
@@ -262,10 +308,11 @@ func _draw() -> void:
 		grip(head,i)
 	for i in 2:
 		var y := [57,117][i] as int
+		var hot: bool = i==1 and sim.emergency
 		box(Rect2(302,y-27,50,54),Color('1c2023'),6)
-		box(Rect2(305,y-25,44,46),Color('a2392c') if i==1 else Color('40464b'),4)
+		box(Rect2(305,y-25,44,46),Color('e8593f') if hot else (Color('a2392c') if i==1 else Color('40464b')),4)
 		draw_line(Vector2(309,y-23),Vector2(345,y-23),Color('ffffff55'),2)
-		text(327,y+4,['鸣笛','紧急'][i],14)
+		text(327,y+4,['鸣笛','缓解' if hot else '紧急'][i],14)
 	text(327,296,'大 %d%%'%roundi(sim.brake*100),12)
 	text(327,318,'小 %d%%'%roundi(sim.independent*100),12)
 
@@ -376,12 +423,11 @@ func _gui_input(event: InputEvent) -> void:
 				_toggle_switch(idx)
 			return
 		drag = -1
-		hud._on_touch_hold('emergency',false)
 		if not event.pressed: return
 		var p: Vector2 = event.position
 		if p.x>=290:
 			if absf(p.y-57)<27: hud._on_touch_tap('horn')
-			elif absf(p.y-117)<27: hud._on_touch_hold('emergency',true)
+			elif absf(p.y-117)<27: hud._on_touch_tap('emergency')
 			return
 		if fmod(p.y,179)<15 or fmod(p.y,179)>130: return
 		drag = int(p.x>=148)+2*int(p.y>=179)

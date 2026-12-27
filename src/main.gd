@@ -53,6 +53,9 @@ var pedestrians_enabled := true
 ## 开屏速览：只建当前线路骨架 + 极少景物，天气随机、沿途景物固定；首页几秒即可用，
 ## 用户在线路页选线路或点「进入驾驶」时再 _promote_full_world() 升级为完整世界。
 var quick_start := true
+# 紧急制动锁存：按一下即施加，停稳后自动缓解；信号冒进停车仍由信号系统强制保持。
+var _emergency_latched := false
+var _emergency_moved := false
 var quick_world := false
 var quick_season := -1
 var _plugins_activated := false
@@ -756,6 +759,7 @@ func _build_ui() -> void:
 	hud.camera_cycle_requested.connect(_on_camera_cycle_requested)
 	hud.train_reset_requested.connect(_on_train_reset_requested)
 	hud.horn_requested.connect(_on_horn_requested)
+	hud.emergency_pressed.connect(_on_emergency_pressed)
 	hud.signal_manual_occupancy_toggled.connect(_on_signal_manual_occupancy_toggled)
 	hud.signal_lamp_fault_toggled.connect(_on_signal_lamp_fault_toggled)
 	hud.signal_quick_test_requested.connect(_on_signal_quick_test_requested)
@@ -889,6 +893,8 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
+	_emergency_latched = false
+	_emergency_moved = false
 	if not track.curve.closed:
 		train_sim.s = track.length*0.03
 		if track_nodes.has("stream"): track_nodes.stream.restart()
@@ -1326,6 +1332,8 @@ func _ack_signal_trip() -> bool:
 	if unlocked:
 		train_sim.throttle = 0.0
 		train_sim.emergency = false
+		_emergency_latched = false
+		_emergency_moved = false
 		if hud != null:
 			hud.show_toast("自动停车已解锁，确认前方信号后再发车", "success")
 			hud.update_hud(_hud_data())
@@ -1370,6 +1378,7 @@ func _process(delta: float) -> void:
 		_fps_accum = 0.0
 		_fps_frames = 0
 	if not _capture_running:
+		_update_emergency_latch(dt)
 		_handle_continuous_input(dt)
 		_sync_vegetation_paint_mode()
 		_flush_vegetation_grass(false)
@@ -1489,11 +1498,56 @@ func _handle_continuous_input(dt: float) -> void:
 		train_sim.brake = clampf(train_sim.brake + dt * 0.85, 0.0, 1.0)
 	if key_bindings.is_pressed("brake_down"):
 		train_sim.brake = clampf(train_sim.brake - dt * 1.0, 0.0, 1.0)
-	train_sim.emergency = key_bindings.is_pressed("emergency") or (hud != null and hud.is_touch_emergency_held())
+
+## 驾驶输入被首页/教学/编辑器/控制中心挡住时，快捷键不应生效。
+func _driving_blocked() -> bool:
+	if home != null and home.is_open():
+		return true
+	if birds != null and is_instance_valid(birds) and birds.is_guide_open():
+		return true
+	if _editor_open():
+		return true
+	if hud != null and hud.is_overlay_open():
+		return true
+	return false
+
+func _on_emergency_pressed() -> void:
+	if _driving_blocked() or train_sim == null:
+		return
+	if _emergency_latched:
+		if hud != null:
+			hud.show_toast("紧急制动已施加，列车停稳后自动缓解", "warning")
+		return
+	_emergency_latched = true
+	_emergency_moved = false
+	train_sim.throttle = 0.0
+	if hud != null:
+		hud.show_toast("紧急制动：按一下已锁存，停稳后自动缓解", "danger")
+		hud.update_hud(_hud_data())
+
+## 锁存期间持续施加紧急制动；确认列车真的走过车并停稳后自动缓解。
+func _update_emergency_latch(dt: float) -> void:
+	if train_sim == null:
+		return
+	var tripped := signal_system != null and signal_system.is_trip_active()
+	if _emergency_latched:
+		if train_sim.speed_kmh() > 0.8:
+			_emergency_moved = true
+		elif _emergency_moved and not tripped:
+			_emergency_latched = false
+			_emergency_moved = false
+			if hud != null:
+				hud.show_toast("列车已停稳，紧急制动自动缓解", "success")
+	train_sim.emergency = _emergency_latched
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and key_bindings != null and key_bindings.matches_event(event as InputEventKey, "emergency"):
+		if not _driving_blocked():
+			_on_emergency_pressed()
+			get_viewport().set_input_as_handled()
+			return
 	if _veg_mode_active and event is InputEventMouse:
 		if _handle_vegetation_input(event):
 			get_viewport().set_input_as_handled()
@@ -2008,6 +2062,8 @@ func _set_capture_shot_state(sd: Dictionary) -> void:
 	train_sim.throttle = float(sd.get("throttle", 0.0))
 	train_sim.brake = float(sd.get("brake", 0.0))
 	train_sim.emergency = false
+	_emergency_latched = false
+	_emergency_moved = false
 	train_sim.set_state(float(sd["s"]), float(sd.get("speed", 0.0)))
 	if signal_system != null:
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
