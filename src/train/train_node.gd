@@ -6,6 +6,7 @@ extends Node3D
 const LOCO_SCENE_PATH := "res://assets/models/ss1/ss1_r24.glb"
 const TARGET_LOCO_LENGTH := 21.5
 const SS1_HULL_PREFIX := "SS1 | 连续外蒙皮"
+const SS1_BOGIE_PAINT := ["构架", "每轴外罩", "轴箱、均衡梁", "端盖、悬挂件", "簧圈", "管路与拉杆"]
 const PLUGIN_PART_PREFIXES := ["bogey_", "wheel_", "wiper_", "pantograph_", "light_s_", "light_m_", "light_l_"]
 # [能量倍率, 射程 m, 光锥半角 deg]；第三方便用 light_s / light_m / light_l 命名控制档位。
 const LIGHT_TIER_CONFIG := {
@@ -76,10 +77,20 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	SurfaceNormalManager.apply_to_tree(trailer_visual, vehicle_def, "vehicle")
 	# 车顶积雪：在运行时给机车 GLB / 程序化拖车的材质加 next_pass 雪层，不改模型本身。
 	if model_loaded:
+		var bogie_paints := {}
 		for mi in model_root.find_children("*", "MeshInstance3D", true, false):
+			var bogie: bool = model_info.get("model_path") == LOCO_SCENE_PATH and _has_same_plugin_prefix_ancestor(mi, "bogey_")
 			# Tune the instance paint before the wetness system records its dry state.
 			for surface in mi.mesh.get_surface_count():
 				var paint := mi.get_active_material(surface) as StandardMaterial3D
+				# 仅压深转向架灰漆，保留抛光轮箍、红轮心和闸瓦原色。
+				if bogie and paint != null and paint.resource_name.get_slice(" | ", 0) in SS1_BOGIE_PAINT:
+					if not bogie_paints.has(paint):
+						var dark := paint.duplicate() as StandardMaterial3D
+						dark.albedo_color = paint.albedo_color.darkened(0.42)
+						bogie_paints[paint] = dark
+					mi.set_surface_override_material(surface, bogie_paints[paint])
+					continue
 				if paint == null or not (paint.resource_name.begins_with("0809 外蒙皮") or paint.resource_name in ["象牙白 · 飘带", "SS1 灯座侧漆"]):
 					continue
 				paint = paint.duplicate() as StandardMaterial3D
