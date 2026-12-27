@@ -49,10 +49,11 @@ var quality_glow := true
 var quality_volumetric_fog := true
 ## 手机端：体积雾要独占 3D 雾纹理，显存与带宽都吃不消；关掉后连 FogVolume 都不建。
 var volumetric_allowed := true
-## 手机端：体积云合成器常驻、不随天气挂载/卸载，避免切换天气时重建计算管线导致卡顿或崩溃。
+## 桌面合成器是否按天气挂载。手机端使用独立云缓存，不创建合成器。
 var clouds_runtime_switch := true
-## 手机端：体积云按低质量档跑（步数/分辨率/云影都降），桌面端保持插件默认。
 var mobile_clouds := false
+const MobileCloudCache := preload("res://src/weather/mobile_cloud_cache.gd")
+var _mobile_cloud_cache: MobileCloudCache
 ## 太阳 4 级联按“相机到列车最近表面的距离”自适应分配，使各级联纹素在屏幕上始终接近像素大小；
 ## 30 m 以上的车体不会再跨进为几百米外准备的粗纹素级联。单位为米，比例随 max_distance 固定为分数。
 const SUN_CASCADE_NEAR_SCALE := 1.6
@@ -122,10 +123,7 @@ func set_terrain(p_field: TerrainField) -> void:
 	if puddles != null:
 		puddles.set_terrain(p_field)
 
-func _build() -> void:
-	env = Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
+func _build_desktop_sky() -> void:
 	# 官方文档：ProceduralSkyMaterial 便宜但“unrealistic”；写实程序化天空用 PhysicalSkyMaterial（Preetham 日光大气散射）。
 	sky_mat = PhysicalSkyMaterial.new()
 	sky_mat.use_debanding = true
@@ -145,9 +143,23 @@ func _build() -> void:
 	var veil := NoiseTexture2D.new()
 	veil.seamless = true
 	veil.noise = noise
-	_veil_rng.randomize()
 	sky_twilight_mat.set_shader_parameter("veil_noise", veil)
 	env.sky.sky_material = sky_mat
+
+func _build() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = Sky.new()
+	_veil_rng.randomize()
+	if mobile_clouds:
+		_mobile_cloud_cache = MobileCloudCache.new()
+		add_child(_mobile_cloud_cache)
+		sky_twilight_mat = _mobile_cloud_cache.volume_material
+		env.sky.radiance_size = Sky.RADIANCE_SIZE_32
+		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		env.sky.sky_material = _mobile_cloud_cache.sky_material
+	else:
+		_build_desktop_sky()
 	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.8
@@ -156,10 +168,10 @@ func _build() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.22
 	env.glow_bloom = 0.025
-	env.ssao_enabled = true
+	env.ssao_enabled = not mobile_clouds
 	env.ssao_radius = 1.6
 	env.ssao_intensity = 2.2
-	env.ssr_enabled = true
+	env.ssr_enabled = not mobile_clouds
 	env.ssr_max_steps = 32
 	env.ssr_fade_in = 0.2
 	env.ssr_fade_out = 2.0
@@ -189,6 +201,7 @@ func _build() -> void:
 		mist.material = mist_mat
 		add_child(mist)
 	else:
+		mist.free()
 		mist = null
 
 	# 雾天轮廓柔化：原生雾之后按视距做渐进模糊，让雾里的物体轮廓真正变虚（近景半径 0）。
@@ -247,12 +260,8 @@ func _build() -> void:
 	_apply()
 
 func _build_clouds3() -> void:
-	# 手机端不建体积云：SunshineClouds3 走 RenderingDevice 计算着色器，
-	# Adreno 上传给 compute 的纹理缺 TEXTURE_USAGE_STORAGE_BIT 时 uniform_set 返回 null，
-	# 接着 compute_list_bind_uniform_set(null) 直接 SIGSEGV（K60 / Adreno 740 上实测必崩，启动后约 24 s）。
-	# 手机天空退回 JHRail 自己的程序化天空 / 晨昏天空，云量只体现在天空色调与雾上。
+	# Forward Mobile 的颜色附件不保证可写 storage image，不启动桌面 compute。
 	if mobile_clouds:
-		print("[天气] 手机端跳过体积云（SunshineClouds3 compute 在 Adreno 上必崩）")
 		return
 	# 第三方 SunshineClouds3（MIT，https://github.com/Bonkahe/SunshineClouds3，addons/SunshineClouds3）。
 	# 它在 Godot 4.8 Forward+ 里以 CompositorEffect（计算着色器）跑体积云与大气；默认参数取自上游客厅 demo。
@@ -269,14 +278,6 @@ func _build_clouds3() -> void:
 	clouds3.cloud_shadows = true
 	clouds3.cloud_shadow_mode = 1  # Screen Space（对照 @export_enum "Screen Space:1"）
 	clouds3.cloud_shadow_strength = 0.32
-	if mobile_clouds:
-		# 手机 GPU 上体积云是最大头：粗步进 + 四分之一分辨率 + 稀疏云影。
-		clouds3.max_steps = 160
-		clouds3.interlace = 4
-		clouds3.raymarch_resolution = 4
-		clouds3.cloud_shadow_steps = 8
-		clouds3.near_step_size = 6.0
-		clouds3.cloud_step_size = 22.0
 	clouds3.cloud_shadow_update_interval = 12
 	# 体素高度：草甸在 0 m 上下，云底 1400 m、云顶 5200 m（比 demo 的 2000..7000 略低，地平线附近更有层次）
 	_clouds3_layer.cloud_floor = 1400.0
@@ -311,18 +312,6 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	var twilight_clouds := (day > 0.0 and day < 0.74) or (day <= 0.0 and low > 0.0)
 	var night_sky := day <= 0.0 and low <= 0.0
 	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5 or night_sky
-	# 低太阳时由晨昏天空画高层薄云，随太阳升高逐渐交还给体积云。
-	var veil_k := 1.0 - smoothstep(0.40, 0.74, day)
-	if _sky_mode == 1:
-		# Draw only on entering a new dawn/dusk, never consume the weather RNG.
-		var period := int(model.time_hours >= 12.0)
-		if period != _veil_period:
-			_veil_period = period
-			sky_twilight_mat.set_shader_parameter("veil_style", _veil_rng.randi_range(0, 3))
-			sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
-		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
-		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0))
-		sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)
 	var tw_amb_k := 0.0
 	var fade_night_k := 1.0
 	if twilight_clouds:
@@ -343,7 +332,7 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	clouds3.coverage = cov
 	clouds3.density = dens
 	if not clouds_runtime_switch:
-		# 手机端：把云量压到 0 代替“摘下合成器”，管线只建一次；万一被摘过，这里补挂回去。
+		# 常驻模式：把云量压到 0 代替“摘下合成器”，管线只建一次；万一被摘过，这里补挂回去。
 		if use_gray_sky:
 			clouds3.coverage = 0.0
 		if world_env != null and world_env.compositor != _clouds3_comp:
@@ -808,68 +797,87 @@ func _apply() -> void:
 		sky_mode = 1
 	if sky_mode != _sky_mode:
 		_sky_mode = sky_mode
-		env.sky.sky_material = sky_twilight_mat if sky_mode == 1 else (sky_mat if sky_mode == 0 else sky_dusk_mat)
+		if not mobile_clouds:
+			env.sky.sky_material = sky_twilight_mat if sky_mode == 1 else (sky_mat if sky_mode == 0 else sky_dusk_mat)
 
-	# 浑浊度：晴天通透(1.2) → 多云(3.2) → 阴雨雪(8~12)；清晨/黄昏略增霾感
-	var turb := lerpf(1.4, 2.8, smoothstep(0.05, 0.40, cloud))
-	turb = lerpf(turb, 8.0, smoothstep(0.55, 0.95, cloud))
-	turb = lerpf(turb, 12.0, clampf(precip_k * 0.7, 0.0, 1.0))
-	turb += low * 4.0 * (1.0 - overcast_k)
-	sky_mat.turbidity = turb
-	# 瑞利散射：晴天约 1.1 的深蓝；阴雨天改用较高散射 + 高浑浊度，让地平线变成明亮的灰白而不是暗带
-	var ray := lerpf(0.65, 1.05, smoothstep(0.05, 0.40, cloud))
-	ray = lerpf(ray, 2.4, smoothstep(0.55, 0.95, cloud))
-	ray *= 1.0 - precip_k * 0.15
-	sky_mat.rayleigh_coefficient = ray
-	sky_mat.rayleigh_color = Color(0.26, 0.40, 0.66).lerp(Color(0.58, 0.62, 0.68), gray_k * 0.85)
-	# 米氏散射：太阳周围与地平线的泛白/雾感；阴雨天加大，使天空与云层亮度衔接
-	var mie := lerpf(0.0012, 0.004, smoothstep(0.05, 0.40, cloud))
-	mie = lerpf(mie, 0.010, overcast_k)
-	mie += precip_k * 0.004
-	sky_mat.mie_coefficient = mie
-	sky_mat.mie_eccentricity = 0.8
-	sky_mat.mie_color = Color(0.69, 0.729, 0.812)
-	# 天空亮度：晴天 1.9（ACES 下接近真实白天的天蓝），阴雨雪靠更高散射托亮成灰白幕
-	var sky_energy := lerpf(0.10, 1.45, day)
-	sky_energy *= lerpf(1.0, 1.80, overcast_k)  # 阴雨雪用高浑浊天空托成灰白幕（≈2.6）
-	sky_energy *= 1.0 - storm * 0.12
-	sky_mat.energy_multiplier = maxf(sky_energy, 0.01)
-	# 下半球取与雾色一致的灰/雾色，避免阴雨天云层下方露出一条深色底板。
-	# 实测 PhysicalSky 的 ground_color 进 shader 后输出约衰减到 0.42 倍（0.46→0.19、1.0→0.33），
-	# 因此乘 2.2 才能让地平线以下的灰带与上方雾带、云底亮度衔接。
-	sky_mat.ground_color = fog_col * 2.2
-
-	# 程序化晨昏 / 夜空（日落后使用）
-	sky_dusk_mat.sky_top_color = top
-	sky_dusk_mat.sky_horizon_color = hor
-	sky_dusk_mat.energy_multiplier = lerpf(1.0, 1.15, day * clampf(gray_k, 0.0, 1.0))
-	sky_dusk_mat.ground_bottom_color = Color(0.03, 0.03, 0.035)
-	# 地平线下半区与雾色一致；阴云夜（如傍晚雷暴）略托亮到深灰蓝，避免树后出现一条纯黑带
 	var dusk_ground_hor := fog_col.lerp(Color(0.19, 0.21, 0.25), overcast_k * (1.0 - day) * 0.65)
-	sky_dusk_mat.ground_horizon_color = dusk_ground_hor
-	# 接近白天阈值前，把晨昏渐变收束到与白天大气天空相近的蓝青色，避免 07:45 前后天空突然从粉紫跳到深蓝。
+	if not mobile_clouds:
+		# 浑浊度：晴天通透(1.2) → 多云(3.2) → 阴雨雪(8~12)；清晨/黄昏略增霾感
+		var turb := lerpf(1.4, 2.8, smoothstep(0.05, 0.40, cloud))
+		turb = lerpf(turb, 8.0, smoothstep(0.55, 0.95, cloud))
+		turb = lerpf(turb, 12.0, clampf(precip_k * 0.7, 0.0, 1.0))
+		turb += low * 4.0 * (1.0 - overcast_k)
+		sky_mat.turbidity = turb
+		# 瑞利散射：晴天约 1.1 的深蓝；阴雨天改用较高散射 + 高浑浊度，让地平线变成明亮的灰白而不是暗带
+		var ray := lerpf(0.65, 1.05, smoothstep(0.05, 0.40, cloud))
+		ray = lerpf(ray, 2.4, smoothstep(0.55, 0.95, cloud))
+		ray *= 1.0 - precip_k * 0.15
+		sky_mat.rayleigh_coefficient = ray
+		sky_mat.rayleigh_color = Color(0.26, 0.40, 0.66).lerp(Color(0.58, 0.62, 0.68), gray_k * 0.85)
+		# 米氏散射：太阳周围与地平线的泛白/雾感；阴雨天加大，使天空与云层亮度衔接
+		var mie := lerpf(0.0012, 0.004, smoothstep(0.05, 0.40, cloud))
+		mie = lerpf(mie, 0.010, overcast_k)
+		mie += precip_k * 0.004
+		sky_mat.mie_coefficient = mie
+		sky_mat.mie_eccentricity = 0.8
+		sky_mat.mie_color = Color(0.69, 0.729, 0.812)
+		# 天空亮度：晴天 1.9（ACES 下接近真实白天的天蓝），阴雨雪靠更高散射托亮成灰白幕
+		var sky_energy := lerpf(0.10, 1.45, day)
+		sky_energy *= lerpf(1.0, 1.80, overcast_k)  # 阴雨雪用高浑浊天空托成灰白幕（≈2.6）
+		sky_energy *= 1.0 - storm * 0.12
+		sky_mat.energy_multiplier = maxf(sky_energy, 0.01)
+		# 下半球取与雾色一致的灰/雾色，避免阴雨天云层下方露出一条深色底板。
+		# 实测 PhysicalSky 的 ground_color 进 shader 后输出约衰减到 0.42 倍（0.46→0.19、1.0→0.33），
+		# 因此乘 2.2 才能让地平线以下的灰带与上方雾带、云底亮度衔接。
+		sky_mat.ground_color = fog_col * 2.2
+
+		# 程序化晨昏 / 夜空（日落后使用）
+		sky_dusk_mat.sky_top_color = top
+		sky_dusk_mat.sky_horizon_color = hor
+		sky_dusk_mat.energy_multiplier = lerpf(1.0, 1.15, day * clampf(gray_k, 0.0, 1.0))
+		sky_dusk_mat.ground_bottom_color = Color(0.03, 0.03, 0.035)
+		# 地平线下半区与雾色一致；阴云夜（如傍晚雷暴）略托亮到深灰蓝，避免树后出现一条纯黑带
+		sky_dusk_mat.ground_horizon_color = dusk_ground_hor
 	if sky_mode == 1:
+		# 接近白天阈值前，把晨昏渐变收束到与白天大气天空相近的蓝青色，避免 07:45 前后天空突然从粉紫跳到深蓝。
 		var hi_k := smoothstep(0.48, 0.74, day)
 		top = top.lerp(Color(0.05, 0.25, 0.41), hi_k)
 		hor = hor.lerp(Color(0.38, 0.46, 0.46), hi_k)
-	sky_twilight_mat.set_shader_parameter("zenith_color", top)
-	sky_twilight_mat.set_shader_parameter("horizon_color", hor)
-	sky_twilight_mat.set_shader_parameter("ground_horizon_color", dusk_ground_hor)
-	sky_twilight_mat.set_shader_parameter("ground_bottom_color", Color(0.03, 0.03, 0.035))
-	sky_twilight_mat.set_shader_parameter("sun_direction", sun_dir)
-	sky_twilight_mat.set_shader_parameter("sun_glow_color", Color(1.0, 0.56, 0.22).lerp(Color(1.0, 0.40, 0.12), 1.0 - day))
-	sky_twilight_mat.set_shader_parameter("anti_glow_color", Color(0.82, 0.33, 0.40).lerp(Color(0.66, 0.32, 0.52), 1.0 - day))
-	sky_twilight_mat.set_shader_parameter("evening", evening)
-	if evening:
-		# 在切入阴天灰幕之前收掉霞光与薄云；薄云按实际云量淡入。
-		var clear_sky := 1.0 - smoothstep(0.02, 0.45, gray_k)
-		warm_weight = smoothstep(-0.18, -0.01, sin_elev) * (1.0 - smoothstep(0.10, 0.46, sin_elev))
-		warm_weight *= clear_sky
-		sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud))
-	sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
-	sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
-	sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
-	sky_twilight_mat.set_shader_parameter("energy_multiplier", 1.0 + flash * 2.4)
+		sky_twilight_mat.set_shader_parameter("zenith_color", top)
+		sky_twilight_mat.set_shader_parameter("horizon_color", hor)
+		sky_twilight_mat.set_shader_parameter("ground_horizon_color", dusk_ground_hor)
+		sky_twilight_mat.set_shader_parameter("ground_bottom_color", Color(0.03, 0.03, 0.035))
+		sky_twilight_mat.set_shader_parameter("sun_direction", sun_dir)
+		sky_twilight_mat.set_shader_parameter("sun_glow_color", Color(1.0, 0.56, 0.22).lerp(Color(1.0, 0.40, 0.12), 1.0 - day))
+		sky_twilight_mat.set_shader_parameter("anti_glow_color", Color(0.82, 0.33, 0.40).lerp(Color(0.66, 0.32, 0.52), 1.0 - day))
+		sky_twilight_mat.set_shader_parameter("evening", evening)
+		if evening:
+			# 在切入阴天灰幕之前收掉霞光与薄云；薄云按实际云量淡入。
+			var clear_sky := 1.0 - smoothstep(0.02, 0.45, gray_k)
+			warm_weight = smoothstep(-0.18, -0.01, sin_elev) * (1.0 - smoothstep(0.10, 0.46, sin_elev))
+			warm_weight *= clear_sky
+			sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud))
+		sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
+		sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
+		sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
+		sky_twilight_mat.set_shader_parameter("energy_multiplier", 1.0 + flash * 2.4)
+		# 低太阳时由晨昏天空画高层薄云，随太阳升高逐渐交还给体积云。
+		var veil_k := 1.0 - smoothstep(0.40, 0.74, day)
+		# Draw only on entering a new dawn/dusk, never consume the weather RNG.
+		var period := int(model.time_hours >= 12.0)
+		if period != _veil_period:
+			_veil_period = period
+			sky_twilight_mat.set_shader_parameter("veil_style", _veil_rng.randi_range(0, 3))
+			if not mobile_clouds:
+				sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
+		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
+		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0))
+		if not mobile_clouds:
+			sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)
+	if mobile_clouds:
+		var pos := camera.global_position if is_instance_valid(camera) else Vector3.ZERO
+		_mobile_cloud_cache.refresh(elapsed, Vector2(pos.x, pos.z) - drift * 3.0,
+				sky_mode, cloud, gray_k, skylight, sun_dir, top, hor, dusk_ground_hor)
 	env.background_energy_multiplier = 1.0 + flash * 2.4
 
 	# --- 太阳 / 夜间月光 / 闪电 ---
@@ -920,8 +928,8 @@ func _apply() -> void:
 	env.glow_enabled = quality_glow
 	env.glow_intensity = lerpf(0.10, 0.15, day) + golden * 0.22
 	env.glow_bloom = lerpf(0.006, 0.017, day) + flash * 0.02
-	env.ssao_enabled = quality_ssao
-	env.ssr_enabled = quality_ssr
+	env.ssao_enabled = quality_ssao and not mobile_clouds
+	env.ssr_enabled = quality_ssr and not mobile_clouds
 
 	# --- 深度雾 + 原生体积雾（Forward+）---
 	# 深度雾统一用 FOG_MODE_DEPTH：fog_depth_begin 之前完全无雾（近景清晰），
