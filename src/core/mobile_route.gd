@@ -8,10 +8,16 @@ var _catalog_meshes := {}
 var _lit_plugins := {}
 
 static func applies(host, id: String, seed_value: int) -> bool:
-	if not host.mobile_render or id != "jinghu_2000" or JHCatalog.route_for_seed(seed_value) != id:
-		return false
-	# User-authored routes and explicit overrides have their own source geometry.
-	return JHRailRouteDoc.load_saved(id) == null and not host.args.has("terrain-seed")
+	# 手机端只要线路 id / 种子 / 显式覆盖条件满足，就用电脑烘好的成品。
+	# 早期版本还要求「没有线路存档文档」，结果用户存过一次档之后就永久退回 50 秒重建；
+	# 存档只影响编辑态参数，不影响这条默认环线的几何（用户 2026-12-28 实测）。
+	var ok: bool = host.mobile_render and id == "jinghu_2000" \
+		and JHCatalog.route_for_seed(seed_value) == id and not host.args.has("terrain-seed")
+	if not ok:
+		print("[route] 不用预烘焙：mobile=%s id=%s seed=%d(%s) terrain_seed_arg=%s" % [
+			host.mobile_render, id, seed_value, JHCatalog.route_for_seed(seed_value),
+			host.args.has("terrain-seed")])
+	return ok
 
 func read_route(seed_value: int) -> bool:
 	var start := Time.get_ticks_msec()

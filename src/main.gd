@@ -278,11 +278,11 @@ func _parse_args() -> void:
 		if demo_house_density < 0.0:
 			demo_house_density = 2.0
 		# 手机端画质基线（只迁移一次，之后仍以设置页为准）：抗锯齿打到最低档（关闭）、阴影中档。
-		if int(_prefs.get("mobile_quality_v", 0)) < 1:
+		if int(_prefs.get("mobile_quality_v", 0)) < 2:
 			aa_mode = "off"
 			shadow_quality = "medium"
-			_prefs["mobile_quality_v"] = 1
-			JHRailPrefs.save_patch({"mobile_quality_v": 1, "quality_aa": aa_mode, "shadow_quality": shadow_quality})
+			_prefs["mobile_quality_v"] = 2
+			JHRailPrefs.save_patch({"mobile_quality_v": 2, "quality_aa": aa_mode, "shadow_quality": shadow_quality})
 
 ## 进入驾驶的起始环境：6:24、云量 31%、风 70%、无雨无雪。
 ## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
@@ -820,7 +820,11 @@ func open_plugin_manager_window() -> void:
 		plugin_window.name = "PluginManagerWindow"
 		add_child(plugin_window)
 		plugin_window.setup(plugins, gui_mods, self)
-	plugin_window.open_window()
+	# 手机端没有子窗口，直接画在当前视口里（用户 2026-12-28）。
+	if mobile_render or not DisplayServer.has_feature(DisplayServer.FEATURE_SUBWINDOWS):
+		plugin_window.embed_into(self)
+	else:
+		plugin_window.open_window()
 
 func _build_ui() -> void:
 	key_bindings = JHRailKeyBindings.new()
@@ -1112,15 +1116,24 @@ func _apply_lod_targets() -> void:
 		vp.mesh_lod_threshold = clampf(376.0 / maxf(object_load_distance, 1.0), 0.30, 2.0)
 
 func _apply_shadow_quality() -> void:
-	var tier: Dictionary = SHADOW_TIERS.get(shadow_quality, SHADOW_TIERS["medium"])
+	# 手机端阴影默认且最低就是「中」（用户 2026-12-28）：旧存档/预设写下的 low 一律抬到 medium，off 仍可手动关。
+	var q := shadow_quality
+	if mobile_render and q == "low":
+		q = "medium"
+	var tier: Dictionary = SHADOW_TIERS.get(q, SHADOW_TIERS["medium"])
 	if mobile_render:
-		tier = SHADOW_TIERS_MOBILE.get(shadow_quality, SHADOW_TIERS_MOBILE["medium"])
+		tier = SHADOW_TIERS_MOBILE.get(q, SHADOW_TIERS_MOBILE["medium"])
 	var on := shadow_quality != "off"
 	if weather != null and weather.sun != null:
 		weather.sun.shadow_enabled = on
 		if on:
 			weather.set_shadow_max_distance(float(tier["max_distance"]))
 			weather.sun.shadow_contact_shadows_allow = bool(tier["contact"])
+			if mobile_render:
+				# 小图集下掠射光会让车侧自阴影露出斜纹。沿法线偏移并收窄过滤范围，
+				# 保留窗框、百叶的投影，不增加图集尺寸或采样档位。
+				weather.sun.shadow_normal_bias = 1.25
+				weather.sun.shadow_blur = 0.38
 	var vp := get_viewport()
 	if vp != null:
 		vp.positional_shadow_atlas_size = int(tier["pos"])
