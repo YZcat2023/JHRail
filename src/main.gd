@@ -253,6 +253,13 @@ func _parse_args() -> void:
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
 		quality_preset = "custom"
 
+	# 手机端拿不到命令行参数：桌面录片用的这三项在手机上直接当默认值，桌面端行为不变。
+	if mobile_render:
+		demo_fence = true
+		demo_no_farmland = true
+		if demo_house_density < 0.0:
+			demo_house_density = 2.0
+
 ## 进入驾驶的起始环境：6:24、云量 31%、风 70%、无雨无雪。
 ## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
 func _apply_start_environment() -> void:
@@ -2717,6 +2724,13 @@ func _saved_track_options() -> Dictionary:
 	if saved != null:
 		opts["bed_style"] = saved.bed_style
 		opts["sleeper_style"] = saved.sleeper_style
+		# 启动/换线时同样按线路文档铺设“线路附属”，否则重启后围栏等附属会消失。
+		if track != null and track.length > 0.0:
+			var acc := {}
+			for spec in JHRailRouteDoc.ACCESSORY_SPECS:
+				var aid := String(spec["id"])
+				acc[aid] = {"enabled": saved.accessory_enabled(aid), "spans": saved.accessory_allowed_spans(track, aid)}
+			opts["accessories"] = acc
 	if demo_fence and track != null and track.length > 0.0:
 		# 临时：整环两侧连续护栏，隧道口由 TrackBuilder 自动扣掉。
 		opts["accessories"] = {"fence": {"enabled": true, "spans": [Vector2(0.0, track.length)]}}
