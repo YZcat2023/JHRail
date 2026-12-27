@@ -70,7 +70,7 @@ var _capture_action := ""
 var _shortcut_buttons: Dictionary = {}
 var _fallback_bindings: JHRailKeyBindings
 var _recent_short := "SS1"
-var _recent_code := "SS1-0809"
+var _recent_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
 var _recent_number := "559次"
 var _recent_route_name := "京沪·千禧试验线"
 
@@ -123,6 +123,11 @@ func close_home() -> void:
 	show_page("")
 
 func enter_driving() -> void:
+	# 开屏速览时先让主程序把完整世界建好（带遮罩），完成后再关首页开 HUD，
+	# 否则玩家会在黑屏/空世界里等 40 秒。
+	if main_ref != null and main_ref.has_method("is_quick_world") and main_ref.has_method("ensure_full_world") and bool(main_ref.is_quick_world()):
+		main_ref.ensure_full_world()
+		return
 	close_home()
 	# 进入驾驶强制显示 HUD：首页打开时保存的可见性可能正好是隐藏（例如用过编辑器或 HUD 快捷键），
 	# 原样恢复会让仪表盘与控制控件不出现。
@@ -334,7 +339,7 @@ func _build_ui() -> void:
 	var code_row := HBoxContainer.new()
 	code_row.add_theme_constant_override("separation", 10)
 	dock_v.add_child(code_row)
-	dock_code = _make_label("SS1-0809", 32, COL_TEXT, false, true)
+	dock_code = _make_label(String(JHCatalog.VEHICLE.get("code", "SS1-0809")), 32, COL_TEXT, false, true)
 	dock_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	code_row.add_child(dock_code)
 	dock_enter = _make_glass_button("进入驾驶", "train", 126.0, 44.0, LOOK_BTN_PRIMARY, 14, 18, 12.0, true)
@@ -837,6 +842,11 @@ func _on_route_selected(route_id: String, seed_value: int) -> void:
 	if main_ref == null:
 		return
 	notice = "正在切换线路……"
+	if main_ref.has_method("request_route_switch"):
+		# 开屏速览 → 完整世界，或完整世界换线路，都带进度遮罩，完成后主程序回调 refresh_state。
+		main_ref.request_route_switch(route_id, seed_value)
+		_build_page()
+		return
 	if main_ref.has_method("_apply_route_choice"):
 		main_ref._apply_route_choice(route_id, seed_value)
 	if main_ref.train_node != null:
@@ -1254,7 +1264,30 @@ func _quality_main_val(key: String, fallback: Variant) -> Variant:
 	return fallback if v == null else v
 
 func _quality_btn(text: String, active: bool, w: float, cb: Callable) -> JHRailHomeWidgets.GlassButton:
-	var b := _make_glass_button(text, "", w, 38.0, LOOK_BTN_PRIMARY if active else LOOK_BTN, 12, 15, 9.0, active)
+	# 选中项要一眼分得出来（用户 2026-12-28）：更白的玻璃底 + 更亮描边 + 纯白字。
+	var look: Dictionary = LOOK_BTN
+	if active:
+		look = LOOK_BTN_PRIMARY.duplicate(true)
+		look["tint"] = Color(0.85, 0.89, 0.95, 0.58)
+		look["border"] = 0.70
+		look["sheen"] = 0.55
+	var b := _make_glass_button(text, "", w, 38.0, look, 12, 15, 9.0, active)
+	if active:
+		# 选中项要有真白底：光靠玻璃 tint 只是提亮，看不出「被选中」，这里垫一层白色圆角面板。
+		b.glass.set_emphasis(0.68)
+		b.label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+		var bg := Panel.new()
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 1.0, 1.0, 0.38)
+		sb.set_corner_radius_all(14)
+		bg.add_theme_stylebox_override("panel", sb)
+		b.add_child(bg)
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		b.move_child(bg, 1)
+	else:
+		# 未选中压暗一档，让选中项在手机上也能一眼看出来。
+		b.label.add_theme_color_override("font_color", Color(0.80, 0.84, 0.90, 0.86))
 	b.pressed.connect(cb)
 	return b
 

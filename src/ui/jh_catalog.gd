@@ -41,7 +41,7 @@ const ROUTES := [
 	},
 ]
 
-const VEHICLE := {
+static var VEHICLE := {
 	"id": "ss1_0809",
 	"code": "SS1-0809",
 	"name": "韶山1型电力机车",
@@ -55,6 +55,16 @@ const VEHICLE := {
 		{"label": "构造限速", "value": "100", "unit": "km/h"},
 	],
 }
+
+## 车号运行时随机：避免与真实运用过的车号撞车（用户 2026-12-28 要求）。
+## 只影响显示与文案；模型上已经烤进贴图的号码不在这个范围内。
+static func _static_init() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var num := "%04d" % rng.randi_range(1, 3999)
+	VEHICLE["number"] = num
+	VEHICLE["code"] = "SS1-" + num
+	VEHICLE["summary"] = String(VEHICLE["summary"]).replace("0809 号车体", num + " 号车体")
 
 const CAMERA_MODES := [
 	{"id": 0, "name": "追尾视角", "hint": "全车与线路"},

@@ -34,7 +34,7 @@ const PAGE_META := {
 	"vehicles": {
 		"kicker": "CONTROL CONSOLE / 03",
 		"title": "车辆",
-		"subtitle": "韶山1型 0809 号机车、绕车观察与触屏驾驶。",
+		"subtitle": "韶山1型电力机车、绕车观察与触屏驾驶。",
 	},
 	"diagram": {
 		"kicker": "CONTROL CONSOLE / 04",
