@@ -20,6 +20,7 @@ const RAIL_BODY := [
 	Vector2(0.075,-0.16), Vector2(0.02,-0.11), Vector2(0.05,-0.045), Vector2(0.036,0)
 ]
 const MAST_SPACING := 45.0
+const TIES_PER_BATCH := 64
 
 static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 	if track.seed_value == 20001021:
@@ -27,6 +28,7 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		stream.init_line(track, options)
 		return stream.result
 	var sleeper_spacing := clampf(float(options.get("sleeper_spacing", 0.6)), 0.45, 1.0)
+	var mobile := preload("res://src/core/render_profile.gd").mobile_geometry()
 	var mast_spacing := clampf(float(options.get("mast_spacing", MAST_SPACING)), 25.0, 90.0)
 	var root := Node3D.new()
 	root.name = "Track"
@@ -73,6 +75,15 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		body.mesh = _build_sweep(track, body_prof, 1.5, 0.5)
 		body.material_override = rail_rust
 		root.add_child(body)
+		if mobile:
+			top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var caster := MeshInstance3D.new()
+			caster.name = "Shadow_" + String(body.name)
+			caster.mesh = _build_sweep(track, [Vector2(lat-0.049,-0.175), Vector2(lat-0.035,-0.005),
+					Vector2(lat+0.035,-0.005), Vector2(lat+0.049,-0.175)], 1.5, 1.0)
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(caster)
 
 	# --- 轨枕：沿弧长连续排布 + 微小随机抖动 ---
 	var spacing := sleeper_spacing
@@ -91,12 +102,21 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		if timber:
 			var tone := 0.80 + 0.38 * fposmod(i * 0.618034,1.0)
 			mm.set_instance_color(i,Color(tone,tone,tone))
-	var sleepers := MultiMeshInstance3D.new()
-	sleepers.name = "Sleepers"
-	sleepers.multimesh = mm
-	sleepers.material_override = sleeper_mat
-	root.add_child(sleepers)
-	_add_fasteners(root, mm)
+	if mobile:
+		# 统一保留原始弧长、抖动、木枕色差；渲染批次各自计算包围盒，按块剔除。
+		var proxy := _tie_shadow_mesh(timber)
+		for start in range(0, count, TIES_PER_BATCH):
+			var batch := _tie_batch(mm, start, mm.mesh, timber)
+			var sleepers := _add_ties(root, batch, sleeper_mat, start)
+			sleepers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var shadow := MultiMeshInstance3D.new()
+			shadow.name = "ShadowTies_%d" % start
+			shadow.multimesh = _tie_batch(mm, start, proxy, false)
+			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(shadow)
+	else:
+		_add_ties(root, mm, sleeper_mat, 0)
+	_add_fasteners(root, mm, mobile)
 
 	# --- 线路附属：接触网 / 围栏（按允许弧长区段成段布置；缺省为接触网铺满整环、围栏关闭）---
 	var accessories: Dictionary = options.get("accessories", {}) if options.get("accessories", {}) is Dictionary else {}
@@ -192,7 +212,40 @@ static func _sleeper_mesh() -> ArrayMesh:
 	return st.commit()
 
 # 垫板、扣座、螺帽和弯折弹条共享一套近景网格，分段裁剪。
-static func _add_fasteners(root: Node3D, ties: MultiMesh) -> void:
+static func _add_ties(root: Node3D, batch: MultiMesh, mat: Material, start: int) -> MultiMeshInstance3D:
+	var sleepers := MultiMeshInstance3D.new()
+	sleepers.name = "Sleepers" if start == 0 else "Sleepers_%d" % start
+	sleepers.multimesh = batch
+	sleepers.material_override = mat
+	root.add_child(sleepers)
+	return sleepers
+
+static func _tie_batch(ties: MultiMesh, start: int, mesh: Mesh, colors: bool) -> MultiMesh:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = colors
+	batch.mesh = mesh
+	batch.instance_count = mini(TIES_PER_BATCH, ties.instance_count - start)
+	for i in batch.instance_count:
+		batch.set_instance_transform(i, ties.get_instance_transform(start+i))
+		if colors:
+			batch.set_instance_color(i, ties.get_instance_color(start+i))
+	return batch
+
+static func _tie_shadow_mesh(timber: bool) -> ArrayMesh:
+	# 轨枕和两侧扣件共用一个投影批次，不让螺帽、弹条逐个进入级联。
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tie := BoxMesh.new()
+	tie.size = Vector3(2.62 if timber else 2.56, 0.18, 0.226)
+	st.append_from(tie, 0, Transform3D(Basis.IDENTITY, Vector3(0, -0.293, 0)))
+	var pad := BoxMesh.new()
+	pad.size = Vector3(0.31, 0.045, 0.14)
+	for x in [-RAIL_HALF_GAUGE, RAIL_HALF_GAUGE]:
+		st.append_from(pad, 0, Transform3D(Basis.IDENTITY, Vector3(x, -0.165, 0)))
+	return st.commit()
+
+static func _add_fasteners(root: Node3D, ties: MultiMesh, mobile: bool) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pad := BoxMesh.new()
@@ -228,16 +281,12 @@ static func _add_fasteners(root: Node3D, ties: MultiMesh) -> void:
 				st.append_from(rod,0,Transform3D(rot,Vector3(x+d*mid.x,mid.y,mid.z)))
 	var mesh := st.commit()
 	mesh.surface_set_material(0,_simple_mat(Color(0.19,0.155,0.135),0.48,0.72))
-	for start in range(0,ties.instance_count,64):
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = mesh
-		batch.instance_count = mini(64,ties.instance_count-start)
-		for i in batch.instance_count:
-			batch.set_instance_transform(i,ties.get_instance_transform(start+i))
+	for start in range(0,ties.instance_count,TIES_PER_BATCH):
 		var clips := MultiMeshInstance3D.new()
 		clips.name = "Fasteners_%d" % start
-		clips.multimesh = batch
+		clips.multimesh = _tie_batch(ties, start, mesh, false)
+		if mobile:
+			clips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		clips.visibility_range_end = 90.0
 		root.add_child(clips)
 

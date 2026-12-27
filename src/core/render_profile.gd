@@ -1,5 +1,9 @@
 extends RefCounted
 
+static func mobile_geometry() -> bool:
+	return OS.has_feature("mobile") or RenderingServer.get_current_rendering_method() == "mobile" \
+			or OS.get_cmdline_user_args().has("--mobile-render") or OS.get_cmdline_args().has("--mobile-render")
+
 # Resolve NVIDIA-only properties dynamically so standard Godot can still import this project.
 static func supported(profile: String) -> bool:
 	if profile in ["standard", "enhanced"]:

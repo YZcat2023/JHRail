@@ -24,6 +24,10 @@ var sim: TrainSim
 var track: TrackPath
 var model_root: Node3D
 var loco_model: Node3D
+const SS1_FAR_ENTER_M := 38.0
+const SS1_FAR_EXIT_M := 32.0
+var _ss1_far: MeshInstance3D
+var _ss1_near_layers := {}
 var trailer_visual: TrailerVisual
 var detached_root: Node3D
 var detached_cuts: Array = []
@@ -112,8 +116,43 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	if model_loaded:
 		_build_exterior_window_rain()
 	_add_lights()
+	if model_info.get("model_path") == LOCO_SCENE_PATH and preload("res://src/core/render_profile.gd").mobile_geometry():
+		_setup_mobile_ss1()
 	_setup_audio()
 	sync_to_track()
+
+func _setup_mobile_ss1() -> void:
+	# 两份烘焙网格都在 model_root 局部空间。灯具仍用换向后的实时材质；
+	# 切远景只改高模的绘制层，不隐藏动画骨架、子灯、车内视角的父节点。
+	for part: MeshInstance3D in loco_model.find_children("*", "MeshInstance3D", true, false):
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if part.visible and not String(part.name).begins_with("light_") and not _has_same_plugin_prefix_ancestor(part, "light_"):
+			_ss1_near_layers[part] = part.layers
+	var shadow := MeshInstance3D.new()
+	shadow.name = "SS1Shadow"
+	shadow.mesh = load("res://assets/models/ss1/ss1_mobile_shadow.res")
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	model_root.add_child(shadow)
+	_ss1_far = MeshInstance3D.new()
+	_ss1_far.name = "SS1Far"
+	_ss1_far.mesh = load("res://assets/models/ss1/ss1_mobile_far.res")
+	_ss1_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ss1_far.visible = false
+	model_root.add_child(_ss1_far)
+
+func _update_mobile_ss1() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var p := to_local(cam.global_position)
+	var box := vehicle_pick_bounds(0)
+	var distance := p.distance_to(p.clamp(box.position, box.end))
+	var far := distance > (SS1_FAR_EXIT_M if _ss1_far.visible else SS1_FAR_ENTER_M)
+	if far == _ss1_far.visible:
+		return
+	_ss1_far.visible = far
+	for part: MeshInstance3D in _ss1_near_layers:
+		part.layers = 0 if far else _ss1_near_layers[part]
 
 func _subtree_aabb(node: Node3D, acc: Transform3D) -> AABB:
 	var has := false
@@ -1190,6 +1229,8 @@ func is_horn_playing() -> bool:
 	return horn_player != null and horn_player.playing
 
 func _process(delta: float) -> void:
+	if _ss1_far != null:
+		_update_mobile_ss1()
 	_update_engine_audio(delta)
 	_update_smoke(delta)
 	_update_wheel_roll()
