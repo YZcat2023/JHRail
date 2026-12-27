@@ -1740,7 +1740,8 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 		city_system.update_weather(w, fr)
 	if rural_utilities != null and is_instance_valid(rural_utilities):
 		rural_utilities.update_weather(w, fr)
-	PropMeshFactory.set_snow_coat(maxf(sn,fr*0.53), weather_model.snow_thickness_m(), weather_model.wind_vector())
+	# 薄霜只做表面着色，不生成车顶、屋檐等处的实体雪层。
+	PropMeshFactory.set_snow_coat(sn, weather_model.snow_thickness_m(), weather_model.wind_vector())
 	if pedestrians != null and is_instance_valid(pedestrians):
 		pedestrians.set_weather(w, sn, fr)
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)

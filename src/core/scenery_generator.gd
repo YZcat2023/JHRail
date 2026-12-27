@@ -261,6 +261,8 @@ func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_ro
 		item_map[type_id] = []
 	item_map[type_id].append(xf)
 
+const START_DECIDUOUS_RADIUS := 150.0
+
 func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d:%d:%s" % [base_seed, ci, catalog_fingerprint])
@@ -330,6 +332,12 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	# 4) 随机树丛：簇中心随机 + 簇内正态随机偏移 → 自然聚散
 	var tree_ids := _ids_in_category("tree")
 	if not tree_ids.is_empty():
+		# 环线首尾在同一机位，按树的实际平面位置筛选。替换及新增落叶不消耗布局随机流。
+		var start := track.point_at(0.0, 0.0, 0.0)
+		var center := Vector2(start.x, start.z)
+		var deciduous := tree_ids.filter(_is_deciduous)
+		var local_rng := RandomNumberGenerator.new()
+		local_rng.seed = hash([base_seed, ci, "start_deciduous"])
 		var cluster_count := int(round(rng.randf_range(2.2, 5.2) * clampf(density, 0.2, 1.6) * tree_density_scale))
 		for c in cluster_count:
 			var cs := s0 + rng.randf() * chunk_len
@@ -365,6 +373,9 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 					continue
 				wp.y = field.height_at(wp.x, wp.z) - 0.08
 				var tt := _weighted_pick(rng, tree_ids)
+				var replaced := track.curve.closed and wxz.distance_to(center) <= START_DECIDUOUS_RADIUS and not _is_deciduous(tt)
+				if replaced:
+					tt = _weighted_pick(local_rng, deciduous)
 				if tt == "":
 					continue
 				var sct := _rand_scale(rng, tt)
@@ -372,7 +383,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				var txf := Transform3D(tb, wp)
 				_add_item(item_map, tt, txf)
 				if _is_deciduous(tt):
-					_add_litter_around(litter_xf, litter_custom, rng, txf, field, tt)
+					_add_litter_around(litter_xf, litter_custom, local_rng if replaced else rng, txf, field, tt)
 		# 5) 稀疏孤树/孤石，补足随机性
 		var n_single := int(round(rng.randf_range(4.0, 11.0) * density * tree_density_scale))
 		for i in n_single:
@@ -399,6 +410,9 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				continue
 			sp.y = field.height_at(sp.x, sp.z) - 0.08
 			var st := _weighted_pick(rng, tree_ids)
+			var replaced := track.curve.closed and sxz.distance_to(center) <= START_DECIDUOUS_RADIUS and not _is_deciduous(st)
+			if replaced:
+				st = _weighted_pick(local_rng, deciduous)
 			if st == "":
 				continue
 			var scs := _rand_scale(rng, st)
@@ -406,7 +420,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var sxf := Transform3D(sb, sp)
 			_add_item(item_map, st, sxf)
 			if _is_deciduous(st):
-				_add_litter_around(litter_xf, litter_custom, rng, sxf, field, st)
+				_add_litter_around(litter_xf, litter_custom, local_rng if replaced else rng, sxf, field, st)
 	if not track.curve.closed and ci == 19:
 		_ridge_grove(item_map)
 	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。

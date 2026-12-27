@@ -110,8 +110,6 @@ func toggle_season_demo() -> void:
 		return
 	clear_manual()
 	set_season(Season.SPRING)
-	# 车顶薄霜也引用雪层厚度，不能继承上一轮的中雪或大雪档。
-	set_snow_thickness_level(0)
 	force(Type.PARTLY_CLOUDY, true)
 	fog_burst = 0.0
 	_demo_time = 0.0
