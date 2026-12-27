@@ -2,7 +2,7 @@ class_name FarmlandCatalog
 extends RefCounted
 ## 中国大宗主粮、油料/经济作物与常见露地蔬菜的参数目录。
 ## stages / bloom / fruit / ripe 均按 [春, 夏, 秋, 冬] 排列：
-## stages: 0=收割后裸地/留茬，0.2..0.4=苗期，0.6..0.9=旺长，1=成熟；
+## stages: 0=收割后露地/留茬，0.2..0.4=苗期，0.6..0.9=旺长，1=成熟；
 ## bloom: 花期显花量；fruit: 穗/花盘/荚果/果实可见度；ripe: 成熟枯黄程度。
 
 const SEASON_NAMES := ["春", "夏", "秋", "冬"]

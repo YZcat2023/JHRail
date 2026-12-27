@@ -1,7 +1,7 @@
 class_name WaterRiver
 extends WaterBody
 ## 河流：由起点 → 终点生成的线状流动水体。
-## 起点、终点都设置成功并生成河道前，流速锁死；解锁后才接受 set_flow_speed。
+## 起点、终点都设置成功并生成河道前，流速锁止；解锁后才接受 set_flow_speed。
 
 const MIN_ENDPOINT_DISTANCE_M := 14.0
 const RIVER_LEVEL_FREEBOARD_M := 0.35

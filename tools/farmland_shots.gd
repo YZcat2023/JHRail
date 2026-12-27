@@ -1,5 +1,5 @@
 extends SceneTree
-## D3D12 农田实拍（640x360 小图，不拍全图/俯视全景）：四季作物近景、冬季裸地、未播种泡田水面、南北水稻、稻作梯田。
+## D3D12 农田实拍（640x360 小图，不拍全图/俯视全景）：四季作物近景、冬季露地、未播种泡田水面、南北水稻、稻作梯田。
 ## godot_console --path . --rendering-driver d3d12 --resolution 640x360 --script res://tools/farmland_shots.gd
 
 const OUT := "res://captures/farmland"
@@ -33,7 +33,7 @@ func _frames(n: int) -> void:
 		await process_frame
 
 func _find_field(crop_id: String) -> Dictionary:
-	# 选田心 mask 最高的同作物田块；"__fallow" 选当季收割/休耕的裸田（田心 mask 最高）。
+	# 选田心 mask 最高的同作物田块；"__fallow" 选当季收割/休耕的露田（田心 mask 最高）。
 	var fm = _main.farmland
 	var best: Dictionary = {}
 	var best_m := -1.0

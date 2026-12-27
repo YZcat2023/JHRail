@@ -94,7 +94,7 @@ func _test_ground_and_terrain() -> void:
 	var ids := []
 	for sp in TerrainField.SURFACE_TYPES:
 		ids.append(String(sp["id"]))
-	ok(ids == ["meadow", "saline", "alpine", "bare", "wetland", "desert", "tundra", "snowfield"], "地表类型覆盖草地/盐碱地/高山/裸土/湿地/荒漠/苔原/雪原")
+	ok(ids == ["meadow", "saline", "alpine", "bare", "wetland", "desert", "tundra", "snowfield"], "地表类型覆盖草地/盐碱地/高山/露土/湿地/荒漠/苔原/雪原")
 	ok(TerrainField.surface_name("meadow") == "草地" and TerrainField.surface_name("saline") == "盐碱地" and TerrainField.surface_name("alpine") == "高山", "地表类型中文名称正确")
 	var t := TrackPath.new()
 	t.generate(20261215)

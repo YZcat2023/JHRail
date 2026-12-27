@@ -138,7 +138,7 @@ void fragment() {
 	wave = mix(wave, 0.5, lod);
 	float ridge = mix(0.5, wave, 0.52 + 0.42 * mid);
 
-	// field_state: 0=收割裸地/留茬，1=旱作，2=水田/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
+	// field_state: 0=收割露地/留茬，1=旱作，2=水田/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
 	float paddy = step(1.5, state) * step(state, 2.5);
 	float veg = step(2.5, state) * step(state, 3.5);
 	float flood = step(3.5, state);
@@ -227,7 +227,7 @@ void fragment() {
 		col = mix(clay, turf, smoothstep(0.38, 0.63, tgrass + 0.28 * (1.0 - COLOR.g)));
 		col *= (0.55 + 0.60 * COLOR.g) * (0.52 + 2.4 * sqrt(grain));
 	}
-	// 季节、降雨、霜冻：冬季收割裸地中性偏冷；湿土变深且更亮滑。
+	// 季节、降雨、霜冻：冬季收割露地中性偏冷；湿土变深且更亮滑。
 	float w = clamp(wetness, 0.0, 1.0);
 	col *= is_canopy ? mix(1.0, 0.74, w * 0.62) : mix(1.0, 0.67, w * (1.0 - paddy * 0.6));
 	float winter = step(2.5, season);

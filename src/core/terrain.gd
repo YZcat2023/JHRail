@@ -191,7 +191,7 @@ func _base_texture_for(p_ground_type: String, s: int) -> Texture2D:
 				return winter_texture
 			return meadow_texture
 
-## 切换具体地表类型（草地/盐碱地/高山/裸土/湿地/荒漠/苔原/雪原）：只改外观与顶点色。
+## 切换具体地表类型（草地/盐碱地/高山/露土/湿地/荒漠/苔原/雪原）：只改外观与顶点色。
 func set_ground_type(id: String) -> void:
 	var nid := String(TerrainField.surface_spec(id)["id"])
 	if nid == ground_type:

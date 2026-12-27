@@ -5,7 +5,7 @@ extends RefCounted
 
 const SAVE_DIR := "user://editor/routes"
 const ACCENTS := [
-	{"id": "vermilion", "name": "朱砂", "color": Color(0.88, 0.34, 0.24), "hint": "老胡桃木 · 枪灰钢 · 黄铜刻度"},
+	{"id": "vermilion", "name": "朱砂", "color": Color(0.88, 0.34, 0.24), "hint": "老胡桃木 · 灰钢 · 黄铜刻度"},
 	{"id": "gold", "name": "鎏金", "color": Color(0.86, 0.68, 0.34), "hint": "暖金刻度 · 深胡桃木 · 哑光钢"},
 	{"id": "jade", "name": "青玉", "color": Color(0.34, 0.72, 0.62), "hint": "青玉色点缀 · 冷银拉丝钢"},
 ]

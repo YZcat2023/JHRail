@@ -305,7 +305,7 @@ def build_gallery(jobs: list[dict], region_meta: dict, out_html: Path):
         if j.get("protection"):
             tags += f'<span class="tag protect-tag" title="{html.escape(str(j["protection"]))}">保护</span>'
         if j.get("toxicity"):
-            tags += f'<span class="tag toxic-tag" title="{html.escape(str(j["toxicity"]))}">有毒</span>'
+            tags += f'<span class="tag toxic-tag" title="{html.escape(str(j["toxicity"]))}">慎用</span>'
         if j.get("provenance") and any(k in str(j["provenance"]) for k in ("引种", "原产", "栽培")):
             tags += f'<span class="tag intro-tag" title="{html.escape(str(j["provenance"]))}">引种/栽培</span>'
         fl = j.get("flower") or {}
@@ -317,7 +317,7 @@ def build_gallery(jobs: list[dict], region_meta: dict, out_html: Path):
         if j.get("protection"):
             note_bits.append("保护：" + str(j["protection"]))
         if j.get("toxicity"):
-            note_bits.append("毒性：" + str(j["toxicity"]))
+            note_bits.append("注意：" + str(j["toxicity"]))
         if j.get("provenance"):
             note_bits.append(str(j["provenance"]))
         if j.get("form_note"):
@@ -434,7 +434,7 @@ footer{{max-width:1460px;margin:0 auto;padding:0 5vw 46px;color:#7c9085;font-siz
   <div class="hero-inner">
     <p class="eyebrow">JHRail · Regional Flora · Specimen Plates</p>
     <h1>四区铁路沿线代表植被 · 单株图鉴</h1>
-    <p>华北 / 华南 / 西南 / 东北四区共 <strong>{total} 张木本图鉴卡（{unique_species} 个唯一物种，{total - unique_species} 个跨区重复种）</strong> 的逐株 D3D12 离线截图，含中文名、学名、区域、树形原型、LOD0 面数、高/冠幅与花期物候。{flower_species} 个春季显花物种（{bloom_cards} 张卡）已按真实花色与花序形态挂花，木棉、兴安杜鹃按“先花后叶”呈现；引种、保护、有毒及分布存疑项均加注说明。所有叶片采用单层薄卡（非水密、不面向 3D 打印），适合实时场景。</p>
+    <p>华北 / 华南 / 西南 / 东北四区共 <strong>{total} 张木本图鉴卡（{unique_species} 个唯一物种，{total - unique_species} 个跨区重复种）</strong> 的逐株 D3D12 离线截图，含中文名、学名、区域、树形原型、LOD0 面数、高/冠幅与花期物候。{flower_species} 个春季显花物种（{bloom_cards} 张卡）已按真实花色与花序形态挂花，木棉、兴安杜鹃按“先花后叶”呈现；引种、保护、安全性及分布存疑项均加注说明。所有叶片采用单层薄卡（非水密、不面向 3D 打印），适合实时场景。</p>
     <div class="stats">
       <span class="stat"><b>{total}</b>图鉴卡</span>
       <span class="stat"><b>{unique_species}</b>唯一物种</span>

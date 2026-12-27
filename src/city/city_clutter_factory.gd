@@ -1150,7 +1150,7 @@ static func _straw_stack(batch: CityBatch, mats: Dictionary, xf: Transform3D, se
 		var kp := Vector3(cos(ka) * (rr2 + th), ry2, sin(ka) * (rr2 + th))
 		_boxc(batch, key, plain, xf, kp, Vector3(0.055, 0.055, 0.045), Basis(Vector3.UP, -ka), Color(0.27, 0.19, 0.10), seed + 3.0, 0.35, 0.0, 0.45, 0.52)
 		_tube(batch, key, plain, xf, kp, kp + Vector3(cos(ka) * 0.045, -0.16, sin(ka) * 0.045), 0.012, 0.008, Color(0.28, 0.20, 0.11), seed, 5, 0.32, 0.0, 0.50, 0.52, true, true)
-	# 顺坡垂落的草束：成对细长草秆，贴在垛面，不再向外炸成尖刺。
+	# 顺坡垂落的草束：成对细长草秆，贴在垛面，不再向外迸成尖刺。
 	for i in 54:
 		var a := rng.randf_range(0.0, TAU)
 		var yh := rng.randf_range(0.18, 1.22)

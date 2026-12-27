@@ -332,7 +332,7 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 			fade_night_k = smoothstep(0.0, 0.35, low)
 	var tw_light_k := tw_amb_k * fade_night_k
 	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
-	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压死霞光的灰幕；
+	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压住霞光的灰幕；
 	# 晨昏期间压低云量系数，白天再随大气重新接回（在白天阈值两侧连续，不跳云量）。
 	var cov_scale := 0.55
 	if not twilight_clouds and day > 0.0:
@@ -689,7 +689,7 @@ func _update_sun_shadow_focus(cam_pos: Vector3) -> void:
 		focus = maxf(focus, 16.0)
 	elif _view_mode == 4:
 		focus = maxf(focus, 10.0)
-	# 死区：只有相机与车体表面的距离变化超过 25% 才改级联，避免拖动视角时级联连续滑动导致阴影抖动。
+	# 滞回区：只有相机与车体表面的距离变化超过 25% 才改级联，避免拖动视角时级联连续滑动导致阴影抖动。
 	if focus > _shadow_focus_m * 1.25 or focus < _shadow_focus_m * 0.8:
 		_shadow_focus_m = focus
 		_refresh_sun_split_m()
@@ -764,7 +764,7 @@ func _apply() -> void:
 	# 雾天同样属于灰白雾幕：雾足够浓时并入灰白天空，不再用蓝天散射。
 	# 雨雾可共存：雾的浓度只由 fog 决定，不再被雨雪压成 0。
 	var fog_k := smoothstep(0.006, 0.020, float(p.get("fog", 0.0)))
-	# 太阳削弱由当前“有效”云量/雨雪/雾推导，而不是锁死在天气预设的 sun 字段：
+	# 太阳削弱由当前“有效”云量/雨雪/雾推导，而不是锁止在天气预设的 sun 字段：
 	# 手动把云/雨/雾滑杆调到 0 后，阳光也随之回来（否则自动天气仍是雨时，雨停了太阳却还只有 0.26 倍）。
 	sun_factor = clampf(1.0 - cloud * 0.55 - rain * 0.30 - snow * 0.12 - fog_k * 0.30, 0.15, 1.0)
 	# 中国大陆阴雨天：天空是均匀的灰白雨幕（不是深蓝晴空）。阴天先压成中性灰，

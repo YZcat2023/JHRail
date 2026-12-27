@@ -2,7 +2,7 @@ class_name PuddleLayer
 extends MeshInstance3D
 ## 地面积水（水洼）渲染层：与地形同网格（251×251，4 m 格）贴合起伏地表，+世界坐标程序化着色器（puddle.gdshader）。
 ## - 随机分布：洼地倾向来自真实地形高度场（当前格低于 24 m 邻域均值 = 易汇水），再叠加由轨道种子偏移的
-##   程序化噪声洼地；轨旁排水沟/裸土（R 通道）更易汇水，轨道走廊（G 通道）内不生成；
+##   程序化噪声洼地；轨旁排水沟/露土（R 通道）更易汇水，轨道走廊（G 通道）内不生成；
 ## - 水位由 WeatherModel.standing_water 驱动：水位上升则水洼扩大、合并，下降则收缩、分裂直至消失；
 ## - 着色器不写 ALPHA、只用 discard 挖出水洼，保持在 opaque 通道，可用 Forward+ 的 SSR 与环境天空反射（D3D12 可用）。
 
@@ -116,7 +116,7 @@ func _ensure_ballast_mesh(track: TrackPath) -> void:
 	_ballast_node.mesh = _ballast_mesh
 	_ballast_node.visible = visible and level > 0.003
 
-# 按轨道线形烘焙 512² 区域掩码：R = 轨旁汇水倾向（排水沟/裸土），G = 轨道走廊阻挡，
+# 按轨道线形烘焙 512² 区域掩码：R = 轨旁汇水倾向（排水沟/露土），G = 轨道走廊阻挡，
 ## B = 真实地形洼地倾向（低于邻域均值），A = 相对高度。同一线路种子结果完全一致。
 func build_for_track(track: TrackPath, field: TerrainField = null) -> void:
 	if track == null:

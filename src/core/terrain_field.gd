@@ -45,8 +45,8 @@ const TUNNEL_COVER_LATERAL := 60.0    # 判定是否位于隧道上方的横向�
 const SURFACE_TYPES := [
 	{"id": "meadow", "name": "草地", "texture": "meadow", "color": [0.86, 0.93, 0.78], "hint": "温带草甸与疏林地表"},
 	{"id": "saline", "name": "盐碱地", "texture": "saline", "color": [0.83, 0.86, 0.83], "hint": "灰白盐霜结皮，低洼处泛白"},
-	{"id": "alpine", "name": "高山", "texture": "rock", "color": [0.70, 0.72, 0.75], "hint": "裸岩、碎石坡与岩屑"},
-	{"id": "bare", "name": "裸土", "texture": "bare", "color": [0.82, 0.70, 0.55], "hint": "干燥黄土与裸露耕地"},
+	{"id": "alpine", "name": "高山", "texture": "rock", "color": [0.70, 0.72, 0.75], "hint": "露岩、碎石坡与岩屑"},
+	{"id": "bare", "name": "露土", "texture": "bare", "color": [0.82, 0.70, 0.55], "hint": "干燥黄土与翻露耕地"},
 	{"id": "wetland", "name": "湿地", "texture": "wetland", "color": [0.60, 0.70, 0.58], "hint": "潮润草泽，深色湿土"},
 	{"id": "desert", "name": "荒漠", "texture": "desert", "color": [0.95, 0.83, 0.60], "hint": "沙砾戈壁与起伏沙丘"},
 	{"id": "tundra", "name": "苔原", "texture": "tundra", "color": [0.76, 0.80, 0.74], "hint": "冷凉苔藓与地衣斑块"},

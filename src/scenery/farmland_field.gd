@@ -2,7 +2,7 @@ class_name FarmlandField
 extends Node3D
 ## 参数化农田：扭曲 Voronoi 共享曲边 + 贴地土壤/垄沟/水田层 + 近景 MultiMesh 3D 作物。
 ## - CPU 分类与 GPU 地表着色器使用同一个 field_warp，因此相邻田块的边界严格重合；
-## - 田块作物从目录中取，按四季 stages 自动收割为带垄沟裸地；
+## - 田块作物从目录中取，按四季 stages 自动收割为带垄沟露地；
 ## - 近景实例以相机为中心流式重建，不把 1 km² 的全部作物一次性放进场景。
 
 const Catalog = preload("res://src/scenery/farmland_catalog.gd")
@@ -441,7 +441,7 @@ func _field_stage(idx: int) -> float:
 	return st
 
 func _field_state(idx: int) -> float:
-	# 0=收割裸地/留茬，1=旱作，2=水稻/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
+	# 0=收割露地/留茬，1=旱作，2=水稻/藕田（有苗），3=精耕菜地，4=未播种的泡田水面。
 	var st := _field_stage(idx)
 	var f: Dictionary = fields[idx]
 	var crop: Dictionary = Catalog.CROPS[int(f["crop_idx"])]

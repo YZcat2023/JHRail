@@ -1688,7 +1688,7 @@ func _test_camera_orbit_interior(main) -> void:
 			main._on_detached_couple_events(coast_ev)
 	var coast_v1 := float(coast_cut.get("velocity", 0.0))
 	var coast_s1 := float(coast_cut.get("head_s", 0.0))
-	ok(coast_v1 < coast_v0 and coast_v1 > 0.0, "惯性溜行车列在阻力下逐渐减速但不会瞬间停死 (%.2f → %.2f m/s)" % [coast_v0, coast_v1])
+	ok(coast_v1 < coast_v0 and coast_v1 > 0.0, "惯性溜行车列在阻力下逐渐减速但不会瞬间停住 (%.2f → %.2f m/s)" % [coast_v0, coast_v1])
 	ok(coast_s1 > coast_s0 + 10.0, "惯性溜行车列沿轨道继续前进 (%.1f m)" % (coast_s1 - coast_s0))
 	ok(coast_visual.get_vehicle_node(0).global_transform.origin.distance_to(coast_pos0) > 10.0, "惯性溜行同步更新独立车列外观位置")
 	var park_moved: Array = main._parked_signal_segments()

@@ -3,7 +3,7 @@ extends RefCounted
 ## 中国常见飞鸟图鉴：7 个地理区域、10 个物种。
 ## 数据是主铁路世界投放、独立展台和 B 键图鉴面板共用的唯一来源。
 ## 模型只使用自然羽色；behavior 权重乘以季节/时段活动系数与每只鸟自己的随机数决定下一段动作。
-## 四季数量由「区域生境 × 物种栖息地亲和度 × 每季丰度 λ」泊松抽样得到（不是写死常量），
+## 四季数量由「区域生境 × 物种栖息地亲和度 × 每季丰度 λ」泊松抽样得到（不是硬编码常量），
 ## 因此同一区域换种子/重掷后个体数会变；体形大的涉禽只是低频偶见。候鸟秋季按 flock 参数编队过境。
 
 const REGION_ORDER := ["northeast", "north_china", "yangtze", "south_china", "southwest", "northwest", "tibet"]
@@ -104,7 +104,7 @@ static func build_species() -> Dictionary:
 		"range": "繁殖于黑龙江、吉林、内蒙古东部的芦苇沼泽；冬季迁往江苏盐城、山东黄河三角洲等地越冬。",
 		"habitat": "开阔芦苇沼泽、浅水湖泊与草甸。",
 		"summary": "体羽雪白、颈尾墨黑，头顶一点朱红。飞行时颈向前伸直、双腿后伸，常以家庭小群缓慢鼓翼。",
-		"marks": ["头顶朱红色裸皮，颈侧与喉部黑色", "白色体羽配黑色飞羽与尾羽", "长颈前伸、长腿后伸，翼展可达 2.4 米"],
+		"marks": ["头顶朱红色皮区，颈侧与喉部黑色", "白色体羽配黑色飞羽与尾羽", "长颈前伸、长腿后伸，翼展可达 2.4 米"],
 		"behavior": {"cruise": 0.36, "glide": 0.24, "burst": 0.08, "climb": 0.14, "call": 0.18},
 		"regions": ["northeast", "yangtze"], "habitats": ["reedmarsh", "wetland", "marsh_meadow"], "abundance": {"spring": 0.9, "summer": 1.6, "autumn": 2.6, "winter": 0.0}, "abundance_overrides": {"yangtze": {"winter": 1.1}}, "flock": {"seasons": ["autumn"], "style": "vee", "arm_m": 3.0, "back_m": 4.4, "lead_m": 70.0},
 		"season_notes": {"spring": "迁徙过境，成对活动", "summer": "芦苇沼泽繁殖，领域性鸣叫", "autumn": "南迁前集群集结", "winter": "已南迁至沿海湿地，本区不见"},
@@ -459,7 +459,7 @@ static func sample_count(rng: RandomNumberGenerator, lambda: float) -> int:
 			return k - 1
 	return 0
 
-## 某区域某季的完整种群（物种 -> 个体数）。按真实丰度抽样，不再写死。
+## 某区域某季的完整种群（物种 -> 个体数）。按真实丰度抽样，不再硬编码。
 static func region_counts(region_id: String, season: int, rng: RandomNumberGenerator) -> Dictionary:
 	var out: Dictionary = {}
 	for sid in region_species_ids(region_id):

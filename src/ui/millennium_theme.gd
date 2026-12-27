@@ -1,12 +1,12 @@
 class_name JHRailMillenniumTheme
 extends RefCounted
 ## JHRail 写实操作台视觉令牌：
-## 老胡桃木、枪灰拉丝钢板、黄铜刻字、搪瓷表盘与工业黑体；保留千禧铁路记忆点，不做卡通圆章或纸面贴纸。
+## 老胡桃木、钢灰拉丝钢板、黄铜刻字、搪瓷表盘与工业黑体；保留千禧铁路记忆点，不做卡通圆章或纸面贴纸。
 ## 所有颜色都通过键名访问，界面风格修改器可用 context.set_color 覆盖并即时刷新。
 
 const PRESET_ORDER := ["vermilion", "celadon", "blueprint"]
 const PRESET_META := {
-	"vermilion": {"name": "胡桃木·老机车台", "subtitle": "胡桃木 · 枪灰钢 · 黄铜刻度", "year": "2000.12"},
+	"vermilion": {"name": "胡桃木·老机车台", "subtitle": "胡桃木 · 灰钢 · 黄铜刻度", "year": "2000.12"},
 	"celadon": {"name": "松绿涂装·电务台", "subtitle": "工业搪瓷绿 · 旧铜 · 暖白表盘", "year": "2001.04"},
 	"blueprint": {"name": "钢蓝电务·拉丝台", "subtitle": "钢蓝烤漆 · 拉丝银钢 · 图纸白", "year": "2000.01"},
 }

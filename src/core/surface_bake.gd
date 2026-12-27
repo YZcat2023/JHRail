@@ -87,7 +87,7 @@ static func edge_segments(length_m: float) -> int:
 	return clampi(ceili(length_m / 0.16), 2, 48)
 
 ## 一条边上的倒角深度序列（米）：3~10 个深浅不同的“段”，段间平滑过渡、每个截面再抖 ±8%，
-## 这样同一条直边上同时存在宽窄不一的倒角，而不是整条边一个死值。
+## 这样同一条直边上同时存在宽窄不一的倒角，而不是整条边一个固定值。
 static func edge_depth_profile(rng: RandomNumberGenerator, segments: int, altitude: float, base_depth: float) -> PackedFloat32Array:
 	var knot_count := clampi(int(round(float(segments) / 3.0)), 2, 10)
 	var knots: Array[float] = []
