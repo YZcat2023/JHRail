@@ -28,7 +28,8 @@ var terrain_seed := 8801
 var scenery_seed_cli := 0
 var config_seed := 0
 var initial_weather := "partly_cloudy"
-var initial_time := 10.5
+## 进入驾驶的默认时刻 6:24（清晨）。
+var initial_time := 6.4
 var time_scale_override := -1.0
 var consist_preset := "solo"  # 2026-12-27：默认只跑 SS1 单机，之前自建的 3 节客车不再出现。
 var snow_thickness_cli := -1
@@ -48,6 +49,11 @@ var shadow_quality := "medium"
 var texture_quality := "medium"
 var object_load_distance := 470.0
 var quality_preset := "medium"
+## 手机端渲染：关体积雾、云合成器常驻，省显存也避免切天气时重建管线。
+var mobile_render := false
+## 双指捏合缩放：记录活动触点和上一帧指距。
+var _touch_points := {}
+var _pinch_dist := 0.0
 var traffic_count := 34
 var pedestrians_enabled := true
 ## 开屏速览：只建当前线路骨架 + 极少景物，天气随机、沿途景物固定；首页几秒即可用，
@@ -205,7 +211,7 @@ func _parse_args() -> void:
 	terrain_seed = int(args.get("terrain-seed", str(track_seed + 17)))
 	scenery_seed_cli = int(args.get("scenery-seed", "0"))
 	initial_weather = String(args.get("weather", "partly_cloudy"))
-	initial_time = float(args.get("time", "10.5"))
+	initial_time = float(args.get("time", "6.4"))
 	time_scale_override = float(args.get("time-scale", "-1"))
 	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "solo"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
@@ -239,8 +245,25 @@ func _parse_args() -> void:
 		texture_quality = "low"
 	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
 	quality_preset = String(_prefs.get("quality_preset", "low"))
+	mobile_render = OS.has_feature("mobile") or OS.get_name() == "Android" or OS.get_name() == "iOS" or args.has("mobile-render")
+	if mobile_render:
+		quality_post_volfog = false
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
 		quality_preset = "custom"
+
+## 进入驾驶的起始环境：6:24、云量 31%、风 70%、无雨无雪。
+## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
+func _apply_start_environment() -> void:
+	if weather_model == null:
+		return
+	if not args.has("time"):
+		weather_model.set_time(6.4)
+	if not args.has("weather"):
+		weather_model.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
+		weather_model.set_manual("cloud", 0.31)
+		weather_model.set_manual("wind", 0.70)
+		weather_model.set_manual("rain", 0.0)
+		weather_model.set_manual("snow", 0.0)
 
 func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
@@ -321,7 +344,10 @@ func _build_quick_world() -> void:
 	weather.name = "Weather"
 	add_child(weather)
 	weather.setup(weather_model)
+	weather.volumetric_allowed = not mobile_render
+	weather.clouds_runtime_switch = not mobile_render
 	weather.attach_world(track, train_node, field)
+	_apply_start_environment()
 	print("[quick]   天气 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
 	t_seg = Time.get_ticks_msec()
 	cam_rig = CameraRig.new()
@@ -453,7 +479,10 @@ func _build_world() -> void:
 	weather.name = "Weather"
 	add_child(weather)
 	weather.setup(weather_model)
+	weather.volumetric_allowed = not mobile_render
+	weather.clouds_runtime_switch = not mobile_render
 	weather.attach_world(track, train_node, field)
+	_apply_start_environment()
 
 	cam_rig = CameraRig.new()
 	cam_rig.name = "CameraRig"
@@ -1106,7 +1135,10 @@ func set_post_effect(key: String, enabled: bool) -> void:
 		"ssao": quality_post_ssao = enabled
 		"ssr": quality_post_ssr = enabled
 		"glow": quality_post_glow = enabled
-		"volfog": quality_post_volfog = enabled
+		"volfog":
+			if mobile_render:
+				return
+			quality_post_volfog = enabled
 		_: return
 	quality_preset = "custom"
 	if weather != null:
@@ -1543,6 +1575,27 @@ func _update_emergency_latch(dt: float) -> void:
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
 func _input(event: InputEvent) -> void:
+	# 触屏：双指捏合缩放（手机没有滚轮，靠指距变化换算成与滚轮同样的缩放步长）。
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			_touch_points[st.index] = st.position
+		else:
+			_touch_points.erase(st.index)
+		_pinch_dist = _touch_span()
+		if _touch_points.size() >= 2:
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		_touch_points[sd.index] = sd.position
+		var span := _touch_span()
+		if _touch_points.size() >= 2 and _pinch_dist > 1.0 and span > 1.0:
+			cam_rig.orbit_zoom(log(span / _pinch_dist) / 0.1278)
+			_pinch_dist = span
+			get_viewport().set_input_as_handled()
+			return
+		_pinch_dist = span
 	if event is InputEventKey and event.pressed and not event.echo and key_bindings != null and key_bindings.matches_event(event as InputEventKey, "emergency"):
 		if not _driving_blocked():
 			_on_emergency_pressed()
@@ -1574,6 +1627,15 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_camera_pointer()
 		_clear_coupler_hover()
+
+## 两指当前间距（不足两指返回 0）。
+func _touch_span() -> float:
+	if _touch_points.size() < 2:
+		return 0.0
+	var keys := _touch_points.keys()
+	var a: Vector2 = _touch_points[keys[0]]
+	var b: Vector2 = _touch_points[keys[1]]
+	return a.distance_to(b)
 
 func _reset_camera_pointer() -> void:
 	_cam_pointer_down = false

@@ -161,7 +161,8 @@ func _build_signal_nodes() -> void:
 		group.transform = Transform3D(basis, pos)
 		signals_root.add_child(group)
 
-		var dwarf := i == 0 and track.curve.closed
+		# 全站统一用矮型信号机：不再立 4.4 m 长杆三灯，灯位仍保留红/黄/绿三路逻辑。
+		var dwarf := true
 		if dwarf:
 			_add_box(group, Vector3(.55,.76,.52), Vector3(0,ground_local+.33,0), base_mat, "Footing")
 			_add_box(group, Vector3(.44,.36,.24), Vector3(0,.47,-.07), board_mat, "Backboard")
@@ -242,23 +243,22 @@ func _update_visuals(force: bool = false) -> void:
 				mat.emission = glow
 				mat.emission_energy_multiplier = 6.0
 				light.light_color = glow
-				light.light_energy = 0.14 if i == 0 else 2.4
+				light.light_energy = 2.4
 				light.visible = true
 			else:
 				mat.albedo_color = ASPECT_OFF[lamp]
 				mat.emission_enabled = false
 				light.visible = false
 
-		if i == 0:
-			# 三路逻辑灯共用两个透镜位置。绿黄同亮时黄灯移到下方。
-			var group: Node3D = entry["node"]
-			var yellow := group.get_node("Lamp_1") as MeshInstance3D
-			var green_on: bool = lights[2].visible
-			yellow.visible = lights[1].visible
-			yellow.position.y = .29 if green_on else .65
-			lights[1].position.y = yellow.position.y
-			group.get_node("Lamp_0").visible = not (yellow.visible and green_on)
-			group.get_node("Lamp_2").visible = green_on or not yellow.visible
+		# 矮型机只有两个透镜位：三路逻辑灯共用，绿黄同亮时黄灯移到下方。
+		var group: Node3D = entry["node"]
+		var yellow := group.get_node("Lamp_1") as MeshInstance3D
+		var green_on: bool = lights[2].visible
+		yellow.visible = lights[1].visible
+		yellow.position.y = .29 if green_on else .65
+		lights[1].position.y = yellow.position.y
+		group.get_node("Lamp_0").visible = not (yellow.visible and green_on)
+		group.get_node("Lamp_2").visible = green_on or not yellow.visible
 
 func refresh_at(head_s: float, train_length: float = 0.0) -> void:
 	signalling.refresh(head_s, train_length)

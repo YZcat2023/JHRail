@@ -95,6 +95,8 @@ func cylinder_ratio() -> float:
 	return 1.0 if emergency else maxf(brake, independent)
 
 var emergency := false
+# 尽头线冲撞后被物理积分强制停车，紧急状态保持到重新起步。
+var stopped_at_terminal := false
 var wetness := 0.0
 var snow := 0.0
 var frost := 0.0
@@ -221,6 +223,8 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 	var demand := throttle if (direction != 0 and not emergency and throttle > 0.0 and traction_ready()) else 0.0
 	var ramp := (1.0 / TRACTION_RAMP_SECONDS) if demand > traction_notch else (1.0 / TRACTION_RAMP_DOWN_SECONDS)
 	traction_notch = move_toward(traction_notch, demand, ramp * dt)
+	if v > 0.5:
+		stopped_at_terminal = false
 	var mu := adhesion_coefficient()
 	last_mu = mu
 	var f_cmd := _commanded_traction_n()
@@ -257,6 +261,7 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 			throttle = 0
 			brake = 1
 			emergency = true
+			stopped_at_terminal = true
 			v = 0
 			slipping = false
 			last_te = 0
@@ -274,6 +279,8 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 func set_state(p_s: float, p_v: float) -> void:
 	s = p_s
 	v = maxf(p_v, 0.0)
+	if v > 0.5:
+		stopped_at_terminal = false
 
 func reset() -> void:
 	traction_notch = 0.0
@@ -287,6 +294,7 @@ func reset() -> void:
 	throttle = 0.0
 	brake = 0.0
 	emergency = false
+	stopped_at_terminal = false
 	slipping = false
 	last_te = 0.0
 	last_brake = 0.0
