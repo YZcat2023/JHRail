@@ -30,10 +30,14 @@ var config_seed := 0
 var initial_weather := "partly_cloudy"
 var initial_time := 10.5
 var time_scale_override := -1.0
-var consist_preset := "passenger"
+var consist_preset := "solo"  # 2026-12-27：默认只跑 SS1 单机，之前自建的 3 节客车不再出现。
 var snow_thickness_cli := -1
 var grass_preset := "medium"
 var farmland_quality := "medium"
+# 演示开关（2026-12-27 临时）：--no-farmland 关掉农田、--house-density=N 覆盖房屋密度、--fence 全线生成护栏。
+var demo_no_farmland := false
+var demo_house_density := -1.0
+var demo_fence := false
 var aa_mode := "msaa4"
 var render_scale := 1.0
 var quality_post_ssao := true
@@ -46,6 +50,18 @@ var object_load_distance := 470.0
 var quality_preset := "medium"
 var traffic_count := 34
 var pedestrians_enabled := true
+## 开屏速览：只建当前线路骨架 + 极少景物，天气随机、沿途景物固定；首页几秒即可用，
+## 用户在线路页选线路或点「进入驾驶」时再 _promote_full_world() 升级为完整世界。
+var quick_start := true
+var quick_world := false
+var quick_season := -1
+var _plugins_activated := false
+var _quick_overrides: Dictionary = {}
+var _world_overlay: CanvasLayer = null
+var _promoting_full := false
+# 演示快捷键：按住 T 时间加速、G 四季演示、Z/V 前后切换季节。
+const TIME_FAST_SCALE := 600.0 / 3600.0
+var _time_fast_prev := -1.0
 
 var track: TrackPath
 var field: TerrainField
@@ -61,6 +77,8 @@ var snow_field
 var track_nodes: Dictionary
 var tunnels: Node3D = null
 var scenery: SceneryGenerator
+## 景物流的参考里程：取摄像机在线路上的投影，没有摄像机时才退回列车位置。
+var _scenery_stream_s := 0.0
 var rural_utilities: RuralUtilitySystem
 var vegetation_layer: VegetationLayer
 var vegetation_brush: VegetationBrush
@@ -80,6 +98,7 @@ var gui_mods: JHRailGuiModManager
 var key_bindings: JHRailKeyBindings
 var hud: JHRailHUD
 var home: JHRailHome
+var plugin_window: JHRailPluginManagerWindow
 var splash: JHRailSplash
 var route_editor: JHRailRouteEditor
 var task_editor: JHRailTaskEditor
@@ -117,6 +136,10 @@ const BLANK_CLICK_INTERVAL_MS := 800
 
 func _ready() -> void:
 	_parse_args()
+	quick_start = not capture_mode and not args.has("full-start")
+	quick_world = quick_start
+	# 插件管理使用真正的系统子窗口，不允许被嵌入主视口。
+	get_tree().root.gui_embed_subwindows = false
 	var profile := preload("res://src/core/render_profile.gd")
 	var lighting := String(args.get("lighting", "standard"))
 	if not profile.supported(lighting):
@@ -134,10 +157,17 @@ func _ready() -> void:
 	_apply_quality_settings()
 	_setup_plugins()
 	_build_ui()
+	if args.has("plugin-window"):
+		open_plugin_manager_window()
 	_mouse_screen_pos = get_viewport().get_mouse_position()
 	_last_cam_mode = cam_rig.mode
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND)
+	if args.has("quick-promote-test"):
+		await ensure_full_world()
+		print("[test] 开屏→完整世界升级完成，退出")
+		get_tree().quit.call_deferred()
+		return
 	if capture_mode:
 		_capture_running = true
 		_run_capture.call_deferred()
@@ -174,7 +204,7 @@ func _parse_args() -> void:
 	initial_weather = String(args.get("weather", "partly_cloudy"))
 	initial_time = float(args.get("time", "10.5"))
 	time_scale_override = float(args.get("time-scale", "-1"))
-	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "passenger"))
+	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "solo"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
 	grass_preset = String(args.get("grass", str(_prefs.get("grass_preset", GrassField.DEFAULT_QUALITY)))).to_lower()
 	traffic_count = int(args.get("traffic", "34"))
@@ -186,6 +216,9 @@ func _parse_args() -> void:
 	farmland_quality = String(args.get("farmland", str(_prefs.get("farmland_quality", "medium")))).to_lower()
 	if not FarmlandField.QUALITIES.has(farmland_quality):
 		farmland_quality = "medium"
+	demo_no_farmland = args.has("no-farmland")
+	demo_house_density = float(args.get("house-density", "-1"))
+	demo_fence = args.has("fence")
 	# 画质设置（设置页可调，改动即时生效并保存）
 	aa_mode = String(_prefs.get("quality_aa", "msaa4")).to_lower()
 	if not QUALITY_AA_MODES.has(aa_mode):
@@ -210,7 +243,130 @@ func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
 	return idx if idx >= 0 else WeatherModel.Type.PARTLY_CLOUDY
 
+## 开屏速览世界：线形 / 地形 / 轨道构件 / 草地 / 农田照旧，但不建路网、不建城市、
+## 不激活植被与建筑插件、景物目录只留石材 —— 这四项实测吃掉 2.9 + 1.5 + 20~25 秒。
+func _build_quick_world() -> void:
+	var t0 := Time.get_ticks_msec()
+	var t_seg := t0
+	_quick_random_environment()
+	track = TrackPath.new()
+	track.generate(track_seed)
+	print("[quick] 开屏线路骨架：长 %.1f m / 最小曲线半径 %.1f m" % [track.length, track.min_radius])
+	field = TerrainField.new()
+	field.build(track, terrain_seed)
+	terrain = Terrain.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	terrain.build(field)
+	print("[quick]   地形 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
+	t_seg = Time.get_ticks_msec()
+	slope_protection = SlopeProtection.new()
+	slope_protection.name = "SlopeProtection"
+	add_child(slope_protection)
+	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
+	add_child(track_nodes["root"])
+	_rebuild_tunnels()
+	print("[quick]   轨道构件 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
+	t_seg = Time.get_ticks_msec()
+	grass = GrassField.new()
+	grass.name = "GrassField"
+	add_child(grass)
+	grass.road_mask_query = Callable(self, "_road_grass_mask")
+	grass.setup(field, track, grass_preset)
+	grass.set_load_radius(_lod_grass_radius())
+	print("[quick]   草地 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
+	t_seg = Time.get_ticks_msec()
+	# 农田/梯田整块不建：首屏不要梯田，也省掉分田与遮罩生成。
+	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
+	snow_field.name = "SnowAccumulation"
+	add_child(snow_field)
+	snow_field.setup(track, field)
+	scenery = SceneryGenerator.new()
+	scenery.name = "Scenery"
+	add_child(scenery)
+	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
+	# 只留石材一类小道具：房屋与植被留到完整世界再注册。
+	scenery.reset_catalog(false)
+	rural_utilities = RuralUtilitySystem.new()
+	rural_utilities.name = "RuralUtilities"
+	add_child(rural_utilities)
+	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
+	if not track.curve.closed: train_sim.s = track.length*0.03
+	train_node = TrainNode.new()
+	train_node.name = "Train"
+	add_child(train_node)
+	train_node.setup(train_sim, track)
+	print("[quick]   车列 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
+	t_seg = Time.get_ticks_msec()
+	signal_system = SignalSystem.new()
+	signal_system.name = "SignalSystem"
+	add_child(signal_system)
+	signal_system.setup(track)
+	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
+	var wseed := int(args.get("weather-seed", "20261215"))
+	weather_model = WeatherModel.new(wseed, initial_time)
+	if quick_season >= 0:
+		weather_model.set_season(quick_season)
+	elif initial_weather.to_lower() == "snow":
+		weather_model.set_season(WeatherModel.Season.WINTER)
+	if time_scale_override >= 0.0:
+		weather_model.time_scale = time_scale_override
+	weather_model.snap_to(_weather_index(initial_weather))
+	if snow_thickness_cli >= 0:
+		weather_model.set_snow_thickness_level(snow_thickness_cli)
+	weather = WeatherSystem.new()
+	weather.name = "Weather"
+	add_child(weather)
+	weather.setup(weather_model)
+	weather.attach_world(track, train_node, field)
+	print("[quick]   天气 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
+	t_seg = Time.get_ticks_msec()
+	cam_rig = CameraRig.new()
+	cam_rig.name = "CameraRig"
+	add_child(cam_rig)
+	cam_rig.setup(train_node, track)
+	cam_rig.ground_height = Callable(self, "_ground_height_at")
+	birds = BirdSystem.new()
+	birds.name = "Birds"
+	add_child(birds)
+	birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
+	print("[quick] 开屏世界骨架 %.2fs | 天气 %s · %s · %.1f 点 | 无路网/城市/植被" % [float(Time.get_ticks_msec() - t0) / 1000.0, weather_model.type_name(), WeatherModel.SEASON_NAMES[int(weather_model.season)], weather_model.time_hours])
+
+func _quick_random_environment() -> void:
+	# 开屏每次随机：季节、时刻、天气型；雪只在冬季出现，避免夏天开局下雪。
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(Time.get_ticks_usec() & 0x7fffffff)
+	if not args.has("time"):
+		initial_time = snappedf(rng.randf_range(5.0, 19.5), 0.25)
+	if not args.has("weather"):
+		quick_season = rng.randi_range(0, 3)
+		var keys: Array = ["clear", "partly_cloudy", "overcast", "fog", "rain", "thunder_rain"]
+		if quick_season == int(WeatherModel.Season.WINTER):
+			keys.append("snow")
+		initial_weather = String(keys[rng.randi_range(0, keys.size() - 1)])
+
+func _ensure_farmland() -> void:
+	if demo_no_farmland:
+		return
+	if farmland != null and is_instance_valid(farmland):
+		return
+	farmland = FarmlandField.new()
+	farmland.name = "Farmland"
+	add_child(farmland)
+
+func _quick_keep_clear() -> Array:
+	# 环绕镜头绕机车转，起点半径 70 m 内不落任何景物，首页与首屏取景不会被挡住。
+	var out: Array = []
+	if track == null:
+		return out
+	var p := track.point_at(0.0, 0.0)
+	out.append({"x": p.x, "z": p.z, "r": 70.0})
+	return out
+
 func _build_world() -> void:
+	if quick_world:
+		_build_quick_world()
+		return
 	var t0 := Time.get_ticks_msec()
 	track = TrackPath.new()
 	track.generate(track_seed)
@@ -241,18 +397,21 @@ func _build_world() -> void:
 	grass.set_load_radius(_lod_grass_radius())
 	var gs := grass.get_stats()
 	print("[grass] 第三方 OpenGrass 预设 %s | 质量 %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f | 草高 %.2f m / 宽 %.3f m | 高度图 %.2f..%.2f m | 纹理 %.0f ms" % [String(gs["preset"]), String(gs["quality"]), float(gs["radius"]), float(gs["density"]), float(gs["density_scale"]), float(gs["blade_height"]), float(gs["blade_width"]), float(gs["height_min"]), float(gs["height_min"]) + float(gs["height_scale"]), float(gs["tex_ms"])])
-	farmland = FarmlandField.new()
-	farmland.name = "Farmland"
-	add_child(farmland)
-	farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
-	farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
-	var fs := farmland.get_stats()
-	print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
+	if demo_no_farmland:
+		print("[farmland] 临时关闭（--no-farmland）：原地块交给房屋与草地")
+	else:
+		farmland = FarmlandField.new()
+		farmland.name = "Farmland"
+		add_child(farmland)
+		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
+		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
+		var fs := farmland.get_stats()
+		print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
 	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
 	snow_field.name = "SnowAccumulation"
 	add_child(snow_field)
 	snow_field.setup(track, field)
-	print("[world] 轨道连续扫掠: 轨枕 %d 根, 接触网支柱 %d 根, 距开始 %.2fs" % [int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"]), float(Time.get_ticks_msec() - t0) / 1000.0])
+	print("[world] 轨道连续扫掠: 轨枕 %d 根, 接触网支柱 %d 根, 围栏立柱 %d 根, 距开始 %.2fs" % [int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"]), int(track_nodes["stats"].get("fence_posts", 0)), float(Time.get_ticks_msec() - t0) / 1000.0])
 
 	scenery = SceneryGenerator.new()
 	scenery.name = "Scenery"
@@ -326,13 +485,29 @@ func _setup_plugins() -> void:
 	plugins = PluginManager.new()
 	plugins.name = "PluginManager"
 	add_child(plugins)
-	plugins.setup(PackedStringArray(["res://plugins"]), "user://plugins.json", plugin_api)
-	plugins.scan_and_activate()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://plugins"))
+	plugins.setup(PackedStringArray(["res://plugins", "user://plugins"]), "user://plugins.json", plugin_api)
 	plugins.changed.connect(_on_plugins_changed)
 	_load_scenery_config()
+	if quick_world:
+		# 开屏速览：只扫描插件清单（首页要显示插件列表），但不激活。
+		# 植被插件的 41 个木本模型实测要 20~25 秒，留到完整世界再建。
+		plugins.scan()
+		_quick_overrides = scenery_overrides.duplicate(true)
+		_quick_overrides["density"] = 0.45
+		_quick_overrides["house_density"] = 0.0
+		_quick_overrides["near_density"] = 0.0
+		_quick_overrides["keep_clear"] = _quick_keep_clear()
+		if scenery != null and is_instance_valid(scenery):
+			scenery.set_active_region("")
+		_generate_scenery(_choose_scenery_seed(), true, _quick_overrides)
+		return
+	plugins.scan_and_activate()
+	_plugins_activated = true
 	_apply_flora_region(_resolve_flora_region())
 	_generate_scenery(_choose_scenery_seed())
 	_apply_vegetation_doc(current_route_doc, false)
+
 
 func _resolve_flora_region() -> String:
 	var explicit := String(args.get("flora-region", "")).strip_edges().to_lower()
@@ -402,6 +577,11 @@ func _load_scenery_config() -> void:
 		if current_route_doc == null:
 			current_route_doc = saved_doc
 
+	if demo_house_density >= 0.0:
+		# 临时：把原农田带改由房屋占据，房屋密度可调到 2.5 上限。
+		scenery_overrides["house_density"] = clampf(demo_house_density, 0.0, 2.5)
+		print("[demo] 房屋密度 ×%.2f（临时覆盖）" % float(scenery_overrides["house_density"]))
+
 func _choose_scenery_seed() -> int:
 	if scenery_seed_cli != 0:
 		return scenery_seed_cli
@@ -462,12 +642,13 @@ func _pads_equal(a: Array, b: Array) -> bool:
 				return false
 	return true
 
-func _generate_scenery(seed: int, lightweight_preview: bool = false) -> void:
+func _generate_scenery(seed: int, lightweight_preview: bool = false, overrides: Dictionary = {}) -> void:
 	current_scenery_seed = seed
 	var t0 := Time.get_ticks_msec()
 	var old_pads: Array = _all_pads() if lightweight_preview else []
+	var ov: Dictionary = overrides if not overrides.is_empty() else scenery_overrides
 	var t_gen := Time.get_ticks_msec()
-	scenery.generate(track, field, seed, scenery_overrides)
+	scenery.generate(track, field, seed, ov)
 	var ms_gen := Time.get_ticks_msec() - t_gen
 	if birds != null and is_instance_valid(birds):
 		birds.bind_scenery(scenery)
@@ -539,10 +720,24 @@ func _on_plugins_changed() -> void:
 	# 插件目录变化后按同一景物种子重生成（新注册的景物类型进入随机目录）
 	if track == null or field == null:
 		return
+	if _promoting_full:
+		# 开屏→完整世界升级期间插件激活会触发这个信号；此时景物由 _apply_route_choice 统一重建，
+		# 这里再生成一次等于白烧 10~20 秒，直接跳过。
+		if hud != null:
+			hud.refresh_plugins()
+		return
 	_apply_flora_region(_resolve_flora_region())
 	_generate_scenery(current_scenery_seed)
 	if hud != null:
 		hud.refresh_plugins()
+
+func open_plugin_manager_window() -> void:
+	if plugin_window == null:
+		plugin_window = JHRailPluginManagerWindow.new()
+		plugin_window.name = "PluginManagerWindow"
+		add_child(plugin_window)
+		plugin_window.setup(plugins, gui_mods, self)
+	plugin_window.open_window()
 
 func _build_ui() -> void:
 	key_bindings = JHRailKeyBindings.new()
@@ -551,6 +746,8 @@ func _build_ui() -> void:
 	add_child(hud)
 	hud.driver_sim = train_sim
 	hud.lamp_changed.connect(train_node.switch_lamp)
+	for lamp_index in hud.lamps.size():
+		train_node.switch_lamp(lamp_index, bool(hud.lamps[lamp_index]))
 	hud.setup(plugins)
 	hud.attach_key_bindings(key_bindings)
 	hud.attach_weather_model(weather_model)
@@ -564,6 +761,7 @@ func _build_ui() -> void:
 	hud.signal_quick_test_requested.connect(_on_signal_quick_test_requested)
 	hud.signal_trip_ack_requested.connect(_ack_signal_trip_requested)
 	hud.home_page_requested.connect(_on_home_page_requested)
+	hud.plugin_window_requested.connect(open_plugin_manager_window)
 	gui_mods = JHRailGuiModManager.new()
 	gui_mods.name = "GuiModManager"
 	add_child(gui_mods)
@@ -586,6 +784,9 @@ func _build_ui() -> void:
 	_setup_editors()
 
 func _on_home_page_requested(page_id: String) -> void:
+	if page_id == "plugins":
+		open_plugin_manager_window()
+		return
 	if home == null:
 		return
 	_clear_coupler_hover()
@@ -595,6 +796,11 @@ func _on_home_page_requested(page_id: String) -> void:
 
 func _setup_home() -> void:
 	# 毛玻璃首页独立挂在旧 HUD 之外；旧 --capture 流程与 headless 测试默认不显示首页。
+	if plugin_window == null:
+		plugin_window = JHRailPluginManagerWindow.new()
+		plugin_window.name = "PluginManagerWindow"
+		add_child(plugin_window)
+		plugin_window.setup(plugins, gui_mods, self)
 	home = JHRailHome.new()
 	home.name = "Home"
 	add_child(home)
@@ -640,7 +846,7 @@ func _route_info() -> Dictionary:
 	}
 
 func _on_route_requested(route_id: String, seed_value: int) -> void:
-	_apply_route_choice(route_id, seed_value)
+	request_route_switch(route_id, seed_value)
 
 func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if track == null or field == null:
@@ -665,6 +871,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	field.build(track, terrain_seed)
 	_build_roads()
 	_prepare_city_from_saved_route()
+	_ensure_farmland()
 	if farmland != null:
 		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
 		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
@@ -686,7 +893,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		train_sim.s = track.length*0.03
 		if track_nodes.has("stream"): track_nodes.stream.restart()
 	if was_return or not track.curve.closed:
-		consist_preset = "solo" if not track.curve.closed else String(args.get("consist", "passenger"))
+		consist_preset = "solo" if not track.curve.closed else String(args.get("consist", "solo"))
 		train_sim.set_consist(Consist.single_ss1("单5700") if not track.curve.closed else Consist.by_preset(consist_preset))
 		train_node.trailer_visual.setup(track, train_sim.consist)
 		train_node._dress_trailer_visual(train_node.trailer_visual)
@@ -1235,7 +1442,8 @@ func _process(delta: float) -> void:
 		birds.set_capture_ui_hidden(capture_mode or _capture_running or (home != null and home.is_open()) or (hud != null and hud.is_overlay_open()) or _editor_open() or not _hud_visible)
 		if birds.season != int(weather_model.season):
 			birds.set_season(int(weather_model.season))
-		birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours)
+		var precip01 := maxf(float(weather_model.current.get("rain", 0.0)), float(weather_model.current.get("snow", 0.0)))
+		birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours, precip01)
 	if pedestrians != null and is_instance_valid(pedestrians):
 		var ped_cam: Camera3D = get_viewport().get_camera_3d()
 		if ped_cam == null and cam_rig != null:
@@ -1244,7 +1452,12 @@ func _process(delta: float) -> void:
 			pedestrians.update_system(dt, ped_cam.global_position)
 	if snow_field != null and cam_rig.cam != null:
 		snow_field.update_snow(dt, cam_rig.cam.global_position, weather_model.snow_cover, weather_model.wind_vector(), weather_model.snow_thickness_m())
-	scenery.update_streaming(train_sim.s)
+	# 景物按摄像机加载：车开远了、镜头还停在原地时，眼前这片景物不能跟着车一起卸掉。
+	if cam_rig != null and cam_rig.cam != null:
+		_scenery_stream_s = track.closest_s(cam_rig.cam.global_position)
+	else:
+		_scenery_stream_s = train_sim.s
+	scenery.update_streaming(_scenery_stream_s)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
 	if hud != null:
 		hud.update_hud(_hud_data())
@@ -1348,6 +1561,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
+		if ke.keycode == KEY_T and not ke.pressed and _time_fast_prev >= 0.0:
+			# 松开 T：恢复按下前的时流，按 T 加速是「临时」的。
+			weather_model.time_scale = _time_fast_prev
+			_time_fast_prev = -1.0
+			return
 		if not ke.pressed or ke.echo:
 			return
 		if _dispatch_bound_shortcut(ke):
@@ -1371,10 +1589,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_camera_mode_requested(CameraRig.Mode.CHASE)
 					get_viewport().set_input_as_handled()
 			KEY_T:
-				weather_model.time_scale = 0.0 if weather_model.time_scale > 0.0 else 1.0 / 3600.0
-				print("[ui] time_scale=", weather_model.time_scale)
+				if _time_fast_prev < 0.0:
+					_time_fast_prev = weather_model.time_scale
+					weather_model.time_scale = TIME_FAST_SCALE
+					print("[ui] 按住 T 时间加速 ×600")
+				get_viewport().set_input_as_handled()
 			KEY_G:
 				weather_model.toggle_season_demo()
+				get_viewport().set_input_as_handled()
+			KEY_Z:
+				_step_season(-1)
+				get_viewport().set_input_as_handled()
+			KEY_V:
+				_step_season(1)
 				get_viewport().set_input_as_handled()
 			KEY_BRACKETLEFT:
 				weather_model.cycle(-1)
@@ -1392,6 +1619,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_6: weather_model.force(WeatherModel.Type.THUNDERSTORM, false, true)
 			KEY_7: weather_model.force(WeatherModel.Type.SNOW, false, true)
 			KEY_8: weather_model.force(WeatherModel.Type.FOG, false, true)
+
+func _step_season(step: int) -> void:
+	var s := posmod(int(weather_model.season) + step, 4)
+	weather_model.set_season(s)
+	print("[weather] 季节 → ", WeatherModel.SEASON_NAMES[s])
 
 func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
 	if key_bindings == null:
@@ -1609,8 +1841,6 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				if was_blank_click:
 					# 开始平滑飞行到落点；坐标窗口在 _process 里随飞行过程跟随刷新
 					cam_rig.free_click_move(mb.position)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
-			_exit_free_to_orbit()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -1632,9 +1862,6 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 					_register_blank_click()
 					if cam_rig.mode == CameraRig.Mode.FREE:
 						return
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
-			_exit_interior_to_orbit()
-			get_viewport().set_input_as_handled()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -2272,6 +2499,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	new_field.apply_terrain_params(doc.terrain_params())
 	field = new_field
 	_build_roads()
+	_ensure_farmland()
 	if farmland != null:
 		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
 		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
@@ -2360,6 +2588,9 @@ func _saved_track_options() -> Dictionary:
 	if saved != null:
 		opts["bed_style"] = saved.bed_style
 		opts["sleeper_style"] = saved.sleeper_style
+	if demo_fence and track != null and track.length > 0.0:
+		# 临时：整环两侧连续护栏，隧道口由 TrackBuilder 自动扣掉。
+		opts["accessories"] = {"fence": {"enabled": true, "spans": [Vector2(0.0, track.length)]}}
 	return opts
 
 func _track_build_options(doc: JHRailRouteDoc, p_track: TrackPath) -> Dictionary:
@@ -2677,6 +2908,120 @@ func _run_editor_capture(kind: String) -> void:
 			await _wait_frames(4)
 		await _wait_frames(30)
 		await _save_capture_png("editor_route_%s" % String(tab))
+
+func is_quick_world() -> bool:
+	return quick_world
+
+func ensure_full_world() -> void:
+	# 首页「进入驾驶」：先把完整世界建好再关首页，避免在黑屏里干等 40 秒。
+	if not quick_world:
+		if home != null and home.is_open():
+			home.close_home()
+			set_hud_visible(true)
+		return
+	await _promote_with_overlay(current_route_id, track_seed, true)
+
+func request_route_switch(route_id: String, seed_value: int) -> void:
+	# 首页线路页调用：开屏速览时升级为完整世界；已是完整世界就按新线路重建，两者都带遮罩。
+	if quick_world:
+		_promote_with_overlay(route_id, seed_value, false)
+		return
+	_rebuild_route_with_overlay(route_id, seed_value)
+
+func _promote_with_overlay(route_id: String, seed_value: int, close_home_after: bool) -> void:
+	_world_overlay_show(route_id)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	_promote_full_world(route_id, seed_value)
+	_world_overlay_hide()
+	if close_home_after and home != null and home.is_open():
+		home.close_home()
+		set_hud_visible(true)
+	elif home != null and home.is_open() and home.has_method("refresh_state"):
+		home.refresh_state()
+	if hud != null:
+		hud.show_toast("完整世界已生成：" + String(_route_info()["name"]), "success")
+	print("[quick] 完整世界就绪 %s | 用时 %.2fs" % [current_route_id, float(Time.get_ticks_msec() - t0) / 1000.0])
+
+func _rebuild_route_with_overlay(route_id: String, seed_value: int) -> void:
+	_world_overlay_show(route_id)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_apply_route_choice(route_id, seed_value)
+	_world_overlay_hide()
+	if home != null and home.is_open() and home.has_method("refresh_state"):
+		home.refresh_state()
+
+func _promote_full_world(p_route_id: String, p_seed: int) -> void:
+	_promoting_full = true
+	quick_world = false
+	quick_season = -1
+	if scenery != null and is_instance_valid(scenery):
+		# 先清空景物目录，插件激活时会把植被/建筑重新注册进来。
+		scenery.reset_catalog()
+	if plugins != null and not _plugins_activated:
+		# 开屏速览只 scan() 不 resolve()，load_order 为空；直接 activate_all() 会一个插件都不启动，
+		# 结果完整世界里只剩石材与房屋、没有一棵树。这里先补 resolve() 再激活。
+		plugins.resolve()
+		plugins.activate_all()
+		_plugins_activated = true
+	var rid := p_route_id if p_route_id != "" else current_route_id
+	var sd := p_seed if p_seed >= 0 else track_seed
+	_apply_route_choice(rid, sd)
+	_ensure_pedestrians()
+	_promoting_full = false
+
+func _ensure_pedestrians() -> void:
+	if not pedestrians_enabled:
+		return
+	if pedestrians == null or not is_instance_valid(pedestrians):
+		pedestrians = PedestrianSystem.new()
+		pedestrians.name = "Pedestrians"
+		add_child(pedestrians)
+	pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+
+func _world_overlay_show(route_id: String) -> void:
+	_world_overlay_hide()
+	var preset := JHCatalog.route_by_id(route_id)
+	var route_name := String(preset.get("name", route_id))
+	var layer := CanvasLayer.new()
+	layer.name = "WorldBuildOverlay"
+	layer.layer = 240
+	var bg := ColorRect.new()
+	bg.name = "OverlayBackdrop"
+	bg.color = Color(0.05, 0.056, 0.066, 0.9)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(center)
+	var box := VBoxContainer.new()
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 10)
+	center.add_child(box)
+	box.add_child(_overlay_label("正在生成完整世界…", 28, Color(0.93, 0.94, 0.95)))
+	box.add_child(_overlay_label("《%s》· 首次约 40 秒，再次加载该线路会快一些" % route_name, 14, Color(0.62, 0.66, 0.72)))
+	_world_overlay = layer
+	add_child(layer)
+
+func _overlay_label(text_value: String, size_px: int, tint: Color) -> Label:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Noto Sans SC", "sans-serif"])
+	var l := Label.new()
+	l.text = text_value
+	l.add_theme_font_override("font", f)
+	l.add_theme_font_size_override("font_size", size_px)
+	l.add_theme_color_override("font_color", tint)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l
+
+func _world_overlay_hide() -> void:
+	if _world_overlay != null and is_instance_valid(_world_overlay):
+		_world_overlay.queue_free()
+	_world_overlay = null
 
 func _reserved_line(x: float, z: float, margin: float) -> bool:
 	return (x > -318-margin and x < -42+margin and absf(z)>230-margin) or (absf(x)<55+margin and absf(z+117)<110+margin) or field.distance_to_track(x,z)<5.5+margin

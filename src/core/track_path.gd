@@ -215,6 +215,36 @@ func offset_transform(s: float, lateral: float, height: float = 0.0) -> Transfor
 	xf.origin += xf.basis.x * lateral + xf.basis.y * height
 	return xf
 
+## 把世界坐标投影回线路里程（只用平面距离，摄像机高度不影响结果）。
+## 先按 4 m 采样粗查，再两级细化到约 0.4 m；摄像机脱离列车时景物仍按它加载。
+func closest_s(p: Vector3) -> float:
+	if _n <= 0 or length <= 0.0:
+		return 0.0
+	var ds := length / float(_n)
+	var best_d := INF
+	var best_s := 0.0
+	for i in _n:
+		var q := _samples[i]
+		var d := (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
+		if d < best_d:
+			best_d = d
+			best_s = float(i) * ds
+	var span := ds * 0.25
+	for _pass in 2:
+		var center := best_s
+		for k in range(-8, 9):
+			var s := _wrap_s(center + float(k) * span)
+			var q := curve.sample_baked(s, true)
+			var d := (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
+			if d < best_d:
+				best_d = d
+				best_s = s
+		span *= 0.25
+	return best_s
+
+func _wrap_s(v: float) -> float:
+	return fposmod(v, length) if curve.closed else clampf(v, 0.0, length)
+
 func curvature_at(s: float) -> float:
 	var u := at_distance(s)
 	var f := u / length * float(_n)
