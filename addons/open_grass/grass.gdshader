@@ -65,6 +65,8 @@ varying float hue;
 // JHRail 追加：每根草的积雪量 0..1 与其根部世界 xz（采样雪粒噪声）
 varying float snow;
 varying vec2 snow_xz;
+// JHRail 追加：所在片区的肥力 0..1（整片高矮与叶色随地块变化）
+varying float vigour;
 
 float hash(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -146,7 +148,13 @@ void vertex() {
 	}
 
 	float tuft = noise(root.xz * 0.8);
-	float h = blade_height * (0.55 + 0.7 * hash(root.xz + 3.1)) * (0.6 + 0.8 * tuft) * (1.0 + clumping * (hash(cell + 9.0) - 0.5)) * alive * slope_scale;
+	// 肥力：几十米的地块差异 + 十几米的斑块差异，同一丛里再叠逐株与簇的高度差。
+	// 贫瘠处矮、肥沃处高，整片草才不会像一块齐平的毯子。
+	float fertile = noise(root.xz * 0.032 + 5.3) * 0.58 + noise(root.xz * 0.095 + 41.7) * 0.42;
+	fertile = smoothstep(0.16, 0.84, fertile);
+	vigour = fertile;
+	float patch_h = mix(0.52, 1.48, fertile) * mix(0.86, 1.14, hash(cell + 27.0));
+	float h = blade_height * (0.55 + 0.7 * hash(root.xz + 3.1)) * (0.6 + 0.8 * tuft) * patch_h * (1.0 + clumping * (hash(cell + 9.0) - 0.5)) * alive * slope_scale;
 	float yaw = hash(root.xz + 7.9) * TAU;
 	vec3 side = vec3(cos(yaw), 0.0, sin(yaw));
 	vec3 front = vec3(-side.z, 0.0, side.x);
@@ -282,6 +290,8 @@ void fragment() {
 		snow_mask = clamp(max(band, plume * (0.45 + 0.55 * snow)) * snow * grain, 0.0, 1.0);
 	}
 	vec3 col = mix(mix(root_color, tip, 0.45), c, clamp(cover * 1.5, 0.0, 1.0));
+	// JHRail: 肥地草色更浓绿，贫瘠处偏浅黄，让高矮差读得出是土的关系
+	col *= mix(vec3(1.05, 1.02, 0.93), vec3(0.94, 1.00, 1.00), vigour);
 	col = mix(col, vec3(0.80, 0.85, 0.93), snow_mask);
 	ALBEDO = col * shade * dim;
 	AO = mix(mix(0.35, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
