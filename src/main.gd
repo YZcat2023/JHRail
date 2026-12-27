@@ -248,6 +248,8 @@ func _parse_args() -> void:
 	mobile_render = OS.has_feature("mobile") or OS.get_name() == "Android" or OS.get_name() == "iOS" or args.has("mobile-render")
 	if mobile_render:
 		quality_post_volfog = false
+		# 手机端锁 30 帧：省电、稳住发热，也不和体积云抢 GPU。
+		Engine.max_fps = 30
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
 		quality_preset = "custom"
 
@@ -341,11 +343,13 @@ func _build_quick_world() -> void:
 	if snow_thickness_cli >= 0:
 		weather_model.set_snow_thickness_level(snow_thickness_cli)
 	weather = WeatherSystem.new()
+	# 开关必须在 setup 前落定：FogVolume 与云合成器都在 _build 里一次成型。
+	weather.volumetric_allowed = not mobile_render
+	weather.clouds_runtime_switch = not mobile_render
+	weather.mobile_clouds = mobile_render
 	weather.name = "Weather"
 	add_child(weather)
 	weather.setup(weather_model)
-	weather.volumetric_allowed = not mobile_render
-	weather.clouds_runtime_switch = not mobile_render
 	weather.attach_world(track, train_node, field)
 	_apply_start_environment()
 	print("[quick]   天气 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
@@ -476,11 +480,13 @@ func _build_world() -> void:
 	if snow_thickness_cli >= 0:
 		weather_model.set_snow_thickness_level(snow_thickness_cli)
 	weather = WeatherSystem.new()
+	# 开关必须在 setup 前落定：FogVolume 与云合成器都在 _build 里一次成型。
+	weather.volumetric_allowed = not mobile_render
+	weather.clouds_runtime_switch = not mobile_render
+	weather.mobile_clouds = mobile_render
 	weather.name = "Weather"
 	add_child(weather)
 	weather.setup(weather_model)
-	weather.volumetric_allowed = not mobile_render
-	weather.clouds_runtime_switch = not mobile_render
 	weather.attach_world(track, train_node, field)
 	_apply_start_environment()
 
@@ -1010,7 +1016,9 @@ func _apply_aa_mode(mode: String) -> void:
 
 ## 全局 LOD 派生量：草地近景半径与农田近/中景 LOD 都只由 object_load_distance 决定。
 func _lod_grass_radius() -> float:
-	return clampf(roundf(object_load_distance * 0.14), 28.0, 150.0)
+	var r := clampf(roundf(object_load_distance * 0.14), 28.0, 150.0)
+	# 手机端草量减半：草的顶点着色与片元填充是第二大头。
+	return r * 0.6 if mobile_render else r
 
 func _lod_farmland_near() -> float:
 	return FarmlandField.global_radii(object_load_distance).x
@@ -1032,6 +1040,9 @@ func _apply_lod_targets() -> void:
 
 func _apply_shadow_quality() -> void:
 	var tier: Dictionary = SHADOW_TIERS.get(shadow_quality, SHADOW_TIERS["medium"])
+	if mobile_render and shadow_quality != "off":
+		# 手机端单独一档：图集减半、关软阴影过滤与接触阴影，级联压到 2 级。
+		tier = {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0}
 	var on := shadow_quality != "off"
 	if weather != null and weather.sun != null:
 		weather.sun.shadow_enabled = on
@@ -1591,7 +1602,7 @@ func _input(event: InputEvent) -> void:
 		_touch_points[sd.index] = sd.position
 		var span := _touch_span()
 		if _touch_points.size() >= 2 and _pinch_dist > 1.0 and span > 1.0:
-			cam_rig.orbit_zoom(log(span / _pinch_dist) / 0.1278)
+			cam_rig.orbit_zoom(log(span / _pinch_dist) / 0.2556)
 			_pinch_dist = span
 			get_viewport().set_input_as_handled()
 			return

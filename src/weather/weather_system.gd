@@ -47,6 +47,12 @@ var quality_ssao := true
 var quality_ssr := true
 var quality_glow := true
 var quality_volumetric_fog := true
+## 手机端：体积雾要独占 3D 雾纹理，显存与带宽都吃不消；关掉后连 FogVolume 都不建。
+var volumetric_allowed := true
+## 手机端：体积云合成器常驻、不随天气挂载/卸载，避免切换天气时重建计算管线导致卡顿或崩溃。
+var clouds_runtime_switch := true
+## 手机端：体积云按低质量档跑（步数/分辨率/云影都降），桌面端保持插件默认。
+var mobile_clouds := false
 ## 太阳 4 级联按“相机到列车最近表面的距离”自适应分配，使各级联纹素在屏幕上始终接近像素大小；
 ## 30 m 以上的车体不会再跨进为几百米外准备的粗纹素级联。单位为米，比例随 max_distance 固定为分数。
 const SUN_CASCADE_NEAR_SCALE := 1.6
@@ -159,7 +165,7 @@ func _build() -> void:
 	env.ssr_fade_out = 2.0
 	env.ssr_depth_tolerance = 0.3
 	env.fog_enabled = true
-	env.volumetric_fog_enabled = true
+	env.volumetric_fog_enabled = volumetric_allowed
 	env.volumetric_fog_length = 220.0
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_anisotropy = 0.45
@@ -175,12 +181,15 @@ func _build() -> void:
 	add_child(world_env)
 
 	# Cover the full fog range. Only the sampling bounds follow the camera.
-	mist.name = "GroundMist"
-	# FogVolume.shape 默认即 BOX(3)。采样范围随相机移动，覆盖近中景雾团；密度场用世界坐标，不随相机漂移。
-	mist.size = Vector3(440, 96, 440)
-	mist_mat.shader = preload("res://src/weather/mist.gdshader")
-	mist.material = mist_mat
-	add_child(mist)
+	if volumetric_allowed:
+		mist.name = "GroundMist"
+		# FogVolume.shape 默认即 BOX(3)。采样范围随相机移动，覆盖近中景雾团；密度场用世界坐标，不随相机漂移。
+		mist.size = Vector3(440, 96, 440)
+		mist_mat.shader = preload("res://src/weather/mist.gdshader")
+		mist.material = mist_mat
+		add_child(mist)
+	else:
+		mist = null
 
 	# 雾天轮廓柔化：原生雾之后按视距做渐进模糊，让雾里的物体轮廓真正变虚（近景半径 0）。
 	fog_soft_mat = ShaderMaterial.new()
@@ -253,6 +262,14 @@ func _build_clouds3() -> void:
 	clouds3.cloud_shadows = true
 	clouds3.cloud_shadow_mode = 1  # Screen Space（对照 @export_enum "Screen Space:1"）
 	clouds3.cloud_shadow_strength = 0.32
+	if mobile_clouds:
+		# 手机 GPU 上体积云是最大头：粗步进 + 四分之一分辨率 + 稀疏云影。
+		clouds3.max_steps = 160
+		clouds3.interlace = 4
+		clouds3.raymarch_resolution = 4
+		clouds3.cloud_shadow_steps = 8
+		clouds3.near_step_size = 6.0
+		clouds3.cloud_step_size = 22.0
 	clouds3.cloud_shadow_update_interval = 12
 	# 体素高度：草甸在 0 m 上下，云底 1400 m、云顶 5200 m（比 demo 的 2000..7000 略低，地平线附近更有层次）
 	_clouds3_layer.cloud_floor = 1400.0
@@ -318,11 +335,18 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
 	clouds3.coverage = cov
 	clouds3.density = dens
-	var want_comp := null if use_gray_sky else _clouds3_comp
-	if world_env != null and world_env.compositor != want_comp:
-		world_env.compositor = want_comp
-	if clouds3.atmosphere_enabled == twilight_clouds:
-		clouds3.atmosphere_enabled = not twilight_clouds
+	if not clouds_runtime_switch:
+		# 手机端：把云量压到 0 代替“摘下合成器”，管线只建一次；万一被摘过，这里补挂回去。
+		if use_gray_sky:
+			clouds3.coverage = 0.0
+		if world_env != null and world_env.compositor != _clouds3_comp:
+			world_env.compositor = _clouds3_comp
+	else:
+		var want_comp := null if use_gray_sky else _clouds3_comp
+		if world_env != null and world_env.compositor != want_comp:
+			world_env.compositor = want_comp
+		if clouds3.atmosphere_enabled == twilight_clouds:
+			clouds3.atmosphere_enabled = not twilight_clouds
 	# 云色：直接决定云的受光色（不再乘昼夜，亮度交给下面的灯光归一化统一控制）
 	var warm_t := 0.0
 	if twilight_clouds:
@@ -674,7 +698,8 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	if puddles != null:
 		puddles.set_camera(cp)
 	var rail_y := _train.global_position.y if _train != null else 0.0
-	mist.global_position = Vector3(cp.x, rail_y, cp.z)
+	if mist != null:
+		mist.global_position = Vector3(cp.x, rail_y, cp.z)
 	mist_mat.set_shader_parameter("rail_y", rail_y)
 	mist_mat.set_shader_parameter("cam_pos", cp)
 	if rain_particles != null:
@@ -850,7 +875,9 @@ func _apply() -> void:
 	var direct := lerpf(day * 2.05, beam * lerpf(3.55, 5.35 if warm_season else 3.55, noon), clear_beam)
 	var sun_energy := direct * sun_factor * (1.0 - cloud * 0.72)
 	var golden := beam * (1.0 - smoothstep(0.18, 0.48, sin_elev)) * clear_beam
-	sun.light_specular = 1.0 + golden * 0.85
+	# 2026-12-27 用户要求：夜里高光压到原来的 1/3，月光下不再出现刺眼的镜面反射。
+	var night_spec := 1.0 / 3.0 if sin_elev <= -0.02 else 1.0
+	sun.light_specular = (1.0 + golden * 0.85) * night_spec
 	# Optical path stays longer well beyond the short horizon tint of the sky.
 	var warmth := (1.0 - smoothstep(0.0, 0.79, sin_elev)) * (1.0 - ov_k)
 	var sun_col := Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.66, 0.29), warmth)
@@ -918,7 +945,7 @@ func _apply() -> void:
 	# 体积雾的散射色比深度雾的 fog_light_color 偏暗，且随路径长度累积：密度若到 0.002/m，
 	# 400m 外背景会被压暗十几级，而 165m 处已到深度雾饱和色的树只被压暗几级，
 	# 于是树反而比背后的雾更白（轮廓倒置）。压到 0.015 倍后两者差 ≤1 灰阶。
-	env.volumetric_fog_enabled = quality_volumetric_fog
+	env.volumetric_fog_enabled = quality_volumetric_fog and volumetric_allowed
 	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.015, mist_mix)
 	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
 	env.volumetric_fog_detail_spread = 2.0
@@ -935,8 +962,9 @@ func _apply() -> void:
 	# 不能直接用 mist_factor 驱动：它含 (1 - max(rain, snow))，雨夜归零，旧写法反而把散射开到满值 1.0。
 	var beam_raw := 0.93 * mist_factor * (1.0 - 0.6 * precip) + 0.09 * precip
 	beam_scatter = clampf((0.02 + beam_raw) * lerpf(0.15, 1.0, 1.0 - day), 0.0, 0.45)
-	mist.visible = mist_factor > 0.01 and quality_volumetric_fog
-	if mist.visible:
+	if mist != null:
+		mist.visible = mist_factor > 0.01 and quality_volumetric_fog and volumetric_allowed
+	if mist != null and mist.visible:
 		# 雾团只补充贴近地面的雾带层次；主要远距消隐交给深度雾，避免 ~90m 以上整片漂成白色。
 		mist_mat.set_shader_parameter("strength", vf * mist_factor * 0.40)
 		mist_mat.set_shader_parameter("fog_color", fog_col.darkened(0.06))
