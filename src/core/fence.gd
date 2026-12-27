@@ -12,6 +12,9 @@ var materials := {}
 var batches := {}
 var sector_styles := {}
 var scenery: SceneryGenerator
+const Snow := preload("res://src/weather/fence_snow.gd")
+var snow_material := ShaderMaterial.new()
+var snow_meshes := {}
 
 func build(parent: Node3D, track: TrackPath, allowed: Array, concrete: Material, steel: Material) -> int:
 	route = track
@@ -31,6 +34,12 @@ func build(parent: Node3D, track: TrackPath, allowed: Array, concrete: Material,
 	_materials(concrete, steel)
 	parent.add_child(self)
 	return count
+
+func _enter_tree() -> void:
+	PropMeshFactory.register_snow_material(snow_material)
+
+func _exit_tree() -> void:
+	PropMeshFactory.unregister_snow_material(snow_material)
 
 func _ready() -> void:
 	var world := get_parent().get_parent()
@@ -66,8 +75,13 @@ func _materials(c: StandardMaterial3D, s: StandardMaterial3D) -> void:
 	var zinc := s.duplicate() as StandardMaterial3D
 	zinc.albedo_color = Color("777978")
 	materials = {"Cast": c, "Lime": lime, "Frame": s, "Wire": s, "Zinc": zinc}
-	for mat in materials.values():
-		PropMeshFactory.attach_snow_coat_auto(mat)
+	# No generic face lifting on hidden slat ends or on individual wire segments.
+	for mat in [c, s, lime, zinc]:
+		PropMeshFactory.attach_surface_wet_after(mat)
+		PropMeshFactory.attach_runoff(mat)
+	snow_material.shader = preload("res://src/weather/fence_snow.gdshader")
+	snow_meshes = {"SnowRail":Snow.shelf(32), "SnowPost":Snow.shelf(6),
+		"SnowCoil":Snow.wire(true), "SnowWire":Snow.wire(false)}
 
 func _refresh(_stats := {}) -> void:
 	if is_queued_for_deletion():
@@ -140,20 +154,24 @@ func _panel(f: Transform3D, w: float, side: int, kind: int, prev: int, end: bool
 		_box(f,"Frame" if thin else mat,at,(h-0.16)/2,width,h+0.24,width)
 		if not thin:
 			_box(f,mat,at,h+0.09,0.19,0.055,0.19)
+			_box(f,"SnowPost",at,h+0.1175,0.19,1.0,0.19)
 		if kind == 2:
 			_box(f,mat,at,-0.035,0.38,0.13,0.38)
 	if kind in [3,5]:
 		_box(f,mat,w/2,0.015,w,0.31,0.155)
 		_box(f,mat,w/2,h-0.06,w,0.12,0.16)
+		_box(f,"SnowRail",w/2,h,w,1.0,0.16)
+		_box(f,"SnowCoil",w/2,h+0.21,w,1.0,1.0)
+		_box(f,"SnowWire",w/2,h+0.21,w,1.0,1.0)
 		var pitch := (w-0.16)/12
 		for j in range(1,12):
 			_box(f,mat,0.08+j*pitch,h/2,pitch*0.52,h-0.18,0.105)
 		_box(f,"Zinc",0,h+0.22,0.023,0.45,0.023)
 		_box(f,"Zinc",w/2,h+0.21,w,0.009,0.009)
-		var p := Vector3(0,h+0.21,0.195)
-		for j in range(1,101):
-			var angle := TAU*j/20.0
-			var q := Vector3(w*j/100.0,h+0.21+0.195*sin(angle),0.195*cos(angle))
+		var p := Vector3(0,h+0.21,Snow.RADIUS)
+		for j in range(1,Snow.STEPS+1):
+			var angle := TAU*Snow.TWISTS*j/Snow.STEPS
+			var q := Vector3(w*j/Snow.STEPS,h+0.21+Snow.RADIUS*sin(angle),Snow.RADIUS*cos(angle))
 			_link(f,"Zinc",p,q,0.008)
 			p = q
 		return
@@ -161,6 +179,8 @@ func _panel(f: Transform3D, w: float, side: int, kind: int, prev: int, end: bool
 	if kind != 2:
 		_box(f,mat,w/2,(base-0.18)/2,w,base+0.18,0.2)
 		_box(f,mat,w/2,base-0.04,w,0.08,0.24)
+		_box(f,"SnowRail",w/2,base,w,1.0,0.24)
+	_box(f,"SnowRail",w/2,h+0.0225,w,1.0,0.04)
 	for y in [base+0.045,h]:
 		_box(f,"Frame",w/2,y,w,0.045,0.04)
 	var bend := Vector3(0,0.34,side*0.15)
@@ -180,6 +200,7 @@ func _panel(f: Transform3D, w: float, side: int, kind: int, prev: int, end: bool
 		_box(f,"Wire",w/2,base+(h-base)*j/rows,w-0.19,0.007,0.007,0.005)
 	for t in [0.43,0.88]:
 		_box(f,"Wire",w/2,h+bend.y*t,w-0.19,0.008,0.008,bend.z*t)
+		_box(f,"SnowWire",w/2,h+bend.y*t,w-0.19,1.0,1.0,bend.z*t)
 
 func _box(f: Transform3D, key: String, x: float, y: float, w: float, h: float, depth: float, z := 0.0) -> void:
 	_add(key,f*Transform3D(Basis.from_scale(Vector3(w,h,depth)),Vector3(x,y,z)))
@@ -197,15 +218,19 @@ func _flush() -> void:
 	for key in batches:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = BoxMesh.new()
+		var snow := snow_meshes.has(key)
+		mm.mesh = snow_meshes[key] if snow else BoxMesh.new()
 		mm.instance_count = batches[key].size()
 		for k in mm.instance_count:
 			mm.set_instance_transform(k,batches[key][k])
 		var node := MultiMeshInstance3D.new()
 		node.name = key
 		node.multimesh = mm
-		node.material_override = materials[key]
-		if key in ["Wire","Zinc"]:
+		node.material_override = snow_material if snow else materials[key]
+		if snow:
+			node.extra_cull_margin = 0.20
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if key in ["Wire","Zinc","SnowCoil","SnowWire"]:
 			node.visibility_range_end = 125
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node,true)

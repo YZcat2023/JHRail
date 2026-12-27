@@ -149,14 +149,15 @@ static func _patch(st: SurfaceTool, sky: TriangleMesh, box: AABB, pitch: float) 
 		triangles += 2
 		for j: int in [a,b,k,a,k,c]:
 			st.add_index(ids[j])
-	# Stitch each exposed edge back into its supporting surface.
+	# UV=0 anchors the perimeter just inside its supporting surface, even
+	# after contour smoothing. Only the upper rim follows the snow height.
 	var foot := {}
 	for k: int in rim:
 		foot[k] = count
 		count += 1
 		st.set_uv(Vector2.ZERO)
 		st.set_normal(normals[k])
-		st.add_vertex(points[k]-Vector3.UP*pitch*0.4)
+		st.add_vertex(points[k] - Vector3.UP * minf(0.006, pitch * 0.22))
 	for k: int in rim:
 		for j: int in rim[k]:
 			if j > k:
