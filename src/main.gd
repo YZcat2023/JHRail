@@ -1373,6 +1373,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T:
 				weather_model.time_scale = 0.0 if weather_model.time_scale > 0.0 else 1.0 / 3600.0
 				print("[ui] time_scale=", weather_model.time_scale)
+			KEY_G:
+				weather_model.toggle_season_demo()
+				get_viewport().set_input_as_handled()
 			KEY_BRACKETLEFT:
 				weather_model.cycle(-1)
 				print("[weather] → ", weather_model.type_name())

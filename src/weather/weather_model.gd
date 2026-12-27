@@ -100,6 +100,74 @@ var fog_burst: float = 0.0
 # --- 风向 ---
 var wind_azimuth_deg: float = 62.0
 
+# 负值为正常天气；片尾停在中雪，等下一次 G 重播或手动接管。
+const DEMO_END := 40.0
+var _demo_time := -1.0
+
+func toggle_season_demo() -> void:
+	if _demo_time >= 0.0 and _demo_time < DEMO_END:
+		_release_demo()
+		return
+	clear_manual()
+	set_season(Season.SPRING)
+	# 车顶薄霜也引用雪层厚度，不能继承上一轮的中雪或大雪档。
+	set_snow_thickness_level(0)
+	force(Type.PARTLY_CLOUDY, true)
+	fog_burst = 0.0
+	_demo_time = 0.0
+	_sample_season_demo()
+
+func _release_demo() -> void:
+	if _demo_time < 0.0:
+		return
+	_demo_time = -1.0
+	# 从当前画面回到该档预设，不硬切降水，也不残留手动覆盖。
+	from_params = current.duplicate()
+	blend = 0.0
+	_user_transition = true
+
+func _sample_season_demo() -> void:
+	var t := _demo_time
+	# 夏雨先增强、保持峰值两秒，再在秋季开始前收干。积水退得稍慢。
+	var rain := (0.12 * smoothstep(8.0, 8.5, t) + 0.88 * smoothstep(8.5, 16.0, t)) * (1.0 - smoothstep(18.0, 20.0, t))
+	var freeze := smoothstep(24.0, 28.0, t)
+	var snow := 0.12 * smoothstep(28.0, 28.5, t) + 0.38 * smoothstep(28.5, 35.0, t)
+	var winter := smoothstep(25.0, 31.0, t)
+	if t < 8.0:
+		season = Season.SPRING
+		target_type = Type.PARTLY_CLOUDY
+	elif t < 20.0:
+		season = Season.SUMMER
+		target_type = Type.RAIN
+	elif t < 28.0:
+		season = Season.AUTUMN
+		target_type = Type.PARTLY_CLOUDY
+	else:
+		season = Season.WINTER
+		target_type = Type.SNOW
+	current_type = target_type
+	var base := profile(Type.PARTLY_CLOUDY)
+	var target := profile(Type.SNOW if t >= 20.0 else Type.RAIN)
+	var mix_k := maxf(rain, winter)
+	for key in PARAM_KEYS:
+		current[key] = lerpf(float(base[key]), float(target[key]), mix_k)
+	current["rain"] = rain
+	current["snow"] = snow
+	current["cloud"] = maxf(rain, float(current["cloud"]))
+	if season == Season.AUTUMN:
+		current["temp"] = lerpf(15.0, 2.0, smoothstep(21.0, 27.0, t))
+	wetness = smoothstep(8.0, 15.0, t) * (1.0 - smoothstep(18.0, 23.0, t))
+	standing_water = smoothstep(10.0, 18.0, t) * (1.0 - smoothstep(18.0, 23.0, t))
+	frost = 0.16 * freeze * (1.0 - smoothstep(30.0, 36.0, t))
+	# 雪量与厚度分开：先铺开薄雪，再由小档 5 cm 增至中档 13 cm。
+	snow_cover = smoothstep(28.5, 35.0, t)
+	current["wet"] = wetness
+	current["standing"] = standing_water
+	current["snow_cover"] = snow_cover
+	if is_winter():
+		snow_thickness_meters = lerpf(SNOW_THICKNESS_METERS[0], SNOW_THICKNESS_METERS[1], smoothstep(32.0, DEMO_END, t))
+		snow_thickness_level = snow_thickness_level_from_m(snow_thickness_meters)
+
 func _init(p_seed: int = 1, start_hours: float = 10.0) -> void:
 	rng = RandomNumberGenerator.new()
 	rng.seed = p_seed
@@ -111,15 +179,18 @@ func profile(t: int) -> Dictionary:
 	return PROFILES[clampi(t, 0, TYPE_COUNT - 1)]
 
 func set_snow_thickness_level(level: int) -> void:
+	_release_demo()
 	snow_thickness_level = clampi(level, 0, 2)
 	snow_thickness_meters = float(SNOW_THICKNESS_METERS[snow_thickness_level])
 
 func set_snow_thickness_m(m: float) -> void:
+	_release_demo()
 	snow_thickness_meters = clampf(m, SNOW_THICKNESS_MIN_M, SNOW_THICKNESS_MAX_M)
 	snow_thickness_level = snow_thickness_level_from_m(snow_thickness_meters)
 
 ## 独立设置地表积雪覆盖 0..1；<0 恢复随天气自动。与降雪天气(snow_manual/weather_type)解耦。
 func set_snow_cover(v: float) -> void:
+	_release_demo()
 	if v < 0.0:
 		snow_cover_manual = -1.0
 		return
@@ -140,6 +211,7 @@ func snow_thickness_name() -> String:
 	return String(SNOW_THICKNESS_NAMES[snow_thickness_level_from_m(snow_thickness_meters)])
 
 func set_season(s: int) -> void:
+	_release_demo()
 	season = clampi(s, 0, 3)
 	if not is_winter():
 		# 非冬季禁止降雪与积雪：清掉手动积雪覆盖，避免切到夏季后屋顶仍白。
@@ -195,6 +267,7 @@ func _auto_frost(rain_v: float, snow_v: float, temp_v: float) -> float:
 	return f
 
 func snap_to(t: int) -> void:
+	_release_demo()
 	current_type = _season_adjusted_type(clampi(t, 0, TYPE_COUNT - 1))
 	target_type = current_type
 	blend = 1.0
@@ -230,6 +303,7 @@ func _clear_weather_overrides() -> void:
 	standing_water_manual = -1.0
 
 func force(t: int, immediate: bool = false, user_switch: bool = false) -> void:
+	_release_demo()
 	t = _season_adjusted_type(clampi(t, 0, TYPE_COUNT - 1))
 	if immediate:
 		if user_switch:
@@ -264,6 +338,7 @@ func set_time(h: float) -> void:
 	time_hours = fposmod(h, 24.0)
 
 func set_manual(key: String, value: float) -> void:
+	_release_demo()
 	# key: cloud / temp / fog / wind / frost / rain / snow / standing_water
 	# 除温度外 value < 0 表示恢复自动；温度直接传摄氏度（NAN 或 < -900 表示恢复自动）。
 	# 手动调整后让湿轨/水洼/积雪/霜等二次状态也进入“限时收尾”，避免调晴后还阴着/湿着很久。
@@ -305,6 +380,7 @@ func is_manual(key: String) -> bool:
 	return manual_value(key) >= 0.0
 
 func clear_manual_key(key: String) -> void:
+	_release_demo()
 	_start_fast_settle(MANUAL_SETTLE_SECONDS, 1.0 / MANUAL_SETTLE_SECONDS)
 	match key:
 		"fog": fog_manual = -1.0
@@ -317,6 +393,7 @@ func clear_manual_key(key: String) -> void:
 		"standing_water": standing_water_manual = -1.0
 
 func clear_manual() -> void:
+	_release_demo()
 	_start_fast_settle(MANUAL_SETTLE_SECONDS, 1.0 / MANUAL_SETTLE_SECONDS)
 	fog_manual = -1.0
 	wind_manual = -1.0
@@ -350,6 +427,11 @@ func update(dt: float) -> void:
 		return
 	if time_scale != 0.0:
 		set_time(time_hours + time_scale * dt)
+	if _demo_time >= 0.0:
+		if _demo_time < DEMO_END:
+			_demo_time = minf(_demo_time + dt, DEMO_END)
+			_sample_season_demo()
+		return
 	var fast_settle := fast_settle_time > 0.0
 	var settle_rate := fast_settle_rate if fast_settle else 0.0
 	if blend < 1.0:
@@ -536,7 +618,7 @@ func daylight(hour: float) -> float:
 	return clampf(sin((hour - 6.0) / 12.0 * PI) * 1.6, 0.0, 1.0)
 
 func is_thunderstorm_now() -> bool:
-	return float(current.get("rain", 0.0)) >= 0.995
+	return _demo_time < 0.0 and float(current.get("rain", 0.0)) >= 0.995
 
 func type_name(t: int = -1) -> String:
 	if t < 0 and is_thunderstorm_now():
