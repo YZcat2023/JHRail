@@ -91,7 +91,7 @@ var _menu_open := false
 var _menu_buttons: Dictionary = {}
 var _glass_fonts: JHRailHomeWidgets.Fonts
 signal lamp_changed(index: int, enabled: bool)
-var lamps := [true,true,true,false,false]
+var lamps := [false,false,false,false,false]
 var light_bank: Control
 var driver_sim: TrainSim
 var instruments: Control

@@ -80,7 +80,7 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 			# Tune the instance paint before the wetness system records its dry state.
 			for surface in mi.mesh.get_surface_count():
 				var paint := mi.get_active_material(surface) as StandardMaterial3D
-				if paint == null or not (paint.resource_name.begins_with("0809 外蒙皮") or paint.resource_name == "象牙白 · 飘带"):
+				if paint == null or not (paint.resource_name.begins_with("0809 外蒙皮") or paint.resource_name in ["象牙白 · 飘带", "SS1 灯座侧漆"]):
 					continue
 				paint = paint.duplicate() as StandardMaterial3D
 				paint.roughness = 0.36
@@ -399,9 +399,9 @@ func _add_default_headlights() -> void:
 		add_child(sl)
 		headlights.append(sl)
 
-## 车尾端的灯组（相对车头朝向 +Z 的那些 light_* 节点）只做暗红尾灯：
+## 标志灯只在灯位附近补光。
 ## 不能当第二组前照灯，否则它的 95m 光锥 + 体积雾散射会整片照到车尾后方（雨夜发雾时丁达尔光铺满追尾镜头）。
-func _add_tail_for_node(n: Node3D, tier: String) -> void:
+func _add_tail_for_node(n: Node3D, tier: String) -> OmniLight3D:
 	var cfg: Array = LIGHT_TIER_CONFIG.get(tier, LIGHT_TIER_CONFIG["l"])
 	var mod_scale := _light_scale_for(tier, float(cfg[0]))
 	# 尾灯只是灯位附近的小红色点光源：范围 1.8~2.4m、不投影、零体积散射，
@@ -419,21 +419,101 @@ func _add_tail_for_node(n: Node3D, tier: String) -> void:
 	tl.set_meta("tail_light", true)
 	add_child(tl)
 	tail_lights.append(tl)
+	return tl
 
 var cab_lamp := OmniLight3D.new()
 var lamp_groups := [[],[],[]]
+var lamp_state := [false, false, false, false, false]
+var marker_lenses: Array = []
+var _white_lenses: Array = []
+var _lamp_sign := 1
 
 func switch_lamp(index: int, enabled: bool) -> void:
+	if index < 0 or index >= lamp_state.size():
+		return
+	lamp_state[index] = enabled
 	if index == 4:
 		cab_lamp.visible = enabled
-	elif index >= 0 and index < 3:
+	elif index < 3:
 		for light in lamp_groups[index]:
 			light.visible = enabled
+		for lens in _white_lenses:
+			if lens.group == index:
+				lens.mat.emission_enabled = enabled and lens.sign == _lamp_sign
+		if index == 2:
+			for entry in marker_lenses:
+				var lit: bool = enabled and entry.rear_right
+				entry.mat.emission_enabled = lit
+				entry.light.visible = lit
+
+# 白灯的光束和灯面必须同步；内侧红玻璃熄灯时只有本色，绝不自发光。
+func _ss1_lens(red: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("590b09") if red else Color("bdc4c7")
+	mat.roughness = 0.22
+	mat.emission = Color("ff2919") if red else Color("fff1d6")
+	mat.emission_energy_multiplier = 2.4 if red else 2.0
+	return mat
+
+func _ss1_lights() -> void:
+	# 灯座下一排从外到内分别是白副灯、红标志灯。A/B 两端共用三个可换向光束。
+	var fronts := {}
+	for n: MeshInstance3D in model_root.find_children("light_*", "MeshInstance3D", true, false):
+		var nm := String(n.name)
+		var tr := _node_transform_in_train(n)
+		var end_sign := 1 if tr.origin.z < 0.0 else -1
+		var group := 0 if nm.begins_with("light_l_") else 1
+		var inner := group == 1 and nm.right(1) in ["2","3"]
+		var mat := _ss1_lens(inner)
+		if group == 0:
+			# 原模型的主灯是空筒；把弧面玻璃收在 1.226 模型单位的内孔里。
+			var lens := MeshInstance3D.new()
+			var glass := SphereMesh.new()
+			glass.radius = 1.22
+			glass.height = 2.44
+			glass.radial_segments = 48
+			glass.rings = 12
+			lens.mesh = glass
+			lens.scale = Vector3(1.0,1.0,0.072)
+			lens.position.z = 0.10
+			lens.material_override = mat
+			n.add_child(lens)
+		else:
+			n.set_surface_override_material(0, mat)
+		if inner:
+			var tail := _add_tail_for_node(n,"m")
+			marker_lenses.append({"mesh":n, "mat":mat, "light":tail, "rear_right":false})
+			continue
+		var slot := 0 if group == 0 else signi(roundi(tr.origin.x * 10.0))
+		var entry := {"node":n, "mat":mat, "group":group, "sign":end_sign, "slot":slot, "tr":tr}
+		_white_lenses.append(entry)
+		if end_sign == 1:
+			_add_spot_for_node(n, "l" if group == 0 else "m")
+			fronts[slot] = headlights.back()
+	for entry in _white_lenses:
+		entry.spot = fronts[entry.slot]
+	_aim_ss1_lights()
+
+func _aim_ss1_lights() -> void:
+	_lamp_sign = sim.travel_sign
+	for entry in _white_lenses:
+		if entry.sign == _lamp_sign:
+			var tr: Transform3D = entry.tr
+			entry.spot.transform = Transform3D(tr.basis.orthonormalized(), tr.origin)
+			entry.spot.name = "Headlight_" + String(entry.node.name).replace(" ", "_")
+	for entry in marker_lenses:
+		var pos: Vector3 = entry.light.position * _lamp_sign
+		entry.rear_right = pos.z > 0.0 and pos.x > 0.0
+		entry.light.set_meta("rear_right", entry.rear_right)
+	for i in 3:
+		switch_lamp(i,lamp_state[i])
 
 func _add_lights() -> void:
 	headlights.clear()
 	tail_lights.clear()
-	if model_loaded and model_root != null:
+	if model_loaded and model_info.get("model_path") == LOCO_SCENE_PATH:
+		_ss1_lights()
+	elif model_loaded and model_root != null:
 		for n in model_root.find_children("light_*", "Node3D", true, false):
 			var nm := String(n.name)
 			if not (nm.begins_with("light_s_") or nm.begins_with("light_m_") or nm.begins_with("light_l_")):
@@ -453,9 +533,10 @@ func _add_lights() -> void:
 	for spot in headlights:
 		var tier: String = spot.get_meta('light_tier')
 		lamp_groups[{'l':0,'m':1,'s':2}[tier]].append(spot)
-	lamp_groups[2].append_array(tail_lights)
+	if marker_lenses.is_empty():
+		lamp_groups[2].append_array(tail_lights)
 	for group in 3:
-		if not lamp_groups[group].is_empty(): continue
+		if not lamp_groups[group].is_empty() or (group == 2 and not marker_lenses.is_empty()): continue
 		for side in [-1,1]:
 			var lamp := SpotLight3D.new()
 			lamp.position = Vector3(side*1.0,2.3 if group!=0 else 3.7,-half-.1)
@@ -471,6 +552,8 @@ func _add_lights() -> void:
 	cab_lamp.light_color = Color('ffe6bc')
 	cab_lamp.visible = false
 	add_child(cab_lamp)
+	for i in lamp_state.size():
+		switch_lamp(i, lamp_state[i])
 
 # ---------------- 车窗雨滴（GLB window / SS1 窗框兜底） ----------------
 
@@ -1175,6 +1258,8 @@ func _sync_bogie_yaw() -> void:
 		n.rotation.y = float(b["rest_y"]) + delta
 
 func sync_to_track() -> void:
+	if not _white_lenses.is_empty() and sim.travel_sign != _lamp_sign:
+		_aim_ss1_lights()
 	if track == null or sim == null:
 		return
 	# self 的原点始终是第一辆可动车辆（韶山1型机车）的中心。

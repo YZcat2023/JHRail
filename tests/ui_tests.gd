@@ -936,7 +936,7 @@ func _test_camera_orbit_interior(main) -> void:
 	var parts: Dictionary = node.model_info.get("plugin_parts", {})
 	ok(int(parts.get("bogey", 0)) == 2 and int(parts.get("wheel", 0)) == 6 and int(parts.get("wiper", 0)) == 4 and int(parts.get("pantograph", 0)) == 2, "插件节点齐全: bogey=2 wheel=6 wiper=4 pantograph=2 (%s)" % str(parts))
 	ok(int(parts.get("light_l", 0)) == 2 and int(parts.get("light_m", 0)) == 8 and int(parts.get("light_s", 0)) == 0, "三档灯命名统计: light_l=2 light_m=8 light_s=0")
-	ok(node.headlights.size() == 5 and node.tail_lights.size() == 5, "按 light_l/light_m 节点区分前照灯 5 盏与车尾尾灯 5 盏 (前 %d / 尾 %d)" % [node.headlights.size(), node.tail_lights.size()])
+	ok(node.headlights.size() == 3 and node.tail_lights.size() == 4, "前端大灯 + 外侧副灯共 3 盏前照灯，内侧 4 盏红标志灯 (前 %d / 红 %d)" % [node.headlights.size(), node.tail_lights.size()])
 	var tier_counts := {}
 	var light_pos_ok := true
 	var light_dir_ok := true
@@ -958,9 +958,10 @@ func _test_camera_orbit_interior(main) -> void:
 		# 两者都取相对列车节点的局部变换比较（spot 是 train_node 的子节点，tr 也是列车局部坐标）
 		if (-spot.transform.basis.z.normalized()).dot(-tr.basis.z.normalized()) < 0.99:
 			light_dir_ok = false
-	ok(int(tier_counts.get("l", 0)) == 1 and int(tier_counts.get("m", 0)) == 4 and light_scale_ok, "前照灯档位倍率生效：大灯 1 盏 1.0 / 中灯 4 盏 0.55")
+	ok(int(tier_counts.get("l", 0)) == 1 and int(tier_counts.get("m", 0)) == 2 and light_scale_ok, "前照灯档位倍率生效：大灯 1 盏 1.0 / 外侧副灯 2 盏 0.55")
 	ok(light_pos_ok and light_dir_ok, "每盏前照灯位置与命名灯节点重合、朝向沿节点 -Z")
 	var tail_ok := true
+	var rear_right_count := 0
 	for tl in node.tail_lights:
 		var light := tl as Light3D
 		if light == null or not light.has_meta("tail_light"):
@@ -972,12 +973,14 @@ func _test_camera_orbit_interior(main) -> void:
 			tail_ok = false
 			continue
 		var ttr: Transform3D = node._node_transform_in_train(tn)
-		# 尾灯朝向车尾（+Z），且不带体积散射、不投影
-		if (-ttr.basis.z).normalized().z <= 0.99 or light.position.distance_to(ttr.origin) > 0.02:
+		if light.position.distance_to(ttr.origin) > 0.02:
 			tail_ok = false
 		if light.light_volumetric_fog_energy > 0.001 or light.light_energy > 1.0 or light.shadow_enabled:
 			tail_ok = false
-	ok(tail_ok, "车尾灯组只做暗红点光：朝向车尾 +Z、无体积散射、不投影、低能量")
+		if bool(light.get_meta("rear_right", false)):
+			rear_right_count += 1
+	ok(tail_ok and rear_right_count == 1, "红标志灯只做暗红点光：无体积散射、不投影、低能量，且只有尾端右侧一盏标为 rear_right")
+	ok(node.marker_lenses.size() == 4, "内侧 4 盏小灯换成暗红标志灯玻璃 (%d)" % node.marker_lenses.size())
 	var panto_mesh := node.model_root.find_child("pantograph_A", true, false) as MeshInstance3D
 	ok(panto_mesh != null and panto_mesh.visible and panto_mesh.mesh != null, "受电弓插件节点未被旧过滤规则误删且可见")
 	var wheel_node := node.model_root.find_child("wheel_01", true, false) as Node3D
