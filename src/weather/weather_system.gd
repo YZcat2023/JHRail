@@ -247,6 +247,13 @@ func _build() -> void:
 	_apply()
 
 func _build_clouds3() -> void:
+	# 手机端不建体积云：SunshineClouds3 走 RenderingDevice 计算着色器，
+	# Adreno 上传给 compute 的纹理缺 TEXTURE_USAGE_STORAGE_BIT 时 uniform_set 返回 null，
+	# 接着 compute_list_bind_uniform_set(null) 直接 SIGSEGV（K60 / Adreno 740 上实测必崩，启动后约 24 s）。
+	# 手机天空退回 JHRail 自己的程序化天空 / 晨昏天空，云量只体现在天空色调与雾上。
+	if mobile_clouds:
+		print("[天气] 手机端跳过体积云（SunshineClouds3 compute 在 Adreno 上必崩）")
+		return
 	# 第三方 SunshineClouds3（MIT，https://github.com/Bonkahe/SunshineClouds3，addons/SunshineClouds3）。
 	# 它在 Godot 4.8 Forward+ 里以 CompositorEffect（计算着色器）跑体积云与大气；默认参数取自上游客厅 demo。
 	clouds3 = SunshineClouds3.new()
