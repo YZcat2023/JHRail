@@ -3,7 +3,7 @@ extends Node3D
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
 const QUALITY_PRESETS := {
-	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": false, "volfog": false, "grass": "low", "farmland": "low", "lod": 300.0, "shadow": "low", "texture": "low"},
+	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": true, "volfog": false, "grass": "low", "farmland": "low", "lod": 250.0, "shadow": "low", "texture": "low"},
 	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "lod": 470.0, "shadow": "medium", "texture": "medium"},
 	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "lod": 620.0, "shadow": "high", "texture": "high"},
 	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "lod": 760.0, "shadow": "high", "texture": "high"},
@@ -209,36 +209,36 @@ func _parse_args() -> void:
 	time_scale_override = float(args.get("time-scale", "-1"))
 	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "solo"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
-	grass_preset = String(args.get("grass", str(_prefs.get("grass_preset", GrassField.DEFAULT_QUALITY)))).to_lower()
+	grass_preset = String(args.get("grass", str(_prefs.get("grass_preset", "low")))).to_lower()
 	traffic_count = int(args.get("traffic", "34"))
 	if args.has("no-traffic"):
 		traffic_count = 0
 	pedestrians_enabled = not args.has("no-pedestrians")
 	if not GrassField.QUALITIES.has(grass_preset):
 		grass_preset = GrassField.DEFAULT_QUALITY
-	farmland_quality = String(args.get("farmland", str(_prefs.get("farmland_quality", "medium")))).to_lower()
+	farmland_quality = String(args.get("farmland", str(_prefs.get("farmland_quality", "low")))).to_lower()
 	if not FarmlandField.QUALITIES.has(farmland_quality):
 		farmland_quality = "medium"
 	demo_no_farmland = args.has("no-farmland")
 	demo_house_density = float(args.get("house-density", "-1"))
 	demo_fence = args.has("fence")
 	# 画质设置（设置页可调，改动即时生效并保存）
-	aa_mode = String(_prefs.get("quality_aa", "msaa4")).to_lower()
+	aa_mode = String(_prefs.get("quality_aa", "off")).to_lower()
 	if not QUALITY_AA_MODES.has(aa_mode):
-		aa_mode = "msaa4"
-	render_scale = clampf(float(_prefs.get("render_scale", 1.0)), 0.5, 1.0)
-	quality_post_ssao = bool(_prefs.get("post_ssao", true))
-	quality_post_ssr = bool(_prefs.get("post_ssr", true))
+		aa_mode = "off"
+	render_scale = clampf(float(_prefs.get("render_scale", 0.67)), 0.5, 1.0)
+	quality_post_ssao = bool(_prefs.get("post_ssao", false))
+	quality_post_ssr = bool(_prefs.get("post_ssr", false))
 	quality_post_glow = bool(_prefs.get("post_glow", true))
-	quality_post_volfog = bool(_prefs.get("post_volfog", true))
-	shadow_quality = String(_prefs.get("shadow_quality", "medium")).to_lower()
+	quality_post_volfog = bool(_prefs.get("post_volfog", false))
+	shadow_quality = String(_prefs.get("shadow_quality", "low")).to_lower()
 	if not SHADOW_TIERS.has(shadow_quality):
-		shadow_quality = "medium"
-	texture_quality = String(_prefs.get("texture_quality", "medium")).to_lower()
+		shadow_quality = "low"
+	texture_quality = String(_prefs.get("texture_quality", "low")).to_lower()
 	if not TEXTURE_TIERS.has(texture_quality):
-		texture_quality = "medium"
-	object_load_distance = clampf(float(_prefs.get("object_load_distance", 470.0)), 220.0, 900.0)
-	quality_preset = String(_prefs.get("quality_preset", "medium"))
+		texture_quality = "low"
+	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
+	quality_preset = String(_prefs.get("quality_preset", "low"))
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
 		quality_preset = "custom"
 
@@ -1538,7 +1538,7 @@ func _update_emergency_latch(dt: float) -> void:
 			_emergency_moved = false
 			if hud != null:
 				hud.show_toast("列车已停稳，紧急制动自动缓解", "success")
-	train_sim.emergency = _emergency_latched
+	train_sim.emergency = _emergency_latched or train_sim.stopped_at_terminal
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
