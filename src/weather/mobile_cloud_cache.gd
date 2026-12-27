@@ -1,6 +1,7 @@
 extends SubViewport
 ## 上半球缓存：白天存云量/受光量；晨昏存共用桌面配色算出的 HDR 天空。
-const UPDATE_INTERVAL := 0.5
+## 云缓存刷新间隔：6 Hz（用户 2026-12-28 定，快了费 GPU、慢了拖影。）
+const UPDATE_INTERVAL := 1.0 / 6.0
 const TILE_METERS := 10000.0
 const CLEAR := 0.04
 
@@ -23,6 +24,16 @@ func _init() -> void:
 	volume_material.set_shader_parameter("shape_tex", preload("res://addons/SunshineClouds3/Compute/NoiseTextures/NoiseComposite.res"))
 	quad.material = volume_material
 	add_child(quad)
+	# 晨昏的火烧云（twilight_light.gdshaderinc 里的 dawn 配色）靠 veil_noise 驱动。
+	# 桌面路径在 _build_desktop_sky() 里设这张噪声，手机路径不跑那个函数，
+	# 之前没设就导致 veil/fire 全为 0，只剩琥珀黄。现在自己建一张。
+	var veil_noise := FastNoiseLite.new()
+	veil_noise.frequency = 0.025
+	veil_noise.fractal_octaves = 5
+	var veil := NoiseTexture2D.new()
+	veil.seamless = true
+	veil.noise = veil_noise
+	volume_material.set_shader_parameter("veil_noise", veil)
 	sky_material.shader = preload("res://src/weather/cloud_dome.gdshader")
 	sky_material.set_shader_parameter("cloud_map", get_texture())
 
