@@ -749,6 +749,18 @@ func _apply() -> void:
 	hor = hor.lerp(Color(0.045, 0.050, 0.058).lerp(Color(0.80, 0.82, 0.84), day), fog_k * 0.65)
 	var storm := clampf((rain - 0.5) * 1.6, 0.0, 1.0)
 	var dim := 1.0 - storm * 0.18
+	# 同一太阳高度，日落的散射天光比直射光多留一会儿。雾和背日面共用冷色，
+	# 金橙色只在着色器中沿太阳方向添加，不把整圈地平线染红。
+	var evening := hour >= 12.0
+	var dusk_mix := 0.0
+	if evening:
+		dusk_mix = smoothstep(-0.25, -0.16, sin_elev) * (1.0 - smoothstep(0.25, 0.48, sin_elev))
+	var skylight := smoothstep(-0.21, 0.10, sin_elev)
+	if dusk_mix > 0.0:
+		var dusk_sky := Color(0.23, 0.36, 0.55).lerp(Color(0.34, 0.39, 0.46), gray_k)
+		var dusk_haze := Color(0.62, 0.65, 0.70).lerp(Color(0.56, 0.59, 0.64), gray_k)
+		top = top.lerp(night_top.lerp(dusk_sky, skylight), dusk_mix)
+		hor = hor.lerp(night_hor.lerp(dusk_haze, skylight), dusk_mix)
 	top *= dim
 	hor *= dim
 	var fog_col := hor.lerp(Color(0.75, 0.78, 0.82), 0.35 * day)
@@ -815,6 +827,13 @@ func _apply() -> void:
 	sky_twilight_mat.set_shader_parameter("sun_direction", sun_dir)
 	sky_twilight_mat.set_shader_parameter("sun_glow_color", Color(1.0, 0.56, 0.22).lerp(Color(1.0, 0.40, 0.12), 1.0 - day))
 	sky_twilight_mat.set_shader_parameter("anti_glow_color", Color(0.82, 0.33, 0.40).lerp(Color(0.66, 0.32, 0.52), 1.0 - day))
+	sky_twilight_mat.set_shader_parameter("evening", evening)
+	if evening:
+		# 在切入阴天灰幕之前收掉霞光与薄云；薄云按实际云量淡入。
+		var clear_sky := 1.0 - smoothstep(0.02, 0.45, gray_k)
+		warm_weight = smoothstep(-0.18, -0.01, sin_elev) * (1.0 - smoothstep(0.10, 0.46, sin_elev))
+		warm_weight *= clear_sky
+		sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud))
 	sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
 	sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
 	sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
@@ -855,8 +874,12 @@ func _apply() -> void:
 	var fill_col := Color(0.10, 0.14, 0.26).lerp(Color(0.52, 0.64, 0.86), day)
 	fill_col = fill_col.lerp(Color(0.52, 0.55, 0.60), ov_k * 0.5 * day)
 	fill_col = fill_col.lerp(Color(0.96, 0.58, 0.42), low * 0.35 * (1.0 - overcast_k) * (1.0 - day))
+	var dusk_fill := dusk_mix * skylight
+	fill_col = fill_col.lerp(Color(0.56, 0.60, 0.68), dusk_fill)
 	env.ambient_light_color = fill_col.lerp(Color(0.80, 0.86, 1.0), flash)
-	env.ambient_light_energy = lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15) + day * overcast_k * 0.22 + day * precip_k * 0.12 + day * snow * 0.06 + flash * 2.2
+	env.ambient_light_energy = (lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
+		+ day * overcast_k * 0.22 + day * precip_k * 0.12 + day * snow * 0.06
+		+ flash * 2.2 + dusk_fill * 0.16)
 	env.ambient_light_sky_contribution = clampf(lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day, 0.0, 1.0)
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。

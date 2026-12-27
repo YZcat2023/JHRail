@@ -5,6 +5,8 @@ uniform vec3 horizon_color : source_color = vec3(0.90, 0.58, 0.40);
 uniform vec3 ground_horizon_color : source_color = vec3(0.20, 0.16, 0.15);
 uniform vec3 ground_bottom_color : source_color = vec3(0.03, 0.03, 0.035);
 uniform vec3 sun_direction = vec3(0.0, 0.1, -1.0);
+uniform bool evening = false;
+uniform float evening_clouds = 1.0;
 uniform vec3 sun_glow_color : source_color = vec3(1.0, 0.55, 0.22);
 uniform vec3 anti_glow_color : source_color = vec3(0.68, 0.28, 0.43);
 uniform float warm_strength : hint_range(0.0, 1.5) = 0.8;
@@ -49,6 +51,13 @@ vec3 veil_light(vec3 sky_col, vec3 dir, float facing, float fire) {
 	float opacity = smoothstep(edge - 0.055, edge + 0.12, mass);
 	float shade = smoothstep(edge + 0.05, edge + 0.24, mass);
 	float haze = smoothstep(0.015, 0.18, dir.y);
+	if (evening) {
+		// Cool, shaded cloud bases; only thin edges facing the setting sun catch amber light.
+		vec3 base = mix(zenith_color, horizon_color, 0.28) * (0.86 - 0.46 * shade);
+		float rim = (1.0 - smoothstep(edge, edge + 0.15, mass)) * facing * warm_strength;
+		vec3 lit_edge = base + vec3(0.86, 0.40, 0.065) * rim;
+		return mix(sky_col, lit_edge, opacity * haze * veil_weight * evening_clouds * 0.88);
+	}
 	vec3 lit = mix(anti_glow_color, sun_glow_color, 0.28 + 0.72 * facing);
 	vec3 shadow = mix(zenith_color, anti_glow_color, 0.27);
 	vec3 cloud = mix(lit * (0.9 + facing * 0.28), shadow, shade);
@@ -84,23 +93,32 @@ void sky() {
 	float broad = pow(sun_cos, 6.0);
 	float mid = pow(sun_cos, 24.0);
 	float core = pow(sun_cos, 140.0);
-	float near_horizon = 0.25 + 0.75 * band;
-	col += sun_glow_color * ((broad * 0.16 + mid * 0.22 + core * 0.42) * near_horizon * glow_strength * warm_strength);
+	if (evening) {
+		float facing = sqrt(broad);
+		float arc = exp(-hy * 3.7) * facing;
+		col = mix(col, vec3(1.0, 0.42, 0.055), arc * warm_strength);
+		col += (vec3(1.15, 0.52, 0.14) * (mid * 0.4 + core * 0.65)
+			+ vec3(5.0, 3.4, 1.6) * smoothstep(0.99988, 0.99996, sun_cos)) * warm_strength;
+		col = veil_light(col, dir, facing, 0.0);
+	} else {
+		float near_horizon = 0.25 + 0.75 * band;
+		col += sun_glow_color * ((broad * 0.16 + mid * 0.22 + core * 0.42) * near_horizon * glow_strength * warm_strength);
 
-	vec2 sh = normalize(sd.xz + vec2(1e-5));
-	vec2 dh = normalize(dir.xz + vec2(1e-5));
-	float anti = clamp(dot(dh, -sh) * 0.5 + 0.5, 0.0, 1.0);
-	float anti_lobe = smoothstep(0.25, 0.95, anti);
-	col += anti_glow_color * anti_lobe * band * anti_strength * warm_strength;
-	float fire = veil_weight * smoothstep(0.35, 0.72, warm_strength);
-	vec3 dusk = mix(vec3(0.021, 0.014, 0.088), vec3(0.9, 0.072, 0.002),
-		exp(-hy * 8.5) * (0.48 + 0.52 * broad));
-	if (veil_style == 1) {
-		dusk = mix(vec3(0.009, 0.039, 0.15), vec3(0.99, 0.49, 0.05), exp(-hy * 7.0) * (0.25 + 0.75 * broad));
+		vec2 sh = normalize(sd.xz + vec2(1e-5));
+		vec2 dh = normalize(dir.xz + vec2(1e-5));
+		float anti = clamp(dot(dh, -sh) * 0.5 + 0.5, 0.0, 1.0);
+		float anti_lobe = smoothstep(0.25, 0.95, anti);
+		col += anti_glow_color * anti_lobe * band * anti_strength * warm_strength;
+		float fire = veil_weight * smoothstep(0.35, 0.72, warm_strength);
+		vec3 dawn = mix(vec3(0.021, 0.014, 0.088), vec3(0.9, 0.072, 0.002),
+			exp(-hy * 8.5) * (0.48 + 0.52 * broad));
+		if (veil_style == 1) {
+			dawn = mix(vec3(0.009, 0.039, 0.15), vec3(0.99, 0.49, 0.05), exp(-hy * 7.0) * (0.25 + 0.75 * broad));
+		}
+		dawn += vec3(1.5, 0.31, 0.006) * core + vec3(2.5, 1.4, 0.05) * pow(sun_cos, 830.0);
+		dawn += vec3(6.0, 5.0, 2.0) * smoothstep(0.99988, 0.99996, sun_cos);
+		col = veil_light(mix(col, dawn, fire), dir, broad, fire);
 	}
-	dusk += vec3(1.5, 0.31, 0.006) * core + vec3(2.5, 1.4, 0.05) * pow(sun_cos, 830.0);
-	dusk += vec3(6.0, 5.0, 2.0) * smoothstep(0.99988, 0.99996, sun_cos);
-	col = veil_light(mix(col, dusk, fire), dir, broad, fire);
 
 	float underground = clamp(-y / 0.16, 0.0, 1.0);
 	vec3 ground = mix(ground_horizon_color, ground_bottom_color, smoothstep(0.0, 1.0, underground));
