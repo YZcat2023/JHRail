@@ -16,7 +16,7 @@ signal theme_refreshed
 signal home_page_requested(page_id: String)
 signal plugin_window_requested
 
-const PAGE_ORDER := ["routes", "signals", "vehicles", "diagram"]
+const PAGE_ORDER := ["routes", "vehicles", "diagram"]
 const PAGE_META := {
 	"routes": ["任务", "menu"], "signals": ["信号", "network"],
 	"vehicles": ["编组", "train"], "diagram": ["运行图", "route"],
@@ -90,6 +90,10 @@ var distance_label: Label
 var traction_label: Label
 var drive_touch_panel: PanelContainer
 var touch_toggle_button: JHRailHomeWidgets.GlassButton
+var _hover_hint: JHRailHomeWidgets.GlassPanel
+var _hover_text: Label
+var _hover_delay: Timer
+var _hover_target: Control
 var touch_actions: Dictionary = {}
 
 
@@ -1150,12 +1154,8 @@ func _build_overlay() -> void:
 		nav.add_child(b)
 		nav_buttons[id] = b
 	nav.add_spacer(false)
-	var touch_label := _make_glass_label("触屏", 17, Color("a7eaff"), true)
-	touch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	nav.add_child(touch_label)
 	touch_toggle_button = _glass_button("", 196)
 	touch_toggle_button.name = "TouchDriveToggle"
-	touch_toggle_button.tooltip_text = "显示或隐藏全部触屏驾驶面板和折叠按钮"
 	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)
 	nav.add_child(touch_toggle_button)
 	var reset := _glass_button("重新开始", 196)
@@ -1212,6 +1212,52 @@ func _build_overlay() -> void:
 	plugins_extra_slot.add_theme_constant_override("separation", 8)
 	overlay_decor_slot.add_child(plugins_extra_slot)
 	_register_slot("plugins_extra", plugins_extra_slot)
+	_build_hover_hint()
+
+func _build_hover_hint() -> void:
+	_hover_hint = _glass_card(JHRailHome.LOOK_SMALL, 15, 10)
+	_hover_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_hint.z_index = 30
+	_hover_hint.hide()
+	overlay.add_child(_hover_hint)
+	_hover_text = _make_glass_label("", 16, Color.WHITE)
+	_hover_hint.add_child(_hover_text)
+	_hover_delay = Timer.new()
+	_hover_delay.one_shot = true
+	_hover_delay.wait_time = 0.45
+	_hover_delay.timeout.connect(_show_hover_hint)
+	overlay.add_child(_hover_delay)
+	_bind_hover_hint(touch_toggle_button, "显示或隐藏全部触屏驾驶面板和折叠按钮")
+	for button in [train_diagram.zoom_in_button, train_diagram.zoom_out_button, train_diagram.zoom_reset_button]:
+		_bind_hover_hint(button, button.tooltip_text)
+
+func _bind_hover_hint(button: Button, tip: String) -> void:
+	# 在原画布内绘制，玻璃材质才能采样下层画面。
+	button.tooltip_text = ""
+	button.mouse_entered.connect(func():
+		_hover_target = button
+		_hover_text.text = tip
+		_hover_delay.start()
+	)
+	button.mouse_exited.connect(_dismiss_hover_hint)
+	button.button_down.connect(_dismiss_hover_hint)
+	button.visibility_changed.connect(_dismiss_hover_hint)
+
+func _dismiss_hover_hint() -> void:
+	_hover_delay.stop()
+	_hover_target = null
+	_hover_hint.hide()
+
+func _show_hover_hint() -> void:
+	if not is_instance_valid(_hover_target) or not _hover_target.is_visible_in_tree():
+		return
+	_hover_hint.show()
+	_hover_hint.reset_size()
+	var pos := overlay.get_local_mouse_position() + Vector2(16, 22)
+	var limit := overlay.size - _hover_hint.size - Vector2(12, 12)
+	if pos.y > limit.y:
+		pos.y -= _hover_hint.size.y + 36
+	_hover_hint.position = pos.clamp(Vector2(12, 12), limit)
 
 func _set_page(page_id: String, emit_event: bool) -> void:
 	if page_id == "plugins":
@@ -1220,6 +1266,7 @@ func _set_page(page_id: String, emit_event: bool) -> void:
 	current_page = page_id if pages.has(page_id) else "routes"
 	for id in pages:
 		pages[id].visible = id == current_page
+	for id in nav_buttons:
 		var button: JHRailHomeWidgets.GlassButton = nav_buttons[id]
 		button.set_pressed_no_signal(id == current_page)
 		button.set_active(id == current_page)

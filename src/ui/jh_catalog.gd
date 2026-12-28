@@ -6,7 +6,7 @@ const ROUTES := [
 	{
 		"id": "jinghu_2000", "climate_region": "north_china",
 		"code": "JH-2000",
-		"name": "京沪·千禧试验线",
+		"name": "JHRail环线",
 		"year": "2000.12",
 		"seed": 20261215,
 		"accent": "vermillion",

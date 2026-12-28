@@ -74,7 +74,7 @@ var _fallback_bindings: JHRailKeyBindings
 var _recent_short := "SS1"
 var _recent_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
 var _recent_number := "559次"
-var _recent_route_name := "京沪·千禧试验线"
+var _recent_route_name := "JHRail环线"
 
 func setup(p_main = null) -> void:
 	main_ref = p_main
@@ -350,7 +350,7 @@ func _build_ui() -> void:
 	code_row.add_child(dock_enter)
 	dock_meta = _make_label("559次 · 韶山1型电力机车", 13, COL_MUTED)
 	dock_v.add_child(dock_meta)
-	dock_route = _make_label("京沪·千禧试验线", 13, COL_TEXT)
+	dock_route = _make_label("JHRail环线", 13, COL_TEXT)
 	dock_v.add_child(dock_route)
 
 func _on_viewport_size_changed() -> void:
@@ -677,7 +677,7 @@ func _collect_recent_consist() -> void:
 	var actual_short := "SS1"
 	var actual_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
 	var actual_number := "559次"
-	var route_name := "京沪·千禧试验线"
+	var route_name := "JHRail环线"
 	if main_ref != null:
 		if main_ref.train_node != null:
 			var mi: Dictionary = main_ref.train_node.model_info

@@ -239,7 +239,7 @@ func _test_hud_and_mods() -> void:
 	tasks.queue_free()
 
 	print("\n[signal_ui] 信号页、常驻卡片与事件转发")
-	ok(hud.pages.has("signals") and hud.nav_buttons.has("signals") and hud.signal_widget != null and hud.signal_panel != null, "设置中心包含信号页、侧栏入口、HUD 信号卡与信号面板")
+	ok(not hud.nav_buttons.has("signals") and hud.signal_widget != null and hud.signal_panel != null, "侧栏移除信号入口，驾驶信号与调试接口仍可用")
 	ok(hud.get_ui_control("signal_widget") == hud.signal_widget and hud.get_ui_control("signal_panel") == hud.signal_panel, "信号卡与信号面板注册为可查询控件")
 	var sig_occ: Array = []
 	var sig_fault: Array = []

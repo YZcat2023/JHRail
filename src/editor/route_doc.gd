@@ -28,7 +28,7 @@ var climate_region := Calendar.BASE
 var latitude: Variant = null
 var longitude: Variant = null
 var code := "JH-2000"
-var name := "京沪·千禧试验线"
+var name := "JHRail环线"
 var tagline := "新世纪的第一班电力客车"
 var year := "2000.12"
 var accent := "vermilion"
@@ -269,7 +269,7 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	return doc
 
 static func default_catalog_route() -> Dictionary:
-	return {"id": "jinghu_2000", "climate_region": "north_china", "code": "JH-2000", "name": "京沪·千禧试验线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
+	return {"id": "jinghu_2000", "climate_region": "north_china", "code": "JH-2000", "name": "JHRail环线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
 
 func build_track(p_track: TrackPath) -> void:
 	if control_points.size() < 3:
@@ -352,6 +352,8 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	doc.read_coordinates(d if d.has("latitude") or d.has("longitude") else preset)
 	doc.code = String(d.get("code", doc.code)).to_upper()
 	doc.name = String(d.get("name", doc.name))
+	if doc.route_id == "jinghu_2000" and doc.name == "京沪·千禧试验线":
+		doc.name = String(preset.name)
 	doc.tagline = String(d.get("tagline", doc.tagline))
 	doc.year = String(d.get("year", doc.year))
 	doc.accent = normalize_accent(String(d.get("accent", doc.accent)))
