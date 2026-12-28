@@ -27,6 +27,7 @@ func _initialize() -> void:
 	print("==== JHRail tests ====")
 	_test_track()
 	_test_terrain()
+	_test_camera_ground()
 	_test_slope_protection()
 	_test_train()
 	_test_vehicle_plugins()
@@ -483,6 +484,58 @@ func _test_track() -> void:
 	var k1 := a.curvature_at(60.0)
 	var k2 := a.curvature_at(70.0)
 	ok(absf(k0 - k1) > 1e-5 or absf(k1 - k2) > 1e-5, "曲率随里程连续变化 (非固定半径块)")
+
+func _test_camera_ground() -> void:
+	print("\n[camera] 机位不许落到地表以下（隧道洞身除外）")
+	var rig := CameraRig.new()
+	rig.ground_height = func(_x: float, _z: float) -> float: return 10.0
+	# 平地 10 m：环绕机位若扎进地表，必须沿视线退回到地表以上
+	var low: Vector3 = rig._clear_of_ground(Vector3(0.0, 12.0, 0.0), Vector3(0.0, -8.0, 30.0))
+	ok(low.y >= 10.0 + CameraRig.GROUND_CLEARANCE - 0.001 and low.z < 29.0, "环绕机位扎进地表时沿视线退回地表以上 (y=%.2f, z=%.2f)" % [low.y, low.z])
+	var high: Vector3 = rig._clear_of_ground(Vector3(0.0, 12.0, 0.0), Vector3(0.0, 20.0, 30.0))
+	ok(high.is_equal_approx(Vector3(0.0, 20.0, 30.0)), "未扎进地表的环绕机位原样保留")
+	# 其它视角的兜底：机位在地表以下就抬回地表以上
+	var lifted: Vector3 = rig._ground_clamped_pos(Vector3(0.0, 2.0, -20.0))
+	ok(lifted.y >= 10.0 + CameraRig.GROUND_CLEARANCE - 0.001, "任意视角落到地表以下都被抬回 (y=%.2f)" % lifted.y)
+	# 隧道洞身：地表其实是洞顶，不能把机位顶到洞顶之上
+	rig.ground_open = func(_x: float, _z: float) -> bool: return true
+	var in_tunnel: Vector3 = rig._ground_clamped_pos(Vector3(0.0, 2.0, -20.0))
+	ok(approx(in_tunnel.y, 2.0, 0.001), "隧道洞身内不把机位顶到洞顶之上 (y=%.2f)" % in_tunnel.y)
+	rig.ground_open = Callable()
+	# 自由视角：切进来时若在地表以下，贴回离地 1.2 m
+	rig.mode = CameraRig.Mode.FREE
+	rig.free_pos = Vector3(0.0, -3.0, 0.0)
+	rig.free_fov = CameraRig.BASE_FOV
+	rig.free_yaw = 0.0
+	rig.free_pitch = 0.0
+	rig.free_agl = 6.0
+	rig._clamp_free_height()
+	ok(rig.free_pos.y >= 10.0 + CameraRig.FREE_MIN_AGL - 0.001, "自由视角机位贴回地表以上 1.2 m (y=%.2f)" % rig.free_pos.y)
+	# 真实地形：沿整条线路铺一圈环绕机位，逐个核对都不在地表以下
+	var track := TrackPath.new()
+	track.generate(20261215)
+	var field := TerrainField.new()
+	field.build(track, 8801)
+	var probe := CameraRig.new()
+	probe.ground_height = Callable(field, "height_at")
+	probe.ground_open = func(x: float, z: float) -> bool:
+		return field.is_in_tunnel_sector(x, z, 0.0, TerrainField.TUNNEL_WALL_HALF)
+	var worst := 0.0
+	var checked := 0
+	for i in 16:
+		var s := track.length * float(i) / 16.0
+		var anchor := track.point_at(s, 0.0, 2.0)
+		for pitch in [-0.25, -0.1, 0.0, 0.3]:
+			for dist in [8.0, 40.0, 120.0]:
+				for yaw in [0.0, 1.6, 3.2, 4.8]:
+					var cp: float = cos(pitch)
+					var want: Vector3 = anchor + Vector3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp) * dist
+					var got: Vector3 = probe._clear_of_ground(anchor, want)
+					var floor_y: float = probe._ground_floor(got.x, got.z)
+					if floor_y > -1.0e9:
+						worst = maxf(worst, floor_y - got.y)
+						checked += 1
+	ok(checked > 500 and worst <= 0.02, "真实地形 %d 个环绕机位全部停在地表以上 (最大越界 %.3f m)" % [checked, worst])
 
 func _test_terrain() -> void:
 	print("\n[terrain] 1 km × 1 km 随机平缓起伏 + 约束整平 + 中档法线")

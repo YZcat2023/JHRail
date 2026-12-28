@@ -4,6 +4,8 @@ extends Node3D
 ## - 环绕视角（默认）：点击任意一节车即以其为轴心，左键拖动自由旋转、滚轮缩放；在车上长按 1.2 秒，或不断拉近到相机贴近/切入车体时，自动进入该车车内。
 ## - 自由视角：在空白处连续点击 4 下进入；相机脱离列车停在原地，左键拖动环顾、滚轮缩放视野，点击任意车体即可重新追随该车回到环绕视角。
 ## - 车内视角：极简程序化内饰（见 VehicleInterior），拖动环顾、滚轮缩放视野，右键 / Esc 返回环绕视角。
+## - 防穿地（2026-12-28）：任何视角算出来的机位都不许落到地表以下；隧道洞身里的地表其实是洞顶，
+##   下方是空腔，这种位置不做抬升（由主场景注入 ground_open 判定）。
 
 enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE }
 const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角", "自由视角"]
@@ -30,6 +32,9 @@ const COUPLER_HOVER_HEIGHT := 1.0
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
+const GROUND_CLEARANCE := 0.8      # 机位离地最小净空：低于「地表 + 这个值」就抬回地表以上
+const GROUND_PROBE_SAMPLES := 24   # 环绕机位往轴心退回地表以上时的取样上限
+const FREE_MIN_AGL := 1.2          # 自由视角离地最小高度
 
 var mode: int = Mode.ORBIT
 var cam: Camera3D
@@ -57,8 +62,10 @@ var free_glide_to := Vector3.ZERO
 var free_glide_t := 0.0
 var free_glide_dur := 0.0
 var free_shake_clock := 0.0
-## 地面高度采样回调：(x, z) -> y；由主场景注入地形高度，自由视角贴地移动用。
+## 地面高度采样回调：(x, z) -> y；由主场景注入地形高度，自由视角贴地移动与相机防穿地共用。
 var ground_height := Callable()
+## 地表其实是洞顶（隧道洞身）时返回 true：下方是空腔，相机不做贴地抬升；由主场景注入。
+var ground_open := Callable()
 var free_beacon: Node3D
 var free_coord_label := ""
 var free_coord_pos := Vector3.ZERO
@@ -186,9 +193,10 @@ func _apply_free_pose() -> void:
 	if cam == null:
 		return
 	cam.fov = free_fov
-	var dir := _free_look_dir()
+	_clamp_free_height()
 	var pos := free_pos
-	var look := free_pos + dir
+	var dir := _free_look_dir()
+	var look := pos + dir
 	if free_glide_active:
 		# 飞行途中带很轻的柔和平稳抖动：两端平滑归零，中段最明显（低频、小幅度）
 		var env := sin(clampf(free_glide_t, 0.0, 1.0) * PI)
@@ -234,6 +242,27 @@ func _free_ground_y(x: float, z: float) -> float:
 		return float(ground_height.call(x, z))
 	return 0.0
 
+## 该点地表下方是否为可通行空腔（隧道洞身）：是的话不能拿洞顶高度去顶相机。
+func _ground_is_open(x: float, z: float) -> bool:
+	if not ground_open.is_valid():
+		return false
+	return bool(ground_open.call(x, z))
+
+## 自由视角机位不低于「地表 + FREE_MIN_AGL」：切视角、飞行落点、升降都在这里统一贴回。
+func _clamp_free_height() -> void:
+	var floor_y := _free_ground_y(free_pos.x, free_pos.z) + FREE_MIN_AGL
+	if ground_height.is_valid() and free_pos.y < floor_y and not _ground_is_open(free_pos.x, free_pos.z):
+		free_pos.y = floor_y
+		free_agl = maxf(free_agl, FREE_MIN_AGL)
+
+## 相机在 (x, z) 处允许的最低高度：地表以上 GROUND_CLEARANCE；没有地形或下方是空腔时返回 -INF（不限制）。
+func _ground_floor(x: float, z: float) -> float:
+	if not ground_height.is_valid():
+		return -INF
+	if _ground_is_open(x, z):
+		return -INF
+	return _free_ground_y(x, z) + GROUND_CLEARANCE
+
 ## 自由视角升降（上下键）：只改高度（z/高度），水平位置不动；保持不等式离地 1.2~160 m。
 func free_move_height(amount: float) -> void:
 	if mode != Mode.FREE:
@@ -242,7 +271,7 @@ func free_move_height(amount: float) -> void:
 		return
 	free_glide_active = false
 	var gy := _free_ground_y(free_pos.x, free_pos.z)
-	free_pos.y = clampf(free_pos.y + amount, gy + 1.2, gy + 160.0)
+	free_pos.y = clampf(free_pos.y + amount, gy + FREE_MIN_AGL, gy + 160.0)
 	free_agl = free_pos.y - gy
 	_apply_free_pose()
 
@@ -447,7 +476,35 @@ func _orbit_local_offset() -> Vector3:
 
 func _orbit_camera_position() -> Vector3:
 	var anchor := _orbit_anchor()
-	return anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset()
+	return _clear_of_ground(anchor, anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset())
+
+## 从 from（环绕轴心）到 to（期望机位）的连线若扎进地表，就沿这条线退回到地表以上的最后一点：
+## 方位角不变，等效把机位朝轴心拉近，既不穿地也不会突然跳到山坡顶上。
+func _clear_of_ground(from: Vector3, to: Vector3) -> Vector3:
+	if not ground_height.is_valid():
+		return to
+	if to.y >= _ground_floor(to.x, to.z):
+		return to
+	var span := to - from
+	var dist := span.length()
+	if dist < 0.001:
+		to.y = maxf(to.y, _ground_floor(to.x, to.z))
+		return to
+	var dir := span / dist
+	var step := maxf(dist / float(GROUND_PROBE_SAMPLES), 1.2)
+	var safe := 0.0
+	var t := step
+	while t <= dist:
+		var p := from + dir * t
+		if p.y < _ground_floor(p.x, p.z):
+			break
+		safe = t
+		t += step
+	if safe <= 0.0:
+		var near := from + dir * step
+		near.y = maxf(near.y, _ground_floor(near.x, near.z))
+		return near
+	return from + dir * safe
 
 ## 环绕相机是否已进入目标车辆的包围盒（车体本地球坐标）。
 func _orbit_camera_inside_vehicle() -> bool:
@@ -738,7 +795,15 @@ func _snap() -> void:
 		_look = track.point_at(train_node.sim.s - _lineside_look_back(), 0.0, 2.4)
 	_apply_look(_pos, _look)
 
+## 最后一道防穿地：所有视角（追尾/司机室/线路旁/环绕/自由/车内）的机位都不许落到地表以下。
+func _ground_clamped_pos(pos: Vector3) -> Vector3:
+	var floor_y := _ground_floor(pos.x, pos.z)
+	if pos.y < floor_y:
+		pos.y = floor_y
+	return pos
+
 func _apply_look(pos: Vector3, look: Vector3) -> void:
+	pos = _ground_clamped_pos(pos)
 	var dir := look - pos
 	if dir.length_squared() < 0.0001:
 		return

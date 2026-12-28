@@ -390,6 +390,7 @@ func _build_quick_world() -> void:
 	add_child(cam_rig)
 	cam_rig.setup(train_node, track)
 	cam_rig.ground_height = Callable(self, "_ground_height_at")
+	cam_rig.ground_open = Callable(self, "_ground_open_at")
 	birds = BirdSystem.new()
 	birds.name = "Birds"
 	add_child(birds)
@@ -535,6 +536,7 @@ func _build_live_world() -> void:
 	add_child(cam_rig)
 	cam_rig.setup(train_node, track)
 	cam_rig.ground_height = Callable(self, "_ground_height_at")
+	cam_rig.ground_open = Callable(self, "_ground_open_at")
 
 	birds = BirdSystem.new()
 	birds.name = "Birds"
@@ -1315,6 +1317,10 @@ func _free_coord_target() -> Dictionary:
 
 func _ground_height_at(x: float, z: float) -> float:
 	return field.height_at(x, z) if field != null else 0.0
+
+## 相机防穿地的例外：隧道洞身里的地表其实是洞顶，下方是通行空腔，不能把相机往上顶。
+func _ground_open_at(x: float, z: float) -> bool:
+	return field != null and field.is_in_tunnel_sector(x, z, 0.0, TerrainField.TUNNEL_WALL_HALF)
 
 ## 自由视角移动后：坐标窗口跟着相机脚下地面走，并按最近轨道里程刷新「站名+行别+K里程」。
 func _sync_free_coord_to_camera(force: bool = false) -> void:
