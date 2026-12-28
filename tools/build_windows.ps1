@@ -20,6 +20,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Get-FileHash 在部分 PowerShell 5.1 环境里不可用（模块路径被上层进程改掉），这里用 .NET 自算。
+function Get-Sha256Hex([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $fs = [System.IO.File]::OpenRead($Path)
+  try { $bytes = $sha.ComputeHash($fs) } finally { $fs.Dispose(); $sha.Dispose() }
+  return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 
@@ -115,7 +122,7 @@ $files = Get-ChildItem -LiteralPath $outDir -File | Where-Object { $_.Extension 
 $total = 0
 foreach ($f in $files) {
   $total += $f.Length
-  $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+  $hash = Get-Sha256Hex $f.FullName
   Write-Host ("{0,-20} {1,10:N2} MB  SHA256 {2}" -f $f.Name, ($f.Length / 1MB), $hash)
 }
 Write-Host ("合计: {0:N2} MB  输出目录: {1}" -f ($total / 1MB), $outDir)

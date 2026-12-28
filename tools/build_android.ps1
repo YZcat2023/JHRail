@@ -23,6 +23,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Get-FileHash 在部分 PowerShell 5.1 环境里不可用（模块路径被上层进程改掉），这里用 .NET 自算。
+function Get-Sha256Hex([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $fs = [System.IO.File]::OpenRead($Path)
+  try { $bytes = $sha.ComputeHash($fs) } finally { $fs.Dispose(); $sha.Dispose() }
+  return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 
@@ -48,11 +55,23 @@ if ($versionLine -notmatch '^4\.8\.stable') {
   Write-Warning "当前 Godot 版本为 $versionLine，导出模板按 4.8.stable 准备。"
 }
 
-$tplDir = Join-Path $env:APPDATA 'Godot\export_templates\4.8.stable'
-$tplApk = Join-Path $tplDir 'android_release.apk'
-if (-not (Test-Path -LiteralPath $tplApk)) {
-  throw ("缺少 Android 导出模板: $tplApk`n" +
-    "请从官方 Godot_v4.8-stable_export_templates.tpz 取出 templates/android_release.apk 放到 $tplDir。")
+# 模板查找顺序：%APPDATA% 标准位置 -> 项目内 .toolchain\appdata（2026-12-28 本机实际安装位置）
+$tplCandidates = @(
+  (Join-Path $env:APPDATA 'Godot\export_templates\4.8.stable'),
+  (Join-Path $root '.toolchain\appdata\Godot\export_templates\4.8.stable')
+)
+$tplDir = $null
+foreach ($cand in $tplCandidates) {
+  if (Test-Path -LiteralPath (Join-Path $cand 'android_release.apk')) { $tplDir = $cand; break }
+}
+if (-not $tplDir) {
+  throw ("缺少 Android 导出模板，已查找: " + ($tplCandidates -join '; ') + "`n" +
+    "请从官方 Godot_v4.8-stable_export_templates.tpz 取出 templates/android_release.apk 放到上述任一目录。")
+}
+if ($tplDir -eq $tplCandidates[1]) {
+  # 本机模板、Android SDK、JDK 17 与签名证书都配在项目内这份 APPDATA 里，整段打包沿用。
+  $env:APPDATA = (Join-Path $root '.toolchain\appdata')
+  Write-Host "      使用项目内 .toolchain\appdata 的导出模板与 Android SDK 配置"
 }
 
 $presetFile = Join-Path $root 'export_presets.cfg'
@@ -137,7 +156,7 @@ if ($sdkPath -and (Test-Path -LiteralPath $sdkPath)) {
 
 Write-Host "[4/4] 输出文件："
 $apkInfo = Get-Item -LiteralPath $outApk
-$hash = (Get-FileHash -LiteralPath $apkInfo.FullName -Algorithm SHA256).Hash
+$hash = Get-Sha256Hex $apkInfo.FullName
 Write-Host ("{0,-20} {1,10:N2} MB  ({2:N0} bytes)  SHA256 {3}" -f $apkInfo.Name, ($apkInfo.Length / 1MB), $apkInfo.Length, $hash)
 Write-Host ("输出目录: {0}" -f $outDir)
 
@@ -148,7 +167,7 @@ if ($DeliverToDesktop) {
   New-Item -ItemType Directory -Force -Path $DeliverDir | Out-Null
   $dest = Join-Path $DeliverDir 'JHRail.apk'
   Copy-Item -LiteralPath $outApk -Destination $dest -Force
-  $destHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+  $destHash = Get-Sha256Hex $dest
   if ($destHash -ne $hash) { throw "Desktop 副本 SHA256 与导出 APK 不一致" }
   Write-Host ("已交付: {0}  (SHA256 一致)" -f $dest)
 }
