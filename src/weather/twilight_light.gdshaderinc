@@ -115,7 +115,9 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 		col = mix(col, vec3(1.0, 0.42, 0.055), arc * warm_strength);
 		col += (vec3(1.15, 0.52, 0.14) * (mid * 0.4 + core * 0.65)
 			+ vec3(5.0, 3.4, 1.6) * smoothstep(0.99988, 0.99996, sun_cos)) * warm_strength;
-		col = veil_light(col, dir, facing, 0.0, volume);
+		if (veil_weight > 0.001) {
+			col = veil_light(col, dir, facing, 0.0, volume);
+		}
 	} else {
 		float near_horizon = 0.25 + 0.75 * band;
 		col += sun_glow_color * ((broad * 0.16 + mid * 0.22 + core * 0.42) * near_horizon * glow_strength * warm_strength);
@@ -133,7 +135,9 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 		}
 		dawn += vec3(1.5, 0.31, 0.006) * core + vec3(2.5, 1.4, 0.05) * pow(sun_cos, 830.0);
 		dawn += vec3(6.0, 5.0, 2.0) * smoothstep(0.99988, 0.99996, sun_cos);
-		col = veil_light(mix(col, dawn, fire), dir, broad, fire, volume);
+		if (veil_weight > 0.001) {
+			col = veil_light(mix(col, dawn, fire), dir, broad, fire, volume);
+		}
 	}
 
 	float underground = clamp(-y / 0.16, 0.0, 1.0);

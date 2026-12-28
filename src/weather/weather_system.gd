@@ -349,7 +349,10 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	var cov_scale := 0.55
 	if not twilight_clouds and day > 0.0:
 		cov_scale = lerpf(0.55, 1.0, smoothstep(0.74, 0.92, day))
-	cov *= cov_scale * smoothstep(0.55, 0.84, day)
+	# Keep volumetric clouds visible on desktop at sunrise; the old day-only
+	# fade removed their volume and left the 2D twilight veil as the sole cloud.
+	# Phones have no compute cloud compositor and keep their dedicated 2D cache.
+	cov *= cov_scale
 	# 密度：云量越高越厚；雨雪再加厚压暗（全局 density 会乘到每层 density 上）
 	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
 	clouds3.coverage = cov
@@ -896,7 +899,8 @@ func _apply() -> void:
 			if not mobile_clouds:
 				sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
 		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
-		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0))
+		var veil_backend_weight := 1.0 if mobile_clouds else 0.0
+		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0) * veil_backend_weight)
 		if not mobile_clouds:
 			sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)
 	if mobile_clouds:
