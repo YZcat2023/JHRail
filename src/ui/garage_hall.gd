@@ -27,6 +27,7 @@ var _fill := DirectionalLight3D.new()
 var _lamps := Node3D.new()
 var _env := Environment.new()
 var _hour := -1
+var _sky: Sky
 
 var floor_paint := ShaderMaterial.new()
 var _batches := {}
@@ -57,8 +58,18 @@ func build() -> void:
 	for x in range(-22, 23, 2):
 		_box(STEEL, x, 13.95, 0, 0.12, 0.24, 84)
 	_box(GIRDER, 0, 14.4, 0, 46, 0.32, 84)
-	for x in [-17, -6, 6, 17]:
-		_box(WINDOW, x, 14.15, 0, 3.2, 0.1, 84)
+	# 天窗是屋面真开口（用户 2026-12-29）：四条 3.2 m 宽的洞，其余铺钢板。
+	for hole: float in [-17.0, -6.0, 6.0, 17.0]:
+		for side: float in [-1.0, 1.0]:
+			_box(STEEL, hole + side * 1.62, 14.28, 0, 0.10, 0.30, 84)
+		for z in range(-36, 37, 6):
+			_box(STEEL, hole, 14.24, z, 3.2, 0.08, 0.10)
+	var deck_from := -23.0
+	for hole: float in [-17.0, -6.0, 6.0, 17.0]:
+		var deck_to: float = hole - 1.6
+		_box(STEEL, (deck_from + deck_to) * 0.5, 14.30, 0, deck_to - deck_from, 0.26, 84)
+		deck_from = hole + 1.6
+	_box(STEEL, (deck_from + 23.0) * 0.5, 14.30, 0, 23.0 - deck_from, 0.26, 84)
 	for z in [-24, 9, 30]:
 		_crane(z)
 	_flush()
@@ -269,7 +280,18 @@ func _flush() -> void:
 
 func _lighting() -> void:
 	var world := WorldEnvironment.new()
-	_env.background_mode = Environment.BG_COLOR
+	# 天窗开洞后要能看见天：程序化天空，夜里由 set_hour 切回深色天。
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color("3f79b8")
+	sky_mat.sky_horizon_color = Color("c6dbeb")
+	sky_mat.ground_horizon_color = Color("c6dbeb")
+	sky_mat.ground_bottom_color = Color("7f8f99")
+	sky_mat.sun_angle_max = 8.0
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	_sky = sky
+	_env.sky = sky
+	_env.background_mode = Environment.BG_SKY
 	_env.background_color = Color("b6d2da")
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = Color("dbeaf5")
@@ -328,6 +350,7 @@ func set_hour(hour: int) -> bool:
 	var day := hour >= 6 and hour < 18
 	var noon := sin((hour - 6) * PI / 12.0)
 	_sun.visible = day
+	_env.background_mode = Environment.BG_SKY if day else Environment.BG_COLOR
 	# 太阳别压得太低：贴近水平时车体阴影会甩到画面外，库内看着像没有影子。
 	_sun.rotation_degrees = Vector3(-34.0 - noon * 14.0, -90.0 + (hour - 12) * 4.5, 0.0)
 	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), clampf(noon, 0, 1))
