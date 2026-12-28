@@ -17,6 +17,9 @@ var zoom := 1.0
 var _lengths := Vector3.ZERO
 var _inset := Vector2.ZERO
 var _parked := {}
+## 库内可碰撞的车体包围盒（世界坐标）：自由行走时不许穿进车壳。
+var _solids: Array[AABB] = []
+const FREE_BODY_RADIUS := 0.55
 ## 车库内的自由视角（空白处连点 4 下）：可以到处看，但不出库房。
 const FREE_MIN := Vector3(-21.2, 0.35, -41.0)
 const FREE_MAX := Vector3(21.2, 7.3, 41.0)
@@ -85,6 +88,7 @@ func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 		bay.add_child(car)
 		_parked[spec] = {"car": car, "bounds": box}
 		_lengths[side + 1] = box.size.z * 0.5
+	_rebuild_solids()
 
 func present(spec: VehicleSpec) -> bool:
 	if display_car != null:
@@ -111,6 +115,7 @@ func present(spec: VehicleSpec) -> bool:
 			car.free()
 	_lengths.y = bounds.size.z * 0.5 if display_car != null else 0.0
 	hall.floor_paint.set_shader_parameter("lengths", _lengths)
+	_rebuild_solids()
 	_frame()
 	return display_car != null
 
@@ -160,7 +165,49 @@ func _register_click(screen_pos: Vector2) -> void:
 func _free_dir() -> Vector3:
 	return Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 
+## 把库内车体换算成世界包围盒：主展车在库房原点，旁边车位按 SPACING 偏移。
+func _rebuild_solids() -> void:
+	_solids.clear()
+	if display_car != null and bounds.has_surface():
+		_solids.append(bounds)
+	for spec in _parked:
+		var entry: Dictionary = _parked[spec]
+		var car: Node3D = entry.car
+		if not is_instance_valid(car):
+			continue
+		var box: AABB = entry.bounds
+		_solids.append(AABB(box.position + car.global_position, box.size))
+
+## 自由行走避开所有车体：按穿入最浅的一侧推到车壳外。
+func _push_out_of_cars(p: Vector3) -> Vector3:
+	var out := p
+	for box in _solids:
+		var pad := AABB(box.position - Vector3.ONE * FREE_BODY_RADIUS,
+				box.size + Vector3.ONE * (FREE_BODY_RADIUS * 2.0))
+		if not pad.has_point(out):
+			continue
+		var best := INF
+		var axis := 0
+		var low := true
+		for a in 3:
+			var lo := pad.position[a]
+			var hi := lo + pad.size[a]
+			if out[a] - lo < best:
+				best = out[a] - lo
+				axis = a
+				low = true
+			if hi - out[a] < best:
+				best = hi - out[a]
+				axis = a
+				low = false
+		var q := out
+		q[axis] = pad.position[axis] - 0.02 if low else pad.position[axis] + pad.size[axis] + 0.02
+		out = q
+	return out
+
 func _free_frame() -> void:
+	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
+	free_pos = _push_out_of_cars(free_pos)
 	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
 	camera.position = free_pos
 	camera.look_at(free_pos + _free_dir(), Vector3.UP)
