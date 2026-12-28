@@ -4,7 +4,7 @@ extends RefCounted
 
 const ROUTES := [
 	{
-		"id": "jinghu_2000",
+		"id": "jinghu_2000", "climate_region": "north_china",
 		"code": "JH-2000",
 		"name": "京沪·千禧试验线",
 		"year": "2000.12",
@@ -14,7 +14,7 @@ const ROUTES := [
 		"description": "开阔、流畅的世纪首班试验环线。老胡桃木台面、钢灰拉丝钢与黄铜刻度，是整套操作台的主基调。",
 	},
 	{
-		"id": "chengyu_1999",
+		"id": "chengyu_1999", "climate_region": "southwest",
 		"code": "CY-1999",
 		"name": "成渝·山城探索线",
 		"year": "1999.12",
@@ -24,7 +24,7 @@ const ROUTES := [
 		"description": "更紧凑的连续曲线与密集景物，适合检验小半径通过、黏着与潮湿轨面。",
 	},
 	{
-		"id": "guangnan_2001",
+		"id": "guangnan_2001", "climate_region": "south_china",
 		"code": "GH-2001",
 		"name": "粤海·南国晨光线",
 		"year": "2001.01",
@@ -34,7 +34,7 @@ const ROUTES := [
 		"description": "轻快舒缓的南方晨光线路，适合晴天、阵雨与黄昏长时间巡航。",
 	},
 	{
-		"id": "qingling", "code": "QL-01", "year": "2000.10",
+		"id": "qingling", "climate_region": "central_china", "code": "QL-01", "year": "2000.10",
 		"name": "青岭线", "seed": 20001021, "accent": "jade",
 		"tagline": "禾川站 · 青岭站",
 		"description": "本务回送 · 驾驶 SS1 单机驶离禾川，过桁架桥、穿北岭隧道，在青岭站停车。",

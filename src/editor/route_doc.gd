@@ -13,6 +13,7 @@ const WEATHER_OPTIONS := [
 	{"id": 0, "name": "晴"}, {"id": 1, "name": "多云"}, {"id": 2, "name": "阴"}, {"id": 3, "name": "雨"},
 	{"id": 4, "name": "雷雨"}, {"id": 5, "name": "雷暴"}, {"id": 6, "name": "雪"}, {"id": 7, "name": "雾"},
 ]
+const Calendar := preload("res://src/weather/route_calendar.gd")
 const SEASON_NAMES := ["春", "夏", "秋", "冬"]
 const GRASS_QUALITY_NAMES := {"off": "关闭", "low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 const GROUND_TYPE_IDS := ["meadow", "saline", "alpine", "bare", "wetland", "desert", "tundra", "snowfield"]
@@ -22,6 +23,10 @@ const ACCESSORY_SPECS := [
 ]
 
 var route_id := "custom_route"
+var climate_region := Calendar.BASE
+# 空值表示未填，不能用 0 代替：赤道和本初子午线均有效。
+var latitude: Variant = null
+var longitude: Variant = null
 var code := "JH-2000"
 var name := "京沪·千禧试验线"
 var tagline := "新世纪的第一班电力客车"
@@ -51,7 +56,7 @@ const VEG_DEFAULT_TOOL := {
 	"radius": 10.0, "density": 0.30, "scale": 1.0,
 }
 var signal_layout := {"block_count": 6, "offset_ratio": 0.35}
-var env := {"time_hours": 6.5, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
+var env := {"time_hours": 6.5, "month": 1, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
 var water := {"bodies": [], "dig": [], "version": 0}
 ## 随机城市区域：用户在平面图上划定的矩形；每个区域带一个随机变体号（variant），只在框内生成。
 var city := {"areas": [], "version": 0}
@@ -234,6 +239,8 @@ func reset_default_loop(radius: float = 230.0, n_points: int = 32) -> void:
 static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	var doc := JHRailRouteDoc.new()
 	doc.route_id = String(route.get("id", "custom_route"))
+	doc.climate_region = Calendar.region_id(String(route.get("climate_region", Calendar.BASE)))
+	doc.read_coordinates(route)
 	doc.code = String(route.get("code", "JH-2000")).to_upper()
 	doc.name = String(route.get("name", "自定义环线"))
 	doc.tagline = String(route.get("tagline", ""))
@@ -262,7 +269,7 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	return doc
 
 static func default_catalog_route() -> Dictionary:
-	return {"id": "jinghu_2000", "code": "JH-2000", "name": "京沪·千禧试验线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
+	return {"id": "jinghu_2000", "climate_region": "north_china", "code": "JH-2000", "name": "京沪·千禧试验线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
 
 func build_track(p_track: TrackPath) -> void:
 	if control_points.size() < 3:
@@ -299,6 +306,19 @@ func remove_point(idx: int) -> int:
 	_drop_accessory_exclusions_at(i)
 	return mini(i, control_points.size() - 1)
 
+func read_coordinates(source: Dictionary) -> void:
+	var valid := Calendar.valid_pair(source.get("latitude"), source.get("longitude"))
+	latitude = source.latitude if valid else null
+	longitude = source.longitude if valid else null
+	set_month(env["month"])
+
+func calendar() -> Calendar:
+	return Calendar.new(climate_region, latitude, longitude)
+
+func set_month(value: int) -> void:
+	env["month"] = clampi(value, 1, 12)
+	env["season"] = calendar().season_at(int(env["month"]))
+
 func set_code(value: String) -> void:
 	code = value.strip_edges().to_upper().substr(0, 16)
 
@@ -313,7 +333,8 @@ func to_dict() -> Dictionary:
 	g["surface_type"] = String(g.get("surface_type", "meadow"))
 	return {
 		"kind": "jhrail_route", "version": 1,
-		"route_id": route_id, "code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
+		"route_id": route_id, "climate_region": climate_region, "latitude": latitude, "longitude": longitude,
+		"code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
 		"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
 		"bed_style": bed_style, "sleeper_style": sleeper_style,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
@@ -326,6 +347,9 @@ func to_dict() -> Dictionary:
 static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	var doc := JHRailRouteDoc.new()
 	doc.route_id = String(d.get("route_id", doc.route_id))
+	var preset := JHCatalog.route_by_id(doc.route_id)
+	doc.climate_region = Calendar.region_id(String(d.get("climate_region", preset.get("climate_region", Calendar.BASE))))
+	doc.read_coordinates(d if d.has("latitude") or d.has("longitude") else preset)
 	doc.code = String(d.get("code", doc.code)).to_upper()
 	doc.name = String(d.get("name", doc.name))
 	doc.tagline = String(d.get("tagline", doc.tagline))
@@ -361,7 +385,8 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	for k in ev.keys():
 		doc.env[k] = ev[k]
 	doc.env["weather"] = clampi(int(doc.env.get("weather", 0)), 0, 7)
-	doc.env["season"] = clampi(int(doc.env.get("season", 1)), 0, 3)
+	# 旧存档只有季节；新存档以月份和线路地点为准。
+	doc.set_month(int(ev.get("month", doc.calendar().month_for(int(doc.env["season"])))))
 	doc.env["snow_cm"] = clampf(float(doc.env.get("snow_cm", 8.0)), 5.0, 26.0)
 	doc.env["temp_c"] = clampf(float(doc.env.get("temp_c", 0.0)), -20.0, 40.0)
 	doc.env["time_hours"] = fposmod(float(doc.env.get("time_hours", 6.5)), 24.0)

@@ -24,7 +24,7 @@ const TAB_SUBTITLES := {
 	"signal": "自动闭塞分区数量与首架信号机偏移。",
 	"water": "挖坑 / 抬升 / 湖泊 / 河流起点终点；水位、浑浊度、流速与风浪实时联动。",
 	"city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
-	"environment": "线路默认环境基线：时刻、季节、气温、天气、积雪、风与时间流速。各项互相独立。",
+	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
 const CATEGORY_NAMES := {
 	"": "全部", "building": "建筑", "rock": "岩石", "near": "近轨杂物", "prop": "近轨杂物",
@@ -54,6 +54,7 @@ var panel_content: VBoxContainer
 var panel_glass: JHRailHomeWidgets.GlassPanel
 var status_label: Label
 var year_edit: LineEdit
+var _coordinate_error := false
 
 var plan: JHRailRoutePlanCanvas
 var stat_labels: Dictionary = {}
@@ -283,6 +284,9 @@ func _on_tab_pressed(tab_id: String) -> void:
 		call_deferred("_resize_water_sub")
 
 func _on_save_pressed() -> void:
+	if _coordinate_error:
+		_set_status("经纬度未成对或超出范围，请修正或同时留空。")
+		return
 	_sync_water_to_doc()
 	var path := doc.save_to_disk()
 	if main_ref != null and main_ref.has_method("apply_editor_route"):
@@ -365,6 +369,7 @@ func _detach_water_view() -> void:
 		water_view.get_parent().remove_child(water_view)
 
 func _rebuild_panel() -> void:
+	_coordinate_error = false
 	if doc == null:
 		return
 	_detach_water_view()
@@ -1621,16 +1626,58 @@ func _refresh_water_metrics_labels() -> void:
 		(water_metrics_labels["flow"] as Label).text = "%.1f m/s" % float(m.get("flow_speed_mps", 0.0))
 
 # ---------------------------------------------------------------- 7. 环境基线
+func _build_coordinates(parent: VBoxContainer, season_label: Label) -> void:
+	var line := HFlowContainer.new()
+	line.add_theme_constant_override("h_separation", 8)
+	parent.add_child(line)
+	var lat := JHRailEditorKit.make_line_edit(fonts, "" if doc.latitude == null else str(doc.latitude), 125, 13)
+	var lon := JHRailEditorKit.make_line_edit(fonts, "" if doc.longitude == null else str(doc.longitude), 125, 13)
+	lat.name = "Latitude"
+	lon.name = "Longitude"
+	lat.placeholder_text = "−90 … 90"
+	lon.placeholder_text = "−180 … 180"
+	line.add_child(JHRailEditorKit.make_label(fonts, "纬度 °", 12, JHRailEditorKit.COL_MUTED))
+	line.add_child(lat)
+	line.add_child(JHRailEditorKit.make_label(fonts, "经度 °", 12, JHRailEditorKit.COL_MUTED))
+	line.add_child(lon)
+	var hint := JHRailEditorKit.make_label(fonts, doc.calendar().detail, 12, JHRailEditorKit.COL_MUTED, false, true)
+	parent.add_child(hint)
+	var update := func(_text: String):
+		var a := lat.text.strip_edges()
+		var b := lon.text.strip_edges()
+		var empty := a.is_empty() and b.is_empty()
+		_coordinate_error = not empty and not (a.is_valid_float() and b.is_valid_float() and JHRailRouteDoc.Calendar.valid_pair(a.to_float(), b.to_float()))
+		if _coordinate_error:
+			hint.text = "请填写完整坐标：纬度 −90 至 90，经度 −180 至 180；或同时留空。未修改原坐标。"
+			return
+		doc.read_coordinates({} if empty else {"latitude": a.to_float(), "longitude": b.to_float()})
+		hint.text = doc.calendar().detail
+		season_label.text = WeatherModel.SEASON_NAMES[doc.env["season"]]
+		_preview_env()
+	lat.text_changed.connect(update)
+	lon.text_changed.connect(update)
+
 func _build_environment_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent, "默认环境基线", "各项独立保存：季节、气温、天气、积雪厚度互不强制联动。晴天暖天同样可以保留积雪。")
+	var sec := _make_section(parent, "默认环境基线", "坐标优先于地区。使用十进制度，南纬、西经填负数；两项留空则使用线路地区。")
+	var places := HFlowContainer.new()
+	places.add_theme_constant_override("h_separation", 8)
+	sec.add_child(places)
+	places.add_child(JHRailEditorKit.make_label(fonts, "线路地区", 12, JHRailEditorKit.COL_MUTED))
+	for id in JHRailRouteDoc.Calendar.NAMES:
+		var region := String(id)
+		_make_pill(places, JHRailRouteDoc.Calendar.NAMES[id], doc.climate_region == region, func(): _on_env_region(region))
+	var season_label := JHRailEditorKit.make_label(fonts, WeatherModel.SEASON_NAMES[doc.env["season"]], 13, JHRailEditorKit.COL_ACCENT, true)
+	places.add_child(season_label)
+	_build_coordinates(sec, season_label)
+	_add_slider(sec, "默认月份", 1, 12, 1, doc.env["month"], "%.0f 月", func(v: float):
+		doc.set_month(roundi(v))
+		season_label.text = WeatherModel.SEASON_NAMES[doc.env["season"]]
+		_preview_env()
+	)
 	var sh := HFlowContainer.new()
 	sh.add_theme_constant_override("h_separation", 8)
 	sh.add_theme_constant_override("v_separation", 8)
 	sec.add_child(sh)
-	sh.add_child(JHRailEditorKit.make_label(fonts, "季节", 12, JHRailEditorKit.COL_MUTED))
-	for i in 4:
-		var idx := i
-		_make_pill(sh, ["春季", "夏季", "秋季", "冬季"][i], int(doc.env.get("season", 3)) == i, func(): _on_env_season(idx))
 	sh.add_child(JHRailEditorKit.make_label(fonts, "天气现象", 12, JHRailEditorKit.COL_MUTED))
 	for w in JHRailRouteDoc.WEATHER_OPTIONS:
 		var wid := int(w["id"])
@@ -1651,8 +1698,9 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "雪天 ≠ 必须有积雪", JHRailEditorKit.COL_GOOD))
 	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "晴天 / 暖天可保留积雪", JHRailEditorKit.COL_GOOD))
 
-func _on_env_season(idx: int) -> void:
-	doc.env["season"] = idx
+func _on_env_region(region: String) -> void:
+	doc.climate_region = region
+	doc.set_month(doc.env["month"])
 	_preview_env()
 	_rebuild_panel()
 
@@ -1663,7 +1711,7 @@ func _on_env_weather(idx: int) -> void:
 
 func _preview_env() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_environment"):
-		main_ref.apply_editor_environment(doc.env)
+		main_ref.apply_editor_environment(doc.env, doc.calendar())
 	_set_status("环境基线已应用：%s · %d°C · 积雪 %.0f cm" % [String(JHRailRouteDoc.SEASON_NAMES[clampi(int(doc.env.get("season", 0)), 0, 3)]), int(round(float(doc.env.get("temp_c", 0.0)))), float(doc.env.get("snow_cm", 0.0))])
 
 # ---------------------------------------------------------------- 8. 随机城市

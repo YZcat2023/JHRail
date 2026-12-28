@@ -423,8 +423,8 @@ func _test_hud_and_mods() -> void:
 	ok(approx(wm.manual_value("temp"), -4.5, 0.001) and wm.is_manual("temp") and wp._value_labels["temp"].text.contains("-4.5") and wp._value_labels["temp"].text.contains("手动"), "温度滑杆写入手动摄氏度 -4.5°C")
 	wp._auto_buttons["temp"].pressed.emit()
 	ok(not wm.is_manual("temp") and wp._auto_buttons["temp"].disabled, "温度恢复自动后回到季节自动温度")
-	wp._seasons[3].pressed.emit()
-	ok(wm.season == WeatherModel.Season.WINTER and wm.effective_temp() < 0.0 and wp._value_labels["temp"].text.contains("自动") and wp._value_labels["temp"].text.contains("°C"), "点击冬季后季节生效且自动温度 <0°C (%s)" % wp._value_labels["temp"].text)
+	wp.month_slider.value = 1.0
+	ok(wm.season == WeatherModel.Season.WINTER and wm.effective_temp() < 0.0 and wp._value_labels["temp"].text.contains("自动") and wp._value_labels["temp"].text.contains("°C"), "拖到 1 月后冬季生效且自动温度 <0°C (%s)" % wp._value_labels["temp"].text)
 	# 积雪厚度独立于降雪：冬季降雪为 0 时拖动厚度条也能立刻形成对应厚度的积雪
 	(wp._sliders["snow"] as HSlider).value = 0.0
 	wm.set_manual("snow", 0.0)
@@ -442,10 +442,10 @@ func _test_hud_and_mods() -> void:
 	ok(wm.snow_cover > 0.95 and approx(wm.snow_thickness_m(), 0.18, 0.0001), "雪量滑杆不破坏厚度条建立的积雪且厚度可继续调整 (cover %.2f thick %.2f)" % [wm.snow_cover, wm.snow_thickness_m()])
 	ok(wp._top_close_btn != null and wp._top_close_btn.name == "WeatherCloseTop" and wp._top_close_btn.tooltip_text.contains("关闭"), "天气面板右上角提供关闭按钮")
 	ok(wp.thickness_slider.tooltip_text.contains("调整积雪厚度") and (wp._sliders["snow"] as HSlider).tooltip_text.contains("调整降雪"), "冬季雪相关控件悬停提示正常")
-	wp._seasons[1].pressed.emit()
+	wp.month_slider.value = 7.0
 	wp.refresh()
 	ok(wm.snow_cover == 0.0 and (wp._sliders["snow"] as HSlider).tooltip_text.contains("当前不在冬天") and wp.thickness_slider.tooltip_text.contains("当前不在冬天") and (wp._hint_by_key["snow"] as Label).text.contains("非冬季"), "非冬季禁止降雪积雪且雪相关控件悬停提示当前不在冬天")
-	wp._seasons[3].pressed.emit()
+	wp.month_slider.value = 1.0
 	var water_slider: HSlider = wp._sliders["standing_water"]
 	water_slider.value = 37.0
 	wm.update(0.05)

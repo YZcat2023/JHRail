@@ -363,7 +363,10 @@ func _build_quick_world() -> void:
 	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
-	if quick_season >= 0:
+	weather_model.set_calendar(_route_calendar())
+	if current_route_doc != null and not args.has("weather"):
+		weather_model.set_month(current_route_doc.env["month"])
+	elif quick_season >= 0:
 		weather_model.set_season(quick_season)
 	elif initial_weather.to_lower() == "snow":
 		weather_model.set_season(WeatherModel.Season.WINTER)
@@ -428,6 +431,7 @@ func _quick_keep_clear() -> Array:
 	return out
 
 func _build_world() -> void:
+	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
 	if quick_world:
 		_build_quick_world()
 		return
@@ -511,9 +515,12 @@ func _build_live_world() -> void:
 
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
+	weather_model.set_calendar(_route_calendar())
 	# 非冬季不降雪：显式 --weather=snow 启动时同步切到冬季，避免雪天预设被季节门控成阴天。
 	if initial_weather.to_lower() == "snow":
 		weather_model.set_season(WeatherModel.Season.WINTER)
+	elif current_route_doc != null:
+		weather_model.set_month(current_route_doc.env["month"])
 	if time_scale_override >= 0.0:
 		weather_model.time_scale = time_scale_override
 	weather_model.snap_to(_weather_index(initial_weather))
@@ -593,15 +600,19 @@ func _setup_plugins() -> void:
 	_apply_vegetation_doc(current_route_doc, false)
 
 
+func _route_calendar() -> WeatherModel.Calendar:
+	if current_route_doc != null and current_route_doc.route_id == current_route_id:
+		return current_route_doc.calendar()
+	var route := JHCatalog.route_by_id(current_route_id)
+	return WeatherModel.Calendar.new(String(route.get("climate_region", WeatherModel.Calendar.BASE)), route.get("latitude"), route.get("longitude"))
+
 func _resolve_flora_region() -> String:
 	var explicit := String(args.get("flora-region", "")).strip_edges().to_lower()
 	if explicit != "":
 		return explicit
-	if current_route_id == "chengyu_1999":
-		return "southwest"
-	if current_route_id == "guangnan_2001":
-		return "south_china"
-	return "north_china"
+	# 插件只有四套群落；华中的物候独立，群落仍沿用原来默认的北方素材。
+	var region := _route_calendar().region
+	return "north_china" if region == WeatherModel.Calendar.BASE else region
 
 ## 农田稻作区划：华南/西南双季稻，其余（京沪等）华北一季稻；可用 --farmland-region=south 覆盖。
 func _farmland_region() -> String:
@@ -954,7 +965,8 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	_mobile_route = next_route
 	var was_return := current_route_id == "qingling"
 	current_route_id = target_id
-	current_route_doc = null
+	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
+	weather_model.set_calendar(_route_calendar())
 	if was_return or current_route_id == "qingling":
 		current_task_doc = null
 	if current_task_doc != null:
@@ -2170,6 +2182,7 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
 		grass.set_season(int(weather_model.season))
+		grass.set_calendar(weather_model.month, weather_model.calendar)
 		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 	if farmland != null:
 		farmland.set_season(int(weather_model.season))
@@ -2739,7 +2752,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	_apply_editor_scenery_overrides(doc)
 	if scenery != null:
 		_generate_scenery(current_scenery_seed)
-	_apply_editor_env_values(int(doc.env.get("season", 1)), float(doc.env.get("temp_c", 0.0)), int(doc.env.get("weather", 0)), float(doc.env.get("snow_cm", 8.0)), float(doc.env.get("wind_pct", 20.0)), float(doc.env.get("time_flow_x", 1.0)), float(doc.env.get("time_hours", 6.5)))
+	apply_editor_environment(doc.env, doc.calendar())
 	apply_editor_city(doc)
 	if hud != null:
 		hud.set_route_info(_route_info())
@@ -2998,27 +3011,33 @@ func apply_editor_city(doc: JHRailRouteDoc) -> void:
 	print("[editor] 随机城市已刷新：%d 个区域 | 商铺 %d 栋 | 参数化招牌 %d 块 | 工地 %d 个 | 用时 %d ms" % [
 		int(st.get("areas", 0)), int(st.get("buildings", 0)), int(st.get("signs", 0)) + int(st.get("signs_vertical", 0)), int(st.get("sites", 0)), Time.get_ticks_msec() - t0])
 
-func apply_editor_environment(env: Dictionary) -> void:
-	if env.is_empty():
+func apply_editor_environment(env: Dictionary, location: WeatherModel.Calendar = null) -> void:
+	if env.is_empty() or weather_model == null:
 		return
+	if location != null:
+		weather_model.set_calendar(location)
 	_apply_editor_env_values(
 		int(env.get("season", 3)), float(env.get("temp_c", 0.0)), int(env.get("weather", 0)),
 		float(env.get("snow_cm", 8.0)), float(env.get("wind_pct", 20.0)),
-		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)))
+		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)), int(env.get("month", 0)))
 
 func apply_editor_task_environment(doc: JHRailTaskDoc) -> void:
 	if doc == null:
 		return
 	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0))
 
-func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float) -> void:
+func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float, month: int = 0) -> void:
 	if weather_model == null:
 		return
 	var s := clampi(season_v, 0, 3)
 	var w := clampi(weather_v, 0, WeatherModel.TYPE_COUNT - 1)
 	var scm := clampf(snow_cm, 5.0, 26.0)
 	weather_model.set_time(time_hours)
-	weather_model.set_season(s)
+	if month > 0:
+		weather_model.set_month(month)
+		s = weather_model.season
+	else:
+		weather_model.set_season(s)
 	weather_model.force(w, true, true)
 	weather_model.set_manual("temp", clampf(temp_c, WeatherModel.TEMP_MIN, WeatherModel.TEMP_MAX))
 	weather_model.set_manual("wind", clampf(wind_pct / 100.0, 0.0, 1.0))

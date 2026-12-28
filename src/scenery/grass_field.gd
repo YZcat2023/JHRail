@@ -38,6 +38,7 @@ var quality := DEFAULT_QUALITY
 ## >0 时覆盖 OpenGrass 画质自带的加载半径（米）；<=0 跟随画质档。
 var load_radius_override := -1.0
 var open_grass: OpenGrass3D
+var horseweed := preload("res://src/scenery/horseweed_strip.gd").new()
 var pads: Array = []
 
 ## 主程序注入 (x, z) -> 0..1 密度系数；公路路面与路肩为 0。
@@ -78,6 +79,9 @@ var _painted_role: Array = []
 const PAINTED_MASK_SIZE := 512
 const PAINTED_GROUP_MAX := 4
 
+func _init() -> void:
+	add_child(horseweed)
+
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY, maps: Dictionary = {}) -> void:
 	field = p_field
@@ -98,6 +102,8 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 		# 起伏只有 ±1.7 m 的缓丘，地平线剔除收益近乎为零、还要每帧维护坡表，关掉。
 		open_grass.horizon_culling = false
 		open_grass.blade_horizon_culling = false
+	if _baked_maps:
+		horseweed.scatter(field, track, _mask_tex.get_image(), MASK_RECT)
 	_clear_extra_layers()
 	_layer_nodes = [open_grass]
 	_configure_grass_node(open_grass, preset_name, {}, true)
@@ -278,6 +284,7 @@ func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
 	painted_zones = zones if zones != null else []
 	painted_groups = groups if groups != null else []
 	painted_clear = clear if clear != null else []
+	horseweed.set_clear(painted_clear)
 	_rebuild_painted_grass()
 
 func _clear_painted_nodes() -> void:
@@ -462,6 +469,7 @@ func set_wind(strength01: float, dir: Vector2) -> void:
 	if absf(s - _wind_strength) > 0.006 or d.dot(_wind_dir) < 0.9996:
 		_wind_strength = s
 		_wind_dir = d
+		horseweed.set_wind(d, s)
 		# 无风也留一点轻微摆动；雷暴（wind≈0.95）时接近满幅
 		for node in _layer_nodes:
 			if node == null:
@@ -474,7 +482,10 @@ func set_wind(strength01: float, dir: Vector2) -> void:
 			node.wind_strength = clampf(0.10 + 0.86 * s, 0.0, 1.0)
 			node.wind_direction = d
 
-## 季节驱动草色：秋季草地整体转金黄/枯黄（草叶、草穗、枯黄比例一起变），冬季转枯灰褐，春夏恢复青绿。
+func set_calendar(month: int, calendar: WeatherModel.Calendar) -> void:
+	horseweed.set_calendar(month, calendar)
+
+## 季节驱动普通草色；小蓬草单独按月决定花果。
 func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
 	if ns == _season:
@@ -494,6 +505,7 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 	if key == _weather_key:
 		return
 	_weather_key = key
+	horseweed.set_weather(w, sn)
 	_snow_cover = sn
 	_snow_ground = ground
 	_snow_thickness = th
@@ -508,6 +520,7 @@ func snow_buried() -> bool:
 ## 统一决定草层是否可见：画质 off 或雪埋都整层关闭渲染与每帧更新。
 func _refresh_grass_visibility() -> void:
 	var show := quality != "off" and not snow_buried()
+	horseweed.set_quality(show, quality == "low", current_load_radius())
 	for node in _layer_nodes:
 		if node != null and is_instance_valid(node):
 			node.visible = show
@@ -778,6 +791,7 @@ func _rebuild_mask() -> void:
 					bytes[iz*n+ix] = 0
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
 	_mask_tex = ImageTexture.create_from_image(img)
+	horseweed.scatter(field, track, img, MASK_RECT)
 	var slope_img := Image.create_from_data(n, n, false, Image.FORMAT_R8, slope_bytes)
 	_slope_tex = ImageTexture.create_from_image(slope_img)
 	_bind_mask()

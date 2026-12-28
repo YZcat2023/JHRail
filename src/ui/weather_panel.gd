@@ -1,6 +1,6 @@
 class_name WeatherPanel
 extends PanelContainer
-## 环境手动调节面板（可改键开关）：时刻滑杆 + 季节 + 云量 / 温度 / 雾 / 风 / 霜 / 雨 / 雪 / 地面积水 + 积雪厚度拖动条。
+## 环境手动调节面板（可改键开关）：时刻滑杆 + 线路月份 + 云量 / 温度 / 雾 / 风 / 霜 / 雨 / 雪 / 地面积水 + 积雪厚度拖动条。
 ## 外观与首页一致：圆角液态玻璃（JHRailHomeWidgets.GlassPanel / GlassButton / GlassLayer + home_glass.gdshader）。
 ## 时刻滑杆直接写入 WeatherModel.time_hours（0–24 时），拖动期间暂缓时间流逝、松手恢复。
 ## 拖动环境滑杆即覆盖 WeatherModel 的对应 *_manual 值（<0 表示跟随自动天气预设）；「恢复自动」立刻交还预设。
@@ -23,7 +23,13 @@ const ROWS := [
 	{"key": "standing_water", "name": "积水", "hint": "地面积水水位；低于 0°C 自动归零并结霜"},
 ]
 
-var _seasons: Array[Button] = []
+const SEASON_TINT := [Color("a8eab3"), Color("ffe498"), Color("ffb48a"), Color("addbff")]
+var month_slider: HSlider
+var _month_value: Label
+var _month_marks: Array[Label] = []
+var _shown_season := -1
+var _shown_location := ""
+var _shown_month := 0
 var model: WeatherModel
 var theme_ref: JHRailMillenniumTheme
 var _bound := false
@@ -69,7 +75,7 @@ func setup(p_model: WeatherModel) -> void:
 func set_toggle_key_name(key_text: String) -> void:
 	_toggle_key_name = key_text if key_text != "" else "K"
 	if _sub != null:
-		_sub.text = "四季正午日光浅黄，夏秋更强。拖动滑杆预览，按 %s 收起。" % _toggle_key_name
+		_sub.text = "点选或拖动月份，季节与植被随线路所在地变化。按 %s 收起。" % _toggle_key_name
 	if _close_btn != null:
 		_sync_btn_text(_close_btn, "关闭 (%s)" % _toggle_key_name)
 	if _top_close_btn != null:
@@ -101,7 +107,8 @@ func _build() -> void:
 	_sliders.clear()
 	_value_labels.clear()
 	_auto_buttons.clear()
-	_seasons.clear()
+	_month_marks.clear()
+	_shown_month = 0
 	_thickness_marks.clear()
 	for ch in get_children():
 		ch.queue_free()
@@ -142,21 +149,10 @@ func _build() -> void:
 	head_row.add_child(_top_close_btn)
 	_title = _lbl("环境调节 · 季节与天气", 24, JHRailHome.COL_TEXT, true)
 	v.add_child(_title)
-	_sub = _lbl("四季正午日光浅黄，夏秋更强。拖动滑杆预览，按 %s 收起。" % _toggle_key_name, 13, JHRailHome.COL_MUTED, false, false, true)
+	_sub = _lbl("点选或拖动月份，季节与植被随线路所在地变化。按 %s 收起。" % _toggle_key_name, 13, JHRailHome.COL_MUTED, false, false, true)
 	v.add_child(_sub)
 
-	var seasons := HBoxContainer.new()
-	seasons.add_theme_constant_override("separation", 8)
-	v.add_child(seasons)
-	var group := ButtonGroup.new()
-	for i in 4:
-		var b := _glass_btn(["春季", "夏季", "秋季", "冬季"][i], 0.0, 38.0, JHRailHome.LOOK_BTN, 13)
-		b.toggle_mode = true
-		b.button_group = group
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.pressed.connect(func() -> void: _on_season(i))
-		seasons.add_child(b)
-		_seasons.append(b)
+	_build_calendar(v)
 
 	# 时刻：0–24 时（按分钟步进），直接驱动昼夜光照与太阳高度。
 	var time_card := _glass_card(JHRailHome.LOOK_BLOCK, 14.0, 9.0)
@@ -326,6 +322,64 @@ func _build() -> void:
 	_bound = true
 	_apply_theme()
 
+func _build_calendar(parent: VBoxContainer) -> void:
+	var card := _glass_card(JHRailHome.LOOK_BLOCK, 14.0, 9.0)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 2)
+	card.add_child(column)
+	var row := HBoxContainer.new()
+	column.add_child(row)
+	row.add_theme_constant_override("separation", 10)
+	var caption := _lbl("月份", 14, JHRailHome.COL_TEXT, true)
+	caption.custom_minimum_size.x = NAME_W
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(caption)
+	# 月份是十二个等价的位置，只有选中刻度有抓柄，不显示进度填充。
+	month_slider = HSlider.new()
+	month_slider.name = "MonthSlider"
+	month_slider.min_value = 1
+	month_slider.max_value = 12
+	month_slider.step = 1
+	month_slider.value = model.month
+	month_slider.custom_minimum_size = Vector2(318, 38)
+	month_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	month_slider.value_changed.connect(_on_month)
+	row.add_child(month_slider)
+	var half := _glass_grabber(false, false).get_width() * 0.5
+	for i in 12:
+		var tick := _lbl(str(i + 1), 14, JHRailHome.COL_TEXT, true)
+		month_slider.add_child(tick)
+		var fraction := float(i) / 11.0
+		tick.anchor_left = fraction
+		tick.anchor_right = fraction
+		tick.anchor_bottom = 1.0
+		tick.offset_left = half * (1.0 - 2.0 * fraction) - 14.0
+		tick.offset_right = tick.offset_left + 28.0
+		tick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tick.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tick.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
+		_month_marks.append(tick)
+	_month_value = _lbl("", 12, JHRailHome.COL_MUTED, false, false, true)
+	column.add_child(_month_value)
+	_hint_labels.append(_month_value)
+	parent.add_child(card)
+	_sliders["month"] = month_slider
+	_value_labels["month"] = _month_value
+	_cards.append(card)
+
+func _refresh_calendar() -> void:
+	if model.month == _shown_month and model.season == _shown_season and model.calendar.place == _shown_location:
+		return
+	_shown_month = model.month
+	_shown_season = model.season
+	_shown_location = model.calendar.place
+	month_slider.set_value_no_signal(_shown_month)
+	_month_value.text = "%s，%s" % [WeatherModel.SEASON_NAMES[model.season], _shown_location]
+	_month_value.add_theme_color_override("font_color", SEASON_TINT[model.season])
+	for i in 12:
+		var color := Color("17202e") if i + 1 == _shown_month else JHRailHome.COL_TEXT
+		_month_marks[i].add_theme_color_override("font_color", color)
+
 func _lbl(text: String, font_size: int, color: Color, bold: bool = false, mono: bool = false, wrap: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
@@ -398,6 +452,10 @@ func _style_slider(slider: HSlider) -> void:
 	slider.add_theme_icon_override("grabber", _glass_grabber(false, false))
 	slider.add_theme_icon_override("grabber_highlight", _glass_grabber(true, false))
 	slider.add_theme_icon_override("grabber_disabled", _glass_grabber(false, true))
+	if slider == month_slider:
+		for part in ["slider", "grabber_area", "grabber_area_highlight", "grabber_area_disabled"]:
+			slider.add_theme_stylebox_override(part, StyleBoxEmpty.new())
+		return
 	var track := StyleBoxFlat.new()
 	track.bg_color = Color(0.07, 0.09, 0.13, 0.48)
 	track.set_corner_radius_all(8)
@@ -479,10 +537,7 @@ func refresh() -> void:
 		return
 	_building = true
 	var snap := model.snapshot()
-	for i in _seasons.size():
-		var active := i == int(model.season)
-		_seasons[i].set_pressed_no_signal(active)
-		_style_btn(_seasons[i], active, true)
+	_refresh_calendar()
 	# 拖动期间不回写滑杆，避免自动流逝的模型时间把抓柄从指针下拽走。
 	if time_slider != null and not _time_dragging:
 		var minute_of_day := int(round(fposmod(model.time_hours, 24.0) * 60.0)) % 1440
@@ -641,7 +696,7 @@ func _hint_for(key: String, pct: int, tc: float = 0.0) -> String:
 			return "雷暴雨：最强雨幕、密集水花与车窗雨帘"
 		"snow":
 			if model != null and model.season != WeatherModel.Season.WINTER:
-				return "非冬季：当前不降雪，切到冬季生效"
+				return "非冬季：选择当地冬季月份才会降雪"
 			if pct <= 0:
 				return "无雪：无雪花与屋顶积雪"
 			if pct <= 20:
@@ -661,10 +716,10 @@ func _hint_for(key: String, pct: int, tc: float = 0.0) -> String:
 			return "内涝：水面倒影明显，车轮溅水"
 	return String((ROWS.filter(func(r: Dictionary) -> bool: return String(r["key"]) == key)[0] as Dictionary).get("hint", ""))
 
-func _on_season(i: int) -> void:
+func _on_month(value: float) -> void:
 	if _building or model == null:
 		return
-	model.set_season(i)
+	model.set_month(roundi(value))
 	refresh()
 	changed.emit()
 

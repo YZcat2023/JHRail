@@ -39,6 +39,9 @@ const SNOW_THICKNESS_MAX_M := 0.26
 # --- 手动调节覆盖量（< 0 = 跟随自动天气；温度用 NAN 表示自动）---
 enum Season { SPRING, SUMMER, AUTUMN, WINTER }
 const SEASON_NAMES := ["春季", "夏季", "秋季", "冬季"]
+const Calendar := preload("res://src/weather/route_calendar.gd")
+var calendar := Calendar.new()
+var month := 7
 var season := Season.SUMMER
 const FOG_MAX := 0.040
 const TEMP_MIN := -20.0
@@ -143,6 +146,7 @@ func _sample_season_demo() -> void:
 	else:
 		season = Season.WINTER
 		target_type = Type.SNOW
+	month = calendar.month_for(season)
 	current_type = target_type
 	var base := profile(Type.PARTLY_CLOUDY)
 	var target := profile(Type.SNOW if t >= 20.0 else Type.RAIN)
@@ -209,8 +213,16 @@ func snow_thickness_name() -> String:
 	return String(SNOW_THICKNESS_NAMES[snow_thickness_level_from_m(snow_thickness_meters)])
 
 func set_season(s: int) -> void:
+	set_month(calendar.month_for(s))
+
+func set_calendar(location: Calendar) -> void:
+	calendar = location
+	set_month(month)
+
+func set_month(value: int) -> void:
 	_release_demo()
-	season = clampi(s, 0, 3)
+	month = clampi(value, 1, 12)
+	season = calendar.season_at(month)
 	if not is_winter():
 		# 非冬季禁止降雪与积雪：清掉手动积雪覆盖，避免切到夏季后屋顶仍白。
 		snow_cover_manual = -1.0
@@ -635,7 +647,8 @@ func snapshot() -> Dictionary:
 		"snow_thickness_m": snow_thickness_m(), "snow_thickness_name": snow_thickness_name(),
 		"frost": frost, "flash": flash, "time_hours": time_hours,
 		"fog_burst": fog_burst, "fog_event_count": fog_event_count, "wind_azimuth_deg": wind_azimuth_deg,
-		"season": season, "fog_manual": fog_manual >= 0.0,
+		"season": season, "month": month, "climate_region": calendar.region, "southern": calendar.southern,
+		"fog_manual": fog_manual >= 0.0,
 		"wind_manual": wind_manual >= 0.0, "rain_manual": rain_manual >= 0.0,
 		"snow_manual": snow_manual >= 0.0, "frost_manual": frost_manual >= 0.0,
 		"cloud_manual": cloud_manual >= 0.0, "temp_manual": not is_nan(temp_manual),
