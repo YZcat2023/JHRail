@@ -250,6 +250,24 @@ func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
 	var sr: Vector2 = catalog[id]["scale"]
 	return rng.randf_range(sr.x, sr.y)
 
+func _trackside_scrub_tint(id: String, ci: int, xf: Transform3D) -> Color:
+	var p := xf.origin
+	# A soft 18 m patch bias keeps neighboring plants related; a per-plant seed
+	# adds smaller leaf-color differences without changing any placement RNG.
+	var patch_rng := RandomNumberGenerator.new()
+	patch_rng.seed = hash([base_seed, floori(p.x / 18.0), floori(p.z / 18.0), "scrub_tint_patch"])
+	var plant_rng := RandomNumberGenerator.new()
+	plant_rng.seed = hash([base_seed, ci, id, roundi(p.x * 4.0), roundi(p.z * 4.0), "scrub_tint"])
+	var patch_value := patch_rng.randf_range(0.93, 1.08)
+	var patch_hue := patch_rng.randf_range(-0.045, 0.045)
+	var plant_value := plant_rng.randf_range(0.93, 1.09)
+	var value := patch_value * plant_value
+	return Color(
+		clampf(value * (0.96 + patch_hue + plant_rng.randf_range(-0.025, 0.025)), 0.86, 1.20),
+		clampf(value * plant_rng.randf_range(0.97, 1.06), 0.88, 1.22),
+		clampf(value * (0.86 - patch_hue + plant_rng.randf_range(-0.035, 0.035)), 0.74, 1.14),
+		1.0)
+
 func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_road: bool = false) -> void:
 	if not track.curve.closed and not ignore_road:
 		var p := xf.origin
@@ -429,25 +447,33 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			_add_item(item_map, st, sxf)
 			if _is_deciduous(st):
 				_add_litter_around(litter_xf, litter_custom, local_rng if replaced else rng, sxf, field, st)
-	# Wild, unnamed trackside scrub: short broken belts beyond the running line,
-	# generated from a separate RNG so adding shrubs never reshuffles the woodland.
+	# Wild, unnamed trackside scrub: a dense, irregular hillside belt on one side
+	# at a time. Separate RNG and a 360 m side run keep the planting from flickering
+	# across both sides or reshuffling the existing woodland.
 	if not scrub_ids.is_empty():
 		var scrub_rng := RandomNumberGenerator.new()
 		scrub_rng.seed = hash([base_seed, ci, "trackside_scrub"])
-		var scrub_clusters := int(round(scrub_rng.randf_range(9.0, 13.0) * clampf(density, 0.0, 1.6) * tree_density_scale))
-		for _cluster_index in scrub_clusters:
-			var cluster_s := s0 + scrub_rng.randf() * chunk_len
-			var side := -1.0 if scrub_rng.randf() < 0.5 else 1.0
-			var spread := scrub_rng.randf_range(8.0, 15.0)
-			var inner_edge := track.line_offset(cluster_s) + scrub_rng.randf_range(3.0, 9.5)
-			var population := scrub_rng.randi_range(11, 17)
-			for _plant_index in population:
-				var plant_s := s0 + fposmod(cluster_s - s0 + scrub_rng.randfn(0.0, spread * 0.66), chunk_len)
-				var lateral := track.line_offset(plant_s) + maxf(3.2, inner_edge - track.line_offset(cluster_s) + scrub_rng.randfn(0.0, spread * 0.32))
+		var side_run := int(floor(s0 / (chunk_len * 3.0)))
+		var scrub_side := -1.0 if int(hash([base_seed, side_run, "scrub_side"])) % 2 == 0 else 1.0
+		var scrub_pressure := clampf(density * tree_density_scale, 0.0, 1.6)
+		var scrub_rows := 0
+		if scrub_pressure > 0.01:
+			scrub_rows = 1 + int(scrub_pressure >= 0.30) + int(scrub_pressure >= 0.65) + int(scrub_pressure >= 1.0)
+		var scrub_spacing := lerpf(5.0, 2.35, clampf(scrub_pressure / 1.6, 0.0, 1.0))
+		var scrub_steps := int(ceil(chunk_len / scrub_spacing))
+		for row in scrub_rows:
+			for plant_index in scrub_steps:
+				if scrub_rng.randf() > 0.94:
+					continue
+				var plant_s := s0 + (float(plant_index) + scrub_rng.randf_range(-0.30, 0.30)) * scrub_spacing
+				if plant_s >= s0 + chunk_len:
+					continue
+				var lateral := track.line_offset(plant_s) + 5.5 + float(row) * 3.7 + scrub_rng.randfn(0.0, 1.7)
+				lateral = maxf(track.line_offset(plant_s) + 4.6, lateral)
 				if lateral > MAX_LATERAL - 4.0:
 					continue
-				var shrub_pos := track.point_at(plant_s, side * lateral, 0.0)
-				if field.slope_at(shrub_pos.x, shrub_pos.z) > 0.70 or field.is_cut_face(shrub_pos.x, shrub_pos.z):
+				var shrub_pos := track.point_at(plant_s, scrub_side * lateral, 0.0)
+				if field.slope_at(shrub_pos.x, shrub_pos.z) > 0.86 or field.is_cut_face(shrub_pos.x, shrub_pos.z):
 					continue
 				if field.is_in_tunnel_sector(shrub_pos.x, shrub_pos.z, 8.0, MAX_LATERAL) or _in_keep_clear(shrub_pos.x, shrub_pos.z):
 					continue
@@ -523,8 +549,10 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		if list.is_empty():
 			continue
 		var entry: Dictionary = catalog[t]
+		var use_scrub_tint := bool(entry.get("trackside_scrub", false))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = use_scrub_tint
 		mm.mesh = entry["_mesh"]
 		mm.instance_count = list.size()
 		var has_far := entry.has("_mesh_far")
@@ -532,12 +560,18 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		if has_far:
 			mm_far = MultiMesh.new()
 			mm_far.transform_format = MultiMesh.TRANSFORM_3D
+			mm_far.use_custom_data = use_scrub_tint
 			mm_far.mesh = entry["_mesh_far"]
 			mm_far.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
 			if mm_far != null:
 				mm_far.set_instance_transform(i, list[i])
+			if use_scrub_tint:
+				var instance_tint := _trackside_scrub_tint(String(t), ci, list[i])
+				mm.set_instance_custom_data(i, instance_tint)
+				if mm_far != null:
+					mm_far.set_instance_custom_data(i, instance_tint)
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "MM_" + String(t)
 		mmi.multimesh = mm

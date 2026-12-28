@@ -51,7 +51,7 @@ func _run() -> void:
 	var total := 0
 	var variants := 0
 	var budget_ok := true
-	for id in ["rail_scrub_mound", "rail_scrub_spread", "rail_scrub_upright"]:
+	for id in ["rail_scrub_dense", "rail_scrub_spread", "rail_scrub_tall"]:
 		var count := int(counts.get(id, 0))
 		total += count
 		if count > 0:
@@ -62,6 +62,32 @@ func _run() -> void:
 	_check(variants == 3 and total > 400, "all three low-poly scrub variants participate in scatter (%d plants)" % total)
 	_check(budget_ok, "each shrub LOD0 stays within 1200 triangles")
 	_check(_regular_signature(scenery) == ordinary_before, "adding scrub does not reshuffle existing tree/rock layout")
+
+	var tint_keys := {}
+	var tint_data_enabled := true
+	var tint_shader_enabled := true
+	var tint_values_in_range := true
+	for chunk in scenery.chunks:
+		var chunk_root: Node3D = chunk.root
+		for child in chunk_root.get_children():
+			if not (child is MultiMeshInstance3D) or not String(child.name).begins_with("MM_rail_scrub_"):
+				continue
+			var mm := (child as MultiMeshInstance3D).multimesh
+			tint_data_enabled = tint_data_enabled and mm.use_custom_data
+			var shader_tint_found := false
+			for surface in mm.mesh.get_surface_count():
+				var material := mm.mesh.surface_get_material(surface)
+				if material is ShaderMaterial and bool((material as ShaderMaterial).get_shader_parameter("multimesh_tint")):
+					shader_tint_found = true
+			tint_shader_enabled = tint_shader_enabled and shader_tint_found
+			var type_id := String(child.name).trim_prefix("MM_").trim_suffix("_LOD1")
+			for layout_item in chunk.layout:
+				if String(layout_item.type) != type_id:
+					continue
+				var tint: Color = scenery._trackside_scrub_tint(type_id, int(chunk.index), layout_item.transform)
+				tint_values_in_range = tint_values_in_range and tint.r >= 0.859 and tint.r <= 1.201 and tint.g >= 0.879 and tint.g <= 1.221 and tint.b >= 0.739 and tint.b <= 1.141
+				tint_keys["%.3f,%.3f,%.3f" % [tint.r, tint.g, tint.b]] = true
+	_check(tint_data_enabled and tint_shader_enabled and tint_values_in_range and tint_keys.size() >= 12, "scrub foliage receives natural deterministic per-instance and patch tint variation (%d distinct colors)" % tint_keys.size())
 
 	var min_margin := INF
 	var max_margin := -INF

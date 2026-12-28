@@ -19,7 +19,10 @@ uniform vec3 autumn_color_dry : source_color = vec3(0.55, 0.32, 0.11);
 varying vec3 rest;
 varying float facing_up;
 varying float tree_seed;
+varying vec3 instance_tint;
 uniform vec4 albedo : source_color = vec4(1.0);
+// Optional MultiMesh variation for procedurally placed generic shrubs.
+uniform bool multimesh_tint = false;
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_disable;
 uniform float alpha_scissor_threshold : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 backlight : source_color = vec3(0.45, 0.5, 0.25);
@@ -38,6 +41,7 @@ void vertex() {
 	rest = VERTEX;
 	facing_up = (MODEL_NORMAL_MATRIX*NORMAL).y;
 	tree_seed = grain_hash(MODEL_MATRIX[3].xz);
+	instance_tint = multimesh_tint ? INSTANCE_CUSTOM.rgb : vec3(1.0);
 	float phase = dot(world_position, vec3(1.0, 0.7, 1.3)) * wind_phase_scale;
 	float sway = (1.0 - UV.y) * wind_strength * wind_wave(TIME * wind_speed, phase);
 	VERTEX += tree_bend(VERTEX, MODEL_MATRIX, TIME);
@@ -53,11 +57,18 @@ void fragment() {
 	float mip = 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel))));
 	vec4 tex = textureLod(albedo_texture, UV, clamp(mip, 0.0, log2(min(tex_size.x, tex_size.y)) - 3.0));
 
-	ALBEDO = albedo.rgb * tex.rgb;
+	vec3 plant_tint = albedo.rgb;
+	plant_tint *= instance_tint;
+	ALBEDO = plant_tint * tex.rgb;
 	ALPHA = albedo.a * tex.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;
 	// 每张叶片卡片一个稳定随机数（按局部位置 + 树种子），季节效果逐叶不同。
 	float card_rand = fract(grain_hash(rest.xz * 9.0 + vec2(rest.y * 5.3, tree_seed * 37.0)) + 0.37 * grain_hash(rest.xy * 4.1 + vec2(tree_seed * 19.0, rest.z * 2.7)));
+	if (multimesh_tint) {
+		float leaf_value = mix(0.90, 1.12, card_rand);
+		float leaf_hue = (card_rand - 0.5) * 0.10;
+		ALBEDO *= vec3(leaf_value * (1.0 + leaf_hue), leaf_value, leaf_value * (0.90 - leaf_hue));
+	}
 	if (deciduous) {
 		if (leaf_visible < 0.5) discard;
 		// 冬季：落叶树全部落光（常绿树不进此分支）。
