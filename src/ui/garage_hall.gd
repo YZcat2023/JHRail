@@ -10,6 +10,7 @@ const TEAL := "296374"
 const YELLOW := "f5af24"
 const BLACK := "21282a"
 const WINDOW := "d4eff5"
+const SKYGLASS := "skyglass"
 const LAMP := "fff6dc"
 const RAIL := "858b8e"
 const FLOOR := "floor"
@@ -21,13 +22,13 @@ const TRUSS_WEB := "truss_web"
 const TRUSS_PAINT := {"truss_chord": "344d55", "truss_web": "536e76"}
 
 var _windows := ShaderMaterial.new()
+var _skyglass := ShaderMaterial.new()
 var _bulbs := StandardMaterial3D.new()
 var _sun := DirectionalLight3D.new()
 var _fill := DirectionalLight3D.new()
 var _lamps := Node3D.new()
 var _env := Environment.new()
 var _hour := -1
-var _sky: Sky
 
 var floor_paint := ShaderMaterial.new()
 var _batches := {}
@@ -40,6 +41,7 @@ func build() -> void:
 	floor_paint.set_shader_parameter("concrete", preload("res://assets/textures/concrete/concrete_normal.png"))
 	floor_paint.set_shader_parameter("slab", preload("res://assets/textures/concrete/concrete_albedo.png"))
 	_windows.shader = preload("res://src/ui/garage_glass.gdshader")
+	_skyglass.shader = preload("res://src/ui/garage_sky_glass.gdshader")
 	# 轨顶 y=0；沿三条轨道为地沟预留开口。
 	for side in [-1, 1]:
 		_box(FLOOR, side * SPACING * 0.5, -0.28, 0, SPACING - 1.2, 0.24, 84)
@@ -57,13 +59,17 @@ func build() -> void:
 		_truss(z)
 	for x in range(-22, 23, 2):
 		_box(STEEL, x, 13.95, 0, 0.12, 0.24, 84)
-	_box(GIRDER, 0, 14.4, 0, 46, 0.32, 84)
+	# 屋面主梁按天窗洞分段，不能整块横铺把四个洞盖死（用户 2026-12-29 追问透光）。
+	for seg: Array in [[-20.8, 4.4], [-11.5, 7.8], [0.0, 8.8], [11.5, 7.8], [20.8, 4.4]]:
+		_box(GIRDER, seg[0], 14.4, 0, seg[1], 0.32, 84)
 	# 天窗是屋面真开口（用户 2026-12-29）：四条 3.2 m 宽的洞，其余铺钢板。
 	for hole: float in [-17.0, -6.0, 6.0, 17.0]:
 		for side: float in [-1.0, 1.0]:
 			_box(STEEL, hole + side * 1.62, 14.28, 0, 0.10, 0.30, 84)
 		for z in range(-36, 37, 6):
 			_box(STEEL, hole, 14.24, z, 3.2, 0.08, 0.10)
+		# 天窗洞上盖真玻璃：半透明、不投影，阳光穿过玻璃照进库内（用户 2026-12-29）。
+		_box(SKYGLASS, hole, 14.31, 0, 3.2, 0.04, 84)
 	var deck_from := -23.0
 	for hole: float in [-17.0, -6.0, 6.0, 17.0]:
 		var deck_to: float = hole - 1.6
@@ -252,6 +258,10 @@ func _flush() -> void:
 			node.material_override = floor_paint
 		elif key == WINDOW:
 			node.material_override = _windows
+		elif key == SKYGLASS:
+			var glass := ShaderMaterial.new()
+			glass.shader = preload("res://src/ui/garage_sky_glass.gdshader")
+			node.material_override = glass
 		elif key == LAMP:
 			node.material_override = _bulbs
 		elif key == RAIL:
@@ -280,18 +290,8 @@ func _flush() -> void:
 
 func _lighting() -> void:
 	var world := WorldEnvironment.new()
-	# 天窗开洞后要能看见天：程序化天空，夜里由 set_hour 切回深色天。
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("3f79b8")
-	sky_mat.sky_horizon_color = Color("c6dbeb")
-	sky_mat.ground_horizon_color = Color("c6dbeb")
-	sky_mat.ground_bottom_color = Color("7f8f99")
-	sky_mat.sun_angle_max = 8.0
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	_sky = sky
-	_env.sky = sky
-	_env.background_mode = Environment.BG_SKY
+	# 不做天空：天窗上是玻璃，洞外只留纯色底（用户 2026-12-29）。
+	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = Color("b6d2da")
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = Color("dbeaf5")
@@ -306,9 +306,10 @@ func _lighting() -> void:
 		_env.volumetric_fog_length = 92.0
 		_env.volumetric_fog_detail_spread = 1.1
 		_env.volumetric_fog_temporal_reprojection_enabled = false
-		_env.volumetric_fog_anisotropy = 0.55
+		_env.volumetric_fog_anisotropy = 0.68
 		_env.volumetric_fog_albedo = Color("c0d1d9")
-		_env.volumetric_fog_ambient_inject = 0.055
+		# 环境注入压到中等，太低整片雾发黑、太高光柱被糊平。
+		_env.volumetric_fog_ambient_inject = 0.022
 		_env.ssao_enabled = true
 		_env.ssao_radius = 1.35
 		_env.ssao_intensity = 2.8
@@ -321,7 +322,7 @@ func _lighting() -> void:
 		dust.size = Vector3(44, 7.6, 81)
 		dust.position.y = 9.4
 		var haze := FogMaterial.new()
-		haze.density = 0.014
+		haze.density = 0.005
 		haze.albedo = Color("d1dadf")
 		haze.edge_fade = 0.35
 		dust.material = haze
@@ -329,11 +330,11 @@ func _lighting() -> void:
 	world.environment = _env
 	add_child(world)
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 70.0
+	_sun.directional_shadow_max_distance = 120.0
 	_sun.directional_shadow_pancake_size = 50.0
 	# 采光天窗的光柱（丁达尔）：光角收小、体积雾能量加大（用户 2026-12-29 追问）。
 	_sun.light_angular_distance = 0.05
-	_sun.light_volumetric_fog_energy = 7.0
+	_sun.light_volumetric_fog_energy = 6.5
 	add_child(_sun)
 	_fill.rotation_degrees = Vector3(-38, -46, 0)
 	_fill.light_color = Color("c2e9ff")
@@ -350,15 +351,16 @@ func set_hour(hour: int) -> bool:
 	var day := hour >= 6 and hour < 18
 	var noon := sin((hour - 6) * PI / 12.0)
 	_sun.visible = day
-	_env.background_mode = Environment.BG_SKY if day else Environment.BG_COLOR
+	_env.background_color = Color("b6d2da") if day else Color("0b141a")
 	# 太阳别压得太低：贴近水平时车体阴影会甩到画面外，库内看着像没有影子。
 	_sun.rotation_degrees = Vector3(-34.0 - noon * 14.0, -90.0 + (hour - 12) * 4.5, 0.0)
 	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), clampf(noon, 0, 1))
 	_sun.light_energy = 1.7 + noon * 1.4
 	_fill.light_energy = 0.27 if day else 0.17
 	_env.ambient_light_energy = 0.26 if day else 0.14
-	_env.volumetric_fog_density = 0.012 if day else 0.0048
+	_env.volumetric_fog_density = 0.006 if day else 0.0048
 	_windows.set_shader_parameter("day", day)
+	_skyglass.set_shader_parameter("glow_energy", 0.5 if day else 0.02)
 	_lamps.visible = not day
 	_bulbs.emission_enabled = not day
 	_bulbs.emission_energy_multiplier = 5.6 if not day else 0.0
