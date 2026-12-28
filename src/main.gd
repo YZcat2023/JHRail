@@ -286,7 +286,7 @@ func _parse_args() -> void:
 		texture_quality = "low"
 	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
 	quality_preset = String(_prefs.get("quality_preset", "low"))
-	mobile_render = OS.has_feature("mobile") or OS.get_name() == "Android" or OS.get_name() == "iOS" or args.has("mobile-render")
+	mobile_render = preload("res://src/core/render_profile.gd").mobile_geometry()
 	if mobile_render:
 		quality_post_volfog = false
 		# 手机端锁 30 帧：省电、稳住发热，也不和体积云抢 GPU。
@@ -314,15 +314,23 @@ func _apply_start_environment() -> void:
 		return
 	if not args.has("time"):
 		weather_model.set_time(7.833333)
-	# 默认秋季：9 月，不是冬天（用户 2026-12-29 要求）；命令行 --month 可覆盖。
-	if not args.has("month"):
-		weather_model.set_month(9)
 	if not args.has("weather"):
 		weather_model.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
 		weather_model.set_manual("cloud", 0.31)
 		weather_model.set_manual("wind", 0.70)
 		weather_model.set_manual("rain", 0.0)
 		weather_model.set_manual("snow", 0.0)
+
+func _set_start_month() -> void:
+	# 先定月份，再判断能不能下雪，首帧太阳位置也与驾驶时一致。
+	if args.has("month"):
+		weather_model.set_month(int(args["month"]))
+	elif initial_weather.to_lower() == "snow" and args.has("weather"):
+		weather_model.set_season(WeatherModel.Season.WINTER)
+	elif current_route_doc != null:
+		weather_model.set_month(current_route_doc.env["month"])
+	else:
+		weather_model.set_month(9)
 
 func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
@@ -391,18 +399,15 @@ func _build_quick_world() -> void:
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
 	weather_model.set_calendar(_route_calendar())
-	if current_route_doc != null and not args.has("weather"):
-		weather_model.set_month(current_route_doc.env["month"])
-	elif quick_season >= 0:
-		weather_model.set_season(quick_season)
-	elif initial_weather.to_lower() == "snow":
-		weather_model.set_season(WeatherModel.Season.WINTER)
+	_set_start_month()
 	if time_scale_override >= 0.0:
 		weather_model.time_scale = time_scale_override
 	weather_model.snap_to(_weather_index(initial_weather))
 	if snow_thickness_cli >= 0:
 		weather_model.set_snow_thickness_level(snow_thickness_cli)
 	weather = WeatherSystem.new()
+	if args.has("weather-seed"):
+		weather.climate = WeatherSystem.Climate.new(wseed)
 	# 开关必须在 setup 前落定：FogVolume 与云合成器都在 _build 里一次成型。
 	weather.volumetric_allowed = not mobile_render
 	weather.clouds_runtime_switch = not mobile_render
@@ -543,17 +548,15 @@ func _build_live_world() -> void:
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
 	weather_model.set_calendar(_route_calendar())
-	# 非冬季不降雪：显式 --weather=snow 启动时同步切到冬季，避免雪天预设被季节门控成阴天。
-	if initial_weather.to_lower() == "snow":
-		weather_model.set_season(WeatherModel.Season.WINTER)
-	elif current_route_doc != null:
-		weather_model.set_month(current_route_doc.env["month"])
+	_set_start_month()
 	if time_scale_override >= 0.0:
 		weather_model.time_scale = time_scale_override
 	weather_model.snap_to(_weather_index(initial_weather))
 	if snow_thickness_cli >= 0:
 		weather_model.set_snow_thickness_level(snow_thickness_cli)
 	weather = WeatherSystem.new()
+	if args.has("weather-seed"):
+		weather.climate = WeatherSystem.Climate.new(wseed)
 	# 开关必须在 setup 前落定：FogVolume 与云合成器都在 _build 里一次成型。
 	weather.volumetric_allowed = not mobile_render
 	weather.clouds_runtime_switch = not mobile_render

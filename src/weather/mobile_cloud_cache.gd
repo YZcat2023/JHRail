@@ -2,8 +2,8 @@ extends SubViewport
 ## 上半球缓存：白天存云量/受光量；晨昏存共用桌面配色算出的 HDR 天空。
 ## 云缓存刷新间隔：6 Hz（用户 2026-12-28 定，快了费 GPU、慢了拖影。）
 const UPDATE_INTERVAL := 1.0 / 6.0
-const TILE_METERS := 10000.0
-const CLEAR := 0.04
+const Climate := preload("res://src/weather/cloud_climate.gd")
+const CLEAR := 0.0001
 
 var sky_material := ShaderMaterial.new()
 var volume_material := ShaderMaterial.new()
@@ -24,21 +24,11 @@ func _init() -> void:
 	volume_material.set_shader_parameter("shape_tex", preload("res://addons/SunshineClouds3/Compute/NoiseTextures/NoiseComposite.res"))
 	quad.material = volume_material
 	add_child(quad)
-	# 晨昏的火烧云（twilight_light.gdshaderinc 里的 dawn 配色）靠 veil_noise 驱动。
-	# 桌面路径在 _build_desktop_sky() 里设这张噪声，手机路径不跑那个函数，
-	# 之前没设就导致 veil/fire 全为 0，只剩琥珀黄。现在自己建一张。
-	var veil_noise := FastNoiseLite.new()
-	veil_noise.frequency = 0.025
-	veil_noise.fractal_octaves = 5
-	var veil := NoiseTexture2D.new()
-	veil.seamless = true
-	veil.noise = veil_noise
-	volume_material.set_shader_parameter("veil_noise", veil)
 	sky_material.shader = preload("res://src/weather/cloud_dome.gdshader")
 	sky_material.set_shader_parameter("cloud_map", get_texture())
 
 func refresh(seconds: float, offset_m: Vector2, mode: int, cloud: float, gray: float,
-		skylight: float, sun_dir: Vector3, top: Color, horizon: Color, ground: Color) -> void:
+		skylight: float, sun_dir: Vector3, top: Color, horizon: Color, ground: Color, climate: Climate) -> void:
 	var clear := cloud <= CLEAR
 	# 转动视角不触发步进。切换天气、跳时或跨越晨昏边界，立即换图。
 	if (seconds < _next_update and mode == _last_mode and clear == (_last_coverage <= CLEAR)
@@ -58,7 +48,10 @@ func refresh(seconds: float, offset_m: Vector2, mode: int, cloud: float, gray: f
 		top = top.lerp(Color(0.09, 0.32, 0.61), daylight)
 		horizon = horizon.lerp(Color(0.70, 0.80, 0.89), daylight)
 		var lit := Color(1.0, 0.99, 0.96).lerp(Color(0.79, 0.81, 0.84), gray)
-		var shade := Color(0.34, 0.405, 0.51).lerp(Color(0.47, 0.50, 0.55), gray)
+		var shade := Color(0.34, 0.405, 0.51).lerp(Color(0.42, 0.45, 0.50), gray)
+		var storm := climate.structure.z * gray
+		lit = lit.lerp(Color(0.62, 0.65, 0.69), storm)
+		shade = shade.lerp(Color(0.18, 0.20, 0.24), storm)
 		sky_material.set_shader_parameter("zenith", top.lerp(Color(0.060, 0.072, 0.11), night))
 		sky_material.set_shader_parameter("horizon", horizon.lerp(Color(0.09, 0.11, 0.16), night))
 		sky_material.set_shader_parameter("sun_dir", sun_dir)
@@ -69,8 +62,11 @@ func refresh(seconds: float, offset_m: Vector2, mode: int, cloud: float, gray: f
 			render_target_update_mode = SubViewport.UPDATE_DISABLED
 			return
 	volume_material.set_shader_parameter("twilight", twilight)
-	# 细节频率是 3.47，100 个主周期后两层噪声一起回绕。
-	volume_material.set_shader_parameter("offset", (offset_m / TILE_METERS).posmod(100.0))
+	volume_material.set_shader_parameter("offset", (offset_m / Climate.BASE_M).posmod(100.0))
+	volume_material.set_shader_parameter("bank_offset", (offset_m / Climate.TILE_M - climate.origin).posmod(1.0))
+	volume_material.set_shader_parameter("layer", climate.layer)
+	volume_material.set_shader_parameter("structure", climate.structure)
+	volume_material.set_shader_parameter("cloud_amount", climate.coverage)
 	volume_material.set_shader_parameter("sun_direction", sun_dir)
 	volume_material.set_shader_parameter("coverage", cloud)
 	render_target_update_mode = SubViewport.UPDATE_ONCE

@@ -70,8 +70,10 @@ var _shadow_focus_m := 12.0
 
 # Independent stream: gusts must not change weather events or rotate the cloud map.
 var _gust_rng := RandomNumberGenerator.new()
-var _veil_rng := RandomNumberGenerator.new()
-var _veil_period := -1
+const Climate := preload("res://src/weather/cloud_climate.gd")
+const CloudBanks := preload("res://src/weather/cloud_banks.gd")
+var climate := Climate.new()
+var _banks: CloudBanks
 var _gust_time := 0.0
 var _gust_angle := 0.0
 var _gust_target := 0.0
@@ -140,23 +142,19 @@ func _build_desktop_sky() -> void:
 	sky_dusk_mat.sun_curve = 0.18
 	sky_twilight_mat = ShaderMaterial.new()
 	sky_twilight_mat.shader = preload("res://src/weather/twilight_sky.gdshader")
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.025
-	noise.fractal_octaves = 5
-	var veil := NoiseTexture2D.new()
-	veil.seamless = true
-	veil.noise = noise
-	sky_twilight_mat.set_shader_parameter("veil_noise", veil)
+	sky_twilight_mat.set_shader_parameter("bank_map", _banks.get_texture())
 	env.sky.sky_material = sky_mat
 
 func _build() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
-	_veil_rng.randomize()
+	_banks = CloudBanks.new()
+	add_child(_banks)
 	if mobile_clouds:
 		_mobile_cloud_cache = MobileCloudCache.new()
 		add_child(_mobile_cloud_cache)
+		_mobile_cloud_cache.volume_material.set_shader_parameter("bank_map", _banks.get_texture())
 		sky_twilight_mat = _mobile_cloud_cache.volume_material
 		env.sky.radiance_size = Sky.RADIANCE_SIZE_32
 		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -267,7 +265,7 @@ func motion_speed_kmh() -> float:
 		return 0.0
 	return _motion_blur.ground_speed_kmh
 
-## 镜头快门独立于天气。灰天摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
+## 镜头快门独立于天气。深夜摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
 func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 	if _clouds3_comp == null or RenderingServer.get_rendering_device() == null:
 		return
@@ -309,12 +307,15 @@ func _build_clouds3() -> void:
 	clouds3.cloud_shadow_mode = SunshineClouds3.SHADOW_MODE_PROJECTOR
 	clouds3.cloud_shadow_strength = 0.549
 	clouds3.cloud_shadow_update_interval = 12
-	# 层高用插件默认 2000..7000 m（草甸在 0 m 上下，与上游 demo 一致）
-	_clouds3_layer.cloud_floor = 2000.0
-	_clouds3_layer.cloud_ceiling = 7000.0
-	# 单层基准覆盖率置 1，让每层的有效覆盖完全等于全局 clouds3.coverage(0..1)；
-	# 否则 0.581 * 0.94 在最厚处也只有 ~0.55，阈值过高只会剩下薄薄一层碎云，撑不起阴雨雪满云盖。
+	clouds3.coverage_noise = _banks.get_texture()
+	_clouds3_layer.coverage_noise_scale = Climate.TILE_M
+	_clouds3_layer.noise_scale = Climate.BASE_M
+	_clouds3_layer.detail_noise_scale = Climate.DETAIL_M
 	_clouds3_layer.cloud_coverage = 1.0
+	_clouds3_layer.coverage_noise_offset = Vector3(climate.origin.x, 0.0, climate.origin.y) * Climate.TILE_M
+	_clouds3_layer.base_wind_speed = 300.0
+	_clouds3_layer.coverage_wind_speed = 300.0
+	_clouds3_layer.detail_wind_speed = 230.0
 	var comp := Compositor.new()
 	comp.compositor_effects = [clouds3]
 	_clouds3_comp = comp
@@ -332,84 +333,67 @@ func _build_clouds3() -> void:
 	_clouds3_light.drive_light_color = false
 	_clouds3_light.energy_multiplier = 1.0
 
-func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: float, storm: float, flash: float, low: float, day: float, wv: Vector2, wind: float, fog_k: float = 0.0) -> void:
-	if clouds3 == null or clouds_driver == null:
+func _apply_clouds3(cloud: float, precip: float, overcast: float, flash: float, day: float, wv: Vector2, wind: float, fog: float, elevation: float) -> void:
+	if clouds3 == null:
 		return
-	# 云量：晴(cloud=0.04)→几乎无云；多云(0.34)→散云；阴(0.86)→接近满云盖；雨雪→满云盖
-	# （层 cloud_coverage=1，所以这里就是有效覆盖率：阴 0.86≈0.84，雨雪≈0.96~1.0）
-	# 低太阳时保留第三方云合成器来叠体积云，但关掉它自带的大气层：
-	# 晨昏区间那层大气会把场景天空整个覆盖成近纯黑，关掉后云下面露出的就是 JHRail 自己的晨昏天空。
-	var twilight_clouds := (day > 0.0 and day < 0.74) or (day <= 0.0 and low > 0.0)
-	var night_sky := day <= 0.0 and low <= 0.0
-	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5 or night_sky
-	var tw_amb_k := 0.0
-	var fade_night_k := 1.0
-	if twilight_clouds:
-		tw_amb_k = 1.0 - smoothstep(0.55, 0.74, day)
-		if day <= 0.0:
-			# 日落后渐入夜：晨昏补光随太阳沉入地平线以下淡出，避免云比天空亮到入夜才突然变暗。
-			fade_night_k = smoothstep(0.0, 0.35, low)
-	var tw_light_k := tw_amb_k * fade_night_k
-	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
-	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压住霞光的灰幕；
-	# 晨昏期间压低云量系数，白天再随大气重新接回（在白天阈值两侧连续，不跳云量）。
-	var cov_scale := 0.55
-	if not twilight_clouds and day > 0.0:
-		cov_scale = lerpf(0.55, 1.0, smoothstep(0.74, 0.92, day))
-	# Keep volumetric clouds visible on desktop at sunrise; the old day-only
-	# fade removed their volume and left the 2D twilight veil as the sole cloud.
-	# Phones have no compute cloud compositor and keep their dedicated 2D cache.
-	cov *= cov_scale
-	# 密度：云量越高越厚；雨雪再加厚压暗（全局 density 会乘到每层 density 上）
-	var dens := clampf(lerpf(0.38, 0.78, smoothstep(0.22, 0.92, cloud)) + precip_k * 0.18, 0.0, 1.0)
-	clouds3.coverage = cov
-	clouds3.density = dens
-	if not clouds_runtime_switch:
-		# 常驻模式：把云量压到 0 代替“摘下合成器”，管线只建一次；万一被摘过，这里补挂回去。
-		if use_gray_sky:
-			clouds3.coverage = 0.0
-		if world_env != null and world_env.compositor != _clouds3_comp:
-			world_env.compositor = _clouds3_comp
-	else:
-		var want_comp := _motion_only if use_gray_sky else _clouds3_comp
-		if world_env != null and world_env.compositor != want_comp:
-			world_env.compositor = want_comp
-		if clouds3.atmosphere_enabled == twilight_clouds:
-			clouds3.atmosphere_enabled = not twilight_clouds
-	# 云色：直接决定云的受光色（不再乘昼夜，亮度交给下面的灯光归一化统一控制）
-	var warm_t := 0.0
-	if twilight_clouds:
-		warm_t = clampf(1.0 - smoothstep(0.15, 0.58, day), 0.0, 1.0) * fade_night_k
-	var tint := Color(1.0, 1.0, 1.0)
-	tint = tint.lerp(Color(0.86, 0.89, 0.93), overcast_k * 0.85)
-	tint = tint.lerp(Color(0.62, 0.66, 0.72), precip_k * 0.75)
-	tint = tint.lerp(Color(1.0, 0.72, 0.50), low * 0.55 * (1.0 - precip_k * 0.7))
-	if twilight_clouds:
-		# 晨昏云：太阳越低越偏三文鱼粉/金橙，避免只靠白灰云顶或黑云底撑画面。
-		tint = tint.lerp(Color(1.0, 0.60, 0.44), warm_t * 0.85)
-	tint = tint.lerp(Color(0.88, 0.93, 1.0), flash * 0.85)
-	clouds3.cloud_tint = tint
-	# 晨昏关闭第三方大气后，云的天空/地面环境光来自固定比例；按霞光颜色补足环境光，
-	# 否则体积云只剩低角度直射，背光云体近黑。白天/夜间回到插件默认环境光参数。
-	var after_k := (1.0 - smoothstep(0.0, 0.18, day)) * clampf(low, 0.0, 1.0)
-	var amb_sky := Color(0.50, 0.50, 0.85).lerp(Color(0.95, 0.52, 0.62), warm_t)
-	var amb_ground := Color(1.0, 0.38, 0.18).lerp(Color(1.0, 0.28, 0.08), warm_t)
-	var def_amb := Color(1.0, 0.3889, 0.2614)
-	clouds3.ambient_color = def_amb.lerp(amb_sky, tw_light_k)
-	clouds3.ground_color = def_amb.lerp(amb_ground, tw_light_k)
-	clouds3.ambient_energy = lerpf(1.0, 3.0 + 2.2 * after_k, tw_light_k)
-	clouds3.ambient_ground_strength = lerpf(0.92, 1.0 + 0.10 * after_k, tw_light_k)
-	# 阴雨雪时 JHRail 把太阳直射压得很低（sun 0.17~0.42），但体积云还需要足够光才能看出体积与层次：
-	# 按“目标云受光强度 / 当前太阳有效能量”反推 CloudDirectionalLightSettings.energy_multiplier。
-	if _clouds3_light != null:
-		var sun_eff := maxf(sun.light_energy * sun.light_volumetric_fog_energy, 0.02)
-		var day_k := clampf(day, 0.0, 1.0)
-		var target_sun := lerpf(0.06, 1.0, day_k) * lerpf(1.08, 0.88, overcast_k)
-		target_sun *= lerpf(1.0, 0.66, precip_k) * lerpf(1.0, 1.35, low * (1.0 - overcast_k))
-		_clouds3_light.energy_multiplier = clampf(target_sun / sun_eff, 0.05, 16.0)
-	# 风向/风速：第三方 driver 会把方向缓动过去，并把 wind_scale*0.05 当作噪声流动速度系数
-	clouds_driver.wind_scale = 0.15 + wind * 1.15
+	# 阴雨只关插件的大气背景，保留体积云、云影和快门。浓雾里云渐隐。
+	var night := elevation <= -0.25
+	var atmosphere := _sky_mode == 0
+	if clouds3.atmosphere_enabled != atmosphere:
+		clouds3.atmosphere_enabled = atmosphere
+	var desired := _motion_only if night and clouds_runtime_switch else _clouds3_comp
+	if world_env.compositor != desired:
+		world_env.compositor = desired
+	var layer := _clouds3_layer
+	layer.cloud_floor = climate.layer.x
+	layer.cloud_ceiling = layer.cloud_floor + climate.layer.y
+	layer.density = climate.layer.z
+	layer.detail_strength = climate.layer.w
+	clouds3.coverage = 0.0 if night else climate.coverage
+	var visible_k := smoothstep(-0.25, -0.10, elevation) * (1.0 - 0.97 * fog)
+	clouds3.density = visible_k * smoothstep(0.0, 0.035, cloud) * lerpf(0.75, 1.0, overcast)
+	clouds3.cloud_shadow_strength = 0.55 * (1.0 - overcast) * smoothstep(0.01, 0.24, elevation)
+	clouds_driver.wind_scale = wind
 	clouds_driver.wind_direction = Vector3(wv.x, 0.0, wv.y)
+
+	# 云的散射独立于地面照明。无大气 LUT 时按天光补偿，不给地面加灯。
+	var storm := climate.structure.z * precip
+	var tw := climate.twilight
+	var tint := Color.WHITE.lerp(Color(0.82, 0.86, 0.91), overcast)
+	tint = tint.lerp(Color(0.55, 0.60, 0.66), storm)
+	var lit := Color(1.0, 0.41, 0.14)
+	var base := Color(0.35, 0.10, 0.09)
+	if model.time_hours >= 12.0:
+		lit = Color(1.0, 0.32, 0.057).lerp(Color(0.85, 0.06, 0.008), climate.afterglow)
+		base = Color(0.54, 0.095, 0.027).lerp(Color(0.18, 0.015, 0.004), climate.afterglow)
+	elif climate.dawn == Climate.Dawn.BLUE:
+		lit = Color(0.98, 0.71, 0.59)
+		base = Color(0.41, 0.48, 0.72)
+	elif climate.dawn == Climate.Dawn.MACKEREL:
+		lit = Color(1.0, 0.27, 0.037)
+		base = Color(0.78, 0.13, 0.048)
+	clouds3.cloud_tint = tint.lerp(Color(0.93, 0.95, 1.0), flash)
+	# 不使用 LUT 时插件的基础散射为 (0.04,0.06,0.1)，按通道校回中性雨幕。
+	var neutral := Color(1.0, 0.52, 0.22) if not atmosphere else Color(1.0, 0.43, 0.31)
+	clouds3.ambient_color = neutral.lerp(lit, tw)
+	clouds3.ground_color = neutral.lerp(base, tw)
+	var daylight := 1.0 if atmosphere else 2.35 + 1.35 * storm + precip * (1.0 - storm) * 1.3
+	var sky_light := smoothstep(-0.20, 0.17, elevation)
+	var warm_energy := 2.15
+	if model.time_hours >= 12.0:
+		warm_energy = lerpf(2.6, 1.55, climate.afterglow)
+	elif climate.dawn == Climate.Dawn.MACKEREL:
+		warm_energy = 2.8
+		clouds3.density *= 1.0 - 0.75 * tw
+	clouds3.ambient_energy = lerpf(daylight * sky_light, warm_energy, tw) + flash * 2.5
+	clouds3.ambient_ground_strength = 0.92
+	clouds3.ambient_occlusion = 0.99 - 0.36 * storm - 0.21 * tw
+	clouds3.ambient_extinction_scale = lerpf(0.1861, 0.036, maxf(precip, tw))
+	clouds3.directional_energy_multiplier = 4.3 if atmosphere else 5.74
+	var sun_eff := maxf(sun.light_energy * sun.light_volumetric_fog_energy, 0.02)
+	var target := day * lerpf(1.08, 0.75, overcast) * (1.0 - precip * 0.5)
+	_clouds3_light.color = Color.WHITE.lerp(lit, tw)
+	_clouds3_light.energy_multiplier = clampf((target + flash) / sun_eff, 0.0, 16.0)
 
 func _build_windshield() -> void:
 	windshield_layer = CanvasLayer.new()
@@ -760,8 +744,8 @@ func _apply() -> void:
 	var sun_factor := float(p.get("sun", 1.0))
 	var flash := clampf(model.flash, 0.0, 1.0)
 	var sun_dir := model.sun_direction(hour)
-	var day := model.daylight(hour)
-	var sin_elev := sin(deg_to_rad(model.sun_elevation_deg(hour)))
+	var sin_elev := sun_dir.y
+	var day := WeatherModel.daylight_at(sin_elev)
 	var low := clampf(1.0 - absf(sin_elev) * 4.0, 0.0, 1.0) * (1.0 if sin_elev > -0.3 else 0.0)
 	var wv := model.wind_vector()
 
@@ -794,6 +778,8 @@ func _apply() -> void:
 	# 中国大陆阴雨天：天空是均匀的灰白雨幕（不是深蓝晴空）。阴天先压成中性灰，
 	# 降雨/雷雨再往明亮的灰白靠，保留少量层次但不发蓝。
 	var gray_k := clampf(maxf(maxf(overcast_k, precip_k * 1.15), fog_k), 0.0, 1.0)
+	climate.sample(model, elapsed, sin_elev, gray_k)
+	_banks.refresh(climate, elapsed, _clouds3_layer)
 	var gray_top := Color(0.024, 0.028, 0.038).lerp(Color(0.50, 0.54, 0.59), day)
 	var gray_hor := Color(0.050, 0.055, 0.065).lerp(Color(0.74, 0.77, 0.80), day)
 	top = top.lerp(gray_top, gray_k * 0.95)
@@ -805,16 +791,13 @@ func _apply() -> void:
 	hor = hor.lerp(Color(0.045, 0.050, 0.058).lerp(Color(0.80, 0.82, 0.84), day), fog_k * 0.65)
 	var storm := clampf((rain - 0.5) * 1.6, 0.0, 1.0)
 	var dim := 1.0 - storm * 0.18
-	# 同一太阳高度，日落的散射天光比直射光多留一会儿。雾和背日面共用冷色，
-	# 金橙色只在着色器中沿太阳方向添加，不把整圈地平线染红。
+	# 早晚雾和背日面共用冷色，金橙色只在着色器中沿太阳方向添加。
 	var evening := hour >= 12.0
-	var dusk_mix := 0.0
-	if evening:
-		dusk_mix = smoothstep(-0.25, -0.16, sin_elev) * (1.0 - smoothstep(0.25, 0.48, sin_elev))
+	var dusk_mix := smoothstep(-0.25, -0.16, sin_elev) * (1.0 - smoothstep(0.25, 0.48, sin_elev))
 	var skylight := smoothstep(-0.21, 0.10, sin_elev)
 	if dusk_mix > 0.0:
 		var dusk_sky := Color(0.23, 0.36, 0.55).lerp(Color(0.34, 0.39, 0.46), gray_k)
-		var dusk_haze := Color(0.62, 0.65, 0.70).lerp(Color(0.56, 0.59, 0.64), gray_k)
+		var dusk_haze := Color(0.34, 0.38, 0.46).lerp(Color(0.48, 0.51, 0.56), gray_k)
 		top = top.lerp(night_top.lerp(dusk_sky, skylight), dusk_mix)
 		hor = hor.lerp(night_hor.lerp(dusk_haze, skylight), dusk_mix)
 	top *= dim
@@ -883,48 +866,32 @@ func _apply() -> void:
 		sky_twilight_mat.set_shader_parameter("ground_horizon_color", dusk_ground_hor)
 		sky_twilight_mat.set_shader_parameter("ground_bottom_color", Color(0.03, 0.03, 0.035))
 		sky_twilight_mat.set_shader_parameter("sun_direction", sun_dir)
-		sky_twilight_mat.set_shader_parameter("sun_glow_color", Color(1.0, 0.56, 0.22).lerp(Color(1.0, 0.40, 0.12), 1.0 - day))
-		sky_twilight_mat.set_shader_parameter("anti_glow_color", Color(0.82, 0.33, 0.40).lerp(Color(0.66, 0.32, 0.52), 1.0 - day))
 		sky_twilight_mat.set_shader_parameter("evening", evening)
-		if evening:
-			# 在切入阴天灰幕之前收掉霞光与薄云；薄云按实际云量淡入。
-			var clear_sky := 1.0 - smoothstep(0.02, 0.45, gray_k)
-			warm_weight = smoothstep(-0.18, -0.01, sin_elev) * (1.0 - smoothstep(0.10, 0.46, sin_elev))
-			warm_weight *= clear_sky
-			sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud))
-		sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
-		sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
-		sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
-		sky_twilight_mat.set_shader_parameter("energy_multiplier", 1.0 + flash * 2.4)
-		# 低太阳时由晨昏天空画高层薄云，随太阳升高逐渐交还给体积云。
-		var veil_k := 1.0 - smoothstep(0.40, 0.74, day)
-		# Draw only on entering a new dawn/dusk, never consume the weather RNG.
-		var period := int(model.time_hours >= 12.0)
-		if period != _veil_period:
-			_veil_period = period
-			sky_twilight_mat.set_shader_parameter("veil_style", _veil_rng.randi_range(0, 3))
-			if not mobile_clouds:
-				sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
-		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
-		var veil_backend_weight := 1.0 if mobile_clouds else 0.0
-		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0) * veil_backend_weight)
+		sky_twilight_mat.set_shader_parameter("style", int(climate.dusk) if evening else int(climate.dawn))
+		sky_twilight_mat.set_shader_parameter("afterglow", climate.afterglow)
+		sky_twilight_mat.set_shader_parameter("strength", climate.twilight)
+		sky_twilight_mat.set_shader_parameter("cloud_amount", climate.coverage)
 		if not mobile_clouds:
-			sky_twilight_mat.set_shader_parameter("veil_drift", drift / 18000.0)
+			var cam_pos := camera.global_position if is_instance_valid(camera) else Vector3.ZERO
+			var centre := (Vector2(cam_pos.x, cam_pos.z) - drift * 3.0) / Climate.TILE_M - climate.origin
+			sky_twilight_mat.set_shader_parameter("bank_origin", centre.posmod(1.0))
 	if mobile_clouds:
 		var pos := camera.global_position if is_instance_valid(camera) else Vector3.ZERO
 		_mobile_cloud_cache.refresh(elapsed, Vector2(pos.x, pos.z) - drift * 3.0,
-				sky_mode, cloud, gray_k, skylight, sun_dir, top, hor, dusk_ground_hor)
+				sky_mode, cloud, gray_k, skylight, sun_dir, top, hor, dusk_ground_hor, climate)
 	env.background_energy_multiplier = 1.0 + flash * 2.4
 
 	# --- 太阳 / 夜间月光 / 闪电 ---
 	# Vertical panels still face the sun when horizontal ground receives grazing light.
 	var clear_beam := (1.0 - overcast_k) * (1.0 - precip_k)
-	var beam := smoothstep(0.0, 0.16, sin_elev)
+	# 日轮越过地平线后，短暂保留低强度的掠射光。Lambert 余弦让立面先受光。
+	var grazing := 0.31 * smoothstep(0.0, 0.024, sin_elev)
+	var beam := lerpf(grazing, 1.0, smoothstep(0.055, 0.36, sin_elev))
 	# Restrict the warmer, stronger beam to high sun; keep sunset unchanged.
 	var warm_season := model.season == WeatherModel.Season.SUMMER or model.season == WeatherModel.Season.AUTUMN
 	var noon := smoothstep(0.48, 0.86, sin_elev)
 	var direct := lerpf(day * 2.05, beam * lerpf(3.55, 5.35 if warm_season else 3.55, noon), clear_beam)
-	var sun_energy := direct * sun_factor * (1.0 - cloud * 0.72)
+	var sun_energy := direct * (1.0 - fog_k * 0.85) * sun_factor * (1.0 - cloud * 0.72)
 	var golden := beam * (1.0 - smoothstep(0.18, 0.48, sin_elev)) * clear_beam
 	# 2026-12-27 用户要求：夜里高光压到原来的 1/3，月光下不再出现刺眼的镜面反射。
 	var night_spec := 1.0 / 3.0 if sin_elev <= -0.02 else 1.0
@@ -934,31 +901,29 @@ func _apply() -> void:
 	var sun_col := Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.66, 0.29), warmth)
 	sun_col = sun_col.lerp(Color(1.0, 0.92, 0.72), noon * clear_beam)
 	var active_dir := sun_dir
-	if sin_elev > -0.02:
+	if sin_elev >= -0.02:
 		sun.light_energy = maxf(sun_energy, 0.0) + flash * 3.5
 		sun.light_color = sun_col.lerp(Color(0.82, 0.88, 1.0), flash)
 	else:
-		sun.light_energy = 0.10 * (1.0 - cloud * 0.5) + flash * 3.5
+		sun.light_energy = 0.042 * (1.0 - smoothstep(-0.23, -0.02, sin_elev)) * (1.0 - cloud * 0.5) + flash * 3.5
 		sun.light_color = Color(0.62, 0.72, 1.0)
 		active_dir = Vector3(0.35, 0.85, 0.4).normalized()
-	var look_dir := -active_dir
-	if absf(look_dir.dot(Vector3.UP)) > 0.985:
-		look_dir = (look_dir + Vector3(0.03, 0.0, 0.02)).normalized()
-	sun.global_transform = Transform3D(Basis.looking_at(look_dir, Vector3.UP), Vector3.ZERO)
+	var up := Vector3.FORWARD if absf(active_dir.y) > 0.9999 else Vector3.UP
+	sun.global_transform = Transform3D(Basis.looking_at(-active_dir, up), Vector3.ZERO)
 
 	# --- 环境光 / 曝光 ---
 	# 白天环境光以天空辐射图为主（晴天约 76%，天空上冷下亮，阴影自然偏蓝），
 	# 剩余比例由纯色补光托底；阴雨天降低天空占比并用更亮的补光维持明度。
 	var fill_col := Color(0.10, 0.14, 0.26).lerp(Color(0.52, 0.64, 0.86), day)
 	fill_col = fill_col.lerp(Color(0.52, 0.55, 0.60), ov_k * 0.5 * day)
-	fill_col = fill_col.lerp(Color(0.96, 0.58, 0.42), low * 0.35 * (1.0 - overcast_k) * (1.0 - day))
-	var dusk_fill := dusk_mix * skylight
-	fill_col = fill_col.lerp(Color(0.56, 0.60, 0.68), dusk_fill)
-	env.ambient_light_color = fill_col.lerp(Color(0.80, 0.86, 1.0), flash)
-	env.ambient_light_energy = (lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
-		+ day * overcast_k * 0.22 + day * precip_k * 0.12 + day * snow * 0.06
-		+ flash * 2.2 + dusk_fill * 0.16)
-	env.ambient_light_sky_contribution = clampf(lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day, 0.0, 1.0)
+	# 天光先于地面；霞光不写入无方向补光，避免背光面和地面被天空辐射图染亮。
+	var ground_day := smoothstep(0.018, 0.36, sin_elev)
+	var shade := Color(0.09, 0.115, 0.17).lerp(fill_col, ground_day)
+	env.ambient_light_color = shade.lerp(Color(0.80, 0.86, 1.0), flash)
+	var fill := lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
+	fill += day * (overcast_k * 0.22 + precip_k * 0.12 + snow * 0.06)
+	env.ambient_light_energy = lerpf(0.095, fill, ground_day) + flash * 2.2
+	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day)
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
 	env.glow_enabled = quality_glow
@@ -1031,7 +996,7 @@ func _apply() -> void:
 			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.72)
 			fog_soft_mat.set_shader_parameter("max_radius_px", 18.0 * fog_k)
 
-	_apply_clouds3(cloud, precip_k, snow, overcast_k, storm, flash, low, day, wv, wind, fog_k)
+	_apply_clouds3(cloud, precip_k, overcast_k, flash, day, wv, wind, fog_k, sin_elev)
 
 	# --- 雨雪粒子 ---
 	var airflow := wv.rotated(_gust_angle) * wind * _gust_gain

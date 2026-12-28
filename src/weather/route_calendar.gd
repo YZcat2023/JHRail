@@ -14,6 +14,12 @@ const STARTS := {
 	"south_china": [2, 5, 11, 13],
 }
 
+# 旧线路只有气候区时，沿用该区的代表纬度。有效坐标优先，纬度保留南北符号。
+const REGION_LATITUDE := {
+	"central_china": 30.6, "north_china": 39.9, "northeast": 45.8,
+	"southwest": 29.6, "south_china": 23.1,
+}
+var latitude: float
 var region := BASE
 var southern := false
 var detail: String
@@ -25,12 +31,14 @@ static func valid_pair(lat: Variant, lon: Variant) -> bool:
 
 func _init(area: String = BASE, lat: Variant = null, lon: Variant = null) -> void:
 	region = region_id(area)
+	latitude = REGION_LATITUDE[region]
 	place = NAMES[region]
 	detail = "按线路地区换算季节"
 	if not valid_pair(lat, lon):
 		return
 	# 仅作物候近似，不反查地名。相同纬度的海拔、海陆与洋流差异未建模。
 	var distance := absf(lat)
+	latitude = float(lat)
 	southern = lat < 0.0
 	if lat >= 24.0 and lat < 34.0 and lon >= 98.0 and lon < 110.0:
 		region = "southwest"

@@ -976,7 +976,7 @@ func _test_weather() -> void:
 	ok(m.time_hours < 1.0, "时间跨日环绕 %.2f" % m.time_hours)
 	var noon := m.sun_elevation_deg(12.0)
 	var midnight := m.sun_elevation_deg(0.0)
-	ok(noon > 50.0 and midnight < -40.0, "太阳高度角: 正午 %.1f°, 午夜 %.1f°" % [noon, midnight])
+	ok(approx(noon, 38.1, 0.5) and approx(midnight, -80.7, 0.5), "华中 1 月太阳高度角: 正午 %.1f°, 午夜 %.1f°" % [noon, midnight])
 	var m2 := WeatherModel.new(11, 10.0)
 	m2.auto_weather = true
 	m2.hold_timer = 0.5

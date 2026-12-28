@@ -83,6 +83,7 @@ var snow_thickness_meters: float = 0.13
 var frost: float = 0.0
 var flash: float = 0.0
 var time_hours: float = 10.0
+var day_index := 0 # 只在模拟时钟跨日时递增；面板拖动时刻不重抽朝晚霞。
 var time_scale: float = 1.0 / 3600.0
 var auto_weather: bool = false
 var hold_timer: float = 150.0
@@ -432,11 +433,16 @@ func trigger_fog_event(strength: float = 0.8) -> void:
 	fog_burst = maxf(fog_burst, clampf(strength, 0.0, 1.0))
 	fog_event_count += 1
 
+func blend_seconds() -> float:
+	return USER_TRANSITION_SECONDS if _user_transition else transition_duration
+
 func update(dt: float) -> void:
 	if dt <= 0.0:
 		return
 	if time_scale != 0.0:
-		set_time(time_hours + time_scale * dt)
+		var clock := time_hours + time_scale * dt
+		day_index += floori(clock / 24.0)
+		set_time(clock)
 	if _demo_time >= 0.0:
 		if _demo_time < DEMO_END:
 			_demo_time = minf(_demo_time + dt, DEMO_END)
@@ -445,7 +451,7 @@ func update(dt: float) -> void:
 	var fast_settle := fast_settle_time > 0.0
 	var settle_rate := fast_settle_rate if fast_settle else 0.0
 	if blend < 1.0:
-		var blend_dur := USER_TRANSITION_SECONDS if _user_transition else transition_duration
+		var blend_dur := blend_seconds()
 		blend = minf(blend + dt / maxf(blend_dur, 0.01), 1.0)
 		var to := profile(target_type)
 		var k := blend * blend * (3.0 - 2.0 * blend)
@@ -615,17 +621,24 @@ func _pick_next_type() -> int:
 	return pick
 
 func sun_elevation_deg(hour: float) -> float:
-	return 62.0 * sin((hour - 6.0) / 12.0 * PI)
+	return rad_to_deg(asin(clampf(sun_direction(hour).y, -1.0, 1.0)))
 
+# 每月 15 日的年积日；线路时钟为当地太阳时。东 +X，南 +Z，高度 +Y。
+# 使用原始月份和带符号纬度，不能再套物候表的南半球半年偏移。
+const MID_MONTH := [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349]
 func sun_direction(hour: float) -> Vector3:
-	var elev := deg_to_rad(sun_elevation_deg(hour))
-	var frac := (hour - 6.0) / 12.0
-	var az := frac * PI
-	var horiz := Vector3(cos(az), 0.0, sin(az) * 0.35 + 0.25).normalized()
-	return (horiz * cos(elev) + Vector3.UP * sin(elev)).normalized()
+	var lat := deg_to_rad(calendar.latitude)
+	var dec := deg_to_rad(23.44) * sin(TAU * (float(MID_MONTH[month - 1]) - 81.0) / 365.0)
+	var ha := (hour - 12.0) * PI / 12.0
+	var meridian := cos(dec) * cos(ha)
+	return Vector3(-cos(dec) * sin(ha), sin(lat) * sin(dec) + cos(lat) * meridian,
+			sin(lat) * meridian - cos(lat) * sin(dec))
 
 func daylight(hour: float) -> float:
-	return clampf(sin((hour - 6.0) / 12.0 * PI) * 1.6, 0.0, 1.0)
+	return daylight_at(sun_direction(hour).y)
+
+static func daylight_at(elevation_sine: float) -> float:
+	return clampf(elevation_sine * 1.48, 0.0, 1.0)
 
 func is_thunderstorm_now() -> bool:
 	return _demo_time < 0.0 and float(current.get("rain", 0.0)) >= 0.995
