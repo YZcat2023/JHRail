@@ -997,9 +997,7 @@ func _build_crop_nodes() -> void:
 				mmi.multimesh = mm
 				mmi.material_override = mat
 				# 只有近景全模投影；中远景靠地表阴影渐变，避免多打一遍几十万三角的阴影。
-				# 细密作物不投影，避免叶片在农田地面形成密集硬黑条纹并减少阴影开销。
-				# 地面与其他物体的投影不受影响；作物不再投影到其他物体。
-				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lod == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mmi.visible = false
 				add_child(mmi)
 				nodes.append(mmi)
