@@ -32,18 +32,11 @@ const COUPLER_HOVER_HEIGHT := 1.0
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
-## 贴地夹紧的跟随速度（米/秒）与允许的下沉余量（米）：
-## 机位被地形顶起来时不再瞬间贴上去，否则骑过路堤/边坡时视角会猛地点头（“前后顿”）。
-const GROUND_FOLLOW_MPS := 22.0
-## 贴地夹紧的前视距离（米）：机位贴着地面跑时，把前方这么远的地面高度也纳入夹紧，
-## 于是在撞上边坡之前就开始抬起来，而不是到了坡脚才一帧跳上去。
-const GROUND_LOOKAHEAD := 14.0
-const GROUND_CLIP_SLACK := 0.0
-## 高速时额外的贴地净空（米）：跑起来时别让机位贴着地面擦，否则边坡一起伏就得猛抬镜头。
-const GROUND_SPEED_MARGIN := 3.0
-## 地面高度本身也做时间平滑（秒）：前视窗口里突然进来一座高边坡时，夹紧目标不能一步跳上去。
-const GROUND_FLOOR_TAU := 0.22
 const GROUND_CLEARANCE := 0.35     # 只管不穿地：贴到地面上（像趴在地上）也允许，只留一点避免近裁剪面切到地表
+## 用户没在操作镜头时，机位被地形顶起来/放开时按这个速度（米/秒）平滑过渡；
+## 过渡期间机位允许暂时低于地表（用户 2026-12-28：不干预时切入地面算用户自己的责任），
+## 换来的是骑过路堤、边坡时视角不再一帧猛抬猛落。
+const GROUND_FOLLOW_MPS := 10.0
 const FREE_MIN_AGL := 0.35         # 自由视角同样不设最低高度，只保证机位不落到地表以下
 
 var mode: int = Mode.ORBIT
@@ -51,17 +44,10 @@ var cam: Camera3D
 var train_node: TrainNode
 var track: TrackPath
 var _pos := Vector3.ZERO
-# 贴地夹紧用的平滑高度，以及“用户正在操作镜头”的剩余秒数（>0 时夹紧不做平滑，直接贴合）。
+# 贴地夹紧的平滑高度、上一帧 dt，以及“用户正在操作镜头”的剩余秒数（>0 时不做平滑，直接贴合）。
 var _ground_y := INF
-var _ground_floor_smooth := INF
-# 由车速换来的额外净空，update() 里刷新。
-var _ground_bonus := 0.0
 var _ground_dt := 0.0
 var _user_touch := 0.0
-# 机位上一帧的水平位置与行进方向（用于贴地夹紧的前视）。
-var _last_xz := Vector2.ZERO
-var _ground_dir := Vector2.ZERO
-var _has_last_xz := false
 var _look := Vector3.ZERO
 var _lineside_s := 0.0
 
@@ -246,18 +232,7 @@ func _ground_floor(x: float, z: float) -> float:
 		return -INF
 	if _ground_is_open(x, z):
 		return -INF
-	return _free_ground_y(x, z) + GROUND_CLEARANCE + _ground_bonus
-
-## 贴地夹紧要用的地面高度：当前点与前进方向前方若干采样点里最高的那一个。
-## 贴地机位因此在接近路堤/边坡之前就开始抬起，视角是缓慢上抬，不会在坡脚被一帧顶起来。
-func _ground_floor_ahead(x: float, z: float) -> float:
-	var best := _ground_floor(x, z)
-	if best == -INF or _ground_dir.length_squared() < 1e-6:
-		return best
-	for k in 4:
-		var d := GROUND_LOOKAHEAD * float(k + 1) / 4.0
-		best = maxf(best, _ground_floor(x + _ground_dir.x * d, z + _ground_dir.y * d))
-	return best
+	return _free_ground_y(x, z) + GROUND_CLEARANCE
 
 ## 自由视角升降（上下键）：只改高度（z/高度），水平位置不动；保持不等式离地 1.2~160 m。
 func free_move_height(amount: float) -> void:
@@ -725,7 +700,7 @@ func _apply_interior_pose() -> void:
 func _snap() -> void:
 	if cam == null or train_node == null or track == null:
 		return
-	# 切机位、恢复存档、传送：不做平滑，直接贴合当前地形。
+	# 切机位、恢复存档、传送：不做平滑，直接贴合。
 	_ground_dt = 0.0
 	_user_touch = 0.5
 	if mode == Mode.FREE:
@@ -756,10 +731,8 @@ func _snap() -> void:
 	_apply_look(_pos, _look)
 
 ## 最后一道防穿地：所有视角（追尾/司机室/线路旁/环绕/自由/车内）的机位都不许落到地表以下。
-## 用户不在操作镜头时，被地形顶起来的高度按 GROUND_FOLLOW_MPS 平滑跟随（最多下沉 GROUND_CLIP_SLACK），
-## 这样骑过路堤、边坡时视角是缓慢抬起/落下，而不是一帧跳好几米把画面抡一下。
 func _ground_clamped_pos(pos: Vector3) -> Vector3:
-	var floor_y := _ground_floor_ahead(pos.x, pos.z)
+	var floor_y := _ground_floor(pos.x, pos.z)
 	var target := pos.y
 	if floor_y != -INF:
 		target = maxf(pos.y, floor_y)
@@ -767,12 +740,8 @@ func _ground_clamped_pos(pos: Vector3) -> Vector3:
 		_ground_y = target
 		pos.y = target
 		return pos
-	# 抬起来、以及从洞身/桥下放开时，都按限速过渡，避免镜头一帧里纵向跳几米把画面抡一下。
-	var next := move_toward(_ground_y, target, _ground_dt * GROUND_FOLLOW_MPS)
-	if floor_y != -INF:
-		next = maxf(next, floor_y - GROUND_CLIP_SLACK)
-	_ground_y = next
-	pos.y = next
+	_ground_y = move_toward(_ground_y, target, _ground_dt * GROUND_FOLLOW_MPS)
+	pos.y = _ground_y
 	return pos
 
 func _apply_look(pos: Vector3, look: Vector3) -> void:
@@ -787,15 +756,6 @@ func update(dt: float) -> void:
 		return
 	_ground_dt = dt
 	_user_touch = maxf(_user_touch - dt, 0.0)
-	if train_node != null and train_node.sim != null:
-		var target_bonus: float = clampf(absf(float(train_node.sim.v)) / 25.0, 0.0, 1.0) * GROUND_SPEED_MARGIN
-		_ground_bonus = lerpf(_ground_bonus, target_bonus, 1.0 - exp(-dt * 2.0))
-	if cam != null:
-		var xz := Vector2(cam.global_position.x, cam.global_position.z)
-		if _has_last_xz and xz.distance_to(_last_xz) > 0.01:
-			_ground_dir = (xz - _last_xz).normalized()
-		_last_xz = xz
-		_has_last_xz = true
 	if mode == Mode.FREE:
 		_advance_free_glide(dt)
 		_apply_free_pose()

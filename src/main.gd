@@ -2,9 +2,6 @@ extends Node3D
 ## JHRail 主控：程序化轨道/地形 + 随机景物 + 韶山一型电力机车驾驶 + 真实天气 + 插件管理器 + HUD/捕获模式。
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
-## 视觉里程的单帧速度上限（相对平滑后的帧长）：掉帧时宁可这一帧慢一点，也不一次跨 2~3 m。
-const VISUAL_SPEED_CAP := 1.35
-
 const QUALITY_PRESETS := {
 	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": true, "volfog": false, "grass": "low", "farmland": "low", "lod": 250.0, "shadow": "low", "texture": "low"},
 	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "lod": 470.0, "shadow": "medium", "texture": "medium"},
@@ -147,9 +144,6 @@ var _prefs: Dictionary = {}
 var _probe_sky: Sky = null
 
 var _sim_accum := 0.0
-## 视觉里程：外观用的里程，物理里程 + 帧内余量后再做限速追赶；只有外观读它。
-var _visual_s := 0.0
-var _frame_dt_smooth := 1.0 / 60.0
 var _hud_visible := true
 var _fps_accum := 0.0
 var _fps_frames := 0
@@ -1602,22 +1596,13 @@ func _process(delta: float) -> void:
 		_sim_accum = 0.0
 	if not couple_events.is_empty():
 		_on_detached_couple_events(couple_events)
-	# 视觉里程 = 物理里程 + 帧内余量，再做一道限速追赶：
-	#   1) 整步推进每步固定 1/60 s，补上余量后每帧位移才严格正比于帧时长；
-	#   2) 掉帧那一帧若按真实帧长走，90 km/h 会一次跨 2~3 m，看上去就是“前后顿”，
-	#      所以单帧视觉推进限在「平滑帧长 × VISUAL_SPEED_CAP」，多出来的里程由后面几帧补回。
-	# 物理、信号、联挂判定仍然只看 sim.s，只有外观走视觉里程。
+	# 渲染里程 = 物理里程 + 本帧还没消化的余量（按当前速度折算）。
+	# 整步推进每步固定 1/60 s，高速时一帧可能拿到 0 步或 2 步（90 km/h 下差 0.42 m）；
+	# 直接拿 sim.s 摆车，追尾机位的滞后会把这点量化放大成车体单帧后退约 16 px。
+	# 补上余量后每帧位移严格正比于帧时长，物理与信号系统仍只看 sim.s。
 	var render_accum := clampf(_sim_accum, 0.0, step)
-	var s_true := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
-	_frame_dt_smooth = lerpf(_frame_dt_smooth, clampf(dt, 0.002, 0.1), 0.15)
-	var nominal := maxf(float(train_sim.v) * _frame_dt_smooth, 0.02)
-	if float(train_sim.v) < 2.0 or absf(s_true - _visual_s) > maxf(6.0, nominal * 4.0):
-		# 停稳、传送、换线、解挂：直接对齐，不做追赶
-		_visual_s = s_true
-	else:
-		var cap := nominal * VISUAL_SPEED_CAP
-		_visual_s += clampf(s_true - _visual_s, -cap, cap)
-	train_node.sync_to_track(_visual_s)
+	var s_render := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
+	train_node.sync_to_track(s_render)
 	if not _paused:
 		weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
