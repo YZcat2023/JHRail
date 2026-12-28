@@ -274,7 +274,7 @@ void vertex() {
 	NORMAL = normalize(vec3(0.0, 1.0, 0.0) + side * (UV.x - 0.5) * 0.8 + front * 0.35);
 	// light and shade in patches that travel with the wind: what makes a field read as one moving surface
 	float roll = noise(root.xz * 0.16 - wind_dir * TIME * 0.7);
-	shade = mix(0.65, 1.06, smoothstep(0.25, 0.75, roll * 0.65 + noise(root.xz * 0.045 + 13.0) * 0.35));
+	shade = mix(0.86, 1.12, smoothstep(0.25, 0.75, roll * 0.65 + noise(root.xz * 0.045 + 13.0) * 0.35));
 	shade *= 1.0 + 0.2 * pressed; // laid grass shows its paler side
 	// 十几至几十米的肥力区内再有约 8 m 的干斑；丛间的小起伏打散边缘。
 	stress = smoothstep(0.24, 0.76, 0.42 * (1.0 - fertile) + 0.48 * noise(root.xz * 0.12 + warp * 0.16) + 0.10 * tuft);
@@ -323,7 +323,7 @@ void fragment() {
 	ALBEDO = col * shade * dim;
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
-	AO = mix(mix(0.35, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
+	AO = mix(mix(0.72, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
 	AO_LIGHT_AFFECT = 0.8;
 }
 
