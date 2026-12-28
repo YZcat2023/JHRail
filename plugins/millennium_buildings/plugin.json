@@ -1,5 +1,5 @@
 {
-  "id":"millennium_buildings", "name":"千禧年老建筑", "version":"1.0.0", "api_version":1,
+  "id":"025ae30c74", "name":"千禧年老建筑", "version":"1.0.0", "api_version":1,
   "author":"JHRail", "description":"八类千禧年前后公共建筑与老住宅：老影剧院、机关办公楼、白瓷砖蓝玻璃转角楼、圆冠粉白楼、红砖玻璃阳台楼、电信白塔、灰混凝土凸窗公寓、米色螺旋外廊高楼。PBR 立面、蓝玻璃幕墙与昼夜亮灯。",
   "entry":"plugin.gd", "dependencies":[], "default_enabled":true
 }

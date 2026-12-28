@@ -4,6 +4,14 @@ extends SceneTree
 var passed := 0
 var failed := 0
 
+## 内置插件的 ID 现在是「类别码 + 身份码」，不再等于目录名；按目录取才稳。
+func plugin_id_by_dir(pm: PluginManager, dir_suffix: String) -> String:
+	for r in pm.get_plugin_list():
+		if String(r.get("dir", "")).ends_with(dir_suffix):
+			return String(r.get("id", ""))
+	return ""
+
+
 func ok(cond: bool, label: String) -> void:
 	if cond:
 		passed += 1
@@ -1160,6 +1168,11 @@ func _test_scenery() -> void:
 	get_root().add_child(lit_sg)
 	lit_sg.register_prop("test_deciduous", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 999.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": true})
 	lit_sg.register_prop("test_evergreen", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 1.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": false})
+	lit_sg.register_prop("test_lobed", {"builder": func() -> Mesh: return BoxMesh.new(), "category": "tree", "deciduous": true, "name_cn": "梧桐", "archetype": "broad_spreading"})
+	lit_sg.register_prop("test_conifer", {"builder": func() -> Mesh: return BoxMesh.new(), "category": "tree", "deciduous": false, "archetype": "conifer_pine"})
+	ok(lit_sg._leaf_form_for_tree("test_lobed", lit_sg.catalog["test_lobed"]) == "lobed", "梧桐落叶绑定掌状裂叶图集")
+	ok(lit_sg._leaf_form_for_tree("test_deciduous", lit_sg.catalog["test_deciduous"]) == "oval", "未标注叶型的阔叶树使用基础宽叶，不混入掌状叶")
+	ok(lit_sg._leaf_form_for_tree("test_conifer", lit_sg.catalog["test_conifer"]) == "none", "常绿针叶树不生成落叶")
 	lit_sg.generate(track, field, 424242, {})
 	var lst := lit_sg.get_stats()
 	ok(int(lst["leaf_litter"]) > 0, "落叶树树下生成落叶对象 leaf_litter=%d" % int(lst["leaf_litter"]))
@@ -1331,7 +1344,8 @@ func _test_plugins() -> void:
 	var bundled := {}
 	for r in pm3.get_plugin_list():
 		bundled[String(r["id"])] = r
-	ok(bundled.size() >= 2 and bool(bundled.get("cosmo_trees", {}).get("valid", false)) and bool(bundled.get("cosmo_trees", {}).get("enabled", false)), "内置插件 cosmo_trees（第三方 Cosmo Tree Gen）有效且默认启用")
+	var cosmo_trees_id := plugin_id_by_dir(pm3, "/cosmo_trees")
+	ok(bundled.size() >= 2 and cosmo_trees_id != "" and bool(bundled.get(cosmo_trees_id, {}).get("valid", false)) and bool(bundled.get(cosmo_trees_id, {}).get("enabled", false)), "内置插件 cosmo_trees（第三方 Cosmo Tree Gen）有效且默认启用，ID=%s" % cosmo_trees_id)
 	var cosmo_tree_ids := ["cosmo_ash", "cosmo_ash_b", "cosmo_spruce", "cosmo_spruce_b", "cosmo_bush", "cosmo_bush_b"]
 	var cosmo_ok := true
 	for tid in cosmo_tree_ids:
@@ -1500,9 +1514,10 @@ func _test_regional_flora() -> void:
 	get_root().add_child(pm)
 	pm.setup(PackedStringArray(["res://plugins"]), state_path, api)
 	pm.scan_and_activate()
-	var rec: Dictionary = pm.plugins.get("regional_flora", {})
+	var regional_flora_id := plugin_id_by_dir(pm, "/regional_flora")
+	var rec: Dictionary = pm.plugins.get(regional_flora_id, {})
 	var inst = rec.get("instance")
-	ok(bool(rec.get("valid", false)) and bool(rec.get("enabled", false)) and inst != null, "regional_flora 插件有效且默认启用")
+	ok(regional_flora_id != "" and bool(rec.get("valid", false)) and bool(rec.get("enabled", false)) and inst != null, "regional_flora 插件有效且默认启用，ID=%s" % regional_flora_id)
 	var reg_expected := 0
 	var reg_count := 0
 	for rv in regions:
@@ -1614,7 +1629,7 @@ func _test_regional_flora() -> void:
 	inst.set_region("not_a_region")
 	var g2: Dictionary = gf.get_stats()
 	ok(String(g2.get("region", "")) == "north_china" and int(g2.get("layer_count", 0)) == 3, "无效区域名回落到 north_china")
-	pm.set_enabled("regional_flora", false)
+	pm.set_enabled(regional_flora_id, false)
 	var gd: Dictionary = gf.get_stats()
 	ok(String(gd.get("region", "")) == "" and int(gd.get("layer_count", 0)) == 1 and (gd.get("mix", []) as Array).is_empty() and String(sg.active_region) == "", "禁用插件后移除景物区域过滤并恢复默认草甸")
 	if FileAccess.file_exists(state_path):
@@ -1886,7 +1901,7 @@ func _test_season_weather() -> void:
 	ok(leaf_sh != null and leaf_code.contains("uniform bool deciduous") and leaf_code.contains("if (deciduous)") and leaf_code.contains("card_rand < season_winter") and leaf_code.contains("drop_k = season_autumn * 0.40") and leaf_code.contains("autumn_color"), "leaves.gdshader：常绿树跳过季节分支，落叶树冬全落/秋四成脱落并枯黄")
 	var litter_sh := load("res://src/weather/leaf_litter.gdshader") as Shader
 	var litter_code := litter_sh.code if litter_sh != null else ""
-	ok(litter_sh != null and litter_code.contains("INSTANCE_CUSTOM") and litter_code.contains("wind_direction") and litter_code.contains("smoothstep(threshold") and litter_code.contains("travel * cyc"), "leaf_litter.gdshader：逐实例随机数 + 风级阈值 + 顺风翻卷飘移淡出")
+	ok(litter_sh != null and litter_code.contains("INSTANCE_CUSTOM") and litter_code.contains("leaf_atlas") and litter_code.contains("leaf_form") and litter_code.contains("wind_direction") and litter_code.contains("float arc = sin(cyc") and litter_code.contains("partial_wind"), "leaf_litter.gdshader：叶型图集按树种绑定 + 逐实例随机与风级飘移")
 	# PropMeshFactory 季节材质登记
 	var ssm := ShaderMaterial.new()
 	ssm.shader = leaf_sh
