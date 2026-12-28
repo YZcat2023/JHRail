@@ -168,7 +168,7 @@ func _build() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.22
 	env.glow_bloom = 0.025
-	env.ssao_enabled = not mobile_clouds
+	env.ssao_enabled = false # 屏幕空间 AO 会把细草叶的深度轮廓压成地面黑影；草地无法单独排除。
 	env.ssao_radius = 1.6
 	env.ssao_intensity = 2.2
 	env.ssr_enabled = not mobile_clouds
@@ -928,7 +928,7 @@ func _apply() -> void:
 	env.glow_enabled = quality_glow
 	env.glow_intensity = lerpf(0.10, 0.15, day) + golden * 0.22
 	env.glow_bloom = lerpf(0.006, 0.017, day) + flash * 0.02
-	env.ssao_enabled = quality_ssao and not mobile_clouds
+	env.ssao_enabled = false # 避免画质设置刷新时重新给草地边缘生成屏幕空间黑影。
 	env.ssr_enabled = quality_ssr and not mobile_clouds
 
 	# --- 深度雾 + 原生体积雾（Forward+）---
