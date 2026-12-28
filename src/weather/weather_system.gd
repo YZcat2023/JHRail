@@ -306,6 +306,18 @@ func _build_clouds3() -> void:
 	# 体素高度：草甸在 0 m 上下，云底 1400 m、云顶 5200 m（比 demo 的 2000..7000 略低，地平线附近更有层次）
 	_clouds3_layer.cloud_floor = 1400.0
 	_clouds3_layer.cloud_ceiling = 5200.0
+	# 默认剖面在底部 7% 就接近满密度，低角度看像一圈突出帽檐。
+	# 让云底渐厚，扰动从下部向顶部衰减，保持同一体积层连续随风移动。
+	_clouds3_layer.vertical_profile_curve = CloudLayer._profile_curve([
+		0.0, 0.0, 0.0, 0.0, 0.32, 0.96, 0.0, 0.0,
+		0.5, 0.90, -0.65, -0.65, 1.0, 0.0, 0.0, 0.0])
+	_clouds3_layer.curl_curve = CloudLayer._profile_curve([
+		0.0, 1.0, 0.0, 0.0, 1.0, 0.28, 0.0, 0.0])
+	_clouds3_layer.curl_strength = 430.0
+	_clouds3_layer.curl_noise_scale = 3500.0
+	_clouds3_layer.noise_scale = 14400.0
+	_clouds3_layer.detail_noise_scale = 1450.0
+	_clouds3_layer.detail_strength = 0.115
 	# 单层基准覆盖率置 1，让每层的有效覆盖完全等于全局 clouds3.coverage(0..1)；
 	# 否则 0.581 * 0.94 在最厚处也只有 ~0.55，阈值过高只会剩下薄薄一层碎云，撑不起阴雨雪满云盖。
 	_clouds3_layer.cloud_coverage = 1.0
