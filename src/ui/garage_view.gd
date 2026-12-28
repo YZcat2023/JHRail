@@ -145,10 +145,12 @@ func _register_click() -> void:
 		# 第 4 下：进出车库内的自由视角。
 		if free_view:
 			free_view = false
+			set_process(false)
 		else:
 			free_view = true
 			# 自由视角从一人高起步：站进库里用眼睛看，而不是从吊车高度俯看。
-		free_pos = Vector3(camera.position.x, 1.8, camera.position.z).clamp(FREE_MIN, FREE_MAX)
+			free_pos = Vector3(camera.position.x, 1.8, camera.position.z).clamp(FREE_MIN, FREE_MAX)
+			set_process(true)
 		_frame()
 		return
 	# 第 5 下：调试用，切车库白天 / 夜里（不再跟随系统时间）。
@@ -169,7 +171,29 @@ func _free_frame() -> void:
 	camera.position = free_pos
 	camera.look_at(free_pos + _free_dir(), Vector3.UP)
 	camera.set_perspective(58.0, camera.near, camera.far)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
+## 自由视角靠键盘走：WASD / 方向键平移，Shift 快走；鼠标滚轮前进一步。高度锁在人眼 1.8 m。
+func _process(delta: float) -> void:
+	if not free_view:
+		return
+	var move := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		move.y += 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		move.y -= 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		move.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		move.x += 1.0
+	if move != Vector2.ZERO:
+		move = move.normalized()
+		var speed := 7.0 if Input.is_key_pressed(KEY_SHIFT) else 3.0
+		var forward := Vector3(sin(yaw), 0.0, -cos(yaw))
+		var right := Vector3(cos(yaw), 0.0, sin(yaw))
+		free_pos += (forward * move.y + right * move.x) * speed * delta
+		free_pos.y = 1.8
+		_frame()
 
 func _frame() -> void:
 	if size.x < 2.0 or size.y < 2.0:
@@ -218,7 +242,7 @@ func _gui_input(event: InputEvent) -> void:
 			_moved = true
 		if free_view:
 			yaw = wrapf(yaw + event.relative.x * 0.0065, -PI, PI)
-			pitch = clampf(pitch - event.relative.y * 0.0065, -1.25, 1.25)
+			pitch = clampf(pitch - event.relative.y * 0.0065, -0.85, 0.85)
 		else:
 			yaw = wrapf(yaw + event.relative.x * TAU / size.x, -PI, PI)
 			pitch = clampf(pitch + event.relative.y * 1.2 / size.y, -0.05, 0.37)
@@ -238,7 +262,9 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		var steps := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 		if free_view:
-			free_pos += _free_dir() * steps * event.factor * FREE_STEP
+			var flat := Vector3(sin(yaw), 0.0, -cos(yaw))
+			free_pos += flat * steps * event.factor * 2.5
+			free_pos.y = 1.8
 		else:
 			zoom = clampf(zoom * pow(1.13, steps * event.factor), 0.80, 2.8)
 	elif event is InputEventMagnifyGesture:
