@@ -231,7 +231,7 @@ func _flush() -> void:
 			mesh.set_instance_transform(i, batch[i])
 		node.multimesh = mesh
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if key in [TRUSS_CHORD, TRUSS_WEB]:
+		if key in [TRUSS_CHORD, TRUSS_WEB, STEEL, GIRDER]:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if key == CRANE:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
