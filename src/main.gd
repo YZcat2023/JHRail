@@ -1572,7 +1572,13 @@ func _process(delta: float) -> void:
 		_sim_accum = 0.0
 	if not couple_events.is_empty():
 		_on_detached_couple_events(couple_events)
-	train_node.sync_to_track()
+	# 渲染里程 = 物理里程 + 本帧还没消化的余量（按当前速度折算）。
+	# 整步推进每步固定 1/60 s，高速时一帧可能拿到 0 步或 2 步（90 km/h 下差 0.42 m）；
+	# 直接拿 sim.s 摆车，追尾机位的滞后会把这点量化放大成车体单帧后退约 16 px。
+	# 补上余量后每帧位移严格正比于帧时长，物理与信号系统仍只看 sim.s。
+	var render_accum := clampf(_sim_accum, 0.0, step)
+	var s_render := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
+	train_node.sync_to_track(s_render)
 	weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
 	var darkness := clampf(1.0 - weather_model.daylight(weather_model.time_hours) * 1.2, 0.0, 1.0)

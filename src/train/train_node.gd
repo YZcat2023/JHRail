@@ -50,6 +50,8 @@ var _bogie_pivots: Array = []
 var _simple_anims: Array = []
 var _clip_anims: Array = []
 var _anim_time := 0.0
+## 上一次 sync_to_track 用的渲染里程（物理里程 + 本帧未消化的余量），轮对滚动也按它算。
+var _render_s := 0.0
 var _exterior_window_root: Node3D
 var _window_rain_items: Array = []
 var smoke_particles: GPUParticles3D
@@ -58,6 +60,7 @@ var _smoke_process: ParticleProcessMaterial
 func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	sim = p_sim
 	track = p_track
+	_render_s = float(sim.s)
 	_load_model()
 	if not model_loaded:
 		_add_fallback_loco()
@@ -1044,7 +1047,7 @@ func _driver_gain(driver: String) -> float:
 func _update_wheel_roll() -> void:
 	if _wheel_rolls.is_empty() or sim == null:
 		return
-	var dist := sim.s
+	var dist := _render_s
 	for w in _wheel_rolls:
 		var n := w["node"] as Node3D
 		if not is_instance_valid(n):
@@ -1310,8 +1313,8 @@ func _heading_of_basis(b: Basis) -> float:
 	return atan2(-f.x, -f.z)
 
 ## 转向架绕自身立轴偏转：取该转向架里程处的轨道切线，与车体航向求差。
-## 车体仍固定在 sim.s 的采样点，外部定位/拾取语义不变，只有转向架相对车体转动。
-func _sync_bogie_yaw() -> void:
+## 车体仍固定在同一个渲染里程的采样点，外部定位/拾取语义不变，只有转向架相对车体转动。
+func _sync_bogie_yaw(s: float) -> void:
 	if _bogie_pivots.is_empty() or track == null or sim == null:
 		return
 	var body_yaw := _heading_of_basis(global_transform.basis)
@@ -1319,20 +1322,25 @@ func _sync_bogie_yaw() -> void:
 		var n := b["node"] as Node3D
 		if n == null or not is_instance_valid(n):
 			continue
-		var xf := track.sample_transform(sim.s + float(b["offset"]))
+		var xf := track.sample_transform(s + float(b["offset"]))
 		var delta := wrapf(_heading_of_basis(xf.basis) - body_yaw, -PI, PI)
 		n.rotation.y = float(b["rest_y"]) + delta
 
-func sync_to_track() -> void:
+## s_override 传本帧的渲染里程（物理里程 sim.s 再加帧内未消化的余量）；
+## 不传时退回物理里程，供切换线路、恢复存档这类一次性摆车使用。
+## 渲染里程只影响外观，sim.s 仍是物理与信号系统的唯一依据。
+func sync_to_track(s_override: float = NAN) -> void:
 	if not _white_lenses.is_empty() and sim.travel_sign != _lamp_sign:
 		_aim_ss1_lights()
 	if track == null or sim == null:
 		return
 	# self 的原点始终是第一辆可动车辆（韶山1型机车）的中心。
-	global_transform = track.sample_transform(sim.s)
-	_sync_bogie_yaw()
+	var s := float(sim.s) if is_nan(s_override) else s_override
+	_render_s = s
+	global_transform = track.sample_transform(s)
+	_sync_bogie_yaw(s)
 	if trailer_visual != null:
-		trailer_visual.sync_to_track(sim.s)
+		trailer_visual.sync_to_track(s)
 	PropMeshFactory.set_vehicle_frame(global_position, global_transform.basis, sim.v * float(sim.travel_sign))
 
 ## 在第 gap_index 与 gap_index+1 节车之间解挂：后部编组留在原地独立渲染并返回信息。
