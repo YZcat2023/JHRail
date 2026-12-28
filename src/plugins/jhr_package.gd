@@ -13,6 +13,66 @@ const EXTENSION := ".jhr"
 const EXT_DOTLESS := "jhr"
 const MANIFEST_NAME := "plugin.json"
 const SKIP_SUFFIXES := [".import"]
+
+## ---------------- 插件身份（ID）----------------
+## ID 固定 10 位 = 2 位类别码 + 8 位身份码。
+## 身份码 = sha256(本机设备码 + 插件名) 前 8 位，由作者机在新建/打包时算一次写入清单，之后冻结；
+## 安装方只读不算（否则每个用户都会算出自己的目录）。
+## 类别码让 ID 一眼可分：01 车 02 景物 03 树木 04 信号 05 界面 06 音频 07 工具 09 其他。
+const ID_LENGTH := 10
+const CATEGORY_CODES := {
+	"01": "车辆", "02": "景物", "03": "树木", "04": "信号",
+	"05": "界面", "06": "音频", "07": "工具", "09": "其他",
+}
+const CATEGORY_CODES_TO_LIBRARY := {
+	"01": "车辆与编组", "02": "建筑与城市", "03": "植被与树林", "04": "信号与闭塞",
+	"05": "界面与风格", "06": "音频", "07": "工具", "09": "其他",
+}
+const LIBRARY_TO_CATEGORY_CODES := {
+	"车辆与编组": "01", "建筑与城市": "02", "景物与设施": "02", "植被与树林": "03",
+	"信号与闭塞": "04", "界面与风格": "05", "音频": "06", "工具": "07", "其他": "09",
+}
+
+
+## 插件库分类名 -> 2 位类别码（未知归 09 其他）。
+static func category_code_for(library_category: String) -> String:
+	return String(LIBRARY_TO_CATEGORY_CODES.get(library_category.strip_edges(), "09"))
+
+
+## 类别码 -> 短标签（车辆/景物/树木…）。
+static func category_label_of_id(plugin_id: String) -> String:
+	if plugin_id.length() < 2:
+		return ""
+	return String(CATEGORY_CODES.get(plugin_id.substr(0, 2), ""))
+
+
+## 类别码 -> 插件库分类名（列表分组用）。
+static func library_category_of_id(plugin_id: String) -> String:
+	if plugin_id.length() < 2:
+		return ""
+	return String(CATEGORY_CODES_TO_LIBRARY.get(plugin_id.substr(0, 2), ""))
+
+
+## 生成插件身份：2 位类别码 + 8 位身份码。
+static func compute_plugin_id(library_category: String, plugin_name: String) -> String:
+	var code := category_code_for(library_category)
+	var seed_text := OS.get_unique_id() + "|" + plugin_name.strip_edges().to_lower()
+	return code + seed_text.sha256_text().substr(0, ID_LENGTH - 2)
+
+
+## 是否新格式身份 ID（老插件的手写 id 会返回 false）。
+static func is_identity_id(plugin_id: String) -> bool:
+	var pid := plugin_id.strip_edges()
+	if pid.length() != ID_LENGTH:
+		return false
+	if not CATEGORY_CODES.has(pid.substr(0, 2)):
+		return false
+	for ch in pid.substr(2):
+		var c := String(ch)
+		if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")):
+			return false
+	return true
+
 const SKIP_DIRS := [".godot", ".import", "__pycache__", ".git"]
 
 static func normalize_path(path: String) -> String:

@@ -1244,6 +1244,12 @@ func _infer_category(e: Dictionary) -> String:
 		return explicit
 	if String(e.get("type", "")) == TYPE_MOD:
 		return "界面与风格"
+	var eid := String(e.get("id", ""))
+	if JHRailJhrPackage.is_identity_id(eid):
+		# 新格式 ID 自带类别码，前两位说了算，不再靠关键词猜
+		var by_code := JHRailJhrPackage.library_category_of_id(eid)
+		if by_code != "":
+			return by_code
 	var hay := (String(e.get("id", "")) + " " + String(e.get("name", "")) + " " + String(e.get("description", ""))).to_lower()
 	if _contains_any(hay, ["树", "树林", "植被", "草", "花", "flora", "tree", "grass", "plant", "bush", "spruce", "pine", "植被"]):
 		return "植被与树林"
@@ -2836,9 +2842,10 @@ func _sanitize_id(raw: String) -> String:
 
 ## 返回创建的插件绝对目录；失败返回空字符串。
 func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugins") -> String:
-	var pid := _sanitize_id(String(data.get("id", "")))
-	if pid != String(data.get("id", "")):
-		_set_status("ID 含非法字符，已规范为 %s。" % pid, 4.0)
+	var pid := String(data.get("id", "")).strip_edges().to_lower()
+	if not JHRailJhrPackage.is_identity_id(pid):
+		_set_status("创建失败：插件 ID 必须是「2 位类别码 + 8 位身份码」共 10 位（当前：%s）。" % pid, 5.0)
+		return ""
 	var dir := root_user.path_join(pid)
 	var dir_abs := ProjectSettings.globalize_path(dir)
 	if DirAccess.dir_exists_absolute(dir_abs):
@@ -3033,7 +3040,7 @@ func _on_import_file_selected(path: String) -> void:
 		var base := path.get_file().get_basename()
 		editor_dialog.setup_create()
 		editor_dialog.name_edit.text = base
-		editor_dialog.id_edit.text = _sanitize_id(base)
+		editor_dialog.call("_refresh_auto_id")
 		editor_dialog.glb_path = path
 		editor_dialog.glb_value.text = path
 		editor_dialog.popup_centered()
