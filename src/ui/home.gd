@@ -1167,19 +1167,6 @@ func _build_network_page(body: VBoxContainer) -> void:
 	_net_peer_fill = peer_meter["fill"]
 	vv.add_child(_make_label("按住 %s 说话（联机中生效，打字时不会触发）；松开即停止上行。对方语音从所选扬声器播放。" % ptt_key, 12, COL_MUTED, false, false, true))
 
-	var relay := _make_card(LOOK_CARD, 18.0, 13.0)
-	body.add_child(relay)
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 7)
-	relay.add_child(rv)
-	rv.add_child(_make_label("中继怎么起", 16, COL_TEXT, true))
-	rv.add_child(_make_label("node tools/voice_relay.mjs --port 8765", 13, COL_TEXT, false, true))
-	var rrow := _make_flow(10.0, 8.0)
-	rv.add_child(rrow)
-	var copy_cmd := _make_glass_button("复制启动命令", "", 150.0, 40.0, LOOK_BTN, 13, 17, 10.0)
-	copy_cmd.pressed.connect(_on_net_copy_relay_cmd)
-	rrow.add_child(copy_cmd)
-	rv.add_child(_make_label("本机/局域网直接填该机 IP:8765；公网请放行端口，或用 nginx、caddy 反代成 wss://域名/路径 再填。", 12, COL_MUTED, false, false, true))
 	_refresh_network_live()
 
 func _make_field_row(caption: String, field: Control) -> HBoxContainer:
@@ -1351,11 +1338,6 @@ func _on_net_copy_code() -> void:
 	else:
 		DisplayServer.clipboard_set(code)
 		notice = "联机号 %s 已复制。" % code
-	_build_page()
-
-func _on_net_copy_relay_cmd() -> void:
-	DisplayServer.clipboard_set("node tools/voice_relay.mjs --port 8765")
-	notice = "中继启动命令已复制，在项目根目录执行即可。"
 	_build_page()
 
 ## 加入：用输入框里的那串联机号进房（对方发起后复制给你的号）。
