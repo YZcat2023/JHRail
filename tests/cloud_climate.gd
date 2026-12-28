@@ -94,6 +94,68 @@ func _climate() -> void:
 	cloud.sample(m, 246.0, 0.02, 0.0)
 	check(cloud.coverage == 0.0, "手动清空云层在朝霞也有效")
 
+func _tower_draws() -> void:
+	var m := WeatherModel.new(9, 12.0)
+	m.set_month(6)
+	m.time_scale = 0.0
+	m.snap_to(WeatherModel.Type.CLEAR)
+	var c := Climate.new(442)
+	var hits := 0
+	var repeat_hits := 0
+	var rng_state := m.rng.state
+	for i in 10000:
+		var previous := c.genus
+		c.sample(m, i, m.sun_direction(12.0).y, 0.0, true)
+		if c.genus == Climate.Genus.CB:
+			hits += 1
+			if previous == c.genus:
+				repeat_hits += 1
+	print("clear daylight: ", hits, "/10000, consecutive=", repeat_hits)
+	check(hits >= 1850 and hits <= 2150 and repeat_hits > 0, "白天晴空每抽独立 1/5")
+	check(m.rng.state == rng_state, "重抽不改变天气事件序列")
+	for hour in [0.0, 6.0, 9.99, 16.0, 18.0, 23.0]:
+		m.set_time(hour)
+		var towers := 0
+		for i in 128:
+			c.sample(m, i, m.sun_direction(hour).y, 0.0, true)
+			towers += int(c.genus == Climate.Genus.CB or c.layer.y > 2000.0)
+		check(towers == 0, "晴天早晚禁高塔 %s" % hour)
+	m.set_time(12.0)
+	c.sample(m, 0.0, 0.1, 0.0, true)
+	check(not c._tower_allowed, "高纬度正午低太阳不出高塔")
+	for weather in [WeatherModel.Type.PARTLY_CLOUDY, WeatherModel.Type.OVERCAST, WeatherModel.Type.FOG, WeatherModel.Type.SNOW]:
+		m.set_month(1)
+		m.snap_to(weather)
+		var towers := 0
+		for i in 128:
+			c.sample(m, i, 0.80, 0.0, true)
+			towers += int(c.genus == Climate.Genus.CB or c.layer.y > 2000.0)
+		check(towers == 0, "其他无雨天气不出高塔 %s" % weather)
+	for hour in [0.0, 5.0, 12.0, 18.0]:
+		m.set_time(hour)
+		for weather in [WeatherModel.Type.RAIN, WeatherModel.Type.THUNDER_RAIN, WeatherModel.Type.THUNDERSTORM]:
+			m.snap_to(weather)
+			var towers := 0
+			for i in 128:
+				c.sample(m, i, m.sun_direction(hour).y, 1.0, true)
+				towers += int(c.genus == Climate.Genus.CB and c.layer.y > 6000.0)
+			check(towers > 0 and towers < 128 if weather == WeatherModel.Type.RAIN else towers == 128, "雨天不限时 %s/%s" % [weather, hour])
+	m.set_manual("rain", 0.0)
+	m.update(0.1)
+	c.sample(m, 128.0, 0.0, 1.0)
+	check(c.genus != Climate.Genus.CB and c.layer.y < 2000.0, "手动停雨后退出积雨云")
+	m.clear_manual()
+	m.snap_to(WeatherModel.Type.CLEAR)
+	m.set_time(15.9)
+	for i in 100:
+		c.sample(m, 130.0, 0.6, 0.0, true)
+		if c.genus == Climate.Genus.CB:
+			break
+	check(c.genus == Climate.Genus.CB, "时段内有高塔")
+	m.set_time(16.0)
+	c.sample(m, 130.1, 0.6, 0.0)
+	check(c.genus != Climate.Genus.CB and c.layer.y < 2000.0, "跨出时段无高塔残留")
+
 func _render_paths(mobile: bool) -> void:
 	var m := WeatherModel.new()
 	m.set_month(6)
@@ -113,6 +175,41 @@ func _render_paths(mobile: bool) -> void:
 	var incoming := w.sun.global_basis.z
 	check(incoming.is_equal_approx(m.sun_direction(4.8)) and w.sun.shadow_enabled, "单向投影")
 	check(w.sun.light_energy > 0.1 and w.sun.light_energy < 1.2 and incoming.y < 0.05 and w.env.ambient_light_energy < 0.12, "掠射光只照迎光面")
+	var top: Color = w.sky_twilight_mat.get_shader_parameter("zenith_color")
+	check(top.b - top.r < 0.06, "晨昏天空不残留饱和蓝底")
+	for hour in [7.83333, 8.5, 16.0, 17.5]:
+		m.set_time(hour)
+		w._apply()
+		top = w.sky_twilight_mat.get_shader_parameter("zenith_color")
+		check(w._sky_mode == 1 and top.b - top.r < 0.06, "夏季早晚禁蓝底 %s" % hour)
+	m.set_time(12.0)
+	w._apply()
+	check(w._sky_mode == 0, "晴朗正午保留蓝天")
+	m.set_time(4.8)
+	w._apply()
+	var panel := WeatherPanel.new()
+	root.add_child(panel)
+	panel.setup(m)
+	var shuffle := panel.find_child("RandomClouds", true, false) as JHRailHomeWidgets.GlassButton
+	var slider := panel._sliders["cloud"] as HSlider
+	check(shuffle != null and shuffle.get_index() == slider.get_index() + 1, "随机按钮紧跟云量滑杆")
+	check(shuffle.text.is_empty() and not shuffle.label.visible and shuffle.icon_view.kind == "refresh", "仅显示圆形回转箭头")
+	var before := w.climate.origin
+	var dawn := w.climate.dawn
+	var dusk := w.climate.dusk
+	m.set_manual("cloud", 0.31)
+	var state := m.snapshot()
+	shuffle.pressed.emit()
+	check(before != w.climate.origin and dawn == w.climate.dawn and dusk == w.climate.dusk, "重抽云场，不重抽霞光")
+	check(state == m.snapshot() and m.cloud_manual == 0.31, "不影响滑杆、降水、时钟")
+	if mobile:
+		var bank_uv: Vector2 = w._mobile_cloud_cache.volume_material.get_shader_parameter("bank_offset")
+		check(bank_uv.is_equal_approx((-w.climate.origin).posmod(1.0)), "移动缓存当下刷新")
+	else:
+		var off := w._clouds3_layer.coverage_noise_offset
+		check(Vector2(off.x, off.z).is_equal_approx(w.climate.origin * Climate.TILE_M), "桌面覆盖图当下刷新")
+	panel.free()
+	m.clear_manual()
 	m.set_time(12.0)
 	m.snap_to(5)
 	w._apply()
@@ -125,6 +222,7 @@ func _render_paths(mobile: bool) -> void:
 func _run() -> void:
 	_sun()
 	_climate()
+	_tower_draws()
 	_render_paths(false)
 	_render_paths(true)
 	print("cloud_climate checks=", checks, " failures=", failures)

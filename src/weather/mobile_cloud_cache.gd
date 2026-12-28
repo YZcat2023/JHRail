@@ -28,10 +28,10 @@ func _init() -> void:
 	sky_material.set_shader_parameter("cloud_map", get_texture())
 
 func refresh(seconds: float, offset_m: Vector2, mode: int, cloud: float, gray: float,
-		skylight: float, sun_dir: Vector3, top: Color, horizon: Color, ground: Color, climate: Climate) -> void:
+		skylight: float, sun_dir: Vector3, top: Color, horizon: Color, ground: Color, climate: Climate, redraw := false) -> void:
 	var clear := cloud <= CLEAR
 	# 转动视角不触发步进。切换天气、跳时或跨越晨昏边界，立即换图。
-	if (seconds < _next_update and mode == _last_mode and clear == (_last_coverage <= CLEAR)
+	if (not redraw and seconds < _next_update and mode == _last_mode and clear == (_last_coverage <= CLEAR)
 			and absf(cloud - _last_coverage) < 0.08 and sun_dir.dot(_last_sun) > 0.998):
 		return
 	_next_update = seconds + UPDATE_INTERVAL
@@ -43,7 +43,8 @@ func refresh(seconds: float, offset_m: Vector2, mode: int, cloud: float, gray: f
 	sky_material.set_shader_parameter("ground", ground)
 	sky_material.set_shader_parameter("cloudy", not clear)
 	if not twilight:
-		var daylight := smoothstep(0.06, 0.42, sun_dir.y) * (1.0 - gray)
+		# 只有天气系统已切到白天大气时才引入蓝色，不能绕过晨昏及雨雾判断。
+		var daylight := 1.0 - gray if mode == 0 else 0.0
 		var night := 1.0 - smoothstep(0.0, 0.42, skylight)
 		top = top.lerp(Color(0.09, 0.32, 0.61), daylight)
 		horizon = horizon.lerp(Color(0.70, 0.80, 0.89), daylight)

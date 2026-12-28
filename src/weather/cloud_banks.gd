@@ -20,22 +20,24 @@ func _init() -> void:
 	quad.material = _mat
 	add_child(quad)
 
-func refresh(climate: Climate, seconds: float, layer: CloudLayer) -> void:
-	if seconds < _refresh_at or (_pattern == climate.pattern and _structure == climate.structure):
+func refresh(climate: Climate, seconds: float, layer: CloudLayer, redraw := false) -> void:
+	if not redraw and seconds < _refresh_at:
 		return
-	_refresh_at = seconds + 1.0 / 6.0
-	_pattern = climate.pattern
-	_structure = climate.structure
-	_mat.set_shader_parameter("pattern", _pattern)
-	_mat.set_shader_parameter("structure", _structure)
-	render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _pattern != climate.pattern or _structure != climate.structure:
+		_refresh_at = seconds + 1.0 / 6.0
+		_pattern = climate.pattern
+		_structure = climate.structure
+		_mat.set_shader_parameter("pattern", _pattern)
+		_mat.set_shader_parameter("structure", _structure)
+		render_target_update_mode = SubViewport.UPDATE_ONCE
 	if layer == null:
 		return
 	# 低而平的云底、积云向上收窄；积雨云顶部再次铺开成砧。只在轮廓改变时烘焙。
-	var profile := Vector2(_structure.y, _structure.z)
+	var profile := Vector2(_structure.y, smoothstep(2000.0, 6000.0, climate.layer.y))
 	if _profile == profile:
 		return
 	_profile = profile
+	_refresh_at = seconds + 1.0 / 6.0
 	var curve := Curve.new()
 	curve.add_point(Vector2.ZERO)
 	curve.add_point(Vector2(0.11, 0.74 + 0.26 * profile.x))

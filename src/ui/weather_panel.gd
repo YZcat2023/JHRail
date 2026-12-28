@@ -43,6 +43,7 @@ var _time_scale_before_drag := 0.0
 var _sliders: Dictionary = {}
 var _value_labels: Dictionary = {}
 var _auto_buttons: Dictionary = {}
+var _cloud_spin: Tween
 var _sub: Label
 var _kicker: Label
 var _title: Label
@@ -212,7 +213,7 @@ func _build() -> void:
 		top.add_theme_constant_override("separation", 6)
 		cv.add_child(top)
 		var name_label := _lbl(String(rd["name"]), 13, JHRailHome.COL_TEXT, true)
-		name_label.custom_minimum_size = Vector2(NAME_W, 0.0)
+		name_label.custom_minimum_size = Vector2(32.0 if key == "cloud" else NAME_W, 0.0)
 		name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		top.add_child(name_label)
 		var slider := HSlider.new()
@@ -229,8 +230,18 @@ func _build() -> void:
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		top.add_child(slider)
+		if key == "cloud":
+			var shuffle := JHRailHomeWidgets.GlassButton.new(_fonts)
+			shuffle.configure("", "refresh", 52.0, ROW_H, JHRailHome.LOOK_SMALL, 12, 22, 0.0)
+			shuffle.label.hide()
+			shuffle.name = "RandomClouds"
+			shuffle.accessibility_name = "随机云型"
+			shuffle.tooltip_text = "重新抽取云型和分布，保留云量、天气和时刻"
+			shuffle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			shuffle.pressed.connect(_on_shuffle_clouds.bind(shuffle.icon_view))
+			top.add_child(shuffle)
 		var vl := _lbl("0%", 12, JHRailHome.COL_MUTED, false, true)
-		vl.custom_minimum_size = Vector2(VALUE_W, 0.0)
+		vl.custom_minimum_size = Vector2(76.0 if key == "cloud" else VALUE_W, 0.0)
 		vl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		top.add_child(vl)
@@ -715,6 +726,18 @@ func _hint_for(key: String, pct: int, tc: float = 0.0) -> String:
 				return "积水：路面水洼连片"
 			return "内涝：水面倒影明显，车轮溅水"
 	return String((ROWS.filter(func(r: Dictionary) -> bool: return String(r["key"]) == key)[0] as Dictionary).get("hint", ""))
+
+func _on_shuffle_clouds(arrow: Control) -> void:
+	if model == null:
+		return
+	if _cloud_spin != null and _cloud_spin.is_valid():
+		_cloud_spin.kill()
+	arrow.pivot_offset = arrow.size * 0.5
+	arrow.rotation = fposmod(arrow.rotation, TAU)
+	_cloud_spin = arrow.create_tween()
+	_cloud_spin.tween_property(arrow, "rotation", TAU, 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	model.cloud_shuffle_requested.emit()
+	changed.emit()
 
 func _on_month(value: float) -> void:
 	if _building or model == null:

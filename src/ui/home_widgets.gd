@@ -366,6 +366,16 @@ class IconView extends Control:
 				for i in 2:
 					var r := u * (0.36 + 0.30 * float(i))
 					ci.draw_arc(Vector2(c.x + u * 0.10, c.y), r, -0.85, 0.85, 18, col, w * 0.85, true)
+			"refresh":
+				# 顺时针回转箭头，弧线和箭头使用同一圆心，旋转时不会偏摆。
+				var r := u * 0.78
+				var end := -0.42
+				var tip := c + Vector2.from_angle(end) * r
+				ci.draw_arc(c, r, 0.56 - TAU, end, 40, col, w, true)
+				ci.draw_polyline(PackedVector2Array([
+					tip + Vector2(-0.56, -0.08) * u, tip,
+					tip + Vector2(0.02, -0.55) * u,
+				]), col, w, true)
 			"home":
 				ci.draw_polyline(PackedVector2Array([
 					Vector2(c.x - u * 0.74, c.y - u * 0.04),

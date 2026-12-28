@@ -68,16 +68,17 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 		base = vec3(0.24, 0.058, 0.043);
 		rim = vec3(2.7, 0.43, 0.026);
 	} else {
-		high = vec3(0.056, 0.113, 0.28);
+		high = vec3(0.10, 0.115, 0.145);
 		low = vec3(1.66, 0.75, 0.32);
-		base = vec3(0.072, 0.088, 0.17);
+		base = vec3(0.084, 0.082, 0.093);
 		rim = vec3(1.45, 0.45, 0.17);
 		arc *= exp(-up * 4.8);
 	}
 	float falloff = evening ? 3.7 : (style == 2 ? 9.0 : 5.5);
 	vec3 backdrop = mix(high, low, exp(-up * falloff));
 	float sunward = smoothstep(0.0, 0.88, facing_horizon);
-	backdrop = mix(zenith_color + vec3(0.05, 0.03, 0.075) * band, backdrop, sunward);
+	// 背日面也按高度过渡；不用常量蓝底兜住另一半天空。
+	backdrop = mix(mix(zenith_color, horizon_color, band), backdrop, sunward);
 	backdrop += vec3(1.35, 0.45, 0.041) * core + vec3(8.0, 5.7, 1.8) * disc;
 	float edge = light * (0.28 + 0.72 * light);
 	vec3 bank = mix(zenith_color * 0.72, base, sunward) + rim * (arc + 0.26 * broad) * edge;

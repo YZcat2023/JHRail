@@ -8,6 +8,9 @@ extends RefCounted
 ## 手动调节（风/霜/雨/雪）：四个 *_manual 字段 >= 0 时覆盖自动天气预设，< 0 表示跟随自动。
 ## 随机雾事件：auto_weather 开启时按种子随机间隔产生一阵雾团（fog_burst），与预设无关。
 
+## 只让渲染层重抽云场，不推进天气模型或改变手动覆盖。
+signal cloud_shuffle_requested
+
 enum Type { CLEAR, PARTLY_CLOUDY, OVERCAST, RAIN, THUNDER_RAIN, THUNDERSTORM, SNOW, FOG }
 const TYPE_COUNT := 8
 const TYPE_KEYS := ["clear", "partly_cloudy", "overcast", "rain", "thunder_rain", "thunderstorm", "snow", "fog"]
