@@ -1,5 +1,5 @@
 extends Node3D
-## JHRail 主控：程序化轨道/地形 + 随机景物 + 韶山1型驾驶 + 真实天气 + 插件管理器 + HUD/捕获模式。
+## JHRail 主控：程序化轨道/地形 + 随机景物 + 韶山一型电力机车驾驶 + 真实天气 + 插件管理器 + HUD/捕获模式。
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
 ## 视觉里程的单帧速度上限（相对平滑后的帧长）：掉帧时宁可这一帧慢一点，也不一次跨 2~3 m。
@@ -86,6 +86,7 @@ var _promoting_full := false
 # 演示快捷键：按住 T 时间加速、G 四季演示、Z/V 前后切换季节。
 const TIME_FAST_SCALE := 600.0 / 3600.0
 var _time_fast_prev := -1.0
+var _paused := false
 
 var track: TrackPath
 var field: TerrainField
@@ -120,6 +121,13 @@ var plugins: PluginManager
 var plugin_api: PluginAPI
 var gui_mods: JHRailGuiModManager
 var key_bindings: JHRailKeyBindings
+var voice_link: JHRailVoiceLink
+var voice_audio: JHRailVoiceAudio
+var voice_tones: JHRailUiTones
+var remote_trains: JHRailRemoteTrains
+var _ptt_held := false
+var _horn_was_playing := false
+var _horn_serial := 0
 var hud: JHRailHUD
 var home: JHRailHome
 var plugin_window: JHRailPluginManagerWindow
@@ -136,6 +144,7 @@ var current_route_id := "jinghu_2000"
 var flora_region := ""
 var scenery_overrides: Dictionary = {}
 var _prefs: Dictionary = {}
+var _probe_sky: Sky = null
 
 var _sim_accum := 0.0
 ## 视觉里程：外观用的里程，物理里程 + 帧内余量后再做限速追赶；只有外观读它。
@@ -176,7 +185,7 @@ func _ready() -> void:
 	SurfaceNormalManager.configure(args)
 	if MobileRoute.applies(self, current_route_id, track_seed):
 		_mobile_route = MobileRoute.new()
-		if not _mobile_route.read_route(track_seed):
+		if not _mobile_route.read_route(track_seed, not mobile_render):
 			push_error("京沪线路成品缺失或版本不符，请在电脑端重新烘焙。")
 			set_process(false)
 			get_tree().quit.call_deferred(2)
@@ -191,6 +200,9 @@ func _ready() -> void:
 	_apply_quality_settings()
 	_setup_plugins()
 	_build_ui()
+	if _gpu_probe_requested():
+		_run_gpu_probe.call_deferred()
+		return
 	if args.has("plugin-window"):
 		open_plugin_manager_window()
 	_mouse_screen_pos = get_viewport().get_mouse_position()
@@ -206,7 +218,7 @@ func _ready() -> void:
 		_capture_running = true
 		_run_capture.call_deferred()
 	else:
-		print("[JHRail] 就绪。毛玻璃首页已打开；进入驾驶后 F8 返回首页，%s/%s 牵引，%s/%s 制动，%s/%s/%s 换向，%s 紧急制动，%s 喇叭，%s 视角，%s 控制中心，F12 截图。" % [key_bindings.key_name("throttle_up"), key_bindings.key_name("throttle_down"), key_bindings.key_name("brake_up"), key_bindings.key_name("brake_down"), key_bindings.key_name("direction_forward"), key_bindings.key_name("direction_neutral"), key_bindings.key_name("direction_reverse"), key_bindings.key_name("emergency"), key_bindings.key_name("horn"), key_bindings.key_name("camera_cycle"), key_bindings.key_name("control_center")])
+		print("[JHRail] 就绪。毛玻璃首页已打开；进入驾驶后 F8 返回首页，%s/%s 牵引，%s/%s 制动，%s/%s/%s 换向，%s 紧急制动，%s 喇叭，%s 视角，%s 控制中心，%s 暂停/继续，F12 截图。" % [key_bindings.key_name("throttle_up"), key_bindings.key_name("throttle_down"), key_bindings.key_name("brake_up"), key_bindings.key_name("brake_down"), key_bindings.key_name("direction_forward"), key_bindings.key_name("direction_neutral"), key_bindings.key_name("direction_reverse"), key_bindings.key_name("emergency"), key_bindings.key_name("horn"), key_bindings.key_name("camera_cycle"), key_bindings.key_name("control_center"), key_bindings.key_name("pause")])
 
 func _parse_args() -> void:
 	var all: Array = []
@@ -865,6 +877,7 @@ func open_plugin_manager_window() -> void:
 
 func _build_ui() -> void:
 	key_bindings = JHRailKeyBindings.new()
+	_setup_voice()
 	hud = JHRailHUD.new()
 	hud.name = "HUD"
 	add_child(hud)
@@ -879,6 +892,7 @@ func _build_ui() -> void:
 	hud.scenery_density_changed.connect(_on_scenery_density_changed)
 	hud.camera_cycle_requested.connect(_on_camera_cycle_requested)
 	hud.train_reset_requested.connect(_on_train_reset_requested)
+	hud.pause_toggle_requested.connect(toggle_pause)
 	hud.horn_requested.connect(_on_horn_requested)
 	hud.emergency_pressed.connect(_on_emergency_pressed)
 	hud.signal_manual_occupancy_toggled.connect(_on_signal_manual_occupancy_toggled)
@@ -982,7 +996,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	var target_id := route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
 	if MobileRoute.applies(self, target_id, seed_value):
 		next_route = MobileRoute.new()
-		if not next_route.read_route(seed_value):
+		if not next_route.read_route(seed_value, not mobile_render):
 			push_error("无法读取京沪线路成品，保留当前线路。")
 			if hud != null:
 				hud.show_toast("京沪线路成品不可用", "error")
@@ -1052,6 +1066,15 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 		cam_rig.handle_consist_changed()
 	train_node.clear_detached_cuts()
 	train_node.set_track(track)
+	if remote_trains != null:
+		remote_trains.clear_all()
+		remote_trains.attach(track)
+	if voice_link != null and voice_link.is_online():
+		# 换线后本机线路指纹已经变了，继续待在房里就是"线路不一致"。
+		voice_link.disconnect_user()
+		print("[voice] 切换线路，已退出联机房间")
+		if hud != null:
+			hud.show_toast("切换线路后已退出联机房间，请重新进房", "warning")
 	if signal_system != null:
 		signal_system.reset_for_track(track)
 		signal_system.set_parked_segments([])
@@ -1541,13 +1564,14 @@ func _process(delta: float) -> void:
 		_fps_measured = float(_fps_frames) / _fps_accum
 		_fps_accum = 0.0
 		_fps_frames = 0
-	if not _capture_running:
+	if not _capture_running and not _paused:
 		_update_emergency_latch(dt)
 		_handle_continuous_input(dt)
 		_sync_vegetation_paint_mode()
 		_flush_vegetation_grass(false)
 		_flush_vegetation_keep_clear(false)
-	_sim_accum += dt
+	if not _paused:
+		_sim_accum += dt
 	var step := 1.0 / 60.0
 	var guard := 0
 	var couple_events: Array = []
@@ -1580,8 +1604,8 @@ func _process(delta: float) -> void:
 		_on_detached_couple_events(couple_events)
 	# 视觉里程 = 物理里程 + 帧内余量，再做一道限速追赶：
 	#   1) 整步推进每步固定 1/60 s，补上余量后每帧位移才严格正比于帧时长；
-	#   2) 掉帧那一帧若按真实帧长走，90 km/h 会一次跨 2~3 m，所以单帧视觉推进限在
-	#      「平滑帧长 × VISUAL_SPEED_CAP」，多出来的里程由后面几帧补回。
+	#   2) 掉帧那一帧若按真实帧长走，90 km/h 会一次跨 2~3 m，看上去就是“前后顿”，
+	#      所以单帧视觉推进限在「平滑帧长 × VISUAL_SPEED_CAP」，多出来的里程由后面几帧补回。
 	# 物理、信号、联挂判定仍然只看 sim.s，只有外观走视觉里程。
 	var render_accum := clampf(_sim_accum, 0.0, step)
 	var s_true := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
@@ -1594,11 +1618,13 @@ func _process(delta: float) -> void:
 		var cap := nominal * VISUAL_SPEED_CAP
 		_visual_s += clampf(s_true - _visual_s, -cap, cap)
 	train_node.sync_to_track(_visual_s)
-	weather.update(dt)
+	if not _paused:
+		weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
 	var darkness := clampf(1.0 - weather_model.daylight(weather_model.time_hours) * 1.2, 0.0, 1.0)
 	var gloom := float(weather_model.current.get("cloud", 0.0)) * 0.6 + float(weather_model.current.get("fog", 0.0)) * 30.0
 	train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
+	_update_voice(dt, 2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
@@ -1632,15 +1658,18 @@ func _process(delta: float) -> void:
 		if birds.season != int(weather_model.season):
 			birds.set_season(int(weather_model.season))
 		var precip01 := maxf(float(weather_model.current.get("rain", 0.0)), float(weather_model.current.get("snow", 0.0)))
-		birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours, precip01)
+		if not _paused:
+			birds.update_system(dt, cam_rig.cam.global_position, weather_model.daylight(weather_model.time_hours), wind01, Vector3(wind_dir.x, 0.0, wind_dir.y), weather_model.time_hours, precip01)
 	if pedestrians != null and is_instance_valid(pedestrians):
 		var ped_cam: Camera3D = get_viewport().get_camera_3d()
 		if ped_cam == null and cam_rig != null:
 			ped_cam = cam_rig.cam
 		if ped_cam != null:
-			pedestrians.update_system(dt, ped_cam.global_position)
+			if not _paused:
+				pedestrians.update_system(dt, ped_cam.global_position)
 	if snow_field != null and cam_rig.cam != null:
-		snow_field.update_snow(dt, cam_rig.cam.global_position, weather_model.snow_cover, weather_model.wind_vector(), weather_model.snow_thickness_m())
+		if not _paused:
+			snow_field.update_snow(dt, cam_rig.cam.global_position, weather_model.snow_cover, weather_model.wind_vector(), weather_model.snow_thickness_m())
 	# 景物按摄像机加载：车开远了、镜头还停在原地时，眼前这片景物不能跟着车一起卸掉。
 	if cam_rig != null and cam_rig.cam != null:
 		_scenery_stream_s = track.closest_s(cam_rig.cam.global_position)
@@ -1846,7 +1875,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
-		if ke.keycode == KEY_T and not ke.pressed and _time_fast_prev >= 0.0:
+		if ke.keycode == KEY_T and not ke.pressed and not _paused and _time_fast_prev >= 0.0:
 			# 松开 T：恢复按下前的时流，按 T 加速是「临时」的。
 			weather_model.time_scale = _time_fast_prev
 			_time_fast_prev = -1.0
@@ -1874,7 +1903,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_camera_mode_requested(CameraRig.Mode.CHASE)
 					get_viewport().set_input_as_handled()
 			KEY_T:
-				if _time_fast_prev < 0.0:
+				if not _paused and _time_fast_prev < 0.0:
 					_time_fast_prev = weather_model.time_scale
 					weather_model.time_scale = TIME_FAST_SCALE
 					print("[ui] 按住 T 时间加速 ×600")
@@ -1915,6 +1944,8 @@ func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
 		return false
 	if key_bindings.matches_event(ke, "hud_toggle"):
 		set_hud_visible(not _hud_visible)
+	elif key_bindings.matches_event(ke, "pause"):
+		toggle_pause()
 	elif key_bindings.matches_event(ke, "horn"):
 		train_node.blow_horn()
 	elif key_bindings.matches_event(ke, "signal_ack"):
@@ -1930,6 +1961,24 @@ func _dispatch_bound_shortcut(ke: InputEventKey) -> bool:
 	else:
 		return false
 	return true
+
+## 暂停：冻结列车推进、时流、天气与飞鸟行人，镜头和 HUD 仍按真实时间更新，方便停下来观察。
+func toggle_pause() -> void:
+	set_paused(not _paused)
+
+func set_paused(v: bool) -> void:
+	v = bool(v)
+	if _paused == v:
+		return
+	_paused = v
+	_sim_accum = 0.0
+	_time_fast_prev = -1.0
+	_reset_camera_pointer()
+	if hud != null:
+		hud.set_paused(v)
+		if v:
+			hud.show_toast("已暂停", "info")
+	print("[ui] ", "暂停" if v else "继续")
 
 func set_hud_visible(v: bool) -> void:
 	_hud_visible = v
@@ -3000,11 +3049,9 @@ func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
 	print("[editor] 景物/绿植已刷新：总密度 %.2f× · 乔木 %.2f× · 建筑 %.2f× · 权重覆盖 %d 项" % [float(scenery_overrides.get("density", 1.0)), float(scenery_overrides.get("tree_density", 1.0)), float(scenery_overrides.get("house_density", 1.0)), w_now.size()])
 
 func _ensure_city_system() -> void:
-	if city_system != null and is_instance_valid(city_system):
-		return
-	city_system = CitySystem.new()
-	city_system.name = "City"
-	add_child(city_system)
+	# 城市不接入世界（用户 2026-12-28：那个城市做的稀烂，不要接进来）。
+	# CitySystem 及其工厂文件保持原样不动；这里不实例化，所有 city_system 判空分支自然跳过。
+	return
 
 func _all_pads() -> Array:
 	var merged: Array = []
@@ -3032,59 +3079,16 @@ func _apply_all_pads() -> void:
 		weather.set_terrain(field)
 
 func _city_build_and_wet() -> void:
-	if city_system == null or not is_instance_valid(city_system) or field == null:
-		return
-	if city_system.area_rects.is_empty():
-		city_system.clear_geometry()
-	else:
-		city_system.build(field)
-	if weather_model != null and terrain != null and track_nodes.has("materials"):
-		_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
-	if pedestrians != null and is_instance_valid(pedestrians):
-		pedestrians.rebuild()
+	# 城市不接入：原来按文档矩形 plan/build CitySystem，现在整段不执行。
+	return
 
 func _prepare_city_from_saved_route() -> void:
-	if current_route_id == "qingling":
-		if is_instance_valid(city_system):
-			city_system.queue_free()
-			city_system = null
-		return
-	# 开局 / 切换线路：按当前线路已保存文档里的城市区域规划并生成；没有文档或没有区域就清空。
-	_ensure_city_system()
-	if field == null:
-		return
-	var areas: Array = []
-	if current_route_doc != null:
-		areas = current_route_doc.city_areas()
-	else:
-		var saved := JHRailRouteDoc.load_saved(current_route_id)
-		if saved == null and current_route_id == "qingling":
-			saved = JHRailRouteDoc.from_catalog(JHCatalog.route_by_id(current_route_id), track)
-		if saved != null:
-			areas = saved.city_areas()
-	field.set_pads([])
-	city_system.plan(areas, field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
-	_apply_all_pads()
-	_city_build_and_wet()
+	# 城市不接入：开局与换线路都不再规划城市区域，也不改动地形 pads。
+	return
 
-## 编辑器「城市」页实时预览 / 保存后重建：只在 doc.city 划定的矩形区域内生成随机城市。
+## 编辑器「城市」页：城市已不接入世界，保持空实现，避免再生成任何城市几何。
 func apply_editor_city(doc: JHRailRouteDoc) -> void:
-	if current_route_id == "qingling": return
-	if doc == null or field == null:
-		return
-	current_route_doc = doc
-	_ensure_city_system()
-	var t0 := Time.get_ticks_msec()
-	field.set_pads([])
-	city_system.plan(doc.city_areas(), field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
-	_apply_all_pads()
-	_city_build_and_wet()
-	_rebuild_rural_utilities(current_scenery_seed)
-	if hud != null:
-		hud.set_route_info(_route_info())
-	var st := city_system.get_stats()
-	print("[editor] 随机城市已刷新：%d 个区域 | 商铺 %d 栋 | 参数化招牌 %d 块 | 工地 %d 个 | 用时 %d ms" % [
-		int(st.get("areas", 0)), int(st.get("buildings", 0)), int(st.get("signs", 0)) + int(st.get("signs_vertical", 0)), int(st.get("sites", 0)), Time.get_ticks_msec() - t0])
+	return
 
 func apply_editor_environment(env: Dictionary, location: WeatherModel.Calendar = null) -> void:
 	if env.is_empty() or weather_model == null:
@@ -3324,3 +3328,265 @@ func _world_overlay_hide() -> void:
 
 func _reserved_line(x: float, z: float, margin: float) -> bool:
 	return (x > -318-margin and x < -42+margin and absf(z)>230-margin) or (absf(x)<55+margin and absf(z+117)<110+margin) or field.distance_to_track(x,z)<5.5+margin
+
+## ---------------------------------------------------------------- GPU 分项探针
+## 触发：命令行 --gpu-probe，或 APK 里烘焙了 res://gpu_probe.json（导出时烘进包才有）。
+## 做法：解除 30 帧上限；每个项目都按「参考 35 帧 → 关闭 35 帧」成对交替测 2 轮，取中位数里更快的一轮，
+## 抵掉手机发热造成的整体漂移。delta 为正表示关掉它省下的帧时间占比。
+func _gpu_probe_requested() -> bool:
+	return args.has("gpu-probe") or FileAccess.file_exists("res://gpu_probe.json")
+
+func _run_gpu_probe() -> void:
+	Engine.max_fps = 0
+	if home != null:
+		home.visible = false
+	if hud != null:
+		hud.visible = false
+	if splash != null:
+		splash.visible = false
+	if weather != null and weather.env != null:
+		_probe_sky = weather.env.sky
+	var base_scale: float = get_viewport().scaling_3d_scale
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	print("[gpuprobe] start viewport=%dx%d scale=%.2f" % [int(vs.x), int(vs.y), base_scale])
+	var cases := [
+		["all_scene_off", "all_off"],
+		["no_weather", "weather"],
+		["no_sky", "sky"],
+		["no_fog", "fog"],
+		["no_shadow", "shadow"],
+		["no_scenery", "scenery"],
+		["no_terrain", "terrain"],
+		["no_grass", "grass"],
+		["no_train", "train"],
+		["no_rural", "rural"],
+		["no_city", "city"],
+		["half_res", "half_res"],
+	]
+	for item in cases:
+		var key := String(item[1])
+		var refs: Array = []
+		var offs: Array = []
+		for rep in 2:
+			_probe_reset(base_scale)
+			await _probe_frames(14)
+			refs.append(await _probe_median(35))
+			_probe_apply(key)
+			if key == "half_res":
+				get_viewport().scaling_3d_scale = base_scale * 0.5
+			await _probe_frames(6)
+			offs.append(await _probe_median(35))
+		_probe_reset(base_scale)
+		var ref_ms: float = minf(float(refs[0]), float(refs[1]))
+		var off_ms: float = minf(float(offs[0]), float(offs[1]))
+		var delta := (ref_ms - off_ms) / maxf(ref_ms, 0.001) * 100.0
+		print("[gpuprobe] %-18s ref=%.1fms off=%.1fms delta=%+.1f%%  (refs %.1f/%.1f offs %.1f/%.1f)" % [
+			String(item[0]), ref_ms, off_ms, delta, float(refs[0]), float(refs[1]), float(offs[0]), float(offs[1])])
+	await _probe_frames(10)
+	print("[gpuprobe] done")
+	await get_tree().create_timer(1.0).timeout
+	get_tree().quit()
+
+## 回到满血状态：全可见、脚本全开、天空与雾恢复、渲染比例复位。
+func _probe_reset(base_scale: float) -> void:
+	_probe_apply("")
+	get_viewport().scaling_3d_scale = base_scale
+
+func _probe_apply(key: String) -> void:
+	var off := key
+	var hide_all := off == "all_off"
+	var weather_scripts := true
+	if weather != null:
+		weather.visible = not hide_all and off != "weather"
+		if off == "sky" or off == "fog":
+			weather_scripts = false
+		weather.process_mode = Node.PROCESS_MODE_INHERIT if weather_scripts else Node.PROCESS_MODE_DISABLED
+		if weather.sun != null:
+			weather.sun.shadow_enabled = off != "shadow"
+		if weather.env != null:
+			weather.env.background_mode = Environment.BG_COLOR if off == "sky" else Environment.BG_SKY
+			weather.env.sky = null if off == "sky" else _probe_sky
+			weather.env.fog_enabled = off != "fog"
+	if grass != null:
+		grass.visible = not (hide_all or off == "grass")
+	if scenery != null:
+		scenery.visible = not (hide_all or off == "scenery")
+	if city_system != null:
+		city_system.visible = not (hide_all or off == "city")
+	if rural_utilities != null:
+		rural_utilities.visible = not (hide_all or off == "rural")
+	if road_system != null:
+		road_system.visible = not (hide_all or off == "rural")
+	if pedestrians != null:
+		pedestrians.visible = not (hide_all or off == "rural")
+	if birds != null:
+		birds.visible = not hide_all
+	if terrain != null:
+		terrain.visible = not (hide_all or off == "terrain")
+	if slope_protection != null:
+		slope_protection.visible = not (hide_all or off == "terrain")
+	if tunnels != null:
+		tunnels.visible = not (hide_all or off == "rural")
+	if snow_field != null and is_instance_valid(snow_field) and snow_field is Node3D:
+		(snow_field as Node3D).visible = not hide_all
+	if train_node != null:
+		train_node.visible = not (hide_all or off == "train")
+
+func _probe_frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func _probe_median(n: int) -> float:
+	var times: Array = []
+	var last := Time.get_ticks_usec()
+	for i in n:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		times.append(float(now - last) / 1000.0)
+		last = now
+	times.sort()
+	return float(times[times.size() / 2])
+
+
+
+# ---------------- 联机：语音与对方车体 ----------------
+
+func _setup_voice() -> void:
+	voice_tones = JHRailUiTones.new()
+	voice_tones.name = "UiTones"
+	add_child(voice_tones)
+	voice_audio = JHRailVoiceAudio.new()
+	voice_audio.name = "VoiceAudio"
+	add_child(voice_audio)
+	voice_link = JHRailVoiceLink.new()
+	voice_link.name = "VoiceLink"
+	add_child(voice_link)
+	remote_trains = JHRailRemoteTrains.new()
+	remote_trains.name = "RemoteTrains"
+	add_child(remote_trains)
+	remote_trains.attach(track)
+	voice_link.tone.connect(_on_voice_tone)
+	voice_link.log_line.connect(_on_voice_log)
+	voice_link.status_changed.connect(_on_voice_status_changed)
+	voice_link.peer_state.connect(_on_peer_state)
+	voice_link.peer_left.connect(_on_peer_left)
+	voice_link.peers_changed.connect(_on_peers_changed)
+	voice_link.voice_downlink.connect(_on_voice_downlink)
+	voice_audio.voice_frame.connect(_on_voice_frame)
+	var prefs := JHRailPrefs.load_data()
+	var mic := String(prefs.get("voice_mic", ""))
+	var out_dev := String(prefs.get("voice_out", ""))
+	if mic != "":
+		voice_audio.select_input_device(mic)
+	if out_dev != "":
+		voice_audio.select_output_device(out_dev)
+
+func _on_voice_tone(kind: String) -> void:
+	if voice_tones != null:
+		voice_tones.play(kind)
+
+func _on_voice_log(text: String) -> void:
+	print("[voice] ", text)
+
+func _on_voice_status_changed(state: String, detail: String) -> void:
+	print("[voice] 状态 %s：%s" % [state, detail])
+	if hud == null:
+		return
+	if state == JHRailVoiceLink.STATE_ONLINE:
+		hud.show_toast(detail, "info")
+	elif state == JHRailVoiceLink.STATE_OFFLINE and detail != "":
+		hud.show_toast(detail, "warning")
+
+func _on_voice_downlink(payload: PackedByteArray, _slot: int) -> void:
+	if voice_audio != null:
+		voice_audio.push_downlink(payload)
+
+func _on_voice_frame(payload: PackedByteArray) -> void:
+	if voice_link != null:
+		voice_link.send_voice(payload)
+
+func _on_peer_state(peer_id: String, st: Dictionary) -> void:
+	if remote_trains == null:
+		return
+	remote_trains.apply_state(peer_id, st, current_route_id)
+
+func _on_peer_left(peer_id: String, _reason: String) -> void:
+	if remote_trains != null:
+		remote_trains.remove_peer(peer_id)
+
+func _on_peers_changed() -> void:
+	if remote_trains == null or voice_link == null:
+		return
+	for pid in remote_trains.peer_ids():
+		if not voice_link.peers.has(String(pid)):
+			remote_trains.remove_peer(String(pid))
+
+func _text_input_focused() -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit
+
+func _push_voice_state() -> void:
+	if voice_link == null or train_sim == null:
+		return
+	var playing := train_node != null and train_node.is_horn_playing()
+	if playing and not _horn_was_playing:
+		_horn_serial += 1
+	_horn_was_playing = playing
+	var cls := train_sim.classification()
+	var info := _route_info()
+	var line_key := "%s#%d" % [current_route_id, track_seed]
+	var line_label := "%s · %s" % [String(info.get("code", current_route_id)), String(info.get("name", ""))]
+	voice_link.set_local_state({
+		"route": current_route_id,
+		"line": line_key,
+		"line_label": line_label,
+		"s": train_sim.s,
+		"v": train_sim.v,
+		"thr": train_sim.throttle,
+		"brk": train_sim.brake,
+		"dir": train_sim.direction,
+		"no": String(cls.get("train_number", "")),
+		"consist": consist_preset,
+		"len": train_sim.train_length_m,
+		"horn": _horn_serial,
+		"emg": train_sim.emergency,
+		"train": {
+			"no": String(cls.get("train_number", "")),
+			"consist": consist_preset,
+			"route": current_route_id,
+			"line": line_key,
+			"line_label": line_label,
+			"len": train_sim.train_length_m,
+		},
+	})
+
+func _update_voice(delta: float, energy: float, mist: float, beam: float, darkness: float) -> void:
+	if voice_link == null or voice_audio == null:
+		return
+	_push_voice_state()
+	remote_trains.set_headlight(energy, mist, beam, darkness)
+	var ptt := false
+	if voice_link.is_online() and not _driving_blocked() and not _text_input_focused():
+		var code := key_bindings.keycode("voice_ptt")
+		ptt = code > 0 and Input.is_key_pressed(code)
+	voice_audio.transmitting = ptt
+	_ptt_held = ptt
+
+## 首页「联机」页要用的即时读数（电平、延迟、状态）。
+func voice_snapshot() -> Dictionary:
+	if voice_link == null:
+		return {"state": "offline", "detail": "联机模块尚未就绪"}
+	return {
+		"state": voice_link.state,
+		"detail": voice_link.status_detail,
+		"address": voice_link.address,
+		"code": voice_link.session_code,
+		"name": voice_link.nickname,
+		"rtt": voice_link.rtt_ms,
+		"peers": voice_link.peer_count(),
+		"error": voice_link.last_error,
+		"mic_level": voice_audio.mic_level if voice_audio != null else 0.0,
+		"peer_level": voice_audio.peer_level if voice_audio != null else 0.0,
+		"transmitting": _ptt_held,
+		"online": voice_link.is_online(),
+	}

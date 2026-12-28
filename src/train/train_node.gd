@@ -37,6 +37,8 @@ var detached_seq := 0
 var headlights: Array = []
 var tail_lights: Array = []
 var model_loaded := false
+## 联机时对方车体：不要在本机播放它的引擎/风笛，声音由 JHRailRemoteTrains 用 3D 音源接管。
+var remote_silent := false
 var model_info: Dictionary = {"loaded": false}
 var headlight_energy := 3.0
 var _loco_interior: VehicleInterior
@@ -123,7 +125,8 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	_add_lights()
 	if model_info.get("model_path") == LOCO_SCENE_PATH and preload("res://src/core/render_profile.gd").mobile_geometry():
 		_setup_mobile_ss1()
-	_setup_audio()
+	if not remote_silent:
+		_setup_audio()
 	sync_to_track()
 
 func _setup_mobile_ss1() -> void:

@@ -14,6 +14,11 @@ boot_splash/show_image=true
 ; 2026-12-27 用户要求关闭全局倒角描边：MultiMesh 支路每次启动报 59 条 buffer 尺寸错误，且倒角层对多实例物件不可靠。
 ; EdgeFinish="*res://src/core/edge_finish.gd"
 
+[audio]
+
+; 2026-12-28 联机语音：AudioStreamMicrophone / AudioEffectCapture 需要显式开启输入。
+driver/enable_input=true
+
 [display]
 window/size/viewport_width=1600
 window/size/viewport_height=900

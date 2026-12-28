@@ -8,7 +8,7 @@ extends CanvasLayer
 const PAGE_META := {
 	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度。"},
 	"vehicles": {"title": "车辆"},
-	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
+	"network": {"title": "联机", "subtitle": "接入中继：按住说话，对方列车实时在线路上行驶。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
 }
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
@@ -73,7 +73,7 @@ var _capture_action := ""
 var _shortcut_buttons: Dictionary = {}
 var _fallback_bindings: JHRailKeyBindings
 var _recent_short := "SS1"
-var _recent_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
+var _recent_code := JHCatalog.vehicle_code()
 var _recent_number := "559次"
 var _recent_route_name := "JHRail环线"
 
@@ -342,14 +342,14 @@ func _build_ui() -> void:
 	var code_row := HBoxContainer.new()
 	code_row.add_theme_constant_override("separation", 10)
 	dock_v.add_child(code_row)
-	dock_code = _make_label(String(JHCatalog.VEHICLE.get("code", "SS1-0809")), 32, COL_TEXT, false, true)
+	dock_code = _make_label(JHCatalog.vehicle_code(), 32, COL_TEXT, false, true)
 	dock_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	code_row.add_child(dock_code)
 	dock_enter = _make_glass_button("进入驾驶", "train", 126.0, 44.0, LOOK_BTN_PRIMARY, 14, 18, 12.0, true)
 	dock_enter.name = "HomeEnterDriving"
 	dock_enter.pressed.connect(_on_dock_enter_pressed)
 	code_row.add_child(dock_enter)
-	dock_meta = _make_label("559次 · 韶山1型电力机车", 13, COL_MUTED)
+	dock_meta = _make_label("559次 · " + JHCatalog.vehicle_name(), 13, COL_MUTED)
 	dock_v.add_child(dock_meta)
 	dock_route = _make_label("JHRail环线", 13, COL_TEXT)
 	dock_v.add_child(dock_route)
@@ -664,7 +664,7 @@ func _refresh_display_state() -> void:
 	if dock_code != null:
 		dock_code.text = _recent_code
 	if dock_meta != null:
-		dock_meta.text = "%s · %s" % [_recent_short, _recent_number]
+		dock_meta.text = "%s · %s" % [_recent_number, JHCatalog.vehicle_name()]
 	if dock_route != null:
 		dock_route.text = "%s · 当前环线" % _recent_route_name
 	if brand_sub != null:
@@ -672,7 +672,7 @@ func _refresh_display_state() -> void:
 
 func _collect_recent_consist() -> void:
 	var actual_short := "SS1"
-	var actual_code := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
+	var actual_code := JHCatalog.vehicle_code()
 	var actual_number := "559次"
 	var route_name := "JHRail环线"
 	if main_ref != null:
@@ -681,7 +681,7 @@ func _collect_recent_consist() -> void:
 			var mn := String(mi.get("model_name", "")).strip_edges()
 			if mn != "":
 				actual_short = mn
-				actual_code = String(JHCatalog.VEHICLE.get("code", mn)) if mn.to_upper().begins_with("SS1") else mn
+				actual_code = JHCatalog.vehicle_code() if mn.to_upper().begins_with("SS1") else mn
 		if main_ref.train_sim != null:
 			var cls: Dictionary = main_ref.train_sim.classification()
 			actual_number = String(cls.get("train_number_label", "559次"))
@@ -1048,36 +1048,370 @@ func _on_open_mods_dir() -> void:
 
 # ---------------- 联机页 ----------------
 
+var _net_status_label: Label
+var _net_title_label: Label
+var _net_hint_label: Label
+var _net_address_edit: LineEdit
+var _net_code_edit: LineEdit
+var _net_name_edit: LineEdit
+var _net_join_btn: JHRailHomeWidgets.GlassButton
+var _net_leave_btn: JHRailHomeWidgets.GlassButton
+var _net_mic_btn: JHRailHomeWidgets.GlassButton
+var _net_out_btn: JHRailHomeWidgets.GlassButton
+var _net_mic_fill: Control
+var _net_peer_fill: Control
+var _net_mic_caption: Label
+var _net_peer_caption: Label
+
+func _net_link():
+	if main_ref == null:
+		return null
+	return main_ref.voice_link
+
+func _net_audio():
+	if main_ref == null:
+		return null
+	return main_ref.voice_audio
+
 func _build_network_page(body: VBoxContainer) -> void:
-	var info: Dictionary = main_ref._route_info() if main_ref != null and main_ref.has_method("_route_info") else {}
+	var snap: Dictionary = main_ref.voice_snapshot() if main_ref != null and main_ref.has_method("voice_snapshot") else {}
+	var online := bool(snap.get("online", false))
+	var busy := false
+	var link = _net_link()
+	if link != null:
+		busy = link.is_busy()
+	var ptt_key := "N"
+	if main_ref != null and main_ref.key_bindings != null:
+		ptt_key = main_ref.key_bindings.key_name("voice_ptt")
+
 	var hero := _make_card(LOOK_CARD, 22.0, 18.0)
 	body.add_child(hero)
 	var hv := VBoxContainer.new()
 	hv.add_theme_constant_override("separation", 8)
 	hero.add_child(hv)
-	hv.add_child(_make_label("当前状态 · 离线", 11, COL_MUTED))
-	hv.add_child(_make_label("联机功能尚未接入", 26, COL_TEXT, true))
-	hv.add_child(_make_label("当前构建只运行本地环线，没有连接大厅、房间或网络服务。这里的入口已保留，待联机服务接入后再提供建房、加入房间与在线编组。", 13, COL_MUTED, false, false, true))
+	_net_status_label = _make_label("当前状态 · 离线", 11, COL_MUTED)
+	hv.add_child(_net_status_label)
+	_net_title_label = _make_label("填写服务器地址后接入中继", 26, COL_TEXT, true)
+	hv.add_child(_net_title_label)
+	_net_hint_label = _make_label("先填服务器地址（域名:端口 或 ws:// / wss://，默认端口 8765）；发起方点「发起」生成联机号，对方填同一串号点「加入联机」。", 13, COL_MUTED, false, false, true)
+	hv.add_child(_net_hint_label)
 
-	var local_card := _make_card(LOOK_CARD, 18.0, 13.0)
-	body.add_child(local_card)
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 7)
-	local_card.add_child(lv)
-	lv.add_child(_make_label("现在可以使用的本地状态", 16, COL_TEXT, true))
-	var stats := _make_flow(10.0, 8.0)
-	lv.add_child(stats)
-	stats.add_child(_make_info_block("当前环线", String(info.get("code", "--")), String(info.get("year", "")), 150.0))
-	stats.add_child(_make_info_block("最近编组", _recent_short, _recent_number, 150.0))
-	stats.add_child(_make_info_block("线路长度", "%.2f" % (float(info.get("length", 0.0)) / 1000.0), "km", 150.0))
-	var buttons := _make_flow(10.0, 8.0)
-	lv.add_child(buttons)
-	var routes_btn := _make_glass_button("切换线路", "route", 134.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-	routes_btn.pressed.connect(_on_tile_activated.bind("routes"))
-	buttons.add_child(routes_btn)
+	var conn := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(conn)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 8)
+	conn.add_child(cv)
+	cv.add_child(_make_label("连接中继", 16, COL_TEXT, true))
+	_net_address_edit = _make_line_edit(String(snap.get("address", "")), "例如 203.0.113.10:8765 或 wss://rail.example.com/voice", 380.0, 120)
+	cv.add_child(_make_field_row("服务器地址", _net_address_edit))
+	_net_code_edit = _make_line_edit(String(snap.get("code", "")), "4 位临时联机号", 120.0, 16)
+	var code_row := _make_field_row("联机号", _net_code_edit)
+	var host := _make_glass_button("发起", "", 88.0, 40.0, LOOK_BTN, 13, 17, 10.0)
+	host.pressed.connect(_on_net_host_pressed)
+	code_row.add_child(host)
+	var copy := _make_glass_button("复制", "", 88.0, 40.0, LOOK_BTN, 13, 17, 10.0)
+	copy.pressed.connect(_on_net_copy_code)
+	code_row.add_child(copy)
+	cv.add_child(code_row)
+	_net_name_edit = _make_line_edit(String(snap.get("name", "司机")), "对方看到的称呼", 200.0, 24)
+	cv.add_child(_make_field_row("称呼", _net_name_edit))
+	var btn_row := _make_flow(10.0, 8.0)
+	cv.add_child(btn_row)
+	_net_join_btn = _make_glass_button("加入联机", "", 132.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0, true)
+	_net_join_btn.pressed.connect(_on_net_join_pressed)
+	_net_join_btn.visible = not (online or busy)
+	btn_row.add_child(_net_join_btn)
+	_net_leave_btn = _make_glass_button("断开中继", "", 132.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	_net_leave_btn.pressed.connect(_on_net_leave_pressed)
+	_net_leave_btn.visible = online or busy
+	btn_row.add_child(_net_leave_btn)
 	var back_btn := _make_glass_button("返回首页", "", 118.0, 42.0, LOOK_BTN, 13, 17, 10.0)
 	back_btn.pressed.connect(_on_back_home_pressed)
-	buttons.add_child(back_btn)
+	btn_row.add_child(back_btn)
+
+	var voice := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(voice)
+	var vv := VBoxContainer.new()
+	vv.add_theme_constant_override("separation", 8)
+	voice.add_child(vv)
+	vv.add_child(_make_label("语音（扬声器与麦克风）", 16, COL_TEXT, true))
+	var dev_row := _make_flow(10.0, 8.0)
+	vv.add_child(dev_row)
+	var audio = _net_audio()
+	var mic_name := "默认输入设备"
+	var out_name := "默认输出设备"
+	if audio != null:
+		mic_name = audio.mic_device if String(audio.mic_device) != "" else "默认输入设备"
+		out_name = audio.output_device if String(audio.output_device) != "" else "默认输出设备"
+	_net_mic_btn = _make_glass_button("麦克风 · %s" % _short_device(mic_name), "mic", 268.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	_net_mic_btn.pressed.connect(_on_net_cycle_mic)
+	dev_row.add_child(_net_mic_btn)
+	_net_out_btn = _make_glass_button("扬声器 · %s" % _short_device(out_name), "sound", 268.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	_net_out_btn.pressed.connect(_on_net_cycle_out)
+	dev_row.add_child(_net_out_btn)
+	var refresh := _make_glass_button("重新扫描设备", "", 148.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	refresh.pressed.connect(_on_net_refresh_devices)
+	dev_row.add_child(refresh)
+	var test_btn := _make_glass_button("测试扬声器", "sound", 142.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	test_btn.pressed.connect(_on_net_test_speaker)
+	dev_row.add_child(test_btn)
+	_net_mic_caption = _make_label("麦克风电平", 12, COL_MUTED)
+	vv.add_child(_net_mic_caption)
+	var mic_meter := _make_meter(340.0, Color(0.72, 0.92, 1.0, 0.92))
+	vv.add_child(mic_meter["holder"])
+	_net_mic_fill = mic_meter["fill"]
+	_net_peer_caption = _make_label("对方语音", 12, COL_MUTED)
+	vv.add_child(_net_peer_caption)
+	var peer_meter := _make_meter(340.0, Color(0.78, 1.0, 0.82, 0.92))
+	vv.add_child(peer_meter["holder"])
+	_net_peer_fill = peer_meter["fill"]
+	vv.add_child(_make_label("按住 %s 说话（联机中生效，打字时不会触发）；松开即停止上行。对方语音从所选扬声器播放。" % ptt_key, 12, COL_MUTED, false, false, true))
+
+	var relay := _make_card(LOOK_CARD, 18.0, 13.0)
+	body.add_child(relay)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 7)
+	relay.add_child(rv)
+	rv.add_child(_make_label("中继怎么起", 16, COL_TEXT, true))
+	rv.add_child(_make_label("node tools/voice_relay.mjs --port 8765", 13, COL_TEXT, false, true))
+	var rrow := _make_flow(10.0, 8.0)
+	rv.add_child(rrow)
+	var copy_cmd := _make_glass_button("复制启动命令", "", 150.0, 40.0, LOOK_BTN, 13, 17, 10.0)
+	copy_cmd.pressed.connect(_on_net_copy_relay_cmd)
+	rrow.add_child(copy_cmd)
+	rv.add_child(_make_label("本机/局域网直接填该机 IP:8765；公网请放行端口，或用 nginx、caddy 反代成 wss://域名/路径 再填。", 12, COL_MUTED, false, false, true))
+	_refresh_network_live()
+
+func _make_field_row(caption: String, field: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var l := _make_label(caption, 13, COL_MUTED)
+	l.custom_minimum_size = Vector2(84.0, 0.0)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	row.add_child(field)
+	return row
+
+func _make_line_edit(value: String, placeholder: String, width: float, max_len: int = 0) -> LineEdit:
+	var e := LineEdit.new()
+	e.text = value
+	e.placeholder_text = placeholder
+	e.custom_minimum_size = Vector2(width, 40.0)
+	if max_len > 0:
+		e.max_length = max_len
+	e.add_theme_font_override("font", fonts.ui)
+	e.add_theme_font_size_override("font_size", int(round(14.0 * FONT_SCALE)))
+	e.add_theme_color_override("font_color", COL_TEXT)
+	e.add_theme_color_override("font_placeholder_color", Color(0.86, 0.90, 0.95, 0.50))
+	e.add_theme_color_override("caret_color", COL_TEXT)
+	e.add_theme_color_override("selection_color", Color(0.78, 0.90, 1.0, 0.30))
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.04, 0.05, 0.07, 0.34)
+	normal.border_color = Color(1.0, 1.0, 1.0, 0.34)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(12)
+	normal.content_margin_left = 12.0
+	normal.content_margin_right = 12.0
+	normal.content_margin_top = 6.0
+	normal.content_margin_bottom = 6.0
+	var focused := normal.duplicate() as StyleBoxFlat
+	focused.border_color = Color(1.0, 1.0, 1.0, 0.74)
+	focused.set_border_width_all(2)
+	e.add_theme_stylebox_override("normal", normal)
+	e.add_theme_stylebox_override("focus", focused)
+	e.add_theme_stylebox_override("read_only", normal)
+	return e
+
+func _make_meter(width: float, tint: Color) -> Dictionary:
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(width, 9.0)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := Panel.new()
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sbg := StyleBoxFlat.new()
+	sbg.bg_color = Color(1.0, 1.0, 1.0, 0.16)
+	sbg.set_corner_radius_all(5)
+	bg.add_theme_stylebox_override("panel", sbg)
+	holder.add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var fill := Panel.new()
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sfl := StyleBoxFlat.new()
+	sfl.bg_color = tint
+	sfl.set_corner_radius_all(5)
+	fill.add_theme_stylebox_override("panel", sfl)
+	holder.add_child(fill)
+	fill.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	fill.size = Vector2(0.0, 9.0)
+	fill.set_meta("bar_width", width)
+	fill.set_meta("bar_height", 9.0)
+	return {"holder": holder, "fill": fill}
+
+func _short_device(name: String) -> String:
+	var s := name.strip_edges()
+	if s == "":
+		return "系统默认"
+	if s.length() > 18:
+		return s.substr(0, 17) + "…"
+	return s
+
+func _process(_delta: float) -> void:
+	if not _is_open or page != "network":
+		return
+	_refresh_network_live()
+
+func _refresh_network_live() -> void:
+	if main_ref == null or not main_ref.has_method("voice_snapshot"):
+		return
+	var snap: Dictionary = main_ref.voice_snapshot()
+	var st := String(snap.get("state", "offline"))
+	var rtt := int(snap.get("rtt", 0))
+	var peers := int(snap.get("peers", 0))
+	var detail := String(snap.get("detail", ""))
+	var status_text := "当前状态 · 离线"
+	var title := "尚未连接中继"
+	var hint := "先填服务器地址；发起方点「发起」生成联机号，对方填同一串号点「加入联机」。"
+	match st:
+		"validating":
+			status_text = "当前状态 · 校验地址"
+			title = "正在检查服务器地址"
+			hint = detail
+		"connecting":
+			status_text = "当前状态 · 连接中"
+			title = "正在建立 WebSocket 连接"
+			hint = detail
+		"retrying":
+			status_text = "当前状态 · 重连中"
+			title = "连接中断，正在自动重试"
+			hint = detail
+		"online":
+			status_text = "当前状态 · 在线 · 延迟 %d ms" % rtt
+			title = "已联机 · 联机号 %s" % String(snap.get("code", ""))
+			var ptt_key := "N"
+			if main_ref.key_bindings != null:
+				ptt_key = main_ref.key_bindings.key_name("voice_ptt")
+			hint = "同房间 %d 人。按住 %s 说话，对方的车会出现在同一环线上。" % [peers, ptt_key]
+	if _net_status_label != null and is_instance_valid(_net_status_label):
+		_net_status_label.text = status_text
+	if _net_title_label != null and is_instance_valid(_net_title_label):
+		_net_title_label.text = title
+	if _net_hint_label != null and is_instance_valid(_net_hint_label):
+		_net_hint_label.text = hint
+	var busy := st == "validating" or st == "connecting" or st == "retrying"
+	if _net_join_btn != null and is_instance_valid(_net_join_btn):
+		_net_join_btn.visible = not (st == "online" or busy)
+	if _net_leave_btn != null and is_instance_valid(_net_leave_btn):
+		_net_leave_btn.visible = st == "online" or busy
+	var mic_raw := clampf(float(snap.get("mic_level", 0.0)), 0.0, 1.0)
+	var peer_raw := clampf(float(snap.get("peer_level", 0.0)), 0.0, 1.0)
+	var mic := clampf(mic_raw * 5.0, 0.0, 1.0)
+	var peer := clampf(peer_raw * 4.0, 0.0, 1.0)
+	_set_meter(_net_mic_fill, mic)
+	_set_meter(_net_peer_fill, peer)
+	if _net_mic_caption != null and is_instance_valid(_net_mic_caption):
+		_net_mic_caption.text = "麦克风电平 · %d%%%s" % [int(round(mic_raw * 100.0)), " · 发送中" if bool(snap.get("transmitting", false)) else ""]
+	if _net_peer_caption != null and is_instance_valid(_net_peer_caption):
+		_net_peer_caption.text = "对方语音 · %d%%" % int(round(peer_raw * 100.0))
+
+func _set_meter(fill: Control, ratio: float) -> void:
+	if fill == null or not is_instance_valid(fill):
+		return
+	var w := float(fill.get_meta("bar_width", 340.0))
+	var h := float(fill.get_meta("bar_height", 9.0))
+	fill.size = Vector2(w * clampf(ratio, 0.0, 1.0), h)
+
+## 发起：现场生成一串临时联机号，自动复制，并立刻用这串号进房。
+func _on_net_host_pressed() -> void:
+	var code := JHRailVoiceLink.make_session_code()
+	if _net_code_edit != null and is_instance_valid(_net_code_edit):
+		_net_code_edit.text = code
+	DisplayServer.clipboard_set(code)
+	notice = "已发起联机，联机号 %s 已复制，发给对方即可。" % code
+	_net_begin_with(code)
+
+func _net_begin_with(code: String) -> void:
+	var link = _net_link()
+	if link == null:
+		notice = "联机模块尚未就绪。"
+		_build_page()
+		return
+	var addr := _net_address_edit.text if _net_address_edit != null and is_instance_valid(_net_address_edit) else ""
+	var nm := _net_name_edit.text if _net_name_edit != null and is_instance_valid(_net_name_edit) else ""
+	if main_ref.has_method("_push_voice_state"):
+		main_ref._push_voice_state()
+	var res: Dictionary = link.begin(addr, code, nm)
+	if not bool(res.get("ok", false)):
+		notice = String(res.get("msg", "无法连接"))
+	_build_page()
+
+func _on_net_copy_code() -> void:
+	var code := _net_code_edit.text.strip_edges() if _net_code_edit != null and is_instance_valid(_net_code_edit) else ""
+	if code == "":
+		notice = "联机号为空。"
+	else:
+		DisplayServer.clipboard_set(code)
+		notice = "联机号 %s 已复制。" % code
+	_build_page()
+
+func _on_net_copy_relay_cmd() -> void:
+	DisplayServer.clipboard_set("node tools/voice_relay.mjs --port 8765")
+	notice = "中继启动命令已复制，在项目根目录执行即可。"
+	_build_page()
+
+## 加入：用输入框里的那串联机号进房（对方发起后复制给你的号）。
+func _on_net_join_pressed() -> void:
+	var code := _net_code_edit.text.strip_edges() if _net_code_edit != null and is_instance_valid(_net_code_edit) else ""
+	if code == "":
+		notice = "联机号是空的：让对方点「发起」把号复制给你，粘贴进来再点「加入联机」。"
+		_build_page()
+		return
+	_net_begin_with(code.to_upper())
+
+func _on_net_leave_pressed() -> void:
+	var link = _net_link()
+	if link != null:
+		link.disconnect_user()
+	notice = "已断开中继。"
+	_build_page()
+
+func _on_net_cycle_mic() -> void:
+	var audio = _net_audio()
+	if audio == null:
+		notice = "语音模块尚未就绪。"
+		_build_page()
+		return
+	var picked: String = audio.cycle_input_device(1)
+	JHRailPrefs.save_patch({"voice_mic": picked})
+	notice = "麦克风切换为：%s" % (picked if picked != "" else "系统默认")
+	_build_page()
+
+func _on_net_cycle_out() -> void:
+	var audio = _net_audio()
+	if audio == null:
+		notice = "语音模块尚未就绪。"
+		_build_page()
+		return
+	var picked: String = audio.cycle_output_device(1)
+	JHRailPrefs.save_patch({"voice_out": picked})
+	notice = "扬声器切换为：%s" % (picked if picked != "" else "系统默认")
+	_build_page()
+
+func _on_net_refresh_devices() -> void:
+	var audio = _net_audio()
+	if audio != null:
+		audio.refresh_devices()
+	notice = "已重新扫描音频设备。"
+	_build_page()
+
+func _on_net_test_speaker() -> void:
+	var audio = _net_audio()
+	if audio == null:
+		notice = "语音模块尚未就绪。"
+		_build_page()
+		return
+	audio.play_test_tone()
+	notice = "已在所选扬声器播放测试音；听不到就换一个输出设备再试。"
+	_build_page()
 
 # ---------------- 设置页 ----------------
 
@@ -1150,6 +1484,33 @@ func _quality_main_val(key: String, fallback: Variant) -> Variant:
 	var v: Variant = main_ref.get(key)
 	return fallback if v == null else v
 
+## 选中/未选中的整套外观：建页与运行期切换必须共用，否则白底板只会留在建页时那颗按钮上
+## （用户 2026-12-28：点了 FXAA 但白底还挂在上一颗上，看着像「选不中」）。
+func _apply_quality_selection(button: JHRailHomeWidgets.GlassButton, active: bool) -> void:
+	button.glass.apply_look(LOOK_BTN_PRIMARY if active else LOOK_BTN)
+	button.set_active(active)
+	var old := button.get_node_or_null("ActiveFill")
+	if old != null:
+		button.remove_child(old)
+		old.queue_free()
+	if active:
+		# 选中项要有真白底：光靠玻璃 tint 只是提亮，看不出「被选中」，这里垫一层白色圆角面板。
+		button.glass.set_emphasis(0.68)
+		button.label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+		var bg := Panel.new()
+		bg.name = "ActiveFill"
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 1.0, 1.0, 0.38)
+		sb.set_corner_radius_all(14)
+		bg.add_theme_stylebox_override("panel", sb)
+		button.add_child(bg)
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		button.move_child(bg, 1)
+	else:
+		# 未选中压暗一档，让选中项在手机上也能一眼看出来。
+		button.label.add_theme_color_override("font_color", Color(0.80, 0.84, 0.90, 0.86))
+
 func _quality_btn(text: String, active: bool, w: float, cb: Callable) -> JHRailHomeWidgets.GlassButton:
 	# 选中项要一眼分得出来（用户 2026-12-28）：更白的玻璃底 + 更亮描边 + 纯白字。
 	var look: Dictionary = LOOK_BTN
@@ -1159,22 +1520,7 @@ func _quality_btn(text: String, active: bool, w: float, cb: Callable) -> JHRailH
 		look["border"] = 0.70
 		look["sheen"] = 0.55
 	var b := _make_glass_button(text, "", w, 38.0, look, 12, 15, 9.0, active)
-	if active:
-		# 选中项要有真白底：光靠玻璃 tint 只是提亮，看不出「被选中」，这里垫一层白色圆角面板。
-		b.glass.set_emphasis(0.68)
-		b.label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
-		var bg := Panel.new()
-		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(1.0, 1.0, 1.0, 0.38)
-		sb.set_corner_radius_all(14)
-		bg.add_theme_stylebox_override("panel", sb)
-		b.add_child(bg)
-		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		b.move_child(bg, 1)
-	else:
-		# 未选中压暗一档，让选中项在手机上也能一眼看出来。
-		b.label.add_theme_color_override("font_color", Color(0.80, 0.84, 0.90, 0.86))
+	_apply_quality_selection(b, active)
 	b.pressed.connect(cb)
 	return b
 
@@ -1321,8 +1667,7 @@ func _on_quality_aa(mode: String) -> void:
 	for pattern in ["QualityAA_*", "QualityPreset_*"]:
 		for button in card.find_children(pattern, "Button", true, false):
 			var active: bool = button.name == "QualityAA_" + main_ref.aa_mode or button.name == "QualityPreset_" + main_ref.quality_preset
-			button.glass.apply_look(LOOK_BTN_PRIMARY if active else LOOK_BTN)
-			button.set_active(active)
+			_apply_quality_selection(button as JHRailHomeWidgets.GlassButton, active)
 	notice = "抗锯齿：%s" % QUALITY_AA_LABELS[main_ref.aa_mode]
 	var old_notice := page_host.get_node_or_null("PageNotice")
 	if old_notice != null:

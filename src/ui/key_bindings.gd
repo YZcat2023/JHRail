@@ -24,6 +24,8 @@ const ACTIONS := [
 	{"id": "weather_panel", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "天气调节台", "detail": "打开或收起风霜雨雪与环境面板", "key": KEY_K},
 	{"id": "control_center", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "控制中心", "detail": "打开或收起驾驶台控制中心", "key": KEY_TAB},
 	{"id": "hud_toggle", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "显示/隐藏 HUD", "detail": "切换驾驶仪表与触屏面板显示", "key": KEY_H},
+	{"id": "pause", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "暂停/继续", "detail": "冻结列车、时流与天气动画，镜头仍可移动", "key": KEY_P},
+	{"id": "voice_ptt", "group": GROUP_UI, "group_title": "驾驶辅助", "label": "按住说话", "detail": "联机中按住向频道发送麦克风语音", "key": KEY_N},
 ]
 
 const KEY_LABELS := {
@@ -45,7 +47,7 @@ const RESERVED_KEYS := [
 	KEY_NUMLOCK, KEY_SCROLLLOCK, KEY_UNKNOWN,
 	KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F12,
 	KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8,
-	KEY_G, KEY_T, KEY_M, KEY_P, KEY_BRACKETLEFT, KEY_BRACKETRIGHT,
+	KEY_G, KEY_T, KEY_M, KEY_BRACKETLEFT, KEY_BRACKETRIGHT,
 ]
 
 var _keys: Dictionary = {}

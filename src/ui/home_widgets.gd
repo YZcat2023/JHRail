@@ -340,6 +340,32 @@ class IconView extends Control:
 					ci.draw_line(Vector2(c.x - u * 0.72, y), Vector2(c.x + u * 0.72, y), col, w * 0.95, true)
 					var kx := c.x + float(knob_x[i]) * u
 					ci.draw_circle(Vector2(kx, y), u * 0.19, col, true, -1.0, true)
+			"pause":
+				paint_round_rect(ci, Rect2(c.x - u * 0.46, c.y - u * 0.60, u * 0.32, u * 1.20), u * 0.08, col, w)
+				paint_round_rect(ci, Rect2(c.x + u * 0.14, c.y - u * 0.60, u * 0.32, u * 1.20), u * 0.08, col, w)
+			"play":
+				ci.draw_colored_polygon(PackedVector2Array([
+					Vector2(c.x - u * 0.42, c.y - u * 0.62),
+					Vector2(c.x - u * 0.42, c.y + u * 0.62),
+					Vector2(c.x + u * 0.62, c.y),
+				]), col)
+			"mic":
+				paint_round_rect(ci, Rect2(c.x - u * 0.26, c.y - u * 0.88, u * 0.52, u * 1.02), u * 0.26, col, w * 0.95)
+				ci.draw_arc(Vector2(c.x, c.y - u * 0.02), u * 0.56, 0.15, PI - 0.15, 16, col, w * 0.9, true)
+				ci.draw_line(Vector2(c.x, c.y + u * 0.54), Vector2(c.x, c.y + u * 0.90), col, w * 0.9, true)
+				ci.draw_line(Vector2(c.x - u * 0.30, c.y + u * 0.90), Vector2(c.x + u * 0.30, c.y + u * 0.90), col, w * 0.9, true)
+			"sound":
+				ci.draw_colored_polygon(PackedVector2Array([
+					Vector2(c.x - u * 0.80, c.y - u * 0.24),
+					Vector2(c.x - u * 0.34, c.y - u * 0.24),
+					Vector2(c.x + u * 0.12, c.y - u * 0.72),
+					Vector2(c.x + u * 0.12, c.y + u * 0.72),
+					Vector2(c.x - u * 0.34, c.y + u * 0.24),
+					Vector2(c.x - u * 0.80, c.y + u * 0.24),
+				]), col)
+				for i in 2:
+					var r := u * (0.36 + 0.30 * float(i))
+					ci.draw_arc(Vector2(c.x + u * 0.10, c.y), r, -0.85, 0.85, 18, col, w * 0.85, true)
 			"home":
 				ci.draw_polyline(PackedVector2Array([
 					Vector2(c.x - u * 0.74, c.y - u * 0.04),
@@ -614,13 +640,15 @@ class HomeTile extends Control:
 
 	func _push_tilt() -> void:
 		if group_warp:
-			glass.set_fit(1.0)
-			glass.set_tilt(0.0, 0.0)
-			content_mat.set_shader_parameter("yaw", 0.0)
-			content_mat.set_shader_parameter("pitch", 0.0)
+			# 整组透视下点击单块的 3D 摆动：先按本块中心做局部倾斜（带 fit 收缩防越出格子），再交给整组投影。
+			var local_fit := _fit_for_angles(yaw, pitch)
+			glass.set_fit(local_fit)
+			glass.set_tilt(yaw, pitch)
+			content_mat.set_shader_parameter("yaw", yaw)
+			content_mat.set_shader_parameter("pitch", pitch)
 			content_mat.set_shader_parameter("perspective_dist", perspective_dist)
 			content_mat.set_shader_parameter("rect_size", size)
-			content_mat.set_shader_parameter("fit", 1.0)
+			content_mat.set_shader_parameter("fit", local_fit)
 			content_mat.set_shader_parameter("group_warp", 1.0)
 			content_mat.set_shader_parameter("group_center", group_center)
 			content_mat.set_shader_parameter("tile_origin", tile_origin)
@@ -650,8 +678,9 @@ class HomeTile extends Control:
 		content_mat.set_shader_parameter("perspective_dist", perspective_dist)
 		content_mat.set_shader_parameter("rect_size", size)
 		content_mat.set_shader_parameter("fit", f)
-		if _tilt_animating:
+		if _tilt_animating and not group_warp:
 			# 抵消 fit 的收缩：以静态基础透视的 fit 为基准，视觉大小保持不变且不超出控件矩形。
+			# 整组透视下不做 scale 补偿：scale 会连整组投影一起放大，反而把方块推出自己的格子。
 			var base_f := _fit_for_angles(base_yaw, base_pitch)
 			scale = Vector2.ONE * (0.985 * base_f / maxf(f, 0.30)) * _hover_scale
 
@@ -692,8 +721,6 @@ class HomeTile extends Control:
 		activated.emit()
 
 	func play_perspective() -> void:
-		if group_warp:
-			return
 		if _hover_tween != null and _hover_tween.is_valid():
 			_hover_tween.kill()
 		if _click_tween != null and _click_tween.is_valid():
@@ -702,13 +729,19 @@ class HomeTile extends Control:
 		pitch = 0.0
 		_tilt_animating = true
 		scale = Vector2.ONE * _hover_scale
-		if size.x >= 1.0:
+		if size.x >= 1.0 and not group_warp:
+			# 整组透视下 pivot 由 _push_tilt 按投影中心设置，这里不能覆盖成控件几何中心。
 			pivot_offset = size * 0.5
+		# 方向与整组消失点相反：点击的方块朝观者这边翻出来，而不是顺着整组透视再往里倒。
 		var target_yaw := swing_sign * deg_to_rad(32.0)
 		var target_pitch := deg_to_rad(10.0)
+		if group_warp:
+			# 点击时把本块从整组透视图里扶正 90%（几乎正对观者），再平滑回到整组平面。
+			target_yaw = -group_yaw * 0.9
+			target_pitch = -group_pitch * 0.9
 		# 去程 0.11s 摆出透视，回程 0.30s 用 SINE 平滑收回（不做过冲，避免回弹瞬间越出矩形）。
-		# 不再单独补间 scale：_push_tilt 每帧按当前倾角算出 fit，并令 scale=0.985/fit，
-		# 投影后的梯形始终贴着原方块大小、完整落在控件矩形内，不会被裁切也不会中途缩小。
+		# 独立排版时 _push_tilt 每帧按当前倾角算出 fit，并令 scale=0.985/fit，投影后的梯形贴着原方块大小；
+		# 整组透视时不做 scale 补偿，只靠 fit 收缩，方块在整组平面里轻轻往里转一下再回到原位。
 		_click_tween = create_tween()
 		_click_tween.tween_method(_set_yaw, 0.0, target_yaw, 0.11).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		_click_tween.parallel().tween_method(_set_pitch, 0.0, target_pitch, 0.11).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
