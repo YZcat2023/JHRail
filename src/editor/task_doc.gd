@@ -9,7 +9,7 @@ const TASK_TYPES := [
 	{"id": "challenge", "name": "驾驶挑战"}, {"id": "emergency", "name": "应急演练"},
 ]
 const CONSIST_PRESETS := [
-	{"id": "passenger", "name": "4 辆客车"}, {"id": "freight", "name": "货车编组"}, {"id": "solo", "name": "单机 SS1"},
+	{"id": "freight", "name": "货车编组"}, {"id": "solo", "name": "单机 SS1"},
 ]
 const AI_STYLES := [
 	{"id": "cautious", "name": "保守"}, {"id": "standard", "name": "标准"}, {"id": "aggressive", "name": "果断"},
@@ -78,12 +78,12 @@ func reset_template(track_length: float = 1400.0) -> void:
 	]
 	fleet = [
 		{
-			"id": "player", "code": Consist.DEFAULT_TRAIN_NUMBER, "role": "player", "consist": "passenger", "direction": 1,
+			"id": "player", "code": Consist.DEFAULT_TRAIN_NUMBER, "role": "player", "consist": "solo", "direction": 1,
 			"start_s": 0.0, "start_speed_kmh": 0.0, "ai_style": "standard", "speed_margin": 0.95,
 			"brake_margin": "medium", "parked": false,
 		},
 		{
-			"id": "ai_1", "code": "K561", "role": "ai", "consist": "passenger", "direction": 1,
+			"id": "ai_1", "code": "K561", "role": "ai", "consist": "solo", "direction": 1,
 			"start_s": round(L * 0.5), "start_speed_kmh": 25.0, "ai_style": "standard", "speed_margin": 0.95,
 			"brake_margin": "medium", "parked": false,
 		},
@@ -127,7 +127,7 @@ static func create_for_route(p_route_id: String, track_length: float) -> JHRailT
 	if p_route_id == "qingling":
 		doc.task_id = "qingling_return"
 		doc.name = "青岭线 · 本务回送"
-		doc.briefing = "驾驶韶山1型单机由禾川回送青岭。起动两分钟后，对向单机自青岭发车。"
+		doc.briefing = "驾驶韶山一型电力机车单机由禾川回送青岭。起动两分钟后，对向单机自青岭发车。"
 		doc.prestart_hint = "确认出站信号，过桥穿隧后在青岭站停车。"
 		doc.checkpoints = [{"name":"禾川站", "s_m":track_length*0.03}, {"name":"青岭站", "s_m":track_length*0.97}]
 		for i in 2:
@@ -220,7 +220,7 @@ func add_ai_train(track_length: float) -> Dictionary:
 	while used_ids.has("ai_%d" % idx):
 		idx += 1
 	var tr := {
-		"id": "ai_%d" % idx, "code": next_train_code(), "role": "ai", "consist": "passenger", "direction": 1,
+		"id": "ai_%d" % idx, "code": next_train_code(), "role": "ai", "consist": "solo", "direction": 1,
 		"start_s": round(maxf(track_length, 400.0) * 0.5), "start_speed_kmh": 20.0, "ai_style": "standard",
 		"speed_margin": 0.92, "brake_margin": "medium", "parked": false,
 	}

@@ -9,6 +9,9 @@ var travel := Vector2.ZERO
 var started := false
 
 func _ready() -> void:
+	var sm := material_override as ShaderMaterial
+	sm.set_shader_parameter("leaf_atlas", preload("res://src/weather/autumn_leaves.res"))
+	sm.set_shader_parameter("leaf_form", 1)
 	history.resize(COUNT)
 	extra_cull_margin = 230.0
 

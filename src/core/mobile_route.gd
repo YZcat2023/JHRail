@@ -2,32 +2,35 @@ extends RefCounted
 ## The stock mobile route contains no player state. Only the live simulation,
 ## editing tools and weather bindings are constructed by the phone.
 const PATH := "res://assets/mobile_routes/jinghu_2000.res"
+## 桌面成品单独烘一份：桌面默认参数（含农田、房屋密度 1.0）与手机演示档不同，
+## 混用会在 bind_scenery 里被判成「自定义密度」从而整套重建（用户 2026-12-28）。
+const DESKTOP_PATH := "res://assets/mobile_routes/jinghu_2000_pc.res"
 const Factory = preload("res://src/core/prop_mesh_factory.gd")
 var data: Dictionary
 var _catalog_meshes := {}
 var _lit_plugins := {}
 
 static func applies(host, id: String, seed_value: int) -> bool:
-	# 手机端只要线路 id / 种子 / 显式覆盖条件满足，就用电脑烘好的成品。
-	# 早期版本还要求「没有线路存档文档」，结果用户存过一次档之后就永久退回 50 秒重建；
-	# 存档只影响编辑态参数，不影响这条默认环线的几何（用户 2026-12-28 实测）。
-	var ok: bool = host.mobile_render and id == "jinghu_2000" \
+	# 规则（用户 2026-12-28，当晚再次强调「永远禁止重新生成」）：世界只许从线路成品装配。
+	# 桌面端不再依赖 --baked-route 手动参数，默认就按桌面档读 jinghu_2000_pc.res。
+	# 早期版本要求「没有线路存档文档」，用户存一次档后就永久退回 50 秒重建；存档只影响编辑态参数。
+	var ok: bool = id == "jinghu_2000" \
 		and JHCatalog.route_for_seed(seed_value) == id and not host.args.has("terrain-seed")
 	if not ok:
-		print("[route] 不用预烘焙：mobile=%s id=%s seed=%d(%s) terrain_seed_arg=%s" % [
-			host.mobile_render, id, seed_value, JHCatalog.route_for_seed(seed_value),
-			host.args.has("terrain-seed")])
+		print("[route] 该线路没有成品文件，禁止现场生成：id=%s seed=%d(%s) terrain_seed_arg=%s" % [
+			id, seed_value, JHCatalog.route_for_seed(seed_value), host.args.has("terrain-seed")])
 	return ok
 
-func read_route(seed_value: int) -> bool:
+func read_route(seed_value: int, desktop: bool = false) -> bool:
 	var start := Time.get_ticks_msec()
 	# Per-world mutable materials and masks must not leak into a later session.
-	var res := ResourceLoader.load(PATH, "Resource", ResourceLoader.CACHE_MODE_IGNORE)
+	var res := ResourceLoader.load(DESKTOP_PATH if desktop else PATH, "Resource", ResourceLoader.CACHE_MODE_IGNORE)
 	if res == null or not res.has_meta("route"):
 		return false
 	data = res.get_meta("route")
 	print("[route] 读取京沪成品 %d ms" % (Time.get_ticks_msec() - start))
-	return data.get("version") == 1 and data.get("id") == "jinghu_2000" and data.has("rail") \
+	return data.get("version") == 1 and data.get("id") == "jinghu_2000" \
+		and data.get("profile", "mobile") == ("desktop" if desktop else "mobile") and data.has("rail") \
 		and data.track.seed_value == seed_value and data.field.version == data.field._baked_version \
 		and data.field._grid_h.size() == TerrainField.COLS * TerrainField.ROWS and not data.chunks.is_empty()
 
@@ -103,13 +106,15 @@ func mount(w) -> void:
 func bind_scenery(w) -> void:
 	var gen: SceneryGenerator = w.scenery
 	var info: Dictionary = data.scenery
-	# Never replace a user's changed plugin set or scatter settings with stock props.
-	if gen.catalog.size() != data.catalog.size() or not gen.catalog.has_all(data.catalog) or w._choose_scenery_seed() != info.base_seed \
-			or w.flora_region != info.active_region or not is_equal_approx(float(w.scenery_overrides.density), info.density) \
-			or not is_equal_approx(w.demo_house_density, info.house_density_scale):
-		print("[route] 自定义植被、插件或密度：仅重建受影响的景物及地表")
-		w._generate_scenery(w._choose_scenery_seed())
-		return
+	# 成品文件即世界（用户 2026-12-28：永远禁止重新生成）：差异只做提示，绝不退回现场重算。
+	if (gen.catalog.size() != data.catalog.size() or not gen.catalog.has_all(data.catalog)
+			or w._choose_scenery_seed() != info.base_seed or w.flora_region != info.active_region
+			or not is_equal_approx(float(w.scenery_overrides.density), info.density)
+			or not is_equal_approx(w.demo_house_density, info.house_density_scale)):
+		print("[route] 成品与当前设置有差异（仅提示，不重建）：目录 %d/%d · 种子 %d/%d · 区域 %s/%s · 密度 %.2f/%.2f · 房屋 %.2f/%.2f" % [
+			gen.catalog.size(), data.catalog.size(), w._choose_scenery_seed(), int(info.base_seed),
+			String(w.flora_region), String(info.active_region), float(w.scenery_overrides.density),
+			float(info.density), w.demo_house_density, float(info.house_density_scale)])
 	gen._clear_chunks()
 	gen.rain_eaves.clear()
 	_restore(gen, info)

@@ -53,12 +53,16 @@ var road_clearance_query: Callable = Callable()
 func _init() -> void:
 	reset_catalog()
 
-func reset_catalog() -> void:
+func reset_catalog(include_houses: bool = true) -> void:
 	catalog.clear()
 	_builtin_ids = PackedStringArray()
 	# 树 / 灌木 / 草全部来自第三方：树 = plugins/cosmo_trees（addons/cosmo_tree_gen），草 = OpenGrass。
 	# 这里只保留非植物道具。
 	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
+	if not include_houses:
+		# 开屏速览：房屋会挡住环绕镜头，也不该在首屏花时间建网格，这里只留石材。
+		_pending_catalog_rebuild = true
+		return
 	var styles := ["灰墙瓦房", "夯土老屋", "木廊楼", "半敞砖棚", "水泥挑廊楼", "瓷砖两层楼", "瓷砖平房", "红砖阳台楼", "红砖全墙房", "白瓷砖楼", "白色竖条瓷砖楼", "白色竖条瓷砖平房", "米白竖条瓷砖楼"]
 	for kind in styles.size():
 		var id := "house" if kind == 0 else "house_%d" % kind
@@ -178,17 +182,31 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	generated.emit(get_stats())
 
 func _ensure_meshes() -> void:
+	var ms_build := 0
+	var ms_post := 0
+	var ms_normal := 0
+	var ms_mat := 0
+	var ms_ledge := 0
+	var ledge_jobs: Array = []
+	var slow: Array = []
 	for id in catalog.keys():
 		var e: Dictionary = catalog[id]
 		if not _prop_allowed_in_region(e):
 			continue
 		if not e.has("_mesh"):
+			var t_b := Time.get_ticks_msec()
 			var mesh = (e["builder"] as Callable).call()
+			var dt_b := Time.get_ticks_msec() - t_b
+			ms_build += dt_b
+			slow.append([dt_b, String(id)])
 			if mesh == null:
 				push_warning("景物 builder 返回空网格: " + String(id))
 				continue
 			e["_mesh"] = mesh
+			var t_p := Time.get_ticks_msec()
 			SurfaceNormalManager.apply_to_mesh(mesh, e, String(e.get("plugin_id", "builtin")))
+			ms_normal += Time.get_ticks_msec() - t_p
+			var t_m := Time.get_ticks_msec()
 			for surface in mesh.get_surface_count():
 				var surface_mat: Material = mesh.surface_get_material(surface)
 				# 全局天气层：所有建筑/景物默认自动覆雪，无需各 builder/plugin 额外接入。
@@ -196,13 +214,27 @@ func _ensure_meshes() -> void:
 				PropMeshFactory.attach_grime(surface_mat)
 				PropMeshFactory.attach_runoff(surface_mat)
 			PropMeshFactory.set_runoff_bounds(mesh)
+			ms_mat += Time.get_ticks_msec() - t_m
 			if e["category"] == "building" and mesh is ArrayMesh:
-				preload("res://src/weather/ledge_snow.gd").building(mesh)
+				ledge_jobs.append(mesh)
+			ms_post += Time.get_ticks_msec() - t_p
 		if e.has("builder_far") and (e["builder_far"] as Callable).is_valid() and not e.has("_mesh_far"):
+			var t_f := Time.get_ticks_msec()
 			var far_mesh = (e["builder_far"] as Callable).call()
+			ms_build += Time.get_ticks_msec() - t_f
 			if far_mesh != null:
 				e["_mesh_far"] = far_mesh
+				var t_pf := Time.get_ticks_msec()
 				SurfaceNormalManager.apply_to_mesh(far_mesh, e, String(e.get("plugin_id", "builtin")))
+				ms_post += Time.get_ticks_msec() - t_pf
+
+	var t_l := Time.get_ticks_msec()
+	# 檐雪烘焙会创建三角网格资源，放到工作线程里实测会阻塞，保持主线程串行。
+	for mesh in ledge_jobs:
+		preload("res://src/weather/ledge_snow.gd").building(mesh)
+	ms_ledge = Time.get_ticks_msec() - t_l
+	slow.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
+	print("[scenery] 网格细分：构建 %d ms / 后处理 %d ms（法线 %d / 材质 %d / 檐雪 %d）| 最慢 %s" % [ms_build, ms_post, ms_normal, ms_mat, ms_ledge, str(slow.slice(0, 5))])
 
 func _fingerprint() -> String:
 	var ids: Array = catalog.keys()
@@ -643,8 +675,12 @@ func _ensure_litter_quad() -> QuadMesh:
 func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGenerator, tree_xf: Transform3D, p_field: TerrainField, tree_id: String) -> void:
 	if p_field == null:
 		return
+	var entry: Dictionary = catalog.get(tree_id, {})
+	var form := String(entry.get("leaf_form", _leaf_form_for_tree(tree_id, entry)))
+	if form == "none":
+		return
 	var ts := clampf(tree_xf.basis.get_scale().x, 0.55, 1.8)
-	var n := int(round(rng.randf_range(28.0, 42.0) * (0.80 + 0.22 * ts)))
+	var n := int(round(rng.randf_range(28.0, 42.0) * (0.80 + 0.22 * ts) * (0.46 if form == "fine" else 1.0)))
 	var origin := tree_xf.origin
 	var bounds := (catalog[tree_id]["_mesh"] as Mesh).get_aabb()
 	var crown := minf(bounds.size.x, bounds.size.z) * 0.35 * ts
@@ -664,10 +700,43 @@ func _add_litter_around(out_xf: Array, out_custom: Array, rng: RandomNumberGener
 		var sc := rng.randf_range(0.78, 1.28) * (0.88 + 0.13 * ts)
 		b = b.scaled(Vector3(sc, sc, sc))
 		out_xf.append(Transform3D(b, Vector3(x, y, z)))
-		var data := Color(rng.randf(), rng.randf(), rng.randf(), rng.randf())
+		var shape_roll := rng.randf()
+		var tile := 1
+		match form:
+			"lobed":
+				tile = 0 if shape_roll < 0.25 else 4
+			"fine":
+				tile = 6
+			"willow":
+				tile = 2 if shape_roll < 0.72 else 7
+			"broad", "acacia":
+				tile = 1 if shape_roll < 0.48 else (5 if shape_roll < 0.84 else 7)
+			_:
+				tile = 1 if shape_roll < 0.45 else (5 if shape_roll < 0.73 else (6 if shape_roll < 0.9 else 7))
+		var data := Color(rng.randf(), (float(tile) + rng.randf_range(0.04, 0.20)) / 8.0, rng.randf(), rng.randf())
 		# 蓝通道：正值为离地出发高度，负值为静止的地面枯叶。
 		data.b = maxf(0.5, origin.y + bounds.end.y * ts * lerpf(0.52, 0.88, data.b) - y) if _i % 4 == 0 else -1.0
 		out_custom.append(data)
+
+func _leaf_form_for_tree(tree_id: String, entry: Dictionary) -> String:
+	if bool(entry.get("builtin", false)) or String(entry.get("category", "")) != "tree":
+		return "none"
+	var sid := String(entry.get("species_id", tree_id))
+	var name := String(entry.get("name_cn", ""))
+	var archetype := String(entry.get("archetype", ""))
+	if not bool(entry.get("deciduous", true)):
+		return "none"
+	if archetype == "conifer_deciduous" or sid == "xinganluoyesong":
+		return "fine"
+	if sid in ["fengxiang", "wutong", "fengxiangshu"] or name.contains("枫香") or name.contains("梧桐"):
+		return "lobed"
+	if archetype == "weeping" or sid in ["hanliu", "liu"]:
+		return "willow"
+	if archetype == "broad_airy":
+		return "fine"
+	if archetype in ["broad_fastigiate", "broad_pagoda", "broad_spreading", "broad_acacia"]:
+		return "broad"
+	return "oval"
 
 func _lod_margin(base_margin: float) -> float:
 	return clampf(base_margin * load_distance / ACTIVE_METERS, 10.0, 90.0)

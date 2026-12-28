@@ -567,7 +567,7 @@ func _build_fleet_panel(parent: VBoxContainer) -> void:
 		v.add_child(row1)
 		var consist_box := JHRailEditorKit.make_hbox(row1, 6)
 		consist_box.add_child(JHRailEditorKit.make_label(fonts, "编组", 12, JHRailEditorKit.COL_MUTED))
-		_make_dropdown(consist_box, JHRailTaskDoc.CONSIST_PRESETS, String(t.get("consist", "passenger")), func(val: String): t["consist"] = val; _set_status("编组已更新"), 150)
+		_make_dropdown(consist_box, JHRailTaskDoc.CONSIST_PRESETS, String(t.get("consist", "solo")), func(val: String): t["consist"] = val; _set_status("编组已更新"), 150)
 		var dir_box := JHRailEditorKit.make_hbox(row1, 6)
 		dir_box.add_child(JHRailEditorKit.make_label(fonts, "方向", 12, JHRailEditorKit.COL_MUTED))
 		_make_dropdown(dir_box, [{"id": "1", "name": "正向（顺时针）"}, {"id": "-1", "name": "反向"}], str(int(t.get("direction", 1))), func(val: String): t["direction"] = int(val); _validate_now(), 150)

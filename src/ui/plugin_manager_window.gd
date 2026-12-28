@@ -10,6 +10,8 @@ signal window_state_changed
 const UI_STATE_PATH := "user://plugin_manager_ui.json"
 const TRASH_DIR := "user://_plugin_manager_trash"
 const WINDOW_MIN := Vector2i(960, 640)
+const DESIGN_WIDTH := 1240
+const DESIGN_HEIGHT := 820
 const THUMB_CACHE_DIR := "user://plugin_manager_thumbs"
 const VIEW_GRID := "grid"
 const VIEW_LIST := "list"
@@ -54,6 +56,7 @@ var dep_filter := 0
 var sort_mode := 0
 var view_mode := VIEW_GRID
 var show_thumbnails := true
+var favorite_only := false
 var _syncing_filters := false
 var _group_buttons: Dictionary = {}
 var nav_group: ButtonGroup
@@ -68,18 +71,19 @@ var _scene_layer: CanvasLayer
 var _embedded_open := false
 
 var root: Control
+var backdrop_rect: ColorRect
 var ui_theme: Theme
 var font_ui: SystemFont
 var title_label: Label
 var subtitle_label: Label
 var stats_label: Label
 var search_edit: LineEdit
-var type_option: OptionButton
-var status_option: OptionButton
-var source_option: OptionButton
-var category_option: OptionButton
-var dep_option: OptionButton
-var sort_option: OptionButton
+var type_option: Button
+var status_option: Button
+var source_option: Button
+var category_option: Button
+var dep_option: Button
+var sort_option: Button
 var favorite_check: CheckBox
 var group_scroll_box: VBoxContainer
 var list_summary: Label
@@ -117,6 +121,15 @@ var type_group: ButtonGroup
 var status_group: ButtonGroup
 var _detail_open := false
 var _thumb_textures: Dictionary = {}
+var _chip_gradient_cache: Dictionary = {}
+var _empty_state: Control
+var _drop_layer: Control
+var _drop_panel: PanelContainer
+var _drop_box: VBoxContainer
+var _drop_src = null
+var scroll_fade: ColorRect
+var scroll_fade_mat: ShaderMaterial
+var _size_cache := -1.0
 var _preview_queue: Array = []
 var _preview_busy := false
 var _thumb_viewport: SubViewport
@@ -175,8 +188,11 @@ func setup(p_manager: PluginManager, p_gui_mods: JHRailGuiModManager, p_main = n
 	gui_mods = p_gui_mods
 	main_ref = p_main
 	title = "JHRail · 插件管理"
-	# 主程序开了 canvas_items 拉伸；子窗口必须关掉内容缩放，否则布局会按 1.5 倍画而窗口只有 0.68 倍大，右下角被裁掉。
-	content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	# 字号与间距统一按窗口比例缩放：设计稿 1240x820 为 100%，缩放窗口时整屏等比放大/缩小。
+	content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	content_scale_size = Vector2i(DESIGN_WIDTH, DESIGN_HEIGHT)
+	# 按高度定标、宽度自适应：窗口比例变化时不留黑边。
+	content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP_HEIGHT
 	content_scale_factor = 1.0
 	size = Vector2i(1240, 820)
 	min_size = WINDOW_MIN
@@ -226,6 +242,7 @@ func open_window() -> void:
 	if not visible:
 		_restore_window_state()
 		refresh_all(false)
+		await _capture_route_backdrop()
 		visible = true
 		print("[plugins] 插件管理窗口 visible=%s pos=%s size=%s 可视=%s 屏幕=%s 缩放=%s dswin=%s embed=%s" % [visible, position, size, get_visible_rect().size, DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen()), DisplayServer.screen_get_scale(DisplayServer.window_get_current_screen()), DisplayServer.window_get_size(get_window_id()), get_tree().root.gui_embed_subwindows])
 	await get_tree().process_frame
@@ -241,6 +258,8 @@ func open_window() -> void:
 func embed_into(host: Node) -> void:
 	if root == null:
 		return
+	if not _embedded_open:
+		await _capture_route_backdrop()
 	if _scene_layer == null:
 		_scene_layer = CanvasLayer.new()
 		_scene_layer.name = "PluginManagerEmbedded"
@@ -264,6 +283,138 @@ func embed_into(host: Node) -> void:
 		if status_label != null:
 			status_label.text = "就绪：启停、分组和筛选改动即时保存。"
 	window_state_changed.emit()
+
+
+## 把遮罩在窗口里的位置换算成 0..1 的取样坐标，让背景取样与真实背景对齐。
+func _sync_scroll_fade() -> void:
+	if scroll_fade == null or not is_instance_valid(scroll_fade) or scroll_fade_mat == null:
+		return
+	if root == null or root.size.x <= 0.0 or root.size.y <= 0.0:
+		return
+	var base: Vector2 = root.get_global_rect().position
+	var r: Rect2 = scroll_fade.get_global_rect()
+	scroll_fade_mat.set_shader_parameter("rect_origin", (r.position - base) / root.size)
+	scroll_fade_mat.set_shader_parameter("rect_size", r.size / root.size)
+
+
+func _capture_route_backdrop() -> void:
+	if backdrop_rect == null or not is_instance_valid(backdrop_rect):
+		return
+	if main_ref == null or not is_instance_valid(main_ref):
+		Acrylic.set_route_frame(backdrop_rect, null)
+		return
+	var source_viewport := main_ref.get_viewport() as Viewport
+	if source_viewport == null or source_viewport.get_texture() == null:
+		Acrylic.set_route_frame(backdrop_rect, null)
+		return
+	var hidden_layers: Array[CanvasLayer] = []
+	for child in main_ref.get_children():
+		if child is CanvasLayer and child.visible:
+			var layer := child as CanvasLayer
+			layer.visible = false
+			hidden_layers.append(layer)
+	if not hidden_layers.is_empty():
+		await RenderingServer.frame_post_draw
+	var frame := source_viewport.get_texture().get_image()
+	for layer in hidden_layers:
+		layer.visible = true
+	if frame == null or frame.is_empty():
+		Acrylic.set_route_frame(backdrop_rect, null)
+		return
+
+	# Capture only the live game viewport, crop it to the plugin window's aspect,
+	# and keep the in-memory background at or below the project's 640x360 limit.
+	var target_aspect := float(size.x) / maxf(float(size.y), 1.0)
+	var frame_width := frame.get_width()
+	var frame_height := frame.get_height()
+	var frame_aspect := float(frame_width) / maxf(float(frame_height), 1.0)
+	var crop := Rect2i(0, 0, frame_width, frame_height)
+	if frame_aspect > target_aspect:
+		crop.size.x = maxi(1, roundi(float(frame_height) * target_aspect))
+		crop.position.x = floori(float(frame_width - crop.size.x) * 0.5)
+	elif frame_aspect < target_aspect:
+		crop.size.y = maxi(1, roundi(float(frame_width) / target_aspect))
+		crop.position.y = floori(float(frame_height - crop.size.y) * 0.5)
+	if crop.size != Vector2i(frame_width, frame_height):
+		var cropped := Image.create(crop.size.x, crop.size.y, false, frame.get_format())
+		cropped.blit_rect(frame, crop, Vector2i.ZERO)
+		frame = cropped
+	var scale := minf(1.0, minf(480.0 / float(frame.get_width()), 270.0 / float(frame.get_height())))
+	if scale < 1.0:
+		frame.resize(maxi(1, roundi(frame.get_width() * scale)), maxi(1, roundi(frame.get_height() * scale)), Image.INTERPOLATE_LANCZOS)
+	frame.convert(Image.FORMAT_RGBA8)
+	# 真高斯模糊：三次盒式卷积逼近（横向+纵向各三轮），比着色器里十几个采样点更平滑。
+	_gaussian_blur_image(frame, 3, 8)
+	var frame_tex := ImageTexture.create_from_image(frame)
+	Acrylic.set_route_frame(backdrop_rect, frame_tex)
+	if scroll_fade_mat != null:
+		scroll_fade_mat.set_shader_parameter("route_frame", frame_tex)
+		scroll_fade_mat.set_shader_parameter("has_route_frame", true)
+	_sync_scroll_fade()
+
+
+func _gaussian_blur_image(img: Image, passes: int, radius: int) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	if w < 2 or h < 2:
+		return
+	var buf := PackedFloat32Array()
+	buf.resize(w * h * 3)
+	for y in h:
+		for x in w:
+			var c := img.get_pixel(x, y)
+			var i := (y * w + x) * 3
+			buf[i] = c.r
+			buf[i + 1] = c.g
+			buf[i + 2] = c.b
+	for _p in maxi(1, passes):
+		buf = _box_blur_rgb(buf, w, h, maxi(1, radius))
+	for y in h:
+		for x in w:
+			var i := (y * w + x) * 3
+			img.set_pixel(x, y, Color(buf[i], buf[i + 1], buf[i + 2], 1.0))
+
+
+func _box_blur_rgb(src: PackedFloat32Array, w: int, h: int, r: int) -> PackedFloat32Array:
+	var tmp := PackedFloat32Array()
+	tmp.resize(src.size())
+	var pass_c := PackedFloat32Array()
+	pass_c.resize(src.size())
+	var inv := 1.0 / float(2 * r + 1)
+	for y in h:
+		var base := y * w * 3
+		var acc := Vector3.ZERO
+		for k in range(-r, r + 1):
+			var x0 := clampi(k, 0, w - 1)
+			var i0 := base + x0 * 3
+			acc += Vector3(src[i0], src[i0 + 1], src[i0 + 2])
+		for x in w:
+			var o := base + x * 3
+			tmp[o] = acc.x * inv
+			tmp[o + 1] = acc.y * inv
+			tmp[o + 2] = acc.z * inv
+			var xo := clampi(x - r, 0, w - 1)
+			var xi := clampi(x + r + 1, 0, w - 1)
+			acc += Vector3(src[base + xi * 3], src[base + xi * 3 + 1], src[base + xi * 3 + 2])
+			acc -= Vector3(src[base + xo * 3], src[base + xo * 3 + 1], src[base + xo * 3 + 2])
+	for x in w:
+		var acc_v := Vector3.ZERO
+		for k in range(-r, r + 1):
+			var y0 := clampi(k, 0, h - 1)
+			var i1 := (y0 * w + x) * 3
+			acc_v += Vector3(tmp[i1], tmp[i1 + 1], tmp[i1 + 2])
+		for y in h:
+			var o2 := (y * w + x) * 3
+			pass_c[o2] = acc_v.x * inv
+			pass_c[o2 + 1] = acc_v.y * inv
+			pass_c[o2 + 2] = acc_v.z * inv
+			var yo := clampi(y - r, 0, h - 1)
+			var yi := clampi(y + r + 1, 0, h - 1)
+			var io2 := (yo * w + x) * 3
+			var ii2 := (yi * w + x) * 3
+			acc_v += Vector3(tmp[ii2], tmp[ii2 + 1], tmp[ii2 + 2])
+			acc_v -= Vector3(tmp[io2], tmp[io2 + 1], tmp[io2 + 2])
+	return pass_c
 
 func close_window() -> void:
 	_save_window_state()
@@ -329,7 +480,7 @@ func _build_theme() -> void:
 	font_ui.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
 	ui_theme = Theme.new()
 	ui_theme.default_font = font_ui
-	ui_theme.default_font_size = 14
+	ui_theme.default_font_size = 15
 
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(1, 1, 1, 0.84)
@@ -362,7 +513,7 @@ func _build_theme() -> void:
 		ui_theme.set_color("font_hover_color", cls, Color(0.04, 0.12, 0.15))
 		ui_theme.set_color("font_pressed_color", cls, Color(0.02, 0.08, 0.10))
 		ui_theme.set_color("font_disabled_color", cls, Color(0.49, 0.57, 0.60))
-		ui_theme.set_font_size("font_size", cls, 13)
+		ui_theme.set_font_size("font_size", cls, 15)
 
 	var edit := normal.duplicate() as StyleBoxFlat
 	edit.bg_color = Color(0.98, 0.995, 1, 0.88)
@@ -374,16 +525,76 @@ func _build_theme() -> void:
 	ui_theme.set_color("font_color", "LineEdit", Color(0.05, 0.14, 0.18))
 	ui_theme.set_color("font_placeholder_color", "LineEdit", Color(0.42, 0.53, 0.58))
 	ui_theme.set_color("caret_color", "LineEdit", Color(0.12, 0.55, 0.60))
-	ui_theme.set_font_size("font_size", "LineEdit", 14)
+	ui_theme.set_font_size("font_size", "LineEdit", 15)
 	ui_theme.set_color("font_color", "Label", Color(0.08, 0.18, 0.22))
 	ui_theme.set_color("font_color", "CheckBox", Color(0.08, 0.18, 0.22))
 	ui_theme.set_color("font_color", "CheckButton", Color(0.08, 0.18, 0.22))
 	ui_theme.set_color("font_color", "RichTextLabel", Color(0.08, 0.18, 0.22))
 	ui_theme.set_color("default_color", "RichTextLabel", Color(0.08, 0.18, 0.22))
-	ui_theme.set_font_size("font_size", "Label", 14)
+	ui_theme.set_font_size("font_size", "Label", 15)
 	ui_theme.set_stylebox("panel", "ScrollContainer", StyleBoxEmpty.new())
 	ui_theme.set_stylebox("panel", "HSplitContainer", StyleBoxEmpty.new())
 	ui_theme.set_stylebox("panel", "PanelContainer", StyleBoxEmpty.new())
+
+	# 下拉菜单不再是系统深灰方块：圆角浅色玻璃面板 + 圆角高亮行。
+	var menu_panel := StyleBoxFlat.new()
+	menu_panel.bg_color = Color(0.985, 0.985, 1.0, 0.99)
+	menu_panel.set_corner_radius_all(14)
+	menu_panel.set_border_width_all(0)
+	menu_panel.shadow_color = Color(0.10, 0.14, 0.22, 0.20)
+	menu_panel.shadow_size = 12
+	menu_panel.content_margin_left = 6.0
+	menu_panel.content_margin_right = 6.0
+	menu_panel.content_margin_top = 8.0
+	menu_panel.content_margin_bottom = 8.0
+	ui_theme.set_stylebox("panel", "PopupMenu", menu_panel)
+	var menu_hover := StyleBoxFlat.new()
+	menu_hover.bg_color = Color(0.80, 0.85, 1.0, 0.90)
+	menu_hover.set_corner_radius_all(9)
+	ui_theme.set_stylebox("hover", "PopupMenu", menu_hover)
+	ui_theme.set_color("font_color", "PopupMenu", Color(0.10, 0.16, 0.22))
+	ui_theme.set_color("font_hover_color", "PopupMenu", Color(0.05, 0.10, 0.18))
+	ui_theme.set_color("font_separator_color", "PopupMenu", Color(0.35, 0.42, 0.50))
+	ui_theme.set_font_size("font_size", "PopupMenu", 18)
+	ui_theme.set_constant("v_separation", "PopupMenu", 6)
+	ui_theme.set_constant("item_start_padding", "PopupMenu", 12)
+	ui_theme.set_constant("item_end_padding", "PopupMenu", 12)
+	ui_theme.set_constant("outline_size", "PopupMenu", 0)
+
+	# 引擎内文件对话框（非原生）统一成浅色圆角面板，避免冒出深灰系统外观。
+	var dlg_panel := StyleBoxFlat.new()
+	dlg_panel.bg_color = Color(0.975, 0.978, 0.99, 1.0)
+	dlg_panel.set_corner_radius_all(16)
+	dlg_panel.set_border_width_all(0)
+	dlg_panel.shadow_color = Color(0.10, 0.14, 0.22, 0.22)
+	dlg_panel.shadow_size = 14
+	dlg_panel.content_margin_left = 16.0
+	dlg_panel.content_margin_right = 16.0
+	dlg_panel.content_margin_top = 12.0
+	dlg_panel.content_margin_bottom = 12.0
+	for cls_d in ["AcceptDialog", "ConfirmationDialog", "FileDialog"]:
+		ui_theme.set_stylebox("panel", cls_d, dlg_panel)
+		ui_theme.set_color("title_color", cls_d, Color(0.10, 0.16, 0.22))
+		ui_theme.set_font_size("title_font_size", cls_d, 17)
+	var list_panel := StyleBoxFlat.new()
+	list_panel.bg_color = Color(1.0, 1.0, 1.0, 0.92)
+	list_panel.set_corner_radius_all(12)
+	list_panel.set_border_width_all(0)
+	for cls_l in ["ItemList", "Tree"]:
+		ui_theme.set_stylebox("panel", cls_l, list_panel)
+		ui_theme.set_stylebox("focus", cls_l, StyleBoxEmpty.new())
+		ui_theme.set_color("font_color", cls_l, Color(0.10, 0.16, 0.22))
+		ui_theme.set_color("font_selected_color", cls_l, Color(1.0, 1.0, 1.0))
+		ui_theme.set_font_size("font_size", cls_l, 15)
+	var item_sel := StyleBoxFlat.new()
+	item_sel.bg_color = Color(0.45, 0.52, 0.95, 0.90)
+	item_sel.set_corner_radius_all(8)
+	ui_theme.set_stylebox("selected", "ItemList", item_sel)
+	ui_theme.set_stylebox("selected_focus", "ItemList", item_sel)
+	ui_theme.set_stylebox("selected", "Tree", item_sel)
+	ui_theme.set_stylebox("selected_focus", "Tree", item_sel)
+	ui_theme.set_color("guide_color", "Tree", Color(0.10, 0.16, 0.22, 0.10))
+	ui_theme.set_color("relationship_line_color", "Tree", Color(0.10, 0.16, 0.22, 0.18))
 
 
 func _build_ui() -> void:
@@ -394,10 +605,10 @@ func _build_ui() -> void:
 	add_child(root)
 
 	Acrylic.style(ui_theme)
-	var backdrop := Acrylic.backdrop()
-	backdrop.name = "PluginLibraryBackdrop"
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_child(backdrop)
+	backdrop_rect = Acrylic.backdrop()
+	backdrop_rect.name = "PluginLibraryBackdrop"
+	backdrop_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(backdrop_rect)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -426,13 +637,13 @@ func _build_ui() -> void:
 	left_v.add_child(brand_row)
 	var brand := _label("JHRail", 24, Color(0.84, 0.97, 1.0))
 	brand_row.add_child(brand)
-	var brand_pill := _label("PLUGINS", 9, Color(0.43, 0.91, 0.89))
+	var brand_pill := _label("PLUGINS", 12, Color(0.43, 0.91, 0.89))
 	brand_pill.add_theme_stylebox_override("normal", _chip_style(Color(0.43, 0.91, 0.89)))
 	brand_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	brand_row.add_child(brand_pill)
-	left_v.add_child(_label("插件库 · 扩展与界面", 11, Color(0.61, 0.78, 0.82)))
+	left_v.add_child(_label("插件库 · 扩展与界面", 15, Color(0.66, 0.82, 0.86)))
 	left_v.add_child(_hrule(Color(1, 1, 1, 0.12)))
-	left_v.add_child(_label("浏览", 10, Color(0.48, 0.67, 0.71)))
+	left_v.add_child(_label("浏览", 15, Color(0.55, 0.74, 0.78)))
 
 	group_scroll_box = VBoxContainer.new()
 	group_scroll_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -461,7 +672,7 @@ func _build_ui() -> void:
 	add_group.pressed.connect(func() -> void: _create_group(new_group_edit.text))
 	new_row.add_child(add_group)
 	left_v.add_child(_hrule(Color(1, 1, 1, 0.10)))
-	nav_caption = _label("正在读取插件…", 10, Color(0.48, 0.67, 0.71), true)
+	nav_caption = _label("正在读取插件…", 15, Color(0.55, 0.74, 0.78), true)
 	left_v.add_child(nav_caption)
 
 	# ---------- 右侧内容 ----------
@@ -478,11 +689,23 @@ func _build_ui() -> void:
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_box.add_theme_constant_override("separation", 1)
 	header.add_child(title_box)
-	title_label = _label("插件库", 26, Color(0.90, 0.98, 1.0))
-	title_box.add_child(title_label)
-	subtitle_label = _label("已安装的内容插件与界面修改器", 12, Color(0.64, 0.78, 0.82))
-	title_box.add_child(subtitle_label)
-	stats_label = _label("正在读取插件目录…", 11, Color(0.52, 0.70, 0.75))
+	# 标题区只放 JHRail 徽标（透明底，无白框），徽标放大后独占第一行。
+	var logo_tex := load("res://assets/branding/jhrail_logo_alpha.png") as Texture2D
+	if logo_tex == null:
+		logo_tex = load("res://assets/branding/jhrail_logo.svg") as Texture2D
+	if logo_tex != null:
+		var logo := TextureRect.new()
+		logo.texture = logo_tex
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo.custom_minimum_size = Vector2(198, 31)
+		logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		logo.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		title_box.add_child(logo)
+	title_label = null
+	subtitle_label = null
+	stats_label = _label("正在读取插件目录…", 16, Color(0.35, 0.43, 0.49))
 	title_box.add_child(stats_label)
 	var header_buttons := HBoxContainer.new()
 	header_buttons.alignment = BoxContainer.ALIGNMENT_END
@@ -515,17 +738,12 @@ func _build_ui() -> void:
 	search_row.add_theme_constant_override("separation", 8)
 	filter_v.add_child(search_row)
 	search_edit = LineEdit.new()
-	search_edit.placeholder_text = "搜索名称、ID、作者、描述或标签"
+	search_edit.placeholder_text = ""
 	search_edit.clear_button_enabled = true
 	search_edit.custom_minimum_size = Vector2(0, 34)
 	search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	search_edit.text_changed.connect(_on_search_changed)
 	search_row.add_child(search_edit)
-	favorite_check = CheckBox.new()
-	favorite_check.text = "只看收藏"
-	favorite_check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	favorite_check.toggled.connect(_on_favorite_filter)
-	search_row.add_child(favorite_check)
 
 	filter_toggle = _button("更多筛选", 92, 32)
 	filter_toggle.toggle_mode = true
@@ -582,28 +800,40 @@ func _build_ui() -> void:
 	var center_head := HBoxContainer.new()
 	center_head.add_theme_constant_override("separation", 8)
 	content_v.add_child(center_head)
-	list_summary = _label("显示 0 / 共 0", 12, Color(0.63, 0.77, 0.81))
+	list_summary = _label("显示 0 / 共 0", 16, Color(0.36, 0.44, 0.50))
 	list_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_head.add_child(list_summary)
-	var view_label := _label("展示", 10, Color(0.56, 0.71, 0.75))
+	var view_label := _label("展示", 15, Color(0.33, 0.41, 0.47))
 	view_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	center_head.add_child(view_label)
 	view_grid_button = _view_mode_button("▦", VIEW_GRID)
 	center_head.add_child(view_grid_button)
 	view_list_button = _view_mode_button("☰", VIEW_LIST)
 	center_head.add_child(view_list_button)
-	thumbnail_check = CheckBox.new()
-	thumbnail_check.text = "显示缩略图"
-	thumbnail_check.button_pressed = show_thumbnails
-	thumbnail_check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	thumbnail_check.toggled.connect(_on_thumbnail_toggle)
-	center_head.add_child(thumbnail_check)
 
+	var list_wrap := Control.new()
+	list_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_v.add_child(list_wrap)
 	var list_scroll := ScrollContainer.new()
+	list_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	list_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content_v.add_child(list_scroll)
+	list_wrap.add_child(list_scroll)
+	# 底部渐隐：遮罩自身复现窗口背景色，淡出后与背景一致。
+	scroll_fade = ColorRect.new()
+	scroll_fade.name = "ScrollBottomFade"
+	scroll_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scroll_fade.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	scroll_fade.offset_top = -80.0
+	scroll_fade.offset_bottom = 0.0
+	scroll_fade_mat = ShaderMaterial.new()
+	scroll_fade_mat.shader = preload("res://src/ui/scroll_fade.gdshader")
+	scroll_fade_mat.set_shader_parameter("has_route_frame", false)
+	scroll_fade.material = scroll_fade_mat
+	list_wrap.add_child(scroll_fade)
+	scroll_fade.resized.connect(_sync_scroll_fade)
 	list_box = VBoxContainer.new()
 	list_box.name = "PluginEntryList"
 	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -688,7 +918,7 @@ func _build_ui() -> void:
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 8)
 	right.add_child(footer)
-	status_label = _label("就绪：启停、分组和筛选改动即时保存。", 11, Color(0.55, 0.70, 0.74))
+	status_label = _label("就绪：启停、分组和筛选改动即时保存。", 15, Color(0.35, 0.43, 0.49))
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(status_label)
 	var close_btn := _button("关闭窗口", 92, 30)
@@ -703,9 +933,9 @@ func _build_ui() -> void:
 func _glass_panel(dark: bool, mx: float, my: float, radius: float) -> JHRailFrostPanel:
 	var p := JHRailFrostPanel.new()
 	if dark:
-		p.set_glass(Color(0.02, 0.075, 0.10), 0.84, 0.74, radius, 18.0, 0.38, 0.14)
+		p.set_glass(Color(0.24, 0.26, 0.36), 0.86, 0.93, radius, 20.0, 0.16, 0.10)
 	else:
-		p.set_glass(Color(0.89, 0.96, 0.99), 0.79, 0.88, radius, 22.0, 0.54, 0.12)
+		p.set_glass(Color(0.975, 0.975, 0.995), 0.66, 0.84, radius, 22.0, 0.30, 0.06)
 	p._install_layout_box(mx, my)
 	return p
 
@@ -720,10 +950,11 @@ func _hrule(color: Color) -> Control:
 
 func _dark_edit_style(focus: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(1, 1, 1, 0.08)
-	sb.border_color = Color(0.43, 0.90, 0.89, 0.55) if focus else Color(1, 1, 1, 0.14)
-	sb.set_border_width_all(1 if not focus else 2)
-	sb.set_corner_radius_all(9)
+	# 无描边的软填充输入框：聚焦靠底色变化提示，不画硬边。
+	sb.bg_color = Color(0.43, 0.90, 0.89, 0.20) if focus else Color(1, 1, 1, 0.10)
+	sb.border_color = Color(0, 0, 0, 0)
+	sb.set_border_width_all(0)
+	sb.set_corner_radius_all(10)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
 	sb.content_margin_top = 6.0
@@ -738,15 +969,14 @@ func _dark_button(text: String, width: float, height: float) -> Button:
 	b.focus_mode = Control.FOCUS_ALL
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(1, 1, 1, 0.09)
-	normal.border_color = Color(1, 1, 1, 0.16)
-	normal.set_border_width_all(1)
-	normal.set_corner_radius_all(8)
+	normal.bg_color = Color(1, 1, 1, 0.10)
+	normal.border_color = Color(0, 0, 0, 0)
+	normal.set_border_width_all(0)
+	normal.set_corner_radius_all(10)
 	normal.content_margin_left = 8.0
 	normal.content_margin_right = 8.0
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(0.44, 0.92, 0.91, 0.18)
-	hover.border_color = Color(0.50, 0.93, 0.91, 0.48)
+	hover.bg_color = Color(1, 1, 1, 0.17)
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = Color(0.44, 0.92, 0.91, 0.28)
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
@@ -769,7 +999,7 @@ func _filter_pill(text: String, kind: String, index: int) -> Button:
 	b.button_group = group
 	b.button_pressed = (type_filter if kind == "type" else status_filter) == index
 	b.pressed.connect(_on_filter_pill.bind(kind, index))
-	b.add_theme_font_size_override("font_size", 12)
+	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_stylebox_override("normal", _pill_style(false))
 	b.add_theme_stylebox_override("hover", _pill_style(false, true))
 	b.add_theme_stylebox_override("pressed", _pill_style(true))
@@ -842,7 +1072,7 @@ func _update_view_buttons() -> void:
 
 
 func _build_batch_bar(parent: HBoxContainer) -> void:
-	batch_summary = _label("已选 0 个", 12, Color(0.08, 0.18, 0.22))
+	batch_summary = _label("已选 0 个", 15, Color(0.08, 0.18, 0.22))
 	batch_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(batch_summary)
 	var enable := _button("启用", 58, 30)
@@ -874,7 +1104,7 @@ func _on_detail_scrim_input(event: InputEvent) -> void:
 		_close_detail_drawer()
 
 
-func _label(text: String, font_size: int = 14, color: Color = Color(0.12, 0.15, 0.19), wrap: bool = false) -> Label:
+func _label(text: String, font_size: int = 15, color: Color = Color(0.12, 0.15, 0.19), wrap: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_override("font", font_ui)
@@ -897,13 +1127,102 @@ func _button(text: String, width: float = 0.0, height: float = 32.0) -> Button:
 	return b
 
 
-func _filter_option(items: Array, width: float) -> OptionButton:
-	var o := OptionButton.new()
-	o.custom_minimum_size = Vector2(width, 34)
+func _filter_option(items: Array, width: float) -> Button:
+	var o := GlassSelect.new()
+	o.host = self
+	o.custom_minimum_size = Vector2(width, 38)
 	o.focus_mode = Control.FOCUS_ALL
 	for item in items:
 		o.add_item(String(item))
 	return o
+
+
+## 窗口内下拉浮层：圆角浅色面板 + 高亮行，避免系统弹窗的方块黑角。
+func _ensure_dropdown() -> void:
+	if _drop_layer != null and is_instance_valid(_drop_layer):
+		return
+	_drop_layer = Control.new()
+	_drop_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_drop_layer.z_index = 300
+	_drop_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_drop_layer)
+	var catcher := Control.new()
+	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	catcher.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+			_hide_dropdown())
+	_drop_layer.add_child(catcher)
+	_drop_panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.985, 0.985, 1.0, 0.97)
+	sb.set_corner_radius_all(14)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(1.0, 1.0, 1.0, 0.85)
+	sb.shadow_color = Color(0.10, 0.13, 0.20, 0.26)
+	sb.shadow_size = 16
+	sb.shadow_offset = Vector2(0, 6)
+	sb.content_margin_left = 6.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	_drop_panel.add_theme_stylebox_override("panel", sb)
+	_drop_panel.visible = false
+	_drop_layer.add_child(_drop_panel)
+	_drop_box = VBoxContainer.new()
+	_drop_box.add_theme_constant_override("separation", 2)
+	_drop_panel.add_child(_drop_box)
+
+
+func _show_dropdown(src) -> void:
+	_ensure_dropdown()
+	_drop_src = src
+	for c in _drop_box.get_children():
+		_drop_box.remove_child(c)
+		c.queue_free()
+	var widest := 150.0
+	for i in src.item_count:
+		var b := Button.new()
+		b.text = src.get_item_text(i)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(maxf(src.size.x, 150.0), 34)
+		b.focus_mode = Control.FOCUS_ALL
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.add_theme_font_size_override("font_size", 15)
+		var normal := StyleBoxFlat.new()
+		normal.set_corner_radius_all(9)
+		normal.bg_color = Color(1, 1, 1, 0)
+		var hl := normal.duplicate() as StyleBoxFlat
+		hl.bg_color = Color(0.80, 0.85, 1.0, 0.95)
+		b.add_theme_stylebox_override("normal", normal)
+		b.add_theme_stylebox_override("hover", hl)
+		b.add_theme_stylebox_override("focus", hl)
+		b.add_theme_stylebox_override("pressed", hl)
+		b.add_theme_color_override("font_color", Color(0.10, 0.16, 0.22))
+		b.add_theme_color_override("font_hover_color", Color(0.05, 0.10, 0.18))
+		b.pressed.connect(_on_dropdown_pick.bind(i))
+		_drop_box.add_child(b)
+		widest = maxf(widest, b.get_combined_minimum_size().x)
+	var rect: Rect2 = (src as Control).get_global_rect()
+	var base: Vector2 = root.get_global_rect().position
+	_drop_panel.custom_minimum_size.x = widest + 12.0
+	_drop_panel.reset_size()
+	_drop_panel.position = Vector2(rect.position.x - base.x, rect.position.y - base.y + rect.size.y + 4.0)
+	_drop_panel.visible = true
+
+
+func _on_dropdown_pick(index: int) -> void:
+	var src = _drop_src
+	_hide_dropdown()
+	if src != null and is_instance_valid(src):
+		src.selected = index
+		src.item_selected.emit(index)
+
+
+func _hide_dropdown() -> void:
+	_drop_src = null
+	if _drop_panel != null and is_instance_valid(_drop_panel):
+		_drop_panel.visible = false
 
 
 func _panel_card() -> JHRailFrostPanel:
@@ -911,12 +1230,50 @@ func _panel_card() -> JHRailFrostPanel:
 
 
 func _flow_chip(text: String, color: Color = Color(0.32, 0.38, 0.46)) -> Label:
-	var text_color := color.darkened(0.48)
-	var l := _label(text, 10, text_color)
-	l.add_theme_stylebox_override("normal", _chip_style(color))
-	l.custom_minimum_size = Vector2(0, 19)
+	var text_color := color.darkened(0.52)
+	var l := _label(text, 12, text_color)
+	l.add_theme_stylebox_override("normal", _gradient_chip_style(color))
+	l.custom_minimum_size = Vector2(0, 22)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	return l
+
+
+## 标签底色：左浅右深的柔和渐变，无描边，圆角由贴图自身烘焙。
+func _gradient_chip_style(color: Color) -> StyleBoxTexture:
+	var ck := color.to_html(true)
+	if not _chip_gradient_cache.has(ck):
+		_chip_gradient_cache[ck] = _make_chip_texture(color)
+	var sb := StyleBoxTexture.new()
+	sb.texture = _chip_gradient_cache[ck]
+	sb.texture_margin_left = 8.0
+	sb.texture_margin_right = 8.0
+	sb.texture_margin_top = 8.0
+	sb.texture_margin_bottom = 8.0
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	return sb
+
+
+func _make_chip_texture(color: Color) -> ImageTexture:
+	var w := 64
+	var h := 22
+	var r := 7.0
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var from := color.lightened(0.46)
+	var to := color.darkened(0.10)
+	for y in h:
+		for x in w:
+			var dx := maxf(maxf(r - float(x), 0.0), maxf(float(x) - float(w - 1) + r, 0.0))
+			var dy := maxf(maxf(r - float(y), 0.0), maxf(float(y) - float(h - 1) + r, 0.0))
+			var alpha := 1.0
+			if dx > 0.0 and dy > 0.0:
+				alpha = clampf(r - Vector2(dx, dy).length() + 0.5, 0.0, 1.0)
+			var t := clampf(float(y) / float(h - 1), 0.0, 1.0)
+			var c := from.lerp(to, t)
+			img.set_pixel(x, y, Color(c.r, c.g, c.b, alpha * 0.92))
+	return ImageTexture.create_from_image(img)
 
 
 func _chip_style(color: Color) -> StyleBoxFlat:
@@ -968,6 +1325,7 @@ func _resolve_declared_thumbnail(e: Dictionary) -> void:
 		if tex != null:
 			e["thumb_texture"] = tex
 			e["thumb_source"] = "file"
+			_thumb_textures[String(e.get("key", ""))] = tex
 			return
 	var cached := _thumb_cache_path(e)
 	if cached != "" and FileAccess.file_exists(cached):
@@ -975,6 +1333,7 @@ func _resolve_declared_thumbnail(e: Dictionary) -> void:
 		if cached_tex != null:
 			e["thumb_texture"] = cached_tex
 			e["thumb_source"] = "3d"
+			_thumb_textures[String(e.get("key", ""))] = cached_tex
 			return
 
 
@@ -1034,6 +1393,11 @@ func _queue_missing_previews() -> void:
 		if String(entry.get("type", "")) != TYPE_CONTENT:
 			continue
 		if not bool(entry.get("valid", true)):
+			continue
+		var cached_mem = _thumb_textures.get(String(entry.get("key", "")), null)
+		if cached_mem is Texture2D:
+			entry["thumb_texture"] = cached_mem
+			entry["thumb_source"] = "3d"
 			continue
 		var cache := _thumb_cache_path(entry)
 		if cache == "":
@@ -1145,6 +1509,7 @@ func _render_preview_entry(e: Dictionary) -> void:
 	img.save_png(abs_cache)
 	e["thumb_texture"] = ImageTexture.create_from_image(img)
 	e["thumb_source"] = "3d"
+	_thumb_textures[String(e.get("key", ""))] = e["thumb_texture"]
 	_preview_busy = false
 	refresh_list()
 	if _detail_open:
@@ -1152,6 +1517,44 @@ func _render_preview_entry(e: Dictionary) -> void:
 
 
 # ---------------- 数据归一化 ----------------
+
+func _disk_usage_text() -> String:
+	if _size_cache < 0.0:
+		var total := 0
+		var seen := {}
+		for e in entries:
+			var d := String((e as Dictionary).get("dir", ""))
+			if d == "" or seen.has(d):
+				continue
+			seen[d] = true
+			total += _dir_bytes(d)
+		_size_cache = float(total) / (1024.0 * 1024.0)
+	if _size_cache >= 1024.0:
+		return "%.1f GB" % (_size_cache / 1024.0)
+	return "%.1f MB" % _size_cache
+
+
+func _dir_bytes(path: String) -> int:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return 0
+	var total := 0
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if name != "." and name != "..":
+			var child := path.path_join(name)
+			if dir.current_is_dir():
+				total += _dir_bytes(child)
+			else:
+				var f := FileAccess.open(child, FileAccess.READ)
+				if f != null:
+					total += f.get_length()
+					f.close()
+		name = dir.get_next()
+	dir.list_dir_end()
+	return total
+
 
 func refresh_all(keep_selection: bool = true) -> void:
 	entries = _collect_entries()
@@ -1170,8 +1573,7 @@ func refresh_all(keep_selection: bool = true) -> void:
 		entries.size(), _count_type(TYPE_CONTENT), _count_type(TYPE_MOD),
 		_count_enabled(), _count_invalid(), _count_errors()
 	]
-	stats_label.text = stats
-	subtitle_label.text = "%d 个内容插件 · %d 个界面修改器 · 冷色插件库" % [_count_type(TYPE_CONTENT), _count_type(TYPE_MOD)]
+	stats_label.text = "%d 个插件已启用 · 共 %d 个 · 占用 %s" % [_count_enabled(), entries.size(), _disk_usage_text()]
 	if nav_caption != null:
 		nav_caption.text = "%d 个插件 · %d 个分类" % [entries.size(), _category_count()]
 	_queue_missing_previews()
@@ -1390,19 +1792,19 @@ func rebuild_group_nav() -> void:
 	nav_group = ButtonGroup.new()
 	var sections := ["状态", "来源", "依赖"]
 	for section in sections:
-		group_scroll_box.add_child(_label(section, 10, Color(0.47, 0.68, 0.72)))
+		group_scroll_box.add_child(_label(section, 13, Color(0.47, 0.68, 0.72)))
 		for g in AUTO_GROUPS:
 			var gd: Dictionary = g
 			if String(gd.get("section", "")) != section:
 				continue
 			_add_group_button(String(gd["id"]), String(gd["label"]), _group_count(String(gd["id"])))
-	group_scroll_box.add_child(_label("分类", 10, Color(0.47, 0.68, 0.72)))
+	group_scroll_box.add_child(_label("分类", 15, Color(0.55, 0.74, 0.78)))
 	for cat in CATEGORY_ORDER:
 		var gid: String = "category:" + String(cat)
 		var n := _group_count(gid)
 		if n > 0 or cat == "其他":
 			_add_group_button(gid, cat, n)
-	group_scroll_box.add_child(_label("我的分组", 10, Color(0.47, 0.68, 0.72)))
+	group_scroll_box.add_child(_label("我的分组", 15, Color(0.55, 0.74, 0.78)))
 	for g in _custom_groups():
 		var cd: Dictionary = g
 		var row := HBoxContainer.new()
@@ -1447,8 +1849,8 @@ func _group_button(group_id: String, label_text: String, count: int) -> Button:
 func _nav_style(active: bool, hover: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.42, 0.91, 0.89, 0.19) if active else (Color(1, 1, 1, 0.09) if hover else Color(1, 1, 1, 0.035))
-	sb.border_color = Color(0.42, 0.91, 0.89, 0.58) if active else Color(1, 1, 1, 0.00)
-	sb.set_border_width_all(1 if active else 0)
+	sb.border_color = Color(0, 0, 0, 0)
+	sb.set_border_width_all(0)
 	sb.set_corner_radius_all(9)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 8.0
@@ -1496,8 +1898,8 @@ func _apply_saved_filters() -> void:
 	sort_mode = int(filters.get("sort", 0))
 	search_text = String(filters.get("search", ""))
 	view_mode = VIEW_LIST if String(filters.get("view_mode", VIEW_GRID)) == VIEW_LIST else VIEW_GRID
-	show_thumbnails = bool(filters.get("show_thumbnails", true))
-	favorite_check.button_pressed = bool(filters.get("favorite_only", false))
+	show_thumbnails = true
+	favorite_only = bool(filters.get("favorite_only", false))
 	_sync_filter_controls()
 
 
@@ -1519,7 +1921,7 @@ func _save_filters() -> void:
 	ui_state["filters"] = {
 		"type": type_filter, "status": status_filter, "source": source_filter,
 		"category": category_filter, "dep": dep_filter, "sort": sort_mode,
-		"search": search_text, "favorite_only": favorite_check.button_pressed if favorite_check != null else false,
+		"search": search_text, "favorite_only": favorite_only,
 		"view_mode": view_mode, "show_thumbnails": show_thumbnails,
 	}
 	_save_ui_state()
@@ -1620,7 +2022,7 @@ func _passes_filters(e: Dictionary) -> bool:
 		return false
 	if dep_filter == 3 and (not deps.is_empty() or not dependents.is_empty()):
 		return false
-	if favorite_check != null and favorite_check.button_pressed and not bool(e.get("favorite", false)):
+	if favorite_only and not bool(e.get("favorite", false)):
 		return false
 	if search_text != "":
 		var hay := " ".join([
@@ -1662,26 +2064,31 @@ func refresh_list() -> void:
 		for c in list_rows.get_children():
 			list_rows.remove_child(c)
 			c.queue_free()
+	if _empty_state != null and is_instance_valid(_empty_state):
+		if _empty_state.get_parent() != null:
+			_empty_state.get_parent().remove_child(_empty_state)
+		_empty_state.queue_free()
+		_empty_state = null
 	list_summary.text = "显示 %d / 共 %d · 已选 %d" % [filtered_entries.size(), entries.size(), selected_keys.size()]
 	_refresh_batch_bar()
 	if filtered_entries.is_empty():
+		# 空状态只做轻提示，不占版面：一行小字 + 一个窄按钮。
 		var empty_box := VBoxContainer.new()
-		empty_box.custom_minimum_size = Vector2(0, 100)
+		empty_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		empty_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		empty_box.alignment = BoxContainer.ALIGNMENT_CENTER
-		var empty := _label("这个分组暂时没有插件。", 14, Color(0.72, 0.86, 0.89), true)
+		empty_box.add_theme_constant_override("separation", 8)
+		var empty := _label("这里没有插件。", 13, Color(0.42, 0.50, 0.56))
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty_box.add_child(empty)
-		var tip := _label("可以切换左侧分组，或清空搜索与筛选。", 11, Color(0.55, 0.70, 0.75))
-		tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty_box.add_child(tip)
-		var back := _button("回到全部插件", 118, 30)
+		var back := _button("回到全部插件", 120, 30)
+		back.add_theme_font_size_override("font_size", 12)
 		back.pressed.connect(_select_group.bind("all"))
 		back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		empty_box.add_child(back)
-		if view_mode == VIEW_GRID:
-			grid_box.add_child(empty_box)
-		else:
-			list_rows.add_child(empty_box)
+		# 放进外层 VBox 并撑满，提示就落在内容区正中。
+		list_box.add_child(empty_box)
+		_empty_state = empty_box
 		return
 	if view_mode == VIEW_GRID:
 		for e in filtered_entries:
@@ -1748,7 +2155,7 @@ func _make_card_shell(selected: bool) -> PanelContainer:
 	outer.add_theme_stylebox_override("panel", border)
 	var glass := _glass_panel(false, 8.0, 8.0, 22.0)
 	if selected:
-		glass.set_glass(Color(0.82, 0.95, 0.97), 0.68, 0.86, 22.0, 15.0, 0.55, 0.15)
+		glass.set_glass(Color(0.975, 0.975, 0.995), 0.68, 0.86, 22.0, 18.0, 0.30, 0.06)
 	glass.clip_contents = true
 	outer.add_child(glass)
 	outer.set_meta("glass", glass)
@@ -1757,6 +2164,12 @@ func _make_card_shell(selected: bool) -> PanelContainer:
 
 func _make_preview(e: Dictionary, height: float) -> Control:
 	var wrap := Acrylic.mask()
+	var shape := wrap.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	shape.corner_radius_top_left = 16
+	shape.corner_radius_top_right = 16
+	shape.corner_radius_bottom_left = 0
+	shape.corner_radius_bottom_right = 0
+	wrap.add_theme_stylebox_override("panel", shape)
 	wrap.custom_minimum_size = Vector2(0, height)
 	wrap.clip_contents = true
 	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1824,31 +2237,198 @@ func _make_select_button(key: String, selected: bool, on_dark: bool = true) -> B
 	return b
 
 
-func _make_star_button(e: Dictionary, on_dark: bool = true) -> Button:
-	var key := String(e.get("key", ""))
-	var b := Button.new()
-	b.text = "★" if bool(e.get("favorite", false)) else "☆"
-	b.custom_minimum_size = Vector2(23, 21)
-	b.tooltip_text = "收藏 / 取消收藏"
-	b.focus_mode = Control.FOCUS_ALL
-	b.add_theme_font_size_override("font_size", 13)
-	b.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36) if on_dark else Color(0.66, 0.45, 0.06))
+## 收藏标记：没有外罩方块，直接画一颗爱心；收藏后由浅粉渐变到粉色填充，未收藏只画描边。
+class HeartStar extends Control:
+	var filled := false
+	var hover := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(20, 18)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		focus_mode = Control.FOCUS_ALL
+		mouse_entered.connect(func() -> void:
+			hover = true
+			queue_redraw())
+		mouse_exited.connect(func() -> void:
+			hover = false
+			queue_redraw())
+
+	func _heart_points(center: Vector2, radius: float) -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		var steps := 64
+		for i in steps:
+			var t := TAU * float(i) / float(steps)
+			var x := 16.0 * pow(sin(t), 3.0)
+			var y := 13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t)
+			pts.append(center + Vector2(x / 17.0, -y / 17.0) * radius)
+		return pts
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * (0.52 if hover else 0.48)
+		var center := size * 0.5
+		var pts := _heart_points(center, r)
+		if filled:
+			var colors := PackedColorArray()
+			for p in pts:
+				var t := clampf((p.y - (center.y - r)) / (2.0 * r), 0.0, 1.0)
+				colors.append(Color(1.0, 0.83, 0.90).lerp(Color(0.96, 0.33, 0.56), t))
+			draw_polygon(pts, colors)
+		else:
+			var loop := pts.duplicate()
+			loop.append(pts[0])
+			var line := Color(0.90, 0.55, 0.68, 0.95 if hover else 0.72)
+			draw_polyline(loop, line, 1.5, true)
+
+
+## 窗口内自绘下拉：外观与卡片同一套圆角浅色玻璃，点开弹出浮层列表。
+class GlassSelect extends Button:
+	signal item_selected(index: int)
+	var items: PackedStringArray = PackedStringArray()
+	var item_count: int = 0
+	var host = null
+	var selected: int:
+		get:
+			return _sel
+		set(value):
+			_sel = clampi(value, 0, maxi(item_count - 1, 0))
+			_refresh_text()
+	var _sel := 0
+
+	func _init() -> void:
+		alignment = HORIZONTAL_ALIGNMENT_LEFT
+		clip_text = true
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		add_theme_font_size_override("font_size", 15)
+
+	func clear() -> void:
+		items = PackedStringArray()
+		item_count = 0
+		_sel = 0
+		text = ""
+
+	func add_item(label: String) -> void:
+		items.append(label)
+		item_count = items.size()
+		if item_count == 1:
+			_sel = 0
+		_refresh_text()
+
+	func get_item_text(idx: int) -> String:
+		if idx < 0 or idx >= item_count:
+			return ""
+		return items[idx]
+
+	func _refresh_text() -> void:
+		text = ("%s   ▾" % items[_sel]) if item_count > 0 else ""
+
+	func _pressed() -> void:
+		if host != null and item_count > 0:
+			host._show_dropdown(self)
+
+
+func _make_star_button(e: Dictionary, on_dark: bool = true) -> Control:
+	var heart := HeartStar.new()
+	heart.filled = bool(e.get("favorite", false))
+	heart.tooltip_text = "取消收藏" if heart.filled else "收藏"
+	heart.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heart.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton:
+			var mb := ev as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_toggle_favorite(String(e.get("key", ""))))
+	return heart
+
+
+## 缩略图右上角的状态徽标：已启用打绿钩，不可用打橙红叹号，未启用不显示。
+func _make_state_badge(e: Dictionary) -> Control:
+	var enabled := bool(e.get("enabled", false))
+	var valid := bool(e.get("valid", true))
+	if not enabled and valid:
+		return null
+	var dot := Panel.new()
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.custom_minimum_size = Vector2(24, 24)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.13, 0.16, 0.55) if on_dark else Color(0.80, 0.92, 0.94, 0.55)
-	sb.border_color = Color(1, 1, 1, 0.24) if on_dark else Color(0.55, 0.73, 0.76, 0.40)
+	sb.set_corner_radius_all(12)
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	for state in ["normal", "hover", "pressed", "focus"]:
-		b.add_theme_stylebox_override(state, sb)
-	b.pressed.connect(_toggle_favorite.bind(key))
-	return b
+	sb.shadow_color = Color(0.05, 0.12, 0.18, 0.28)
+	sb.shadow_size = 3
+	sb.shadow_offset = Vector2(0, 1)
+	if enabled:
+		sb.bg_color = Color(0.11, 0.66, 0.46, 0.96)
+		sb.border_color = Color(1, 1, 1, 0.92)
+	else:
+		sb.bg_color = Color(0.82, 0.40, 0.28, 0.96)
+		sb.border_color = Color(1, 1, 1, 0.92)
+	dot.add_theme_stylebox_override("panel", sb)
+	var glyph := _label("✓" if enabled else "!", 16, Color(1, 1, 1))
+	glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glyph.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	glyph.offset_top = -1.0
+	dot.add_child(glyph)
+	dot.tooltip_text = "已启用" if enabled else "不可用"
+	return dot
+
+
+## 卡片底部的启停开关：44x26 的整块热区，鼠标/触屏/触控板都能直接点。
+class EnableSwitch extends Control:
+	var on := false
+	var interactive := true
+	var hover := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(46, 26)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		focus_mode = Control.FOCUS_ALL
+		mouse_entered.connect(func() -> void:
+			hover = true
+			queue_redraw())
+		mouse_exited.connect(func() -> void:
+			hover = false
+			queue_redraw())
+
+	func _draw() -> void:
+		var h := size.y
+		var r := h * 0.5
+		var cy := size.y * 0.5
+		var track := Color(0.11, 0.66, 0.47, 0.96) if on else Color(0.60, 0.64, 0.68, 0.60)
+		if not interactive:
+			track = Color(0.62, 0.62, 0.62, 0.32)
+		elif hover:
+			track = track.lightened(0.10)
+		draw_circle(Vector2(r, cy), r, track)
+		draw_circle(Vector2(size.x - r, cy), r, track)
+		draw_rect(Rect2(Vector2(r, 0.0), Vector2(size.x - 2.0 * r, h)), track)
+		var knob_x := size.x - r if on else r
+		draw_circle(Vector2(knob_x, cy), r - 3.0, Color(1.0, 1.0, 1.0, 0.97))
+
+
+func _make_enable_switch(e: Dictionary) -> Control:
+	var sw := EnableSwitch.new()
+	sw.on = bool(e.get("enabled", false))
+	sw.interactive = bool(e.get("valid", true))
+	sw.tooltip_text = ("停用" if sw.on else "启用") + String(e.get("name", ""))
+	if not sw.interactive:
+		sw.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN
+	sw.gui_input.connect(func(ev: InputEvent) -> void:
+		if not sw.interactive:
+			return
+		if ev is InputEventMouseButton:
+			var mb := ev as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_toggle_entry(String(e.get("key", ""))))
+	return sw
 
 
 func _make_status_button(e: Dictionary) -> Button:
 	var enabled := bool(e.get("enabled", false))
 	var b := _button("停用" if enabled else "启用", 68, 28)
 	b.disabled = not bool(e.get("valid", true))
-	b.add_theme_font_size_override("font_size", 11)
+	b.add_theme_font_size_override("font_size", 14)
 	b.pressed.connect(_toggle_entry.bind(String(e.get("key", ""))))
 	return b
 
@@ -1857,17 +2437,36 @@ func _make_grid_card(e: Dictionary) -> Control:
 	var key := String(e.get("key", ""))
 	var selected := selected_keys.has(key)
 	var outer := _make_card_shell(selected or active_key == key)
-	outer.custom_minimum_size = Vector2(222, 216 if show_thumbnails else 124)
+	outer.custom_minimum_size = Vector2(240, 280 if show_thumbnails else 132)
 	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var glass = outer.get_meta("glass")
+	if bool(e.get("favorite", false)):
+		# 收藏改为整张卡片的金色玻璃底。
+		glass.set_glass(Color(1.0, 0.86, 0.55), 0.62, 0.88, 15.0, 18.0, 0.55, 0.12)
 	glass.gui_input.connect(_on_card_gui_input.bind(key))
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 0)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	glass.add_child(v)
-	var preview := _make_preview(e, 104)
+	var preview_wrap := Control.new()
+	preview_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_wrap.custom_minimum_size = Vector2(0, 206 if show_thumbnails else 0)
+	v.add_child(preview_wrap)
+	var preview := _make_preview(e, 206)
+	preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	preview.visible = show_thumbnails
-	v.add_child(preview)
+	preview_wrap.add_child(preview)
+	if show_thumbnails:
+		# 启用状态直接做成右上角的开关，省掉卡片底部一整行。
+		var sw := _make_enable_switch(e)
+		sw.anchor_left = 1.0
+		sw.anchor_right = 1.0
+		sw.offset_left = -62.0
+		sw.offset_right = -12.0
+		sw.offset_top = 10.0
+		sw.offset_bottom = 36.0
+		preview_wrap.add_child(sw)
 	var body_panel := PanelContainer.new()
 	var body_style := StyleBoxFlat.new()
 	body_style.bg_color = Color(0.925, 0.965, 0.975, 0.12)
@@ -1891,34 +2490,39 @@ func _make_grid_card(e: Dictionary) -> Control:
 	bv.add_theme_constant_override("separation", 2)
 	body.add_child(bv)
 	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 4)
+	title_row.add_theme_constant_override("separation", 5)
 	bv.add_child(title_row)
-	title_row.add_child(_make_select_button(key, selected, false))
-	var name_l := _label(String(e.get("name", "未命名")), 13, Color(0.06, 0.15, 0.18))
+	var name_l := _label(String(e.get("name", "未命名")), 16, Color(0.06, 0.15, 0.18))
 	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(name_l)
-	title_row.add_child(_make_star_button(e, false))
-	bv.add_child(_label("v%s · %s" % [String(e.get("version", "0")), String(e.get("source", ""))], 11, Color(0.18, 0.31, 0.37)))
+	var ver_l := _label("v%s" % String(e.get("version", "0")), 15, Color(0.45, 0.53, 0.59))
+	ver_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(ver_l)
 	var chips := HFlowContainer.new()
 	chips.add_theme_constant_override("h_separation", 4)
 	chips.add_theme_constant_override("v_separation", 2)
 	bv.add_child(chips)
-	chips.add_child(_flow_chip(String(e.get("type_label", "")), Color(0.30, 0.67, 0.71)))
+	# 内容插件是默认类型，不必标注；只有自定义界面插件才加类型标签。
+	if String(e.get("type", "")) == TYPE_MOD:
+		chips.add_child(_flow_chip(String(e.get("type_label", "")), Color(0.30, 0.67, 0.71)))
+	if String(e.get("source", "")) == "项目内置":
+		chips.add_child(_flow_chip("内置", Color(0.44, 0.50, 0.62)))
 	chips.add_child(_flow_chip(String(e.get("category", "")), _category_accent(String(e.get("category", "")))))
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bv.add_child(spacer)
-	var bottom := HBoxContainer.new()
-	bottom.add_theme_constant_override("separation", 6)
-	bv.add_child(bottom)
-	var state_text := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
-	var state_color := Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19))
-	var state := _label(state_text, 10, state_color)
-	state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bottom.add_child(state)
-	bottom.add_child(_make_status_button(e))
+	if not show_thumbnails:
+		var bottom := HBoxContainer.new()
+		bottom.add_theme_constant_override("separation", 6)
+		bv.add_child(bottom)
+		var state_text := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
+		var state_color := Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19))
+		var state := _label(state_text, 12, state_color)
+		state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bottom.add_child(state)
+		bottom.add_child(_make_status_button(e))
 	return outer
 
 
@@ -1933,12 +2537,14 @@ func _make_list_row(e: Dictionary) -> Control:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 8)
 	glass.add_child(h)
-	h.add_child(_make_select_button(key, selected, false))
-	var stripe := ColorRect.new()
-	stripe.color = _category_accent(String(e.get("category", "")))
-	stripe.custom_minimum_size = Vector2(3, 0)
-	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_child(stripe)
+	var block := Panel.new()
+	block.custom_minimum_size = Vector2(14, 0)
+	block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var block_sb := StyleBoxFlat.new()
+	block_sb.bg_color = _category_accent(String(e.get("category", "")))
+	block_sb.set_corner_radius_all(7)
+	block.add_theme_stylebox_override("panel", block_sb)
+	h.add_child(block)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 1)
@@ -1946,20 +2552,19 @@ func _make_list_row(e: Dictionary) -> Control:
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 6)
 	v.add_child(title_row)
-	var name_l := _label(String(e.get("name", "未命名")), 14, Color(0.06, 0.15, 0.18))
+	var name_l := _label(String(e.get("name", "未命名")), 16, Color(0.06, 0.15, 0.18))
 	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(name_l)
 	title_row.add_child(_flow_chip(String(e.get("type_label", "")), Color(0.30, 0.67, 0.71)))
-	title_row.add_child(_make_star_button(e, false))
 	var meta := "v%s · %s · %s · %s" % [String(e.get("version", "0")), String(e.get("author", "—")), String(e.get("source", "")), String(e.get("category", ""))]
-	v.add_child(_label(meta, 10, Color(0.43, 0.56, 0.61)))
+	v.add_child(_label(meta, 15, Color(0.43, 0.56, 0.61)))
 	var right := VBoxContainer.new()
 	right.custom_minimum_size.x = 86
 	right.add_theme_constant_override("separation", 3)
 	h.add_child(right)
 	var state_text2 := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
-	var state2 := _label(state_text2, 11, Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19)))
+	var state2 := _label(state_text2, 15, Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19)))
 	state2.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(state2)
 	right.add_child(_make_status_button(e))
@@ -2140,8 +2745,8 @@ func _build_detail_content(e: Dictionary) -> void:
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 1)
 	head.add_child(hv)
-	hv.add_child(_label("%s  v%s" % [String(e.get("name", "未命名")), String(e.get("version", "0"))], 16, Color(0.06, 0.15, 0.18)))
-	hv.add_child(_label("%s · %s · %s" % [String(e.get("type_label", "")), String(e.get("source", "")), String(e.get("category", ""))], 11, Color(0.42, 0.55, 0.60)))
+	hv.add_child(_label("%s  v%s" % [String(e.get("name", "未命名")), String(e.get("version", "0"))], 17, Color(0.06, 0.15, 0.18)))
+	hv.add_child(_label("%s · %s · %s" % [String(e.get("type_label", "")), String(e.get("source", "")), String(e.get("category", ""))], 14, Color(0.42, 0.55, 0.60)))
 	var state_text := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
 	var state_color := Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19))
 	var state := _label(state_text, 13, state_color)
@@ -2182,12 +2787,12 @@ func _build_detail_content(e: Dictionary) -> void:
 
 	var desc := String(e.get("description", ""))
 	if desc != "":
-		detail_box.add_child(_label("简介", 12, Color(0.35, 0.51, 0.56)))
-		detail_box.add_child(_label(desc, 12, Color(0.12, 0.24, 0.28), true))
+		detail_box.add_child(_label("简介", 15, Color(0.35, 0.51, 0.56)))
+		detail_box.add_child(_label(desc, 15, Color(0.12, 0.24, 0.28), true))
 
 	var props := _entry_props(e)
 	if not props.is_empty():
-		detail_box.add_child(_label("包内内容 · %d 项（点任一项切换单件 3D）" % props.size(), 12, Color(0.35, 0.51, 0.56)))
+		detail_box.add_child(_label("包内内容 · %d 项（点任一项切换单件 3D）" % props.size(), 15, Color(0.35, 0.51, 0.56)))
 		var current_prop := String(_prop_view.get(key, ""))
 		var shown := 0
 		for p in props:
@@ -2207,13 +2812,13 @@ func _build_detail_content(e: Dictionary) -> void:
 			detail_box.add_child(item_btn)
 			shown += 1
 		if props.size() > shown:
-			detail_box.add_child(_label("…另有 %d 项" % (props.size() - shown), 10, Color(0.48, 0.61, 0.66)))
+			detail_box.add_child(_label("…另有 %d 项" % (props.size() - shown), 13, Color(0.48, 0.61, 0.66)))
 
 	var deps: Array = e.get("dependencies", [])
 	var dependents: Array = e.get("dependents", [])
-	detail_box.add_child(_label("依赖", 12, Color(0.35, 0.51, 0.56)))
+	detail_box.add_child(_label("依赖", 15, Color(0.35, 0.51, 0.56)))
 	if deps.is_empty():
-		detail_box.add_child(_label("无依赖。", 11, Color(0.47, 0.60, 0.65)))
+		detail_box.add_child(_label("无依赖。", 14, Color(0.47, 0.60, 0.65)))
 	else:
 		for dep in deps:
 			var dep_key := String(e.get("type", "")) + ":" + String(dep)
@@ -2225,9 +2830,9 @@ func _build_detail_content(e: Dictionary) -> void:
 			dep_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			dep_btn.pressed.connect(_open_detail.bind(dep_key))
 			detail_box.add_child(dep_btn)
-	detail_box.add_child(_label("被依赖", 12, Color(0.35, 0.51, 0.56)))
+	detail_box.add_child(_label("被依赖", 15, Color(0.35, 0.51, 0.56)))
 	if dependents.is_empty():
-		detail_box.add_child(_label("没有其它插件依赖它。", 11, Color(0.47, 0.60, 0.65)))
+		detail_box.add_child(_label("没有其它插件依赖它。", 14, Color(0.47, 0.60, 0.65)))
 	else:
 		for dk in dependents:
 			var dkey := String(dk)
@@ -2240,16 +2845,16 @@ func _build_detail_content(e: Dictionary) -> void:
 
 	var errors: Array = e.get("errors", [])
 	if not errors.is_empty():
-		detail_box.add_child(_label("诊断错误", 12, Color(0.72, 0.22, 0.19)))
+		detail_box.add_child(_label("诊断错误", 15, Color(0.72, 0.22, 0.19)))
 		for err in errors:
-			var err_l := _label("• " + String(err), 11, Color(0.65, 0.20, 0.18), true)
+			var err_l := _label("• " + String(err), 14, Color(0.65, 0.20, 0.18), true)
 			err_l.add_theme_stylebox_override("normal", _error_style())
 			detail_box.add_child(err_l)
 
-	detail_box.add_child(_label("自定义分组", 12, Color(0.35, 0.51, 0.56)))
+	detail_box.add_child(_label("自定义分组", 15, Color(0.35, 0.51, 0.56)))
 	var groups: Array = e.get("groups", [])
 	if _custom_groups().is_empty():
-		detail_box.add_child(_label("还没有自定义分组，可在左侧新建。", 11, Color(0.47, 0.60, 0.65)))
+		detail_box.add_child(_label("还没有自定义分组，可在左侧新建。", 14, Color(0.47, 0.60, 0.65)))
 	else:
 		for g in _custom_groups():
 			var gd: Dictionary = g
@@ -2259,7 +2864,7 @@ func _build_detail_content(e: Dictionary) -> void:
 			cb.button_pressed = groups.has(gid)
 			cb.toggled.connect(_set_membership.bind(key, gid))
 			detail_box.add_child(cb)
-	detail_box.add_child(_label("分组只改变管理视图，不会移动或改写插件文件。", 10, Color(0.50, 0.63, 0.68), true))
+	detail_box.add_child(_label("分组只改变管理视图，不会移动或改写插件文件。", 13, Color(0.50, 0.63, 0.68), true))
 
 
 func _info_style() -> StyleBoxFlat:
@@ -2292,10 +2897,10 @@ func _info_row(parent: VBoxContainer, key: String, value: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	parent.add_child(row)
-	var k := _label(key, 10, Color(0.48, 0.61, 0.66))
+	var k := _label(key, 13, Color(0.48, 0.61, 0.66))
 	k.custom_minimum_size.x = 40
 	row.add_child(k)
-	var v := _label(value if value != "" else "—", 11, Color(0.12, 0.24, 0.28), true)
+	var v := _label(value if value != "" else "—", 14, Color(0.12, 0.24, 0.28), true)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
 
@@ -2313,12 +2918,13 @@ func _toggle_entry(key: String) -> void:
 	var want := not bool(e.get("enabled", false))
 	var ok := false
 	if String(e.get("type", "")) == TYPE_CONTENT and manager != null:
-		ok = manager.set_enabled(String(e.get("id", "")), want)
+		ok = manager.stage_enabled(String(e.get("id", "")), want)
 	elif String(e.get("type", "")) == TYPE_MOD and gui_mods != null:
-		ok = gui_mods.set_enabled(String(e.get("id", "")), want)
+		ok = gui_mods.stage_enabled(String(e.get("id", "")), want)
 	if ok:
 		active_key = key
-		_set_status("%s：%s" % [String(e.get("name", key)), "已启用" if want else "已停用"])
+		e["enabled"] = want
+		_set_status("%s：已登记%s，重启 JHRail 后生效。" % [String(e.get("name", key)), "启用" if want else "停用"])
 	else:
 		_set_status("切换失败：%s（检查依赖、入口脚本或诊断错误）" % String(e.get("name", key)))
 	refresh_all(true)
@@ -2331,14 +2937,16 @@ func _batch_set_enabled(want: bool) -> void:
 		var entry: Dictionary = e
 		var ok := false
 		if String(entry.get("type", "")) == TYPE_CONTENT and manager != null:
-			ok = manager.set_enabled(String(entry.get("id", "")), want)
+			ok = manager.stage_enabled(String(entry.get("id", "")), want)
 		elif String(entry.get("type", "")) == TYPE_MOD and gui_mods != null:
-			ok = gui_mods.set_enabled(String(entry.get("id", "")), want)
+			ok = gui_mods.stage_enabled(String(entry.get("id", "")), want)
 		if ok:
 			changed += 1
 		else:
 			failed += 1
-	_set_status("批量%s：成功 %d，失败 %d" % ["启用" if want else "停用", changed, failed])
+	_set_status("批量%s：成功 %d，失败 %d（重启 JHRail 后生效）" % ["启用" if want else "停用", changed, failed])
+	for e2 in _selected_entries():
+		(e2 as Dictionary)["enabled"] = want
 	refresh_all(true)
 
 
@@ -2487,7 +3095,12 @@ func _build_import_dialogs() -> void:
 	confirm_dialog.cancel_button_text = "取消"
 	confirm_dialog.confirmed.connect(_on_remove_confirmed)
 	add_child(confirm_dialog)
+	for dlg in [import_dialog, export_dialog, confirm_dialog]:
+		(dlg as Window).theme = ui_theme
 	context_menu = PopupMenu.new()
+	context_menu.theme = ui_theme
+	context_menu.transparent_bg = true
+	context_menu.borderless = true
 	context_menu.name = "PluginContextMenu"
 	context_menu.id_pressed.connect(_on_context_menu_id)
 	add_child(context_menu)
@@ -2751,7 +3364,7 @@ func _make_detail_preview(e: Dictionary, height: float) -> Control:
 		cover.configure(abs(int(hash(ck))), _category_accent(String(e.get("category", "其他"))))
 		cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		wrap.add_child(cover)
-		var tip := _label("正在生成单件 3D 快照…" if _prop_rendering.has(ck) else "该内容项暂时没有 3D 快照", 12, Color(0.86, 0.98, 1.0, 0.92))
+		var tip := _label("正在生成单件 3D 快照…" if _prop_rendering.has(ck) else "该内容项暂时没有 3D 快照", 15, Color(0.86, 0.98, 1.0, 0.92))
 		tip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -2764,7 +3377,7 @@ func _make_detail_preview(e: Dictionary, height: float) -> Control:
 	bar.offset_bottom = -6.0
 	bar.offset_left = 6.0
 	bar.offset_right = -6.0
-	var bar_label := _label(_prop_metrics_text(ck), 10, Color(0.10, 0.24, 0.30))
+	var bar_label := _label(_prop_metrics_text(ck), 13, Color(0.10, 0.24, 0.30))
 	bar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	bar.add_child(bar_label)

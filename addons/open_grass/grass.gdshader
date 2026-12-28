@@ -7,6 +7,8 @@ uniform vec3 dry_color : source_color;
 uniform float dryness = 0.3;
 // --- JHRail 追加：积雪/霜 ---
 uniform float snow_cover = 0.0;
+// 冬/秋倒伏：只加横向弯曲，不缩短草叶本身（用户 2026-12-29）。
+uniform float lodge = 0.0;
 uniform float snow_thickness_m = 0.13;
 uniform float blade_height = 0.55;
 uniform float blade_width = 0.035;
@@ -182,6 +184,8 @@ void vertex() {
 			flat_ = max(flat_, k);
 		}
 	}
+	// 倒伏：整株更倾向贴地，草尖压低但不减高。
+	bend *= 1.0 + lodge * 1.15;
 	float pressed = 0.0;
 	if (use_trails && all(lessThan(abs(root.xz - trail_center), vec2(trail_size * 0.5 - 1.0)))
 			&& textureLod(trail_any, root.xz / trail_size, 0.0).z > 0.0) {

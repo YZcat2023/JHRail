@@ -310,6 +310,32 @@ func _collect_deps(id: String) -> Array:
 			ordered.append(pid)
 	return ordered
 
+## 只登记状态并写盘，不立即挂载/卸载界面修改器（下次启动生效）。
+func stage_enabled(id: String, want: bool) -> bool:
+	if not mods.has(id):
+		return false
+	if want and not bool(mods[id]["valid"]):
+		return false
+	var targets: Array = [id]
+	if not want:
+		var grew := true
+		while grew:
+			grew = false
+			for other_id in mods.keys():
+				if targets.has(other_id):
+					continue
+				for dep in mods[other_id]["dependencies"]:
+					if targets.has(dep):
+						targets.append(String(other_id))
+						grew = true
+						break
+	for pid in targets:
+		if mods.has(pid):
+			mods[pid]["enabled"] = want
+	_save_state()
+	return true
+
+
 func set_enabled(id: String, want: bool) -> bool:
 	if not mods.has(id):
 		return false
@@ -381,6 +407,7 @@ func get_mod_list() -> Array:
 	return out
 
 func _public_record(id: String, r: Dictionary) -> Dictionary:
+	var manifest: Dictionary = r["manifest"] if r["manifest"] is Dictionary else {}
 	return {
 		"id": id, "name": String(r["name"]), "version": String(r["version"]),
 		"description": String(r["description"]), "author": String(r["author"]),
@@ -389,6 +416,11 @@ func _public_record(id: String, r: Dictionary) -> Dictionary:
 		"errors": (r["errors"] as Array).duplicate(),
 		"default_enabled": bool(r["default_enabled"]), "dir": String(r["dir"]),
 		"source": String(r["source"]),
+		"entry": String(manifest.get("entry", "mod.gd")),
+		"thumbnail": String(manifest.get("thumbnail", "")),
+		"preview_prop": String(manifest.get("preview_prop", "")),
+		"category": String(manifest.get("category", "")),
+		"tags": (manifest.get("tags", []) as Array).duplicate() if manifest.get("tags", []) is Array else [],
 	}
 
 func _dispatch_hook(method_name: String, args: Array) -> void:

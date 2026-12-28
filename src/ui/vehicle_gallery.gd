@@ -94,7 +94,13 @@ func _build_sidebar() -> void:
 	var filters := HBoxContainer.new()
 	filters.add_theme_constant_override("separation", 8)
 	column.add_child(filters)
-	for category in ["全部", "机车", "客车", "货车"]:
+	# 分类页签按图鉴里真实存在的车种生成，避免留下点了永远空白的「客车 / 货车」页签。
+	var kinds := ["全部"]
+	for spec in _catalog:
+		var kind := _kind(spec)
+		if kind not in kinds:
+			kinds.append(kind)
+	for category in kinds:
 		var b := _button(category, 0, 44, _on_category.bind(category))
 		b.name = "Filter_" + category
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -118,7 +124,10 @@ func _build_sidebar() -> void:
 		row.label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.label.add_theme_font_size_override("font_size", 18)
 		row.row.add_theme_constant_override("separation", 12)
-		row.row.add_child(_text("%.1f m" % spec.length_m, 12, SOFT))
+		# 行尾显示国家/地区代码（manifest 的 units.region，例如 CN / US），不再显示车长。
+		# 右侧留出明显内边距，短代码不至于贴到玻璃边框上。
+		row.row.add_child(_text(spec.region, 12, SOFT))
+		row.content.add_theme_constant_override("margin_right", 26)
 		row.tooltip_text = _title(spec) + "  ·  " + spec.cargo
 		list.add_child(row)
 		_rows[spec] = row

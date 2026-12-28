@@ -1,9 +1,14 @@
 extends Node3D
 ## 自由视角坐标提示器：贴着地面上方的暖黄荧光圆角矩形光圈窗口。
 ## 文字形如「千禧站上行K0+120m」，只在自由视角下显示；窗口绕竖轴朝向相机，文字保持可读。
+## 只保留纯发光外框与字（无底板）；整块按覆盖范围采样地表最高点抬高，绝不与地形穿插。
 
 const VIEW_SIZE := Vector2i(720, 216)
 const QUAD_SIZE := Vector2(6.0, 1.8)
+## 灯牌整体离地最小间隙（m）：高于覆盖范围内地表最高点，草叶也不会穿过。
+const GROUND_CLEARANCE := 0.35
+## 地表采样步长（m）：地形网格 4 m，2 m 步长足以覆盖每个峰点。
+const GROUND_SAMPLE_STEP := 2.0
 const SUBTEXT_DEFAULT := "自由视角 · 点击车体重新跟随"
 
 class BeaconFace extends Control:
@@ -29,31 +34,24 @@ class BeaconFace extends Control:
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		# 暖黄荧光外晕：多层圆角矩形描边 + 柔和阴影
-		for layer in 4:
-			var grow := float(4 - layer) * 9.0
+		# 只画发光外框：多层圆角描边叠出霓虹外晕，不铺任何底板与暗底
+		for layer in 5:
+			var grow := float(4 - mini(layer, 4)) * 8.0
 			var halo := StyleBoxFlat.new()
-			halo.bg_color = Color(1.0, 0.78, 0.22, 0.030 + 0.018 * float(layer))
-			halo.border_color = Color(1.0, 0.82, 0.30, 0.10 + 0.14 * float(layer))
+			halo.bg_color = Color(1.0, 0.78, 0.22, 0.0)
+			halo.border_color = Color(1.0, 0.82, 0.30, 0.06 + 0.10 * float(layer))
 			halo.set_border_width_all(2)
 			halo.set_corner_radius_all(34)
-			halo.shadow_color = Color(1.0, 0.72, 0.18, 0.12 + 0.08 * float(layer))
-			halo.shadow_size = 18
-			draw_style_box(halo, Rect2(Vector2(18.0 - grow, 16.0 - grow), Vector2(w - 36.0 + grow * 2.0, h - 32.0 + grow * 2.0)))
-		# 暗色窗口底 + 暖黄亮边
-		var fill := StyleBoxFlat.new()
-		fill.bg_color = Color(0.055, 0.048, 0.022, 0.62)
-		fill.border_color = Color(1.0, 0.84, 0.38, 0.94)
-		fill.set_border_width_all(3)
-		fill.set_corner_radius_all(30)
-		draw_style_box(fill, Rect2(Vector2(22.0, 20.0), Vector2(w - 44.0, h - 40.0)))
-		# 内圈细线（双线光圈）
-		var inner := StyleBoxFlat.new()
-		inner.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-		inner.border_color = Color(1.0, 0.86, 0.42, 0.55)
-		inner.set_border_width_all(1)
-		inner.set_corner_radius_all(24)
-		draw_style_box(inner, Rect2(Vector2(30.0, 28.0), Vector2(w - 60.0, h - 56.0)))
+			halo.shadow_color = Color(1.0, 0.72, 0.18, 0.10 + 0.06 * float(layer))
+			halo.shadow_size = 22
+			draw_style_box(halo, Rect2(Vector2(22.0 - grow, 20.0 - grow), Vector2(w - 44.0 + grow * 2.0, h - 40.0 + grow * 2.0)))
+		# 灯管亮芯：一圈圆角亮线
+		var tube := StyleBoxFlat.new()
+		tube.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		tube.border_color = Color(1.0, 0.86, 0.42, 0.96)
+		tube.set_border_width_all(4)
+		tube.set_corner_radius_all(30)
+		draw_style_box(tube, Rect2(Vector2(22.0, 20.0), Vector2(w - 44.0, h - 40.0)))
 		# 文本：先画暖黄光晕再画亮芯
 		var text_w := w - 80.0
 		var main_pos := Vector2(40.0, 118.0)
@@ -66,6 +64,10 @@ var viewport: SubViewport
 var face: BeaconFace
 var quad: MeshInstance3D
 var _built := false
+## 地表高度采样回调 (x, z) -> y；由相机装置注入地形高度。缺失时按 0 兜底。
+var underside_sampler := Callable()
+var _lift_key := Vector4(INF, INF, INF, INF)
+var _lift_cache := 0.0
 
 func setup() -> void:
 	_build()
@@ -132,3 +134,33 @@ func face_camera(cam_pos: Vector3) -> void:
 	var yaw := atan2(-dx, -dz)
 	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI * 0.5) * Basis.from_scale(Vector3.ONE * s)
 	global_transform = Transform3D(b, global_position)
+	_apply_ground_clearance(yaw, s)
+
+## 灯牌是平铺的半透明发光面：按它实际覆盖的矩形采样地表，整体抬到最高点之上，
+## 避免山坡/路堤/路基把牌子"啃"掉一块。
+func _apply_ground_clearance(yaw: float, s: float) -> void:
+	if quad == null or not underside_sampler.is_valid():
+		return
+	var o := global_position
+	var key := Vector4(o.x, o.z, yaw, s)
+	if _lift_key.distance_to(key) < 0.25:
+		quad.position = Vector3(0.0, 0.0, _lift_cache / maxf(s, 0.001))
+		return
+	var u := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var v := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var half_u := QUAD_SIZE.x * 0.5 * s + 0.30
+	var half_v := QUAD_SIZE.y * 0.5 * s + 0.30
+	var max_g := float(underside_sampler.call(o.x, o.z))
+	var count_u := maxi(3, int(ceil(half_u * 2.0 / GROUND_SAMPLE_STEP)))
+	var count_v := maxi(3, int(ceil(half_v * 2.0 / GROUND_SAMPLE_STEP)))
+	for iv in count_v:
+		var tv := -half_v + half_v * 2.0 * float(iv) / float(count_v - 1)
+		for iu in count_u:
+			var tu := -half_u + half_u * 2.0 * float(iu) / float(count_u - 1)
+			var px := o.x + u.x * tu + v.x * tv
+			var pz := o.z + u.z * tu + v.z * tv
+			max_g = maxf(max_g, float(underside_sampler.call(px, pz)))
+	var lift := maxf(max_g + GROUND_CLEARANCE - o.y, 0.0)
+	_lift_key = key
+	_lift_cache = lift
+	quad.position = Vector3(0.0, 0.0, lift / maxf(s, 0.001))

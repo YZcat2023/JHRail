@@ -199,6 +199,7 @@ func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMe
 	else:
 		var facade := texture(2,'e5e3dc') if kind in [5,6] else wall
 		for level in floors:
+			var has_gallery := level==1 and kind in [2,4,7]
 			var fy := .4+3.1*level
 			var front := z+(.76 if kind==5 and level==1 else 0.)
 			box(facade,0,fy+1.55,front-.12,w,3.1,.24)
@@ -212,13 +213,13 @@ func build(kind: int, width := 0.0, depth := 0.0, pitch_rise := -1.0) -> ArrayMe
 				box(cement,0,.32,front+.49,w+.4,.23,1.02)
 				for i in 9:
 					box(wood,-2.21+i*.09,.98,front+.32,.063,1.24+.21*sin(i),.065,.22)
-			elif kind==7 and level==1:
+			elif kind==7 and has_gallery:
 				for side: float in [-1.,1.]: opening(side*w*.24,fy,front,true,1.54)
 			else:
-				opening(0.,fy,front,level==0 or kind!=5,3.36 if kind==2 else (1.94 if kind==6 else 1.28))
+				opening(0.,fy,front,level==0 or has_gallery,3.36 if kind==2 else (1.94 if kind==6 else 1.28))
 				for side: float in [-1.,1.]:
 					opening(side*w*.327,fy,front,kind==0 and side<0,1.29 if kind!=1 else .92)
-			if kind in [2,4,7] and level==1: gallery(w,z,fy)
+			if has_gallery: gallery(w,z,fy)
 		if kind==0:
 			var tank := CylinderMesh.new()
 			tank.top_radius=.31

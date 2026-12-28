@@ -51,6 +51,9 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 	var stems := SurfaceTool.new()
 	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var poses: Array[Transform3D] = []
+	var blade_width := _leaf().get_aabb().size.x
+	var foliage := RandomNumberGenerator.new()
+	foliage.seed = key ^ 0x495659
 	var shades := PackedColorArray()
 	var edge := overhang + 0.045
 	var top := height + (0.16 if roof.y > 0.0 else 0.035)
@@ -79,7 +82,7 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 			var a := path[seg-1]
 			var b := path[seg]
 			var hanging := seg >= path.size() - 2
-			var steps := ceili(a.distance_to(b) / rng.randf_range(0.075,0.11))
+			var steps := ceili(a.distance_to(b) / rng.randf_range(0.048,0.074))
 			var face := Basis.IDENTITY if hanging else Basis(Vector3.RIGHT, atan2(b.z - a.z, b.y - a.y) - PI)
 			for j in range(1, steps + 1):
 				var t := float(j) / steps
@@ -90,21 +93,24 @@ static func grow(parent: Node3D, frame: Transform3D, width: float, height: float
 				if hanging:
 					var f := smoothstep(0.25, 1.4, d)
 					p.z = maxf(0.022, p.z + f * (0.09 * drift.get_noise_2d(phase + 2.0, d) - overhang * 0.76))
-				var strip := Vector3(0.007,0,0)
+				var strip := Vector3(0.004,0,0)
 				for v: Vector3 in [prev-strip,p-strip,p+strip,prev-strip,p+strip,prev+strip]:
 					stems.set_normal(face.z)
 					stems.add_vertex(v)
-				prev = p
 				var tip := smoothstep(0.68, 1.0, d / drop) if hanging else 0.0
-				var count := 2 if rng.randf() < 0.65 - tip * 0.6 else 1
+				var count := 2 if foliage.randf() < 0.88 - tip * 0.75 else 1
+				var side := -1.0 if foliage.randf() < 0.5 else 1.0
 				for k in count:
-					var turn := Basis(Vector3.BACK, rng.randf_range(-1.06, 1.06))
-					var size := rng.randf_range(0.11, 0.183) * (1.0 - 0.34 * tip)
-					var pos := p + face.z * rng.randf_range(0.036, 0.126)
-					pos.x += rng.randf_range(-0.08, 0.08)
+					var turn := Basis(Vector3.BACK, side * foliage.randf_range(0.18, 1.38))
+					# 以米指定展开叶宽，嫩梢渐小，叶柄沿同一藤段错开。
+					var span := foliage.randf_range(0.12, 0.17) if mature and foliage.randf() < 0.6 else foliage.randf_range(0.07, 0.12)
+					var size := lerpf(span, foliage.randf_range(0.04, 0.07), tip) / blade_width
+					var pos := p.lerp(prev, 0.45 * k + foliage.randf_range(0.0, 0.35)) + face.z * 0.008
+					side = -side
 					poses.append(Transform3D((face * turn).scaled(Vector3.ONE * size), pos))
-					var tint := clampf(rng.randf() * 0.8 + tip * 0.22 + patch * 0.19, 0.0, 1.0)
+					var tint := clampf(foliage.randf() * 0.8 + tip * 0.22 + patch * 0.19, 0.0, 1.0)
 					shades.append(Color(0.019,0.078,0.006).lerp(Color(0.23,0.46,0.032), tint * tint))
+				prev = p
 	var bark := StandardMaterial3D.new()
 	bark.albedo_color = Color("59452b")
 	bark.cull_mode = BaseMaterial3D.CULL_DISABLED

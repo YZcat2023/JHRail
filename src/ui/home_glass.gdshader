@@ -66,10 +66,19 @@ vec3 sample_glass(vec2 uv, vec2 px_size) {
 }
 
 void vertex() {
+	vec2 half_size = rect_size * 0.5;
+	vec2 q = VERTEX - half_size;
+	// 与 home_content.gdshader 一致：先做本块绕圆心的局部倾斜（乘 fit 收缩），再交给整组投影。
+	float lcy = cos(yaw);
+	float lsy = sin(yaw);
+	float lcp = cos(pitch);
+	float lsp = sin(pitch);
+	vec3 lv = vec3(q.x * lcy, q.y, -q.x * lsy);
+	vec3 lv2 = vec3(lv.x, lv.y * lcp - lv.z * lsp, lv.y * lsp + lv.z * lcp);
+	float lw = perspective_dist / max(perspective_dist - lv2.z, 1.0);
+	vec2 q_local = lv2.xy * lw * fit;
 	if (group_warp > 0.5) {
-		vec2 half_size = rect_size * 0.5;
-		vec2 q = VERTEX - half_size;
-		vec2 g = tile_origin + half_size - group_center + q;
+		vec2 g = tile_origin + half_size - group_center + q_local;
 		float cy = cos(group_yaw);
 		float sy = sin(group_yaw);
 		float cp = cos(group_pitch);

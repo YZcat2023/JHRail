@@ -6,8 +6,20 @@ static func backdrop() -> ColorRect:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://src/ui/plugin_backdrop.gdshader")
+	mat.set_shader_parameter("has_route_frame", false)
 	panel.material = mat
 	return panel
+
+
+static func set_route_frame(panel: ColorRect, frame: Texture2D) -> void:
+	if panel == null or not is_instance_valid(panel):
+		return
+	var mat := panel.material as ShaderMaterial
+	if mat == null:
+		return
+	if frame != null:
+		mat.set_shader_parameter("route_frame", frame)
+	mat.set_shader_parameter("has_route_frame", frame != null)
 
 static func style(theme: Theme) -> void:
 	for type in ["Button", "MenuButton", "OptionButton", "LineEdit"]:
@@ -17,15 +29,15 @@ static func style(theme: Theme) -> void:
 			var box := theme.get_stylebox(state, type).duplicate() as StyleBoxFlat
 			box.set_corner_radius_all(15)
 			box.set_border_width_all(1)
-			box.bg_color = Color(0.94, 0.99, 1.0, 0.66 if state == "normal" else 0.86)
-			box.border_color = Color(1,1,1,0.44)
+			box.bg_color = Color(0.975, 0.975, 0.995, 0.66 if state == "normal" else 0.82)
+			box.border_color = Color(1.0, 1.0, 1.0, 0.72)
 			if state == "pressed":
-				box.bg_color = Color("#82e1d6")
+				box.bg_color = Color(0.38, 0.40, 0.92, 0.88)
 			if state == "focus":
-				box.border_color = Color("#20b7b0")
+				box.border_color = Color("#777bea")
 				box.draw_center = type == "LineEdit"
 			if state == "disabled":
-				box.bg_color.a = 0.38
+				box.bg_color.a = 0.44
 			theme.set_stylebox(state, type, box)
 
 static func mask() -> Panel:

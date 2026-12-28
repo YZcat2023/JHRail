@@ -101,25 +101,7 @@ func summary() -> String:
 static func single_ss1(train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
 	return Consist.new().set_train_number(train_number).add(PoweredVehicle.ss1_0809())
 
-static func ss1_freight(n_box: int = 2, n_flat: int = 1, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
-	var c := single_ss1(train_number)
-	for i in n_box:
-		c.add(TrailerVehicle.boxcar())
-	for i in n_flat:
-		c.add(TrailerVehicle.flatcar())
-	return c
-
-static func ss1_passenger(n_coach: int = 2, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
-	var c := single_ss1(train_number)
-	for i in n_coach:
-		c.add(TrailerVehicle.passenger_coach())
-	return c
-
-static func by_preset(preset: String, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
-	var key := preset.strip_edges().to_lower()
-	if key == "solo":
-		return single_ss1(train_number)
-	if key == "freight":
-		return ss1_freight(3, 3, train_number)
-	return ss1_passenger(3, train_number)
+## 2026-12-29：客车/敞车/棚车三个车型整体移除，编组预设只剩单机；旧的 --consist 参数名一律回落到单机。
+static func by_preset(_preset: String, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	return single_ss1(train_number)
 

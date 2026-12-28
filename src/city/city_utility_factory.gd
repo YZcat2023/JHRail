@@ -2,7 +2,7 @@ class_name CityUtilityFactory
 extends RefCounted
 ## 2000s–2010s 中国城乡电力与道路照明设施工厂。
 ## 覆盖：混凝土电线杆（双横担、针式绝缘子、柱上变压器、杆挂钠灯）、
-## 2000s–2010s 风格路灯（单臂高压钠灯 / 双挑臂钠灯 / 玉兰灯 / 红灯笼灯）、下垂架空导线。
+## 2000s–2010s 风格路灯（单臂高压钠灯 / 双挑臂钠灯 / 玉兰灯 / 灯笼灯）、下垂架空导线。
 ## 约定：所有几何在传入的 world_xf 局部坐标中构造：+X 沿线路/街道方向，+Y 向上，+Z 垂直街道。
 ## 电线杆与路灯原点位于地面中心；材质统一由 create_materials() 提供。
 
@@ -18,7 +18,7 @@ static func create_materials() -> Dictionary:
 	m["wood"] = _mat("Utility_CrossarmWood", 0.88, 0.0, 0.20, false)
 	m["lamp_sodium"] = _emissive("Utility_LampSodium", Color(0.50, 0.33, 0.15), Color(1.0, 0.43, 0.10), 0.0, 0.30, 0.42)
 	m["lamp_white"] = _emissive("Utility_LampWarmWhite", Color(0.56, 0.55, 0.50), Color(1.0, 0.86, 0.62), 0.0, 0.34, 0.46)
-	m["lamp_red"] = _emissive("Utility_LampRedLantern", Color(0.48, 0.055, 0.035), Color(1.0, 0.07, 0.025), 0.0, 0.44, 0.50)
+	m["lamp_red"] = _emissive("Utility_LampLanternWarm", Color(0.66, 0.58, 0.36), Color(1.0, 0.88, 0.52), 0.0, 0.44, 0.50)
 	return m
 
 static func _mat(nm: String, rough: float, metal: float, spec: float, double_sided: bool) -> StandardMaterial3D:
@@ -474,10 +474,10 @@ static func _build_yulan(batch: CityBatch, mats: Dictionary, xf: Transform3D, se
 	return [{"pos": xf * Vector3(0.0, h + 0.82, 0.0), "color": Color(1.0, 0.86, 0.64), "energy": 1.8, "range": 22.0, "kind": "white"}]
 
 static func _build_lantern(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
-	## 参考图：灯杆顶部为钠灯挑臂，灯杆两侧各竖排三只红灯笼（金色上下口、流苏），左右对称。
+	## 参考图：灯杆顶部为钠灯挑臂，灯杆两侧各竖排三只灯笼（浅黄灯罩、金色上下口、流苏），左右对称。
 	var road := float(opts.get("road_sign", -1.0))
 	var steel: Material = mats["steel"] as Material
-	var red_mat: Material = mats["lamp_red"] as Material
+	var warm_mat: Material = mats["lamp_red"] as Material
 	var palette: Array = [Color(0.34, 0.39, 0.43), Color(0.31, 0.32, 0.33), Color(0.42, 0.43, 0.42)]
 	var col: Color = palette[rng.randi() % palette.size()]
 	var h := 7.15
@@ -509,12 +509,12 @@ static func _build_lantern(batch: CityBatch, mats: Dictionary, xf: Transform3D, 
 				Vector2(0.218, 0.0), Vector2(0.190, 0.095), Vector2(0.105, 0.175), Vector2(0.0, 0.175),
 			]
 			var body_xf := xf * Transform3D(Basis.IDENTITY, Vector3(lx, ly, 0.0))
-			_lathe(batch, "utility_lamp_red", red_mat, body_xf, prof, 10, Color(0.90, 0.075, 0.045), seed + 3.0 + s + float(li) * 0.17, 0.0, 0.0, 0.0, 0.0, false, false)
+			_lathe(batch, "utility_lamp_warm", warm_mat, body_xf, prof, 10, Color(0.96, 0.86, 0.58), seed + 3.0 + s + float(li) * 0.17, 0.0, 0.0, 0.0, 0.0, false, false)
 			for cap_y in [-0.180, 0.180]:
 				var cy: float = float(cap_y)
 				_lathe(batch, "utility_steel", steel, body_xf, [Vector2(0.0, cy - 0.022), Vector2(0.105, cy - 0.022), Vector2(0.105, cy + 0.022), Vector2(0.0, cy + 0.022)], 8, Color(0.66, 0.50, 0.18), seed + 3.3 + s + cy + float(li) * 0.1, 0.20, 0.22, 0.2, 0.0, true, true)
-			_tube(batch, "utility_wire", mats["wire"] as Material, xf, Vector3(lx, ly - 0.19, 0.0), Vector3(lx, ly - 0.43, 0.0), 0.013, 0.008, Color(0.58, 0.12, 0.045), seed + 3.6 + s + float(li) * 0.2, 5, 0.2, 0.0, 0.2, 0.0)
-		lights.append({"pos": xf * Vector3(lx, 5.70, 0.0), "color": Color(1.0, 0.15, 0.055), "energy": 0.95, "range": 11.5, "kind": "red"})
+			_tube(batch, "utility_wire", mats["wire"] as Material, xf, Vector3(lx, ly - 0.19, 0.0), Vector3(lx, ly - 0.43, 0.0), 0.013, 0.008, Color(0.74, 0.56, 0.24), seed + 3.6 + s + float(li) * 0.2, 5, 0.2, 0.0, 0.2, 0.0)
+		lights.append({"pos": xf * Vector3(lx, 5.70, 0.0), "color": Color(1.0, 0.88, 0.56), "energy": 1.05, "range": 12.0, "kind": "warm"})
 	stats["lamps"] = int(stats.get("lamps", 0)) + 1
 	stats["lamps_sodium"] = int(stats.get("lamps_sodium", 0)) + 1
 	stats["lamps_lantern"] = int(stats.get("lamps_lantern", 0)) + 1

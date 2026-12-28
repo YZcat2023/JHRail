@@ -55,7 +55,36 @@ func _build_ui() -> void:
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Segoe UI"])
 	theme.default_font = font
-	theme.default_font_size = 13
+	theme.default_font_size = 16
+	# 输入类控件统一成圆角浅色块：不再吃默认深灰主题。
+	var field := StyleBoxFlat.new()
+	field.bg_color = Color(1.0, 1.0, 1.0, 0.92)
+	field.set_corner_radius_all(10)
+	field.set_border_width_all(0)
+	field.content_margin_left = 12.0
+	field.content_margin_right = 12.0
+	field.content_margin_top = 8.0
+	field.content_margin_bottom = 8.0
+	var field_focus := field.duplicate() as StyleBoxFlat
+	field_focus.bg_color = Color(0.95, 0.95, 1.0, 0.98)
+	for cls in ["LineEdit", "TextEdit"]:
+		theme.set_stylebox("normal", cls, field)
+		theme.set_stylebox("read_only", cls, field)
+		theme.set_stylebox("focus", cls, field_focus)
+		theme.set_color("font_color", cls, Color(0.09, 0.15, 0.22))
+		theme.set_color("font_placeholder_color", cls, Color(0.56, 0.63, 0.69))
+		theme.set_color("font_readonly_color", cls, Color(0.45, 0.52, 0.58))
+		theme.set_color("caret_color", cls, Color(0.36, 0.40, 0.82))
+		theme.set_color("selection_color", cls, Color(0.72, 0.76, 1.0, 0.55))
+		theme.set_font_size("font_size", cls, 16)
+	for cls2 in ["OptionButton", "MenuButton"]:
+		theme.set_stylebox("normal", cls2, field)
+		theme.set_stylebox("hover", cls2, field_focus)
+		theme.set_stylebox("pressed", cls2, field_focus)
+		theme.set_stylebox("focus", cls2, field_focus)
+		theme.set_color("font_color", cls2, Color(0.09, 0.15, 0.22))
+		theme.set_color("font_hover_color", cls2, Color(0.05, 0.10, 0.18))
+		theme.set_font_size("font_size", cls2, 16)
 	root = PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.965, 0.980, 0.988, 1.0)
@@ -75,7 +104,7 @@ func _build_ui() -> void:
 	root.add_child(v)
 	title_label = _label("新建插件", 20, Color(0.08, 0.20, 0.26))
 	v.add_child(title_label)
-	v.add_child(_label("插件会写入 user://plugins，不会改动项目内置插件。", 11, Color(0.44, 0.56, 0.62)))
+	v.add_child(_label("插件会写入 user://plugins，不会改动项目内置插件。", 14, Color(0.44, 0.56, 0.62)))
 	v.add_child(_sep())
 
 	v.add_child(_caption("名称"))
@@ -142,7 +171,7 @@ func _build_ui() -> void:
 	glb_col.add_theme_constant_override("separation", 2)
 	glb_row.add_child(glb_col)
 	glb_col.add_child(_caption("GLB 模型（新建时必选；编辑时可留空表示不替换）"))
-	glb_value = _label("未选择", 11, Color(0.34, 0.46, 0.52), true)
+	glb_value = _label("未选择", 14, Color(0.34, 0.46, 0.52), true)
 	glb_col.add_child(glb_value)
 	var glb_btn := _action("选择 GLB…")
 	glb_btn.pressed.connect(_pick_glb)
@@ -155,7 +184,7 @@ func _build_ui() -> void:
 	cover_col.add_theme_constant_override("separation", 2)
 	cover_row.add_child(cover_col)
 	cover_col.add_child(_caption("封面图片（可选；不给就用静态 3D 快照）"))
-	cover_value = _label("未选择", 11, Color(0.34, 0.46, 0.52), true)
+	cover_value = _label("未选择", 14, Color(0.34, 0.46, 0.52), true)
 	cover_col.add_child(cover_value)
 	var cover_btn := _action("选择图片…")
 	cover_btn.pressed.connect(_pick_cover)
@@ -168,7 +197,7 @@ func _build_ui() -> void:
 	scale_edit.custom_minimum_size = Vector2(90, 32)
 	scale_row.add_child(scale_edit)
 
-	hint_label = _label("", 11, Color(0.72, 0.24, 0.20), true)
+	hint_label = _label("", 14, Color(0.72, 0.24, 0.20), true)
 	hint_label.custom_minimum_size = Vector2(0, 16)
 	v.add_child(hint_label)
 	var spacer := Control.new()
@@ -214,7 +243,7 @@ func _label(text: String, size: int, color: Color, wrap: bool = false) -> Label:
 
 
 func _caption(text: String) -> Label:
-	return _label(text, 11, Color(0.40, 0.53, 0.60))
+	return _label(text, 17, Color(0.40, 0.53, 0.60))
 
 
 func _sep() -> Control:
@@ -227,25 +256,27 @@ func _sep() -> Control:
 func _edit(placeholder: String) -> LineEdit:
 	var e := LineEdit.new()
 	e.placeholder_text = placeholder
-	e.custom_minimum_size = Vector2(0, 32)
+	e.custom_minimum_size = Vector2(0, 40)
 	return e
 
 
 func _action(text: String, primary: bool = false) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(96, 34)
+	b.custom_minimum_size = Vector2(104, 40)
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var sb := StyleBoxFlat.new()
-	sb.set_corner_radius_all(8)
+	sb.set_corner_radius_all(10)
 	if primary:
 		sb.bg_color = Color(0.10, 0.46, 0.58, 1.0)
 		sb.border_color = Color(0.08, 0.38, 0.50, 1.0)
 		b.add_theme_color_override("font_color", Color(0.96, 1.0, 1.0))
+		b.add_theme_font_size_override("font_size", 16)
 	else:
 		sb.bg_color = Color(0.90, 0.94, 0.96, 1.0)
 		sb.border_color = Color(0.76, 0.85, 0.89, 1.0)
 		b.add_theme_color_override("font_color", Color(0.10, 0.22, 0.28))
+		b.add_theme_font_size_override("font_size", 16)
 	sb.set_border_width_all(1)
 	b.add_theme_stylebox_override("normal", sb)
 	var hover := sb.duplicate() as StyleBoxFlat

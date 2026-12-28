@@ -9,18 +9,5 @@ func _init() -> void:
 	kind = "trailer"
 	braked = true
 
-static func _from_plugin(vehicle_id: String) -> TrailerVehicle:
-	var built := VehicleRegistry.build(vehicle_id)
-	if built is TrailerVehicle:
-		return built as TrailerVehicle
-	push_warning("[VehicleRegistry] 无法构造 %s，使用空白拖车" % vehicle_id)
-	return TrailerVehicle.new()
-
-static func boxcar() -> TrailerVehicle:
-	return _from_plugin("boxcar")
-
-static func flatcar() -> TrailerVehicle:
-	return _from_plugin("flatcar")
-
-static func passenger_coach() -> TrailerVehicle:
-	return _from_plugin("coach_25g")
+## 2026-12-29：P64 棚车 / C64 敞车 / 25G 客车三个车型已整体移除，不再有内置拖车工厂。
+## 拖车仍走 plugins/vehicles/<id>/manifest.json，用户装车辆插件后由 VehicleRegistry 构造。

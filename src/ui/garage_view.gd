@@ -17,6 +17,16 @@ var zoom := 1.0
 var _lengths := Vector3.ZERO
 var _inset := Vector2.ZERO
 var _parked := {}
+## 车库内的自由视角（空白处连点 4 下）：可以到处看，但不出库房。
+const FREE_MIN := Vector3(-21.2, 0.35, -41.0)
+const FREE_MAX := Vector3(21.2, 7.3, 41.0)
+const FREE_STEP := 1.6
+var free_view := false
+## 调试：五连击固定在白天/夜里后，不再被系统时间覆盖。
+var _debug_hour := -1
+var free_pos := Vector3.ZERO
+var _clicks: Array[int] = []
+var _moved := false
 
 func setup(catalog: Array[VehicleSpec]) -> void:
 	name = "GarageView"
@@ -116,13 +126,55 @@ func set_inset(left: float, bottom: float) -> void:
 	_frame()
 
 func reset_view() -> void:
+	free_view = false
+	_clicks.clear()
 	yaw = START_YAW
 	pitch = START_PITCH
 	zoom = 1.0
 	_frame()
 
+## 空白处连点 4 下：在车库内切自由视角（再连点 4 下退出）；自由视角只在库房里活动。
+func _register_click() -> void:
+	var now := Time.get_ticks_msec()
+	if _clicks.is_empty() or now - _clicks[_clicks.size() - 1] > 800:
+		_clicks.clear()
+	_clicks.append(now)
+	if _clicks.size() < 4:
+		return
+	if _clicks.size() == 4:
+		# 第 4 下：进出车库内的自由视角。
+		if free_view:
+			free_view = false
+		else:
+			free_view = true
+			free_pos = camera.position.clamp(FREE_MIN, FREE_MAX)
+		_frame()
+		return
+	# 第 5 下：调试用，切车库白天 / 夜里（不再跟随系统时间）。
+	_clicks.clear()
+	_toggle_day()
+
+func _toggle_day() -> void:
+	var hour := 2 if hall._hour >= 6 and hall._hour < 18 else 12
+	_debug_hour = hour
+	hall.set_hour(hour)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _free_dir() -> Vector3:
+	return Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+
+func _free_frame() -> void:
+	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
+	camera.position = free_pos
+	camera.look_at(free_pos + _free_dir(), Vector3.UP)
+	camera.set_perspective(58.0, camera.near, camera.far)
+
+
 func _frame() -> void:
 	if size.x < 2.0 or size.y < 2.0:
+		return
+	if free_view:
+		_free_frame()
 		return
 	var aim := bounds.get_center()
 	var direction := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
@@ -146,6 +198,7 @@ func _frame() -> void:
 			var point := inv * bounds.get_endpoint(i)
 			var uv := Vector2(point.x, point.y) / maxf(-point.z, 0.1)
 			projected = Rect2(uv, Vector2.ZERO) if i == 0 else projected.expand(uv)
+		# 取景留白别留太多：宽屏下竖直项会把焦距推到 80° 以上，广角一大，车就显得又矮又偏。
 		half_height = maxf(projected.size.x / (aspect * (1.0 - left) * 0.81),
 				projected.size.y / ((1.0 - bottom) * 0.63)) * 0.5 / zoom
 		if step < 4:
@@ -153,25 +206,52 @@ func _frame() -> void:
 			var max_x := maxf(absf(projected.position.x), absf(projected.end.x))
 			camera.rotate_y(-error.x / (1.0 + max_x * max_x * 0.65))
 			camera.rotate_object_local(Vector3.RIGHT, atan(error.y) * 0.84)
-	camera.set_perspective(clampf(rad_to_deg(2.0 * atan(half_height)), 6.0, 146.0), camera.near, camera.far)
+	# 宽屏下焦距别超过 66°：再宽就是鱼眼，车会看成斜躺的；方屏（1:1 视口）塞不下长车，按比例放宽。
+	var max_fov := clampf(66.0 + (1.78 - aspect) * 120.0, 66.0, 146.0)
+	camera.set_perspective(clampf(rad_to_deg(2.0 * atan(half_height)), 6.0, max_fov), camera.near, camera.far)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-		yaw = wrapf(yaw + event.relative.x * TAU / size.x, -PI, PI)
-		pitch = clampf(pitch + event.relative.y * 1.2 / size.y, -0.05, 0.37)
-	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
-			reset_view()
+		if event.relative.length() > 3.0:
+			_moved = true
+		if free_view:
+			yaw = wrapf(yaw + event.relative.x * 0.0065, -PI, PI)
+			pitch = clampf(pitch - event.relative.y * 0.0065, -1.25, 1.25)
+		else:
+			yaw = wrapf(yaw + event.relative.x * TAU / size.x, -PI, PI)
+			pitch = clampf(pitch + event.relative.y * 1.2 / size.y, -0.05, 0.37)
+	elif event is InputEventMouseButton:
+		if not event.pressed:
+			# 松开时位移很小才算一次“敲击”，拖拽不计数。
+			if event.button_index == MOUSE_BUTTON_LEFT and not _moved:
+				_register_click()
+			_moved = false
+			accept_event()
+			return
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.double_click:
+				_clicks.clear()
+				reset_view()
+				accept_event()
+				return
+			_moved = false
 			accept_event()
 			return
 		if event.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			return
 		var steps := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
-		zoom = clampf(zoom * pow(1.13, steps * event.factor), 0.68, 2.8)
+		if free_view:
+			free_pos += _free_dir() * steps * event.factor * FREE_STEP
+		else:
+			zoom = clampf(zoom * pow(1.13, steps * event.factor), 0.80, 2.8)
 	elif event is InputEventMagnifyGesture:
-		zoom = clampf(zoom * event.factor, 0.68, 2.8)
+		if free_view:
+			free_pos += _free_dir() * (event.factor - 1.0) * 3.0
+		else:
+			zoom = clampf(zoom * event.factor, 0.80, 2.8)
 	else:
 		return
 	_frame()
+	accept_event()
 	accept_event()

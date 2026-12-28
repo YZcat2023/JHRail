@@ -16,10 +16,19 @@ uniform float group_dist = 1000.0;
 uniform float group_fit = 1.0;
 
 void vertex() {
+	vec2 center = rect_size * 0.5;
+	vec2 q = VERTEX - center;
+	// 本块自身的摆动：绕圆心倾斜并按 fit 收缩，之后才并进整组平面。
+	float lcy = cos(yaw);
+	float lsy = sin(yaw);
+	float lcp = cos(pitch);
+	float lsp = sin(pitch);
+	vec3 lv = vec3(q.x * lcy, q.y, -q.x * lsy);
+	vec3 lv2 = vec3(lv.x, lv.y * lcp - lv.z * lsp, lv.y * lsp + lv.z * lcp);
+	float lw = perspective_dist / max(perspective_dist - lv2.z, 1.0);
+	vec2 q_local = lv2.xy * lw * fit;
 	if (group_warp > 0.5) {
-		vec2 center = rect_size * 0.5;
-		vec2 q = VERTEX - center;
-		vec2 g = tile_origin + center - group_center + q;
+		vec2 g = tile_origin + center - group_center + q_local;
 		float cy = cos(group_yaw);
 		float sy = sin(group_yaw);
 		float cp = cos(group_pitch);
@@ -30,16 +39,7 @@ void vertex() {
 		vec2 projected = group_center + v2.xy * w * group_fit;
 		VERTEX = projected - tile_origin;
 	} else {
-		vec2 center = rect_size * 0.5;
-		vec2 p = VERTEX - center;
-		float cy = cos(yaw);
-		float sy = sin(yaw);
-		float cp = cos(pitch);
-		float sp = sin(pitch);
-		vec3 v = vec3(p.x * cy, p.y, -p.x * sy);
-		vec3 v2 = vec3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
-		float w = perspective_dist / max(perspective_dist - v2.z, 1.0);
-		VERTEX = center + v2.xy * w * fit;
+		VERTEX = center + q_local;
 	}
 }
 

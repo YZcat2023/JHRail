@@ -149,6 +149,8 @@ static var _surface_wet_mats: Array[ShaderMaterial] = []
 
 # Retain dry values once so repeated updates do not compound the tint.
 static var _wet_surfaces: Dictionary = {}
+## 雨天镜面高光强度（相对旧值）：1/3。
+const WET_HIGHLIGHT_SCALE := 1.0 / 3.0
 
 static func _wet_surface(mat: Material, porous: bool = false) -> Material:
 	if mat is StandardMaterial3D and mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not mat.emission_enabled and not _wet_surfaces.has(mat):
@@ -166,8 +168,11 @@ static func update_wet_surfaces(w: float) -> void:
 			continue
 		dry[4] = w
 		mat.albedo_color = wet_color(dry[0], w, 0.24 if dry[3] else 0.095)
-		mat.roughness = lerpf(dry[1], minf(dry[1], 0.49 if dry[3] else 0.18), w)
-		mat.metallic_specular = lerpf(dry[2], maxf(dry[2], 0.52), w)
+		# 2026-12-27 用户要求：雨天高光压到原来的 1/3，只把「变亮变滑」的那部分按 1/3 权重混入，
+		# 表面变深（albedo）仍按原雨量走，避免雨天整体变灰。
+		var gloss_w := w * WET_HIGHLIGHT_SCALE
+		mat.roughness = lerpf(dry[1], minf(dry[1], 0.49 if dry[3] else 0.18), gloss_w)
+		mat.metallic_specular = lerpf(dry[2], maxf(dry[2], 0.52), gloss_w)
 
 static func register_snow_material(sm: ShaderMaterial) -> void:
 	if sm == null:

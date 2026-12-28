@@ -157,7 +157,7 @@ func _hanging_lamps() -> void:
 		for z in range(-36, 37, 6):
 			var mount := Transform3D(Basis(Vector3.BACK, tilt), Vector3(x, PIVOT_Y, z))
 			mounts.append(mount)
-			# 中间工位每盏独立投光，侧线合并照明区；只让主车附近两盏投射阴影。
+			# 中间工位每盏独立投光，侧线合并照明区。
 			if abs(x) == 5 or z % 12 == 0:
 				var light := SpotLight3D.new()
 				_lamps.add_child(light)
@@ -169,7 +169,10 @@ func _hanging_lamps() -> void:
 				light.light_color = Color("fff0d6")
 				light.light_energy = 6.0
 				light.light_volumetric_fog_energy = 7.0
-				light.shadow_enabled = abs(x) == 5 and z == 0
+				# 车体要有落地阴影：中间工位整排灯 + 两侧工位各一盏都投影（2048 图集够用）。
+				light.shadow_enabled = (abs(x) == 5 and z % 12 == 0) or (abs(x) == 15 and z == 0)
+				light.shadow_bias = 0.06
+				light.shadow_normal_bias = 1.4
 	for part in [[0.033, 0.033, 0.48, 11.82, enamel], [0.155, 0.155, 0.25, 11.52, enamel],
 			[0.175, 0.48, 0.30, 11.26, enamel], [0.50, 0.50, 0.072, 11.09, rim],
 			[0.46, 0.43, 0.065, 11.05, _bulbs]]:
@@ -299,7 +302,7 @@ func _lighting() -> void:
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_max_distance = 70.0
 	_sun.directional_shadow_pancake_size = 50.0
-	_sun.light_angular_distance = 0.35
+	_sun.light_angular_distance = 0.22
 	_sun.light_volumetric_fog_energy = 2.0
 	add_child(_sun)
 	_fill.rotation_degrees = Vector3(-38, -46, 0)
@@ -317,7 +320,8 @@ func set_hour(hour: int) -> bool:
 	var day := hour >= 6 and hour < 18
 	var noon := sin((hour - 6) * PI / 12.0)
 	_sun.visible = day
-	_sun.rotation_degrees = Vector3(-13.0 - noon * 11.0, -90.0 + (hour - 12) * 4.5, 0.0)
+	# 太阳别压得太低：贴近水平时车体阴影会甩到画面外，库内看着像没有影子。
+	_sun.rotation_degrees = Vector3(-34.0 - noon * 14.0, -90.0 + (hour - 12) * 4.5, 0.0)
 	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), clampf(noon, 0, 1))
 	_sun.light_energy = 1.7 + noon * 1.4
 	_fill.light_energy = 0.27 if day else 0.17

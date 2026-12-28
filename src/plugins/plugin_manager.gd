@@ -321,6 +321,33 @@ func set_enabled(id: String, want: bool) -> bool:
 	changed.emit()
 	return true
 
+## 只登记启用状态并写盘，不启停任何插件：关闭插件管理器后不立刻联动，
+## 下次启动时 apply_saved_state() 一次性生效，避免运行时卡顿。
+func stage_enabled(id: String, want: bool) -> bool:
+	if not plugins.has(id):
+		return false
+	if want and not bool(plugins[id]["valid"]):
+		return false
+	var targets: Array = [id]
+	if not want:
+		var grew := true
+		while grew:
+			grew = false
+			for other_id in plugins.keys():
+				if targets.has(other_id):
+					continue
+				for dep in plugins[other_id]["dependencies"]:
+					if targets.has(dep):
+						targets.append(String(other_id))
+						grew = true
+						break
+	for pid in targets:
+		if plugins.has(pid):
+			plugins[pid]["enabled"] = want
+	_save_state()
+	return true
+
+
 func reload() -> void:
 	scan()
 	resolve()
@@ -343,16 +370,50 @@ func get_plugin_list() -> Array:
 	return out
 
 func _public_record(id: String, r: Dictionary) -> Dictionary:
+	var manifest: Dictionary = r["manifest"] if r["manifest"] is Dictionary else {}
 	return {
 		"id": id, "name": String(r["name"]), "version": String(r["version"]),
 		"description": String(r["description"]), "author": String(r["author"]),
 		"dependencies": (r["dependencies"] as Array).duplicate(), "enabled": bool(r["enabled"]),
 		"valid": bool(r["valid"]), "errors": (r["errors"] as Array).duplicate(),
 		"default_enabled": bool(r["default_enabled"]), "dir": String(r["dir"]),
-		"surface_group": String((r["manifest"] as Dictionary).get("surface_group", "")),
-		"pbr_level": (r["manifest"] as Dictionary).get("pbr_level", null),
-		"normal_profile": String((r["manifest"] as Dictionary).get("normal_profile", "")),
+		"source": "用户安装" if String(r["dir"]).begins_with("user://") else "项目内置",
+		"entry": String(manifest.get("entry", "plugin.gd")),
+		"thumbnail": String(manifest.get("thumbnail", "")),
+		"preview_prop": String(manifest.get("preview_prop", "")),
+		"category": String(manifest.get("category", "")),
+		"tags": (manifest.get("tags", []) as Array).duplicate() if manifest.get("tags", []) is Array else [],
+		"surface_group": String(manifest.get("surface_group", "")),
+		"pbr_level": manifest.get("pbr_level", null),
+		"normal_profile": String(manifest.get("normal_profile", "")),
 	}
+
+func get_preview_prop_ids(plugin_id: String) -> Array:
+	var out: Array = []
+	if api == null or api.scenery == null:
+		return out
+	var catalog: Dictionary = api.scenery.catalog
+	for prop_id in catalog.keys():
+		var def: Dictionary = catalog[prop_id]
+		if String(def.get("plugin_id", "")) == plugin_id and def.get("builder", null) is Callable:
+			out.append(String(prop_id))
+	out.sort()
+	return out
+
+
+func get_preview_prop_def(plugin_id: String, preferred: String = "") -> Dictionary:
+	if api == null or api.scenery == null:
+		return {}
+	var catalog: Dictionary = api.scenery.catalog
+	if preferred != "" and catalog.has(preferred):
+		var preferred_def: Dictionary = catalog[preferred]
+		if String(preferred_def.get("plugin_id", "")) == plugin_id:
+			return preferred_def.duplicate(false)
+	for prop_id in get_preview_prop_ids(plugin_id):
+		if catalog.has(prop_id):
+			return (catalog[prop_id] as Dictionary).duplicate(false)
+	return {}
+
 
 func enabled_count() -> int:
 	var n := 0

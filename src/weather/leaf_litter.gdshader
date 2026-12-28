@@ -6,13 +6,19 @@ uniform vec2 wind_path[65];
 uniform vec2 partial_wind;
 uniform float tick_age;
 uniform float leaf_clock;
+uniform int leaf_form = 1; // tint family follows the originating deciduous species.
 uniform float season_autumn : hint_range(0.0, 1.0) = 0.0;
 uniform float litter_opacity : hint_range(0.0, 1.0) = 1.0;
 uniform vec3 wind_direction = vec3(1.0, 0.0, 0.3);
 uniform float wind_strength : hint_range(0.0, 1.0, 0.01) = 0.06;
+
 uniform float wind_speed : hint_range(0.0, 10.0, 0.01) = 0.85;
 
+// 4×2 叶片图集：明暗及叶脉、枯斑、残绿分布、轮廓。按数据读取，不做 sRGB 转换。
+uniform sampler2D leaf_atlas : filter_linear_mipmap, repeat_disable;
+
 varying float v_alpha;
+varying float v_green;
 varying vec3 v_tint;
 
 void vertex() {
@@ -33,6 +39,13 @@ void vertex() {
 	float ax = sin(spin * 0.7 + r1 * 6.2831) * 0.92 * flying;
 	float az = cos(spin * 0.9 + r3 * 6.2831) * 0.81 * flying;
 	vec3 v = VERTEX;
+	// 仅取实例常量，翻卷或风向变化时不换叶形、颜色。
+	float tile = floor(clamp(r1, 0.0, 0.9999) * 8.0);
+	vec2 uv = UV;
+	if (r1 > 0.5) { uv.x = 1.0 - uv.x; }
+	UV = (uv + vec2(mod(tile, 4.0), floor(tile / 4.0))) * vec2(0.25, 0.5);
+	v.y *= mix(0.66, 0.81, r3);
+	v.x *= mix(0.81, 1.0, r0);
 	float cy = cos(ay);
 	float sy = sin(ay);
 	float cx = cos(ax);
@@ -59,25 +72,25 @@ void vertex() {
 
 	float fade = smoothstep(0.0, 0.10, cyc) * (1.0 - smoothstep(0.82, 1.0, cyc));
 	v_alpha = season_autumn * litter_opacity * mix(1.0, fade, flying);
-	v_tint = mix(vec3(0.78, 0.50, 0.13), vec3(0.56, 0.33, 0.12), r0);
-	v_tint = mix(v_tint, vec3(0.86, 0.64, 0.20), 0.45 * r1);
+	float hue = fract(5.0 * r0 + 3.0 * r3 + float(leaf_form) * 0.31);
+	v_tint = mix(vec3(0.20, 0.085, 0.034), vec3(0.51, 0.19, 0.045), smoothstep(0.0, 0.31, hue));
+	v_tint = mix(v_tint, vec3(0.93, 0.43, 0.045), smoothstep(0.31, 0.62, hue));
+	v_tint = mix(v_tint, vec3(0.96, 0.76, 0.16), smoothstep(0.62, 1.0, hue));
+	v_tint = mix(v_tint, vec3(0.52, 0.37, 0.22), 0.86 * smoothstep(0.72, 1.0, r0));
+	v_green = smoothstep(0.82, 0.96, fract(r0 * 9.0 + r1 * 11.0));
 }
 
 void fragment() {
-	// 程序化叶片轮廓（UV: 0,0 叶柄 → 1,1 叶尖）：避免方形卡片浮在草地上。
-	vec2 lp = UV * 2.0 - 1.0;
-	float along = clamp(UV.y, 0.0, 1.0);
-	float half_w = 0.46 * pow(max(sin(along * 3.14159265), 0.0001), 0.72);
-	float edge = abs(lp.x) - half_w;
-	float leaf_mask = 1.0 - smoothstep(-0.06, 0.025, edge);
-	float alpha = v_alpha * leaf_mask;
+	// 最小保留每格 8×8，避免远处混入相邻叶形。
+	vec2 pixels = UV * vec2(textureSize(leaf_atlas, 0));
+	float footprint = max(length(dFdx(pixels)), length(dFdy(pixels)));
+	vec4 leaf = textureLod(leaf_atlas, UV, clamp(log2(max(1.0, footprint)), 0.0, 5.0));
+	float alpha = v_alpha * leaf.a;
 	if (alpha < 0.015) {
 		discard;
 	}
-	float mid_vein = 1.0 - smoothstep(0.0, 0.055, abs(lp.x));
-	float ribs = 0.5 + 0.5 * cos((along * 6.5 - abs(lp.x) * 3.2) * 6.2831853);
-	float vein = clamp(mid_vein * 0.55 + ribs * 0.25 * smoothstep(0.05, 0.35, abs(lp.x)), 0.0, 1.0);
-	ALBEDO = v_tint * (0.86 + 0.22 * (1.0 - along)) * (1.0 - 0.22 * vein);
+	vec3 tint = mix(v_tint, vec3(0.32, 0.44, 0.075), v_green * leaf.b * 0.85);
+	ALBEDO = tint * leaf.r * mix(vec3(1.0), vec3(0.68, 0.38, 0.28), leaf.g);
 	ALPHA = alpha;
 	ROUGHNESS = 0.86;
 	SPECULAR = 0.18;
@@ -85,3 +98,8 @@ void fragment() {
 		NORMAL = -NORMAL;
 	}
 }
+
+
+
+
+

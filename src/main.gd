@@ -314,6 +314,9 @@ func _apply_start_environment() -> void:
 		return
 	if not args.has("time"):
 		weather_model.set_time(7.833333)
+	# 默认秋季：9 月，不是冬天（用户 2026-12-29 要求）；命令行 --month 可覆盖。
+	if not args.has("month"):
+		weather_model.set_month(9)
 	if not args.has("weather"):
 		weather_model.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
 		weather_model.set_manual("cloud", 0.31)

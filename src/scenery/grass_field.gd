@@ -624,6 +624,16 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 	_apply_look()
 	_refresh_grass_visibility()
 
+## 秋冬倒伏程度：冬天最明显，秋天次之，春夏不倒伏。
+func _lodge_value() -> float:
+	match _season:
+		3:
+			return 0.62
+		2:
+			return 0.30
+		_:
+			return 0.0
+
 ## 积雪覆盖度 >30% 时草不再生成（整层让位给雪面）。
 func snow_buried() -> bool:
 	return _snow_ground > SNOW_BURY_COVER
@@ -740,6 +750,7 @@ func _push_snow_uniforms() -> void:
 			any_missing = true
 			continue
 		mat.set_shader_parameter(&"snow_cover", _snow_cover)
+		mat.set_shader_parameter(&"lodge", _lodge_value())
 		mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
 		mat.set_shader_parameter(&"slope_mask", _slope_tex)
 		mat.set_shader_parameter(&"slope_mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))

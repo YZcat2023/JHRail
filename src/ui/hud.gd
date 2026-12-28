@@ -15,6 +15,7 @@ signal touch_drive_toggled(enabled: bool)
 signal theme_refreshed
 signal home_page_requested(page_id: String)
 signal plugin_window_requested
+signal pause_toggle_requested
 
 const PAGE_ORDER := ["routes", "vehicles", "diagram"]
 const PAGE_META := {
@@ -130,6 +131,8 @@ var _rebuilding := false
 var toast_panel: JHRailHomeWidgets.GlassPanel
 var toast_label: Label
 var _toast_time := 0.0
+var pause_button: JHRailHomeWidgets.GlassButton
+var _paused := false
 
 class IndustrialPanel extends PanelContainer:
 	var theme_ref: JHRailMillenniumTheme
@@ -199,6 +202,7 @@ func attach_key_bindings(bindings: JHRailKeyBindings) -> void:
 func _on_key_bindings_changed() -> void:
 	_refresh_weather_key_hint()
 	_refresh_menu_labels()
+	set_paused(_paused)
 
 func _refresh_weather_key_hint() -> void:
 	if weather_panel == null:
@@ -253,8 +257,8 @@ func _input(event: InputEvent) -> void:
 		else:
 			open_settings_page("diagram")
 		get_viewport().set_input_as_handled()
-	elif ke.keycode == KEY_P:
-		toggle_plugin_panel()
+	elif key_bindings.matches_event(ke, "pause"):
+		pause_toggle_requested.emit()
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
@@ -684,7 +688,7 @@ func _build_hud() -> void:
 	unit_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	s_main.add_child(unit_box)
 	unit_box.add_child(_make_label("km/h", 15, "text_muted", "mono"))
-	unit_box.add_child(_make_label("韶山1型", 11, "text_muted"))
+	unit_box.add_child(_make_label("韶山一型", 11, "text_muted"))
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -829,6 +833,7 @@ func _build_hud_menu() -> void:
 
 	_add_menu_item(menu_v, "control_center", "控制中心", "gear", true)
 	_add_menu_item(menu_v, "weather_panel", "环境调节", "env", false)
+	_add_menu_item(menu_v, "pause", "暂停", "pause", false)
 	_add_menu_item(menu_v, "shortcuts", "快捷键设置", "menu", false)
 	_add_menu_item(menu_v, "home", "返回首页   F8", "home", false)
 	_refresh_menu_labels()
@@ -852,6 +857,10 @@ func _refresh_menu_labels() -> void:
 		(_menu_buttons["control_center"] as JHRailHomeWidgets.GlassButton).set_label_text("控制中心   " + bk.key_name("control_center"))
 	if _menu_buttons.has("weather_panel"):
 		(_menu_buttons["weather_panel"] as JHRailHomeWidgets.GlassButton).set_label_text("环境调节   " + bk.key_name("weather_panel"))
+	if _menu_buttons.has("pause"):
+		var pb := _menu_buttons["pause"] as JHRailHomeWidgets.GlassButton
+		pb.set_label_text(("继续运行   " if _paused else "暂停   ") + bk.key_name("pause"))
+		pb.icon_view.set_icon("play" if _paused else "pause", 19.0, Color(0.94, 0.96, 0.99, 0.94), 2.0)
 
 func is_menu_open() -> bool:
 	return _menu_open
@@ -883,6 +892,8 @@ func _on_menu_item_pressed(id: String) -> void:
 			open_settings_page(current_page)
 		"weather_panel":
 			toggle_weather_panel()
+		"pause":
+			pause_toggle_requested.emit()
 		"shortcuts":
 			home_page_requested.emit("settings")
 		"home":
@@ -1059,6 +1070,13 @@ func update_hud(d: Dictionary) -> void:
 		if signal_panel != null:
 			signal_panel.update_from_snapshot(sig as Dictionary)
 
+func set_paused(v: bool) -> void:
+	_paused = v
+	if pause_button != null:
+		pause_button.label.text = "继续运行" if v else "暂停"
+		pause_button.set_active(v)
+	_refresh_menu_labels()
+
 func _build_toast() -> void:
 	# 与菜单/编辑器同款液态玻璃提示：磨砂 + 圆角，比旧胡桃木金框更轻更小。
 	if _glass_fonts == null:
@@ -1154,6 +1172,11 @@ func _build_overlay() -> void:
 		nav.add_child(b)
 		nav_buttons[id] = b
 	nav.add_spacer(false)
+	pause_button = _glass_button("暂停", 196)
+	pause_button.name = "PauseToggle"
+	pause_button.pressed.connect(func() -> void: pause_toggle_requested.emit())
+	nav.add_child(pause_button)
+	_bind_hover_hint(pause_button, "暂停或继续：冻结列车、时流与天气动画，镜头仍可自由观察")
 	touch_toggle_button = _glass_button("", 196)
 	touch_toggle_button.name = "TouchDriveToggle"
 	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)
@@ -1462,7 +1485,7 @@ func _refresh_consist() -> void:
 		if i > start + 1:
 			pos += " – %02d" % i
 		var mass: float = v.mass_kg + (v.payload_kg if v is TrailerVehicle else 0.0)
-		_line(vehicle_rows, "%s     %s    × %d" % [pos, v.display_name, i - start], 20, true)
+		_line(vehicle_rows, "%s     %s    × %d" % [pos, JHCatalog.vehicle_label_for(v), i - start], 20, true)
 		var role := v.cargo if not v.cargo.is_empty() else v.kind_name()
 		_line(vehicle_rows, "%s    ·    单车 %.1f m    ·    %.1f t    ·    最高 %.0f %s" % [role, v.length_m, mass / 1000.0, v.max_speed_display_value(), v.speed_unit], 17, false, SUBTLE)
 
