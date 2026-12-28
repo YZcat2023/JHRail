@@ -300,9 +300,9 @@ void fragment() {
 	// 夏季活叶：叶身延续到根部，只有上段逐渐转浅绿。
 	bool live_summer = summer_leaf && dry < 0.5;
 	if (live_summer) {
-		tip += vec3(-1.0, 0.22, 0.77) * max(tip.r - tip.b, 0.0) * 0.38;
-		base = tip;
-		tip = mix(tip, vec3(0.20, 0.51, 0.135), mix(0.18, 0.42, hue));
+		float green = tip.g * 0.85 + 0.12;
+		base = green * vec3(mix(0.32, 0.48, stress), 1.0, 0.045);
+		tip = mix(base, vec3(0.34, 0.69, 0.045), mix(0.22, 0.48, hue));
 	}
 	vec3 c = mix(base, tip, smoothstep(live_summer ? 0.42 : 0.0, 0.98, t));
 	float plume = head * smoothstep(head_shape == 3 ? 0.75 : 0.68, head_shape == 3 ? 0.8 : 0.76, UV.y);
