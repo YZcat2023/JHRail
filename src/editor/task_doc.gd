@@ -78,7 +78,7 @@ func reset_template(track_length: float = 1400.0) -> void:
 	]
 	fleet = [
 		{
-			"id": "player", "code": "K559", "role": "player", "consist": "passenger", "direction": 1,
+			"id": "player", "code": Consist.DEFAULT_TRAIN_NUMBER, "role": "player", "consist": "passenger", "direction": 1,
 			"start_s": 0.0, "start_speed_kmh": 0.0, "ai_style": "standard", "speed_margin": 0.95,
 			"brake_margin": "medium", "parked": false,
 		},

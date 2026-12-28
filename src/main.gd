@@ -975,10 +975,6 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	current_route_id = target_id
 	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
 	weather_model.set_calendar(_route_calendar())
-	if was_return or current_route_id == "qingling":
-		current_task_doc = null
-	if current_task_doc != null:
-		current_task_doc.route_id = current_route_id
 	track_seed = seed_value
 	terrain_seed = seed_value + 17
 	var t0 := Time.get_ticks_msec()
@@ -2492,21 +2488,17 @@ func set_current_route_doc(doc: JHRailRouteDoc) -> void:
 		hud.set_route_info(_route_info())
 
 func get_or_create_task_doc() -> JHRailTaskDoc:
-	if current_task_doc != null:
-		if String(current_task_doc.route_id) != current_route_id:
-			current_task_doc.route_id = current_route_id
+	var tasks := preload("res://src/plugins/task_catalog.gd").enabled(plugins)
+	var selected := hud.selected_task_plugin if hud != null else ""
+	if selected.is_empty() and not tasks.is_empty():
+		selected = String(tasks.keys()[0])
+	var source: JHRailTaskDoc = tasks.get(selected)
+	if current_task_doc != null and (source == null or current_task_doc.task_id == source.task_id):
 		return current_task_doc
-	if current_route_id == "qingling":
-		current_task_doc = JHRailTaskDoc.create_for_route(current_route_id, track.length)
-		return current_task_doc
-	if JHRailTaskDoc.has_saved("morning_first"):
-		var saved := JHRailTaskDoc.load_saved("morning_first")
-		if saved != null:
-			current_task_doc = saved
-			if String(current_task_doc.route_id) != current_route_id:
-				current_task_doc.route_id = current_route_id
-			return current_task_doc
-	current_task_doc = JHRailTaskDoc.create_for_route(current_route_id, track.length)
+	if source != null:
+		current_task_doc = source
+	else:
+		current_task_doc = JHRailTaskDoc.new()
 	return current_task_doc
 
 func set_current_task_doc(doc: JHRailTaskDoc) -> void:

@@ -1,0 +1,163 @@
+extends Node
+## 透明正侧视图；同型车辆复用纹理，每帧最多烘一台车。
+signal rendered(key: String)
+const CACHE := "user://vehicle_side_views"
+static var textures := {}
+var _pending := {}
+var _busy := false
+
+static func key_for(v: VehicleSpec) -> String:
+	var source := v.side_view_path if FileAccess.file_exists(v.side_view_path) else v.model_path
+	var stamp := FileAccess.get_modified_time(source) if source != "" and FileAccess.file_exists(source) else 0
+	var version := FileAccess.get_modified_time(v.manifest_path) if FileAccess.file_exists(v.manifest_path) else 0
+	return ("side4|%s|%s|%s|%s|%s|%s" % [v.id, v.manifest_path, source, stamp, version, v.length_m]).md5_text()
+
+static func _read(path: String) -> Image:
+	if path.is_empty():
+		return null
+	if path.begins_with("res://") and ResourceLoader.exists(path, "Texture2D"):
+		var tex := load(path) as Texture2D
+		if tex != null:
+			return tex.get_image()
+	if FileAccess.file_exists(path):
+		var img := Image.new()
+		if img.load(path) == OK:
+			return img
+	return null
+
+static func _crop(img: Image) -> Image:
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed() and img.decompress() != OK:
+		return null
+	var rect := img.get_used_rect()
+	if not rect.has_area():
+		return null
+	var result := img.get_region(rect)
+	if result.get_width() > 640 or result.get_height() > 360:
+		var scale := minf(640.0 / rect.size.x, 360.0 / rect.size.y)
+		result.resize(maxi(1, roundi(rect.size.x * scale)), maxi(1, roundi(rect.size.y * scale)), Image.INTERPOLATE_LANCZOS)
+	return result
+
+func prepare(vehicles: Array) -> void:
+	for v: VehicleSpec in vehicles:
+		var key := key_for(v)
+		if textures.has(key) or _pending.has(key):
+			continue
+		var img := _crop(_read(v.side_view_path))
+		if img == null:
+			img = _crop(_read(CACHE.path_join(key + ".png")))
+		if img != null:
+			textures[key] = ImageTexture.create_from_image(img)
+			rendered.emit(key)
+		elif DisplayServer.get_name() != "headless":
+			_pending[key] = v
+	if not _busy and not _pending.is_empty():
+		_busy = true
+		_drain.call_deferred()
+
+func _drain() -> void:
+	while not _pending.is_empty() and is_inside_tree():
+		var key: String = _pending.keys()[0]
+		var spec: VehicleSpec = _pending[key]
+		var img := await _render(spec)
+		_pending.erase(key)
+		if img == null:
+			push_warning("无法生成车辆侧视图：" + spec.id)
+			continue
+		textures[key] = ImageTexture.create_from_image(img)
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE))
+		if img.save_png(CACHE.path_join(key + ".png")) != OK:
+			push_warning("侧视图缓存写入失败：" + spec.id)
+		rendered.emit(key)
+	_busy = false
+
+func _body(v: VehicleSpec) -> Node3D:
+	var path := v.model_path
+	if path.is_empty():
+		var factory := TrailerVisual.new()
+		var car := factory._build_powered_visual(v) if v.kind == "powered" else factory._build_car(v)
+		factory.free()
+		return car
+	if path.begins_with("res://") and ResourceLoader.exists(path, "PackedScene"):
+		var scene := load(path) as PackedScene
+		return scene.instantiate() as Node3D if scene != null else null
+	if path.get_extension().to_lower() == "glb" and FileAccess.file_exists(path):
+		var gltf := GLTFDocument.new()
+		var state := GLTFState.new()
+		if gltf.append_from_file(path, state) == OK:
+			return gltf.generate_scene(state) as Node3D
+	return null
+
+# 只复制网格，避免激活车辆脚本、相机和声源。
+func _collect(n: Node, parent: Transform3D, stage: Node3D, boxes: Array[AABB], ss1: bool, bogie := false) -> void:
+	var xf := parent
+	bogie = bogie or (ss1 and String(n.name).begins_with("bogey_"))
+	if n is Node3D:
+		if not n.visible:
+			return
+		xf = parent * n.transform
+	if n is MeshInstance3D and n.mesh != null:
+		var copy := MeshInstance3D.new()
+		copy.mesh = n.mesh
+		copy.material_override = n.material_override
+		for i in n.get_surface_override_material_count():
+			copy.set_surface_override_material(i, n.get_surface_override_material(i))
+		# 仅在预览副本上复用驾驶中的灰漆处理，保留轮心、轮箍原色。
+		if bogie:
+			for i in copy.mesh.get_surface_count():
+				var paint := copy.get_active_material(i) as StandardMaterial3D
+				if paint != null and paint.resource_name.get_slice(" | ", 0) in TrainNode.SS1_BOGIE_PAINT:
+					var dark := paint.duplicate() as StandardMaterial3D
+					dark.albedo_color = paint.albedo_color.darkened(0.42)
+					copy.set_surface_override_material(i, dark)
+		copy.transform = xf
+		stage.add_child(copy)
+		boxes.append(xf * copy.get_aabb())
+	for c in n.get_children():
+		_collect(c, xf, stage, boxes, ss1, bogie)
+
+func _render(v: VehicleSpec) -> Image:
+	var body := _body(v)
+	if body == null:
+		return null
+	var stage := Node3D.new()
+	var boxes: Array[AABB] = []
+	_collect(body, Transform3D.IDENTITY, stage, boxes, v.model_path == TrainNode.LOCO_SCENE_PATH)
+	body.free()
+	if boxes.is_empty():
+		stage.free()
+		return null
+	var bounds := boxes[0]
+	for box in boxes:
+		bounds = bounds.merge(box)
+	if bounds.size.x > bounds.size.z:
+		stage.rotation.y = PI * 0.5
+		bounds = stage.transform * bounds
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.size = Vector2i(640, 256)
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	vp.add_child(stage)
+	var cam := Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = maxf(bounds.size.y, bounds.size.z / 2.5) * 1.04
+	cam.position = bounds.get_center() + Vector3.RIGHT * (bounds.size.x + 5.0)
+	cam.rotation.y = PI * 0.5
+	cam.environment = Environment.new()
+	cam.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	cam.environment.ambient_light_color = Color.WHITE
+	cam.environment.ambient_light_energy = 0.54
+	cam.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	vp.add_child(cam)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-36, 62, 0)
+	sun.light_energy = 0.95
+	vp.add_child(sun)
+	add_child(vp)
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	return _crop(img)

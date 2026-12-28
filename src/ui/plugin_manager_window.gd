@@ -2891,6 +2891,7 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		_set_status("创建失败：写 plugin.gd 出错。", 4.0)
 		return ""
 	if root_user == "user://plugins":
+		_prepare_vehicle_views("user://plugins".path_join(pid))
 		_prop_textures.clear()
 		_prop_metrics.clear()
 		_prop_view.clear()
@@ -2947,6 +2948,7 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		var prop_id := String(manifest.get("preview_prop", pid + "_model"))
 		var name_txt := String(data.get("name", pid))
 		_write_managed_scripts(dir_abs, pid, name_txt, prop_id, String(manifest.get("scenery_category", "building")), float(manifest.get("scale", 1.0)))
+	_prepare_vehicle_views("user://plugins".path_join(dir_abs.get_file()))
 	_prop_textures.clear()
 	_prop_metrics.clear()
 	if manager != null:
@@ -3151,6 +3153,21 @@ func _review_import_plan() -> void:
 	dlg.popup_centered(Vector2i(520, 260))
 
 
+func _prepare_vehicle_views(folder: String) -> void:
+	var m := VehicleRegistry.installed_manifest(folder)
+	if m.is_empty():
+		return
+	var baker := get_node_or_null("VehicleSideViews")
+	if baker == null:
+		baker = preload("res://src/train/vehicle_side_views.gd").new()
+		baker.name = "VehicleSideViews"
+		add_child(baker)
+	var specs: Array = []
+	for v in VehicleRegistry.catalog():
+		if v.manifest_path == m._path:
+			specs.append(v)
+	baker.prepare(specs)
+
 func _run_import(overwrite: bool, skip_conflicts: bool) -> void:
 	var imported: Array = []
 	var skipped := 0
@@ -3175,6 +3192,8 @@ func _run_import(overwrite: bool, skip_conflicts: bool) -> void:
 		if not FileAccess.file_exists(dest.path_join("plugin.json")):
 			failed = "解包后缺少 plugin.json：" + dest
 			break
+		if _import_kind == TYPE_CONTENT:
+			_prepare_vehicle_views("user://plugins".path_join(dest.get_file()))
 		imported.append(String(item["id"]))
 	_import_plan.clear()
 	if failed != "":

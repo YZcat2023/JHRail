@@ -1,0 +1,106 @@
+{
+  "task_id": "morning_first",
+  "name": "清晨首班",
+  "route_id": "jinghu_2000",
+  "task_type": "timetable",
+  "briefing": "驾驶 559 次列车从试验站出发，通过东郊所，在河湾所停车 20 秒后返回试验站。",
+  "prestart_hint": "注意沿途信号，提前制动，在河湾所停车标前后 1.5 米内停稳。",
+  "start_sec": 21600,
+  "end_sec": 22200,
+  "fleet": [
+    {
+      "id": "player",
+      "code": "559",
+      "role": "player",
+      "consist": "solo",
+      "direction": 1,
+      "start_s": 0,
+      "start_speed_kmh": 0,
+      "parked": false
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "试验站",
+      "s_m": 0
+    },
+    {
+      "name": "东郊所",
+      "s_m": 454
+    },
+    {
+      "name": "河湾所",
+      "s_m": 908
+    },
+    {
+      "name": "试验站",
+      "s_m": 1375
+    }
+  ],
+  "timetable": [
+    {
+      "kind": "depart",
+      "cp": 0,
+      "train_id": "player",
+      "arr": 21600,
+      "dep": 21600,
+      "tol": 30
+    },
+    {
+      "kind": "pass",
+      "cp": 1,
+      "train_id": "player",
+      "arr": 21660,
+      "dep": 21660,
+      "tol": 30
+    },
+    {
+      "kind": "stop",
+      "cp": 2,
+      "train_id": "player",
+      "arr": 21750,
+      "dep": 21770,
+      "tol": 30
+    },
+    {
+      "kind": "arrive",
+      "cp": 3,
+      "train_id": "player",
+      "arr": 21860,
+      "dep": 21860,
+      "tol": 30
+    }
+  ],
+  "objectives": [
+    {
+      "id": "punctual",
+      "type": "punctual",
+      "enabled": true,
+      "params": {
+        "train_id": "player",
+        "tolerance_s": 30
+      }
+    },
+    {
+      "id": "stop",
+      "type": "stop_accuracy",
+      "enabled": true,
+      "params": {
+        "train_id": "player",
+        "checkpoint": 2,
+        "tolerance_m": 1.5
+      }
+    },
+    {
+      "id": "signal",
+      "type": "signal",
+      "enabled": true,
+      "params": {
+        "train_id": "player",
+        "max_trips": 0,
+        "max_overspeed_kmh": 5,
+        "overspeed_hold_s": 2
+      }
+    }
+  ]
+}

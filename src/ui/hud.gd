@@ -1,9 +1,6 @@
 class_name JHRailHUD
 extends CanvasLayer
-## 写实操作台驾驶 HUD 与设置中心：
-## - 视觉：老胡桃木框、钢灰拉丝钢板、黄铜螺钉/刻度、工业黑体标题 + Bahnschrift 仪表数字；
-## - 触屏：所有交互热区 ≥ 52px，设置中心可滑动，并带双排操纵台；
-## - 设置中心：线路 / 车辆 / 插件管理（内容插件 + 可运行完整 GDScript 的界面风格修改器）。
+## 驾驶 HUD。控制中心与首页共用毛玻璃组件，保留 routes/vehicles 等插件页 ID。
 
 signal route_requested(route_id: String, seed_value: int)
 signal scenery_density_changed(density: float)
@@ -21,27 +18,11 @@ signal plugin_window_requested
 
 const PAGE_ORDER := ["routes", "signals", "vehicles", "diagram"]
 const PAGE_META := {
-	"routes": {
-		"kicker": "CONTROL CONSOLE / 01",
-		"title": "线路",
-		"subtitle": "选择世纪环线，调整景物密度。",
-	},
-	"signals": {
-		"kicker": "CONTROL CONSOLE / 02",
-		"title": "信号",
-		"subtitle": "1980 年代三显示自动闭塞、轨道电路与通过信号机。",
-	},
-	"vehicles": {
-		"kicker": "CONTROL CONSOLE / 03",
-		"title": "车辆",
-		"subtitle": "韶山1型电力机车、绕车观察与触屏驾驶。",
-	},
-	"diagram": {
-		"kicker": "CONTROL CONSOLE / 04",
-		"title": "列车运行图",
-		"subtitle": "黑底蓝图：纯蓝线条表示铁路线路，纯灰小圆角矩形是一节节编组车厢；滚轮缩放、拖拽查看 559次。",
-	},
+	"routes": ["任务", "menu"], "signals": ["信号", "network"],
+	"vehicles": ["编组", "train"], "diagram": ["运行图", "route"],
 }
+const SUBTLE := Color("d2dfef")
+const SideViews := preload("res://src/train/vehicle_side_views.gd")
 
 var manager: PluginManager
 var gui_mods: JHRailGuiModManager
@@ -62,16 +43,8 @@ var overlay_decor_slot: Control
 var scrim: ColorRect
 var shell: PanelContainer
 var sidebar_panel: PanelContainer
-var sidebar_art: JHRailY2KBackdrop
 var sidebar_decor_slot: Control
-var paper_backdrop: JHRailY2KBackdrop
-var loco_glyph: JHRailLocoGlyph
-var sidebar_mod_status: Label
-var header_route_pill: Label
-
-var content_kicker: Label
 var content_title: Label
-var content_subtitle: Label
 var nav_buttons: Dictionary = {}
 var pages: Dictionary = {}
 var current_page: String = "routes"
@@ -115,29 +88,25 @@ var route_progress: ProgressBar
 var distance_label: Label
 var traction_label: Label
 var drive_touch_panel: PanelContainer
-var touch_toggle_button: Button
+var touch_toggle_button: JHRailHomeWidgets.GlassButton
 var touch_actions: Dictionary = {}
 
 
-var route_hero_name: Label
-var route_hero_code: Label
-var route_hero_tagline: Label
-var route_hero_sketch: JHRailRouteSketch
-var route_metric_values: Dictionary = {}
-var route_cards: Dictionary = {}
-var density_slider: HSlider
-var density_value_label: Label
-var density_minus_btn: Button
-var density_plus_btn: Button
-var scenery_total_label: Label
+var task_info: VBoxContainer
+var task_picker: HFlowContainer
+var selected_task_plugin := ""
+var _tasks := {}
+var task_goals: VBoxContainer
+var task_times: VBoxContainer
 var route_extra_slot: VBoxContainer
-var _density_dirty := false
-var _density_pending := 1.0
-var _density_wait := 0.22
-
-var vehicle_live_values: Dictionary = {}
-var consist_summary_label: Label
 var vehicle_extra_slot: VBoxContainer
+var train_title: Label
+var consist_summary_label: Label
+var vehicle_rows: VBoxContainer
+var strip: Control
+var views: SideViews
+var _shown_vehicles: Array = []
+var _shown_number := ""
 
 var plugin_summary_label: Label
 var plugin_sub: Label
@@ -184,6 +153,8 @@ var _camera_focus: Dictionary = {}
 
 func setup(p_manager: PluginManager) -> void:
 	manager = p_manager
+	if manager != null:
+		manager.changed.connect(_on_task_plugins_changed)
 	layer = 10
 	prefs = JHRailPrefs.load_data()
 	key_bindings = JHRailKeyBindings.new()
@@ -287,11 +258,6 @@ func _process(delta: float) -> void:
 		_toast_time -= delta
 		if _toast_time <= 0.0 and toast_panel != null:
 			toast_panel.visible = false
-	if _density_dirty:
-		_density_wait -= delta
-		if _density_wait <= 0.0:
-			_density_dirty = false
-			scenery_density_changed.emit(clampf(_density_pending, 0.4, 1.6))
 
 func is_overlay_open() -> bool:
 	return _menu_open or (overlay != null and overlay.visible and root != null and root.visible) or (weather_panel != null and weather_panel.visible)
@@ -321,6 +287,8 @@ func set_overlay_visible(v: bool, page_id: String = "") -> void:
 	if v and _menu_open:
 		set_menu_open(false)
 	overlay.visible = v
+	hud_layer_root.visible = not v
+	hud_decor_slot.visible = not v
 	if toast_panel != null and toast_panel.visible:
 		_layout_toast()
 	if v and weather_panel != null and weather_panel.visible:
@@ -330,6 +298,8 @@ func set_overlay_visible(v: bool, page_id: String = "") -> void:
 		clear_coupler_hover()
 		if page_id != "":
 			_set_page(page_id, true)
+		else:
+			_refresh_page()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		if current_page == "plugins":
 			refresh_plugins()
@@ -496,9 +466,13 @@ func _make_scroll(min_height: float = 160.0) -> ScrollContainer:
 	sc.follow_focus = true
 	sc.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var vbar := sc.get_v_scroll_bar()
-	vbar.custom_minimum_size.x = 14.0
-	for key in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
-		_bind_scrollbar_state(vbar, String(key))
+	vbar.custom_minimum_size.x = 10.0
+	vbar.add_theme_stylebox_override("scroll", StyleBoxEmpty.new())
+	for key in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		var bar := StyleBoxFlat.new()
+		bar.bg_color = Color(0.84, 0.92, 1, 0.36 if key == "grabber" else 0.62)
+		bar.set_corner_radius_all(5)
+		vbar.add_theme_stylebox_override(key, bar)
 	return sc
 
 func _register_control(id: String, control: Control) -> void:
@@ -779,7 +753,7 @@ func _build_hud() -> void:
 	center_fold.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	center_fold.offset_left = -42
 	center_fold.offset_right = 42
-	center_fold.offset_top = -60
+	center_fold.offset_top = -64
 	center_fold.offset_bottom = -12
 	center_fold.toggled.connect(func(folded: bool):
 		bank.visible = _touch_drive_enabled and not folded
@@ -971,7 +945,7 @@ func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 		light_bank.get_parent().visible = enabled and not center_fold.button_pressed
 	if touch_toggle_button != null:
 		touch_toggle_button.set_pressed_no_signal(enabled)
-		touch_toggle_button.text = "触屏驾驶面板：已开启" if enabled else "触屏驾驶面板：已关闭"
+		touch_toggle_button.set_label_text("触屏驾驶面板：已开启" if enabled else "触屏驾驶面板：已关闭")
 	if not enabled:
 		_release_touch_actions()
 	if emit_signal:
@@ -1073,33 +1047,10 @@ func update_hud(d: Dictionary) -> void:
 	_last_status_color_key = color_key
 	speed_status_pill.text = status_text
 	speed_status_pill.add_theme_color_override("font_color", theme.color(color_key))
-	var wet := float(d.get("wetness", 0.0))
-	var snow := float(d.get("snow_cover", 0.0))
-	var surface := "轨面干燥"
-	if snow > 8.0:
-		surface = "有积雪"
-	elif wet > 12.0:
-		surface = "轨面湿滑"
-	elif wet > 2.0:
-		surface = "轨面微湿"
-	var live := {
-		"speed": "%.1f" % speed,
-		"te": "%.1f" % float(d.get("te_kn", 0.0)),
-		"mu": "%.2f" % float(d.get("mu", 0.32)),
-		"power": "%.0f" % float(d.get("power_kw", 0.0)),
-	}
-	for key in live.keys():
-		if vehicle_live_values.has(key) and is_instance_valid(vehicle_live_values[key]):
-			(vehicle_live_values[key] as Label).text = String(live[key])
-	if consist_summary_label != null and d.has("motored_count"):
-		consist_summary_label.text = "编组分类 · 可动车辆 %d 辆 + 拖车 %d 辆 · 共 %d 辆 · 总重 %.0f t" % [int(d.get("motored_count", 0)), int(d.get("trailer_count", 0)), int(d.get("vehicle_count", 0)), float(d.get("total_mass_t", 0.0))]
-	if scenery_total_label != null:
-		if d.has("total_instances"):
-			var total_i := int(d["total_instances"])
-			if d.has("active_instances"):
-				scenery_total_label.text = "共 %d 个实例 · 当前加载 %d 个" % [total_i, int(d["active_instances"])]
-			else:
-				scenery_total_label.text = "共 %d 个实例" % total_i
+	if overlay.visible and current_page == "vehicles" and driver_sim != null:
+		var c := driver_sim.consist
+		if c != null and (c.vehicles != _shown_vehicles or c.train_number != _shown_number):
+			_refresh_consist()
 	var sig = d.get("signal", {})
 	if sig is Dictionary and not (sig as Dictionary).is_empty():
 		if signal_widget != null:
@@ -1147,17 +1098,16 @@ func show_toast(text: String, _tone: String = "info") -> void:
 	_layout_toast()
 	toast_panel.visible = true
 
-var _rule_rects: Array = []
-var _sidebar_mark: JHRailMark
+func _glass_card(look: Dictionary, x: float, y: float) -> JHRailHomeWidgets.GlassPanel:
+	var panel := JHRailHomeWidgets.GlassPanel.new()
+	panel.apply_look(look)
+	panel.set_margins(x, y)
+	return panel
 
-func _make_rule(color_key: String, alpha: float, height: float = 1.0) -> ColorRect:
-	var r := ColorRect.new()
-	r.custom_minimum_size = Vector2(0.0, height)
-	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_rule_rects.append({"target": r, "color_key": color_key, "alpha": alpha})
-	r.color = theme.with_alpha(color_key, alpha)
-	return r
+func _glass_button(caption: String, width: float, icon := "") -> JHRailHomeWidgets.GlassButton:
+	var b := JHRailHomeWidgets.GlassButton.new(_glass_fonts)
+	b.configure(caption, icon, width, 56.0, JHRailHome.LOOK_BTN, 16, 22)
+	return b
 
 func _build_overlay() -> void:
 	overlay = Control.new()
@@ -1167,92 +1117,65 @@ func _build_overlay() -> void:
 	overlay.visible = false
 	root.add_child(overlay)
 	_register_control("overlay", overlay)
-
 	scrim = ColorRect.new()
 	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
-	scrim.color = theme.color("scrim")
+	scrim.color = Color(0.02, 0.04, 0.07, 0.40)
 	overlay.add_child(scrim)
-
-	shell = _make_panel("shell")
+	shell = _glass_card(JHRailHome.LOOK_PANEL, 22, 22)
 	shell.name = "ControlCenterShell"
-	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shell.offset_left = 64.0
-	shell.offset_right = -64.0
-	shell.offset_top = 44.0
-	shell.offset_bottom = -44.0
 	overlay.add_child(shell)
+	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shell.offset_left = 46
+	shell.offset_right = -46
+	shell.offset_top = 36
+	shell.offset_bottom = -36
 	_register_control("shell", shell)
-
-	var shell_h := HBoxContainer.new()
-	shell_h.add_theme_constant_override("separation", 0)
-	shell.add_child(shell_h)
-
-	_build_sidebar(shell_h)
-
-	var main_area := Control.new()
-	main_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	main_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	main_area.clip_contents = true
-	shell_h.add_child(main_area)
-
-	var main_bg := _make_panel("paper")
-	main_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	main_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	main_area.add_child(main_bg)
-
-	paper_backdrop = JHRailY2KBackdrop.new()
-	paper_backdrop.mode = "content"
-	main_area.add_child(paper_backdrop)
-
-	var main_margin := MarginContainer.new()
-	main_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	main_margin.add_theme_constant_override("margin_left", 28)
-	main_margin.add_theme_constant_override("margin_right", 28)
-	main_margin.add_theme_constant_override("margin_top", 20)
-	main_margin.add_theme_constant_override("margin_bottom", 20)
-	main_area.add_child(main_margin)
-	_register_control("content", main_margin)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 24)
+	shell.add_child(row)
+	sidebar_panel = _glass_card(JHRailHome.LOOK_BLOCK, 14, 20)
+	row.add_child(sidebar_panel)
+	_register_control("sidebar", sidebar_panel)
+	var nav := VBoxContainer.new()
+	nav.add_theme_constant_override("separation", 12)
+	sidebar_panel.add_child(nav)
+	var title := _make_glass_label("控制中心", 23, Color.WHITE, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.custom_minimum_size.y = 58
+	nav.add_child(title)
+	var group := ButtonGroup.new()
+	for id in PAGE_ORDER:
+		var b := _glass_button(PAGE_META[id][0], 196, PAGE_META[id][1])
+		b.custom_minimum_size.y = 66
+		b.toggle_mode = true
+		b.button_group = group
+		b.pressed.connect(_set_page.bind(id, true))
+		nav.add_child(b)
+		nav_buttons[id] = b
+	nav.add_spacer(false)
+	var close_btn := _glass_button("返回驾驶", 196)
+	close_btn.pressed.connect(set_overlay_visible.bind(false))
+	nav.add_child(close_btn)
+	sidebar_decor_slot = Control.new()
+	sidebar_decor_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sidebar_panel.add_child(sidebar_decor_slot)
+	_register_slot("sidebar_decor", sidebar_decor_slot)
 
 	var main_v := VBoxContainer.new()
-	main_v.add_theme_constant_override("separation", 10)
-	main_margin.add_child(main_v)
-
-	var header := HBoxContainer.new()
-	header.custom_minimum_size = Vector2(0.0, 92.0)
-	header.add_theme_constant_override("separation", 12)
-	main_v.add_child(header)
-	var head_left := VBoxContainer.new()
-	head_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head_left.add_theme_constant_override("separation", 0)
-	header.add_child(head_left)
-	content_kicker = _make_label("CONTROL CONSOLE / 01", 11, "gold", "mono")
-	head_left.add_child(content_kicker)
-	content_title = _make_label("线路", 32, "text", "display")
-	head_left.add_child(content_title)
-	content_subtitle = _make_label("", 14, "text_muted")
-	head_left.add_child(content_subtitle)
-	var head_right := HBoxContainer.new()
-	head_right.alignment = BoxContainer.ALIGNMENT_END
-	head_right.add_theme_constant_override("separation", 12)
-	head_right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(head_right)
-	header_route_pill = _make_pill("JH-2000 · 京沪·千禧试验线", "card_jade", "jade")
-	head_right.add_child(header_route_pill)
-	var close_btn := _make_button("✕  返回驾驶", "secondary", 54.0, 15)
-	close_btn.custom_minimum_size.x = 152.0
-	close_btn.pressed.connect(func() -> void: set_overlay_visible(false))
-	head_right.add_child(close_btn)
-
-	main_v.add_child(_make_rule("line", 0.80, 2.0))
-
+	main_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	main_v.add_theme_constant_override("separation", 16)
+	row.add_child(main_v)
+	_register_control("content", main_v)
+	content_title = _make_glass_label("", 30, Color.WHITE, true)
+	main_v.add_child(content_title)
 	var pages_holder := Control.new()
-	pages_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pages_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_v.add_child(pages_holder)
 	_register_control("pages", pages_holder)
-
-	var route_page := _build_route_page()
+	views = SideViews.new()
+	add_child(views)
+	views.prepare(VehicleRegistry.catalog())
+	var route_page := _build_task_page()
 	var signal_page := _build_signal_page()
 	var vehicle_page := _build_vehicle_page()
 	train_diagram = JHRailTrainDiagram.new()
@@ -1281,356 +1204,144 @@ func _build_overlay() -> void:
 	overlay_decor_slot.add_child(plugins_extra_slot)
 	_register_slot("plugins_extra", plugins_extra_slot)
 
-func _build_sidebar(parent: HBoxContainer) -> void:
-	sidebar_panel = _make_panel("sidebar")
-	sidebar_panel.custom_minimum_size.x = 284.0
-	sidebar_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sidebar_panel.clip_contents = true
-	parent.add_child(sidebar_panel)
-	_register_control("sidebar", sidebar_panel)
-
-	sidebar_art = JHRailY2KBackdrop.new()
-	sidebar_art.mode = "sidebar"
-	sidebar_panel.add_child(sidebar_art)
-
-	sidebar_decor_slot = Control.new()
-	sidebar_decor_slot.name = "SidebarDecorSlot"
-	sidebar_decor_slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sidebar_decor_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sidebar_panel.add_child(sidebar_decor_slot)
-	_register_slot("sidebar_decor", sidebar_decor_slot)
-
-	var m := MarginContainer.new()
-	m.add_theme_constant_override("margin_left", 20)
-	m.add_theme_constant_override("margin_right", 20)
-	m.add_theme_constant_override("margin_top", 22)
-	m.add_theme_constant_override("margin_bottom", 18)
-	sidebar_panel.add_child(m)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 11)
-	m.add_child(v)
-
-	var brand := HBoxContainer.new()
-	brand.add_theme_constant_override("separation", 12)
-	v.add_child(brand)
-	_sidebar_mark = JHRailMark.new()
-	_sidebar_mark.custom_minimum_size = Vector2(48, 48)
-	_sidebar_mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	brand.add_child(_sidebar_mark)
-	var brand_v := VBoxContainer.new()
-	brand_v.add_theme_constant_override("separation", 0)
-	brand_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	brand.add_child(brand_v)
-	var brand_row := HBoxContainer.new()
-	brand_row.add_theme_constant_override("separation", 8)
-	brand_v.add_child(brand_row)
-	brand_row.add_child(_make_label("JHRail", 25, "text_on_dark", "display"))
-	brand_row.add_child(_make_pill("2000→2001", "vermillion", "text_on_dark"))
-	brand_v.add_child(_make_label("千禧线网 · 机车操作台", 12, "text_on_dark_muted"))
-
-	v.add_child(_make_rule("text_on_dark", 0.20, 1.0))
-	v.add_child(_make_label("CONSOLE / 操作台", 11, "text_on_dark_muted", "mono"))
-
-	var group := ButtonGroup.new()
-	var nav_v := VBoxContainer.new()
-	nav_v.add_theme_constant_override("separation", 6)
-	v.add_child(nav_v)
-	var nav_defs := [
-		["routes", "01", "线路", "区段 · 景物"],
-		["signals", "02", "信号", "闭塞 · 信号机 · 断丝"],
-		["vehicles", "03", "车辆", "机车 · 环绕 · 触屏"],
-		["diagram", "04", "运行图", "黑底蓝图 · 列车位置"],
-	]
-	for item in nav_defs:
-		var b := _make_nav_item(String(item[1]), String(item[2]), String(item[3]), String(item[0]), group)
-		nav_v.add_child(b)
-		nav_buttons[String(item[0])] = b
-
-	var nav_spacer := Control.new()
-	nav_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	nav_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(nav_spacer)
-
-	var mod_card := _make_panel("sidebar_card")
-	v.add_child(mod_card)
-	var mod_v := VBoxContainer.new()
-	mod_v.add_theme_constant_override("separation", 3)
-	mod_card.add_child(mod_v)
-	sidebar_mod_status = _make_label("自定义界面 0 / 0", 14, "text_on_dark")
-	mod_v.add_child(sidebar_mod_status)
-	mod_v.add_child(_make_label("可信本地 GDScript · 完整 Godot API", 11, "text_on_dark_muted"))
-	var cap := _make_label("热启停 · 槽位自动清理", 11, "cyan")
-	mod_v.add_child(cap)
-	v.add_child(_make_label("TAB 呼出 / 收起   ·   ESC 返回驾驶", 11, "text_on_dark_muted"))
-
-func _make_nav_item(index: String, title: String, subtitle: String, page_id: String, group: ButtonGroup) -> Button:
-	var b := Button.new()
-	b.toggle_mode = true
-	b.button_group = group
-	b.text = ""
-	b.custom_minimum_size = Vector2(0.0, 72.0)
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.focus_mode = Control.FOCUS_ALL
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_bind_button_styles(b, "nav")
-	b.toggled.connect(_on_nav_toggled.bind(page_id))
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(margin)
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 12)
-	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_child(h)
-	var idx_l := _make_label(index, 12, "cyan", "mono")
-	idx_l.custom_minimum_size.x = 24.0
-	idx_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(idx_l)
-	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 1)
-	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_child(tv)
-	var title_l := _make_label(title, 20, "text_on_dark", "display")
-	tv.add_child(title_l)
-	var sub_l := _make_label(subtitle, 11, "text_on_dark_muted")
-	tv.add_child(sub_l)
-	var arrow := _make_label("›", 24, "text_on_dark_muted")
-	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(arrow)
-	b.set_meta("nav_index_label", idx_l)
-	b.set_meta("nav_title_label", title_l)
-	b.set_meta("nav_sub_label", sub_l)
-	b.set_meta("nav_arrow", arrow)
-	return b
-
-func _on_nav_toggled(pressed: bool, page_id: String) -> void:
-	if pressed:
-		_set_page(page_id, true)
-
 func _set_page(page_id: String, emit_event: bool) -> void:
 	if page_id == "plugins":
 		plugin_window_requested.emit()
 		return
-	if not pages.has(page_id):
-		page_id = "routes"
-	current_page = page_id
-	for id in pages.keys():
-		var page = pages[id]
-		if is_instance_valid(page):
-			(page as Control).visible = String(id) == page_id
-	for id in nav_buttons.keys():
-		var b = nav_buttons[id]
-		if is_instance_valid(b):
-			(b as Button).set_pressed_no_signal(String(id) == page_id)
-	var meta: Dictionary = PAGE_META.get(page_id, PAGE_META["routes"])
-	if content_kicker != null:
-		content_kicker.text = String(meta["kicker"])
-		content_title.text = String(meta["title"])
-		content_subtitle.text = String(meta["subtitle"])
-	_update_nav_visuals()
+	current_page = page_id if pages.has(page_id) else "routes"
+	for id in pages:
+		pages[id].visible = id == current_page
+		var button: JHRailHomeWidgets.GlassButton = nav_buttons[id]
+		button.set_pressed_no_signal(id == current_page)
+		button.set_active(id == current_page)
+		button.label.add_theme_color_override("font_color", Color("a7eaff") if id == current_page else Color.WHITE)
+	content_title.text = PAGE_META[current_page][0]
+	content_title.visible = current_page != "diagram"
+	if overlay.visible:
+		_refresh_page()
 	if emit_event and gui_mods != null:
-		gui_mods.notify_ui_event("page_changed", {"page": page_id})
+		gui_mods.notify_ui_event("page_changed", {"page": current_page})
 
-func _update_nav_visuals() -> void:
-	if nav_buttons.is_empty():
-		return
-	for id in nav_buttons.keys():
-		var b = nav_buttons[id]
-		if not is_instance_valid(b):
-			continue
-		var active := String(id) == current_page
-		var idx_l = b.get_meta("nav_index_label")
-		var title_l = b.get_meta("nav_title_label")
-		var sub_l = b.get_meta("nav_sub_label")
-		var arrow = b.get_meta("nav_arrow")
-		if is_instance_valid(idx_l):
-			(idx_l as Label).add_theme_color_override("font_color", theme.color("gold") if active else theme.with_alpha("cyan", 0.78))
-		if is_instance_valid(title_l):
-			(title_l as Label).add_theme_color_override("font_color", theme.color("text_on_dark") if active else theme.with_alpha("text_on_dark", 0.88))
-		if is_instance_valid(sub_l):
-			(sub_l as Label).add_theme_color_override("font_color", theme.with_alpha("text_on_dark_muted", 0.96) if active else theme.with_alpha("text_on_dark_muted", 0.72))
-		if is_instance_valid(arrow):
-			(arrow as Label).add_theme_color_override("font_color", theme.color("gold") if active else theme.with_alpha("text_on_dark_muted", 0.42))
+func _refresh_page() -> void:
+	match current_page:
+		"routes":
+			_refresh_tasks()
+		"vehicles":
+			_refresh_consist()
 
-func _build_route_page() -> ScrollContainer:
-	var scroll := _make_scroll(300.0)
-	var body := VBoxContainer.new()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	scroll.add_child(body)
+func _body_column(scroll: ScrollContainer) -> VBoxContainer:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 16)
+	scroll.add_child(col)
+	return col
 
-	var hero := _make_panel("hero")
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(hero)
-	_register_control("route_hero", hero)
-	var hero_h := HBoxContainer.new()
-	hero_h.add_theme_constant_override("separation", 18)
-	hero.add_child(hero_h)
-	var hv := VBoxContainer.new()
-	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hv.add_theme_constant_override("separation", 3)
-	hero_h.add_child(hv)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 9)
-	hv.add_child(top)
-	top.add_child(_make_pill("当前线路", "card_jade", "jade"))
-	route_hero_code = _make_label("JH-2000 · 2000.12", 12, "text_muted", "mono")
-	route_hero_code.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	top.add_child(route_hero_code)
-	route_hero_name = _make_label("京沪·千禧试验线", 26, "text", "display")
-	hv.add_child(route_hero_name)
-	route_hero_tagline = _make_label("新世纪的第一班电力客车", 14, "text_muted")
-	hv.add_child(route_hero_tagline)
-	var metrics := HBoxContainer.new()
-	metrics.add_theme_constant_override("separation", 26)
-	hv.add_child(metrics)
-	_add_route_metric(metrics, "length", "线路长度")
-	_add_route_metric(metrics, "radius", "最小曲线半径")
-	_add_route_metric(metrics, "cant", "最大超高")
-	route_hero_sketch = JHRailRouteSketch.new()
-	route_hero_sketch.custom_minimum_size = Vector2(238.0, 130.0)
-	route_hero_sketch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hero_h.add_child(route_hero_sketch)
+func _section(parent: Control) -> VBoxContainer:
+	var card := _glass_card(JHRailHome.LOOK_CARD, 26, 22)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(card)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	card.add_child(box)
+	return box
 
-	var sec_row := HBoxContainer.new()
-	sec_row.add_theme_constant_override("separation", 10)
-	body.add_child(sec_row)
-	sec_row.add_child(_make_label("预设环线", 18, "text", "display"))
-	var sec_pill := _make_pill("%d 条线路" % JHCatalog.ROUTES.size(), "paper_alt", "text_muted")
-	sec_row.add_child(sec_pill)
-	var sec_sp := Control.new()
-	sec_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sec_row.add_child(sec_sp)
-	sec_row.add_child(_make_label("切换后自动重建线形、轨道与景物", 12, "text_muted"))
+func _line(parent: Control, caption: String, px := 18, bold := false, color := Color.WHITE) -> Label:
+	var l := _make_glass_label(caption, px, color, bold)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(l)
+	return l
 
-	var cards := HBoxContainer.new()
-	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cards.add_theme_constant_override("separation", 12)
-	body.add_child(cards)
-	for route in JHCatalog.ROUTES:
-		var rd: Dictionary = route
-		var rid := String(rd["id"])
-		var card := _make_panel("card")
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		cards.add_child(card)
-		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 6)
-		card.add_child(cv)
-		var ctop := HBoxContainer.new()
-		ctop.add_theme_constant_override("separation", 6)
-		cv.add_child(ctop)
-		var cname_v := VBoxContainer.new()
-		cname_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cname_v.add_theme_constant_override("separation", 0)
-		ctop.add_child(cname_v)
-		cname_v.add_child(_make_label(String(rd["name"]), 17, "text", "display"))
-		cname_v.add_child(_make_label("%s · %s" % [String(rd["code"]), String(rd["year"])], 11, "text_muted", "mono"))
-		var badge := _make_pill("待切换", "paper_alt", "text_muted")
-		ctop.add_child(badge)
-		var sketch := JHRailRouteSketch.new()
-		sketch.custom_minimum_size = Vector2(0.0, 78.0)
-		sketch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cv.add_child(sketch)
-		var desc := _make_wrap(String(rd["description"]), 12, "text_muted")
-		desc.custom_minimum_size.y = 52.0
-		cv.add_child(desc)
-		var stat := JHCatalog.route_stats(int(rd["seed"]))
-		cv.add_child(_make_label("%.0f m  ·  Rmin %.0f m  ·  %.2f°" % [float(stat["length"]), float(stat["min_radius"]), float(stat["max_cant_deg"])], 12, "jade_bright", "mono"))
-		var btn := _make_button("切换到此线", "primary", 52.0, 15)
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.pressed.connect(_on_route_button_pressed.bind(rid, int(rd["seed"])))
-		cv.add_child(btn)
-		route_cards[rid] = {
-			"card": card, "sketch": sketch, "badge": badge, "button": btn,
-			"seed": int(rd["seed"]), "accent": String(rd["accent"]),
-		}
+func _clear_rows(box: Control) -> void:
+	for child in box.get_children():
+		box.remove_child(child)
+		child.queue_free()
 
-	var scene_card := _make_panel("card")
-	scene_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(scene_card)
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", 18)
-	scene_card.add_child(sh)
-	var sl := VBoxContainer.new()
-	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.add_theme_constant_override("separation", 4)
-	sh.add_child(sl)
-	sl.add_child(_make_label("景物密度", 16, "gold"))
-	sl.add_child(_make_wrap("拖动滑杆或点按加减；停手约 0.2 秒后重建，避免连续重载。", 12, "text_muted"))
-	var slider_row := HBoxContainer.new()
-	slider_row.add_theme_constant_override("separation", 8)
-	sl.add_child(slider_row)
-	density_minus_btn = _make_button("−", "touch", 54.0, 22)
-	density_minus_btn.custom_minimum_size.x = 54.0
-	density_minus_btn.pressed.connect(_step_density.bind(-0.1))
-	slider_row.add_child(density_minus_btn)
-	density_slider = HSlider.new()
-	density_slider.min_value = 0.4
-	density_slider.max_value = 1.6
-	density_slider.step = 0.05
-	density_slider.value = clampf(float(prefs.get("scenery_density", 1.0)), 0.4, 1.6)
-	density_slider.custom_minimum_size = Vector2(0.0, 56.0)
-	density_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	density_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	density_slider.value_changed.connect(_on_density_slider_changed)
-	slider_row.add_child(density_slider)
-	density_plus_btn = _make_button("+", "touch", 54.0, 20)
-	density_plus_btn.custom_minimum_size.x = 54.0
-	density_plus_btn.pressed.connect(_step_density.bind(0.1))
-	slider_row.add_child(density_plus_btn)
-	density_value_label = _make_label("1.00×", 20, "dial_digit", "mono")
-	density_value_label.custom_minimum_size.x = 74.0
-	density_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	density_value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	slider_row.add_child(density_value_label)
-	var sr := VBoxContainer.new()
-	sr.custom_minimum_size.x = 200.0
-	sr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sr.add_theme_constant_override("separation", 6)
-	sh.add_child(sr)
-	scenery_total_label = _make_label("共 — 个实例", 12, "text_muted")
-	sr.add_child(scenery_total_label)
-
+func _build_task_page() -> ScrollContainer:
+	var scroll := _make_scroll()
+	var body := _body_column(scroll)
+	task_picker = HFlowContainer.new()
+	body.add_child(task_picker)
+	task_info = _section(body)
+	_register_control("route_hero", task_info.get_parent())
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 16)
+	body.add_child(columns)
+	task_goals = _section(columns)
+	task_times = _section(columns)
 	route_extra_slot = VBoxContainer.new()
-	route_extra_slot.name = "RouteExtraSlot"
-	route_extra_slot.add_theme_constant_override("separation", 10)
-	route_extra_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(route_extra_slot)
 	_register_slot("route_extra", route_extra_slot)
 	return scroll
 
-func _add_route_metric(parent: HBoxContainer, key: String, caption: String) -> void:
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 0)
-	parent.add_child(vb)
-	var value := _make_label("—", 20, "dial_digit", "mono")
-	vb.add_child(value)
-	vb.add_child(_make_label(caption, 11, "text_muted"))
-	route_metric_values[key] = value
+func _on_task_plugins_changed() -> void:
+	if overlay.visible and current_page == "routes":
+		_refresh_tasks()
 
-func _on_route_button_pressed(route_id: String, seed_value: int) -> void:
-	route_requested.emit(route_id, seed_value)
+func _refresh_tasks() -> void:
+	_tasks = preload("res://src/plugins/task_catalog.gd").enabled(manager)
+	if not _tasks.has(selected_task_plugin):
+		selected_task_plugin = "" if _tasks.is_empty() else String(_tasks.keys()[0])
+	_clear_rows(task_picker)
+	task_picker.visible = _tasks.size() > 1
+	if task_picker.visible:
+		for id in _tasks:
+			var b := _glass_button(_tasks[id].name, 210)
+			b.set_meta("plugin", id)
+			b.pressed.connect(_select_task.bind(id))
+			task_picker.add_child(b)
+	_select_task(selected_task_plugin)
 
-func _on_density_slider_changed(value: float) -> void:
-	_density_pending = clampf(value, 0.4, 1.6)
-	density_value_label.text = "%.2f×" % _density_pending
-	_density_dirty = true
-	_density_wait = 0.22
+func _select_task(id: String) -> void:
+	selected_task_plugin = id
+	for b in task_picker.get_children():
+		b.set_active(b.get_meta("plugin") == id)
+	show_task(_tasks.get(id))
 
-func _step_density(delta_value: float) -> void:
-	var next := clampf(snappedf(density_slider.value + delta_value, 0.05), 0.4, 1.6)
-	density_slider.set_value_no_signal(next)
-	_density_pending = next
-	density_value_label.text = "%.2f×" % next
-	_density_dirty = true
-	_density_wait = 0.04
+func show_task(doc: JHRailTaskDoc) -> void:
+	for box in [task_info, task_goals, task_times]:
+		_clear_rows(box)
+		box.get_parent().hide()
+	task_info.get_parent().show()
+	var route := String(_route_info.get("name", ""))
+	if doc == null:
+		_line(task_info, "自由驾驶", 28, true)
+		_line(task_info, route, 18, false, SUBTLE)
+		_line(task_info, "当前没有启用的任务。")
+		return
+	var time := "不限时" if doc.unlimited else doc.format_sec(doc.start_sec) + " – " + doc.format_sec(doc.end_sec)
+	route = "不限线路" if doc.route_id.is_empty() else String(JHCatalog.route_by_id(doc.route_id).get("name", doc.route_id))
+	if not doc.route_id.is_empty() and doc.route_id != _route_info.get("route_id"):
+		route = "任务线路：" + route + "（当前未加载）"
+	_line(task_info, doc.name, 30, true)
+	_line(task_info, route + "      " + time, 17, false, SUBTLE)
+	if not doc.briefing.is_empty():
+		_line(task_info, doc.briefing, 21)
+	if not doc.prestart_hint.is_empty():
+		_line(task_info, "出发提示    " + doc.prestart_hint, 17, false, Color("b6eaff"))
+	for obj in doc.objectives:
+		if not obj.get("enabled", true):
+			continue
+		if task_goals.get_child_count() == 0:
+			task_goals.get_parent().show()
+			_line(task_goals, "任务目标", 22, true)
+		_line(task_goals, doc.objective_summary(obj), 17)
+	var player := doc.player_train()
+	for event in doc.timetable:
+		if player.is_empty() or event.get("train_id") != player.get("id", "player"):
+			continue
+		var idx := int(event.get("cp", -1))
+		if idx < 0 or idx >= doc.checkpoints.size():
+			continue
+		if task_times.get_child_count() == 0:
+			task_times.get_parent().show()
+			_line(task_times, "计划时刻    " + String(player.get("code", "")).trim_suffix("次") + "次", 22, true)
+		var kind := String(event.get("kind", ""))
+		var at := doc.format_sec(float(event.get("dep" if kind == "depart" else "arr", 0)))
+		if kind == "stop":
+			at += " – " + doc.format_sec(float(event.get("dep", 0)))
+		var action := String({"depart":"始发", "pass":"通过", "stop":"停靠", "arrive":"终到"}.get(kind, kind))
+		_line(task_times, "%s    %s    %s" % [at, action, doc.checkpoints[idx].get("name", "")], 17)
 
 func _build_signal_page() -> ScrollContainer:
 	var scroll := _make_scroll(320.0)
@@ -1654,128 +1365,58 @@ func _build_signal_page() -> ScrollContainer:
 	return scroll
 
 func _build_vehicle_page() -> ScrollContainer:
-	var scroll := _make_scroll(280.0)
-	var body := VBoxContainer.new()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	scroll.add_child(body)
-
-	var hero := _make_panel("hero_jade")
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(hero)
-	_register_control("vehicle_hero", hero)
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 18)
-	hero.add_child(h)
-	loco_glyph = JHRailLocoGlyph.new()
-	loco_glyph.custom_minimum_size = Vector2(334.0, 172.0)
-	loco_glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(loco_glyph)
-	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation", 3)
-	h.add_child(v)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 9)
-	v.add_child(top)
-	top.add_child(_make_pill("当前车辆", "card_jade", "jade"))
-	var code_l := _make_label("%s · 世纪干线电力机车" % String(JHCatalog.VEHICLE["code"]), 12, "text_muted", "mono")
-	code_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	top.add_child(code_l)
-	v.add_child(_make_label(String(JHCatalog.VEHICLE["name"]), 26, "text", "display"))
-	v.add_child(_make_label(String(JHCatalog.VEHICLE["era"]), 13, "text_muted"))
-	var specs := HBoxContainer.new()
-	specs.add_theme_constant_override("separation", 22)
-	v.add_child(specs)
-	for sp in JHCatalog.VEHICLE["specs"]:
-		var sd: Dictionary = sp
-		var block := VBoxContainer.new()
-		block.add_theme_constant_override("separation", 0)
-		specs.add_child(block)
-		var val_row := HBoxContainer.new()
-		val_row.add_theme_constant_override("separation", 4)
-		block.add_child(val_row)
-		val_row.add_child(_make_label(String(sd["value"]), 20, "dial_digit", "mono"))
-		var u := _make_label(String(sd["unit"]), 11, "text_muted", "mono")
-		u.size_flags_vertical = Control.SIZE_SHRINK_END
-		val_row.add_child(u)
-		block.add_child(_make_label(String(sd["label"]), 11, "text_muted"))
-	v.add_child(_make_wrap(String(JHCatalog.VEHICLE["summary"]), 12, "text_muted"))
-
-	var mid := HBoxContainer.new()
-	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mid.add_theme_constant_override("separation", 12)
-	body.add_child(mid)
-	var live_card := _make_panel("card")
-	live_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mid.add_child(live_card)
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 8)
-	live_card.add_child(lv)
-	lv.add_child(_make_label("运行仪表", 16, "gold"))
-	lv.add_child(_make_label("与左下 HUD 同源，实时显示 TrainSim 解算结果", 12, "text_muted"))
-	consist_summary_label = _make_label("编组 · 可动车辆 — + 拖车 — · 总重 — t", 13, "jade", "mono")
-	lv.add_child(consist_summary_label)
-	var live_grid := HBoxContainer.new()
-	live_grid.add_theme_constant_override("separation", 24)
-	lv.add_child(live_grid)
-	_add_vehicle_live_metric(live_grid, "speed", "当前速度", "km/h")
-	_add_vehicle_live_metric(live_grid, "te", "牵引力", "kN")
-	_add_vehicle_live_metric(live_grid, "mu", "黏着系数", "μ")
-	_add_vehicle_live_metric(live_grid, "power", "输出功率", "kW")
-	lv.add_child(_make_wrap("主模型：res://assets/models/ss1/ss1_r24.glb；加载失败时保留程序化简化机车回退。", 12, "text_muted"))
-
+	var scroll := _make_scroll()
+	var body := _body_column(scroll)
+	var hero := _section(body)
+	_register_control("vehicle_hero", hero.get_parent())
+	train_title = _line(hero, "", 30, true)
+	strip = preload("res://src/ui/consist_strip.gd").new()
+	hero.add_child(strip)
+	views.rendered.connect(strip.on_rendered)
+	consist_summary_label = _line(hero, "", 19, false, SUBTLE)
+	vehicle_rows = _section(body)
 	var actions := HBoxContainer.new()
-	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("separation", 12)
+	actions.add_theme_constant_override("separation", 14)
 	body.add_child(actions)
-	var touch_card := _make_panel("card")
-	touch_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(touch_card)
-	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 6)
-	touch_card.add_child(tv)
-	tv.add_child(_make_label("触屏驾驶面板", 16, "gold"))
-	tv.add_child(_make_wrap("速度手柄上下推拉，换向和大小闸沿圆弧转动。停车回零后换向。大闸控制全列，小闸控制机车。关闭面板不影响键盘驾驶。", 12, "text_muted"))
-	touch_toggle_button = _make_button("触屏驾驶面板：已开启", "touch", 54.0, 14)
-	touch_toggle_button.toggle_mode = true
+	touch_toggle_button = _glass_button("", 245)
 	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)
-	tv.add_child(touch_toggle_button)
-
-	var reset_card := _make_panel("card")
-	reset_card.custom_minimum_size.x = 292.0
-	actions.add_child(reset_card)
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 6)
-	reset_card.add_child(rv)
-	rv.add_child(_make_label("回段重置", 16, "gold"))
-	rv.add_child(_make_wrap("停车、清零牵引与制动，并把机车送回 0 m 起点。", 12, "text_muted"))
-	var reset_btn := _make_button("回段重置机车", "touch_danger", 54.0, 14)
-	reset_btn.pressed.connect(func() -> void: train_reset_requested.emit())
-	rv.add_child(reset_btn)
-
+	actions.add_child(touch_toggle_button)
+	var reset := _glass_button("回段重置机车", 180)
+	reset.pressed.connect(train_reset_requested.emit)
+	actions.add_child(reset)
 	vehicle_extra_slot = VBoxContainer.new()
-	vehicle_extra_slot.name = "VehicleExtraSlot"
-	vehicle_extra_slot.add_theme_constant_override("separation", 10)
-	vehicle_extra_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(vehicle_extra_slot)
 	_register_slot("vehicle_extra", vehicle_extra_slot)
 	return scroll
 
-func _add_vehicle_live_metric(parent: HBoxContainer, key: String, caption: String, unit: String) -> void:
-	var block := VBoxContainer.new()
-	block.add_theme_constant_override("separation", 0)
-	parent.add_child(block)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	block.add_child(row)
-	var val := _make_label("—", 22, "dial_digit", "mono")
-	row.add_child(val)
-	var u := _make_label(unit, 11, "text_muted", "mono")
-	u.size_flags_vertical = Control.SIZE_SHRINK_END
-	row.add_child(u)
-	block.add_child(_make_label(caption, 11, "text_muted"))
-	vehicle_live_values[key] = val
+func _refresh_consist() -> void:
+	var c := driver_sim.consist if driver_sim != null else null
+	_clear_rows(vehicle_rows)
+	_shown_vehicles = c.vehicles.duplicate() if c != null else []
+	_shown_number = c.train_number if c != null else ""
+	strip.set_consist(c)
+	vehicle_rows.get_parent().visible = c != null and not c.vehicles.is_empty()
+	if c == null or c.vehicles.is_empty():
+		train_title.text = "暂无编组"
+		consist_summary_label.text = ""
+		return
+	views.prepare(c.vehicles)
+	train_title.text = "%s     %s" % [c.train_number_label(), _route_info.get("name", "")]
+	consist_summary_label.text = "全列 %d 辆    ·    动力车 %d 辆    ·    拖车 %d 辆    ·    全长 %.1f m    ·    总重 %.1f t" % [c.vehicles.size(), c.powered_count(), c.trailer_count(), c.total_length_with_gaps_m(), c.total_mass_kg() / 1000.0]
+	var i := 0
+	while i < c.vehicles.size():
+		var v := c.vehicles[i]
+		var start := i
+		i += 1
+		while i < c.vehicles.size() and c.vehicles[i].id == v.id:
+			i += 1
+		var pos := "%02d" % (start + 1)
+		if i > start + 1:
+			pos += " – %02d" % i
+		var mass: float = v.mass_kg + (v.payload_kg if v is TrailerVehicle else 0.0)
+		_line(vehicle_rows, "%s     %s    × %d" % [pos, v.display_name, i - start], 20, true)
+		var role := v.cargo if not v.cargo.is_empty() else v.kind_name()
+		_line(vehicle_rows, "%s    ·    单车 %.1f m    ·    %.1f t    ·    最高 %.0f %s" % [role, v.length_m, mass / 1000.0, v.max_speed_display_value(), v.speed_unit], 17, false, SUBTLE)
 
 func _build_plugins_page() -> VBoxContainer:
 	var v := VBoxContainer.new()
@@ -1903,73 +1544,21 @@ func _make_preset_row() -> VBoxContainer:
 
 func set_route_info(info: Dictionary) -> void:
 	_route_info = info.duplicate(true)
-	if route_hero_name == null:
-		return
-	var route_id := String(_route_info.get("route_id", "custom"))
-	var preset := JHCatalog.route_by_id(route_id)
-	var code := String(_route_info.get("code", preset.get("code", "USER")))
-	var name := String(_route_info.get("name", preset.get("name", "自定义环线")))
-	var year := String(_route_info.get("year", preset.get("year", "——")))
-	var tagline := String(_route_info.get("tagline", preset.get("tagline", "自定义环线")))
-	route_hero_name.text = name
-	route_hero_code.text = "%s · %s" % [code, year]
-	route_hero_tagline.text = tagline
-	if route_metric_values.has("length"):
-		(route_metric_values["length"] as Label).text = "%.0f m" % float(_route_info.get("length", 0.0))
-	if route_metric_values.has("radius"):
-		(route_metric_values["radius"] as Label).text = "R %.0f m" % float(_route_info.get("min_radius", 0.0))
-	if route_metric_values.has("cant"):
-		(route_metric_values["cant"] as Label).text = "%.2f°" % float(_route_info.get("max_cant_deg", 0.0))
-	header_route_pill.text = "%s · %s" % [code, name]
-	speed_route_label.text = "%s  /  %s" % [name, code]
+	var preset := JHCatalog.route_by_id(String(info.get("route_id", "custom")))
+	var code := String(info.get("code", preset.get("code", "USER")))
+	var route_name := String(info.get("name", preset.get("name", "自定义线路")))
+	_route_info["name"] = route_name
+	speed_route_label.text = "%s  /  %s" % [route_name, code]
 	if train_diagram != null:
 		train_diagram.set_route_info(_route_info)
-	_refresh_route_cards()
+	if overlay.visible:
+		_refresh_page()
 	if gui_mods != null:
 		gui_mods.notify_route_changed(_route_info)
 
-func _refresh_route_cards() -> void:
-	if route_hero_sketch != null:
-		route_hero_sketch.configure(int(_route_info.get("seed", 20261215)), theme, true)
-	if route_cards.is_empty():
-		return
-	var active_id := String(_route_info.get("route_id", ""))
-	for id in route_cards.keys():
-		var d: Dictionary = route_cards[id]
-		var active := String(id) == active_id
-		var card = d["card"]
-		var sketch = d["sketch"]
-		var badge = d["badge"]
-		var btn = d["button"]
-		if not is_instance_valid(card):
-			continue
-		(card as PanelContainer).add_theme_stylebox_override("panel", theme.panel_style("selected_card" if active else "card"))
-		if card.has_method("set_surface_kind"):
-			card.call("set_surface_kind", "selected_card" if active else "card")
-		if is_instance_valid(sketch):
-			(sketch as JHRailRouteSketch).configure(int(d["seed"]), theme, active)
-		if is_instance_valid(badge):
-			(badge as Label).text = "当前运行" if active else "待切换"
-			(badge as Label).add_theme_stylebox_override("normal", theme.pill_style("vermillion" if active else "paper_alt", active))
-			(badge as Label).add_theme_color_override("font_color", theme.color("text_on_dark" if active else "text_muted"))
-		if is_instance_valid(btn):
-			(btn as Button).text = "当前运行 · 本线" if active else "切换到此线"
-			(btn as Button).disabled = active
-
 func set_scenery_info(seed_value: int, density: float, total_instances: int, active_instances: int = -1) -> void:
-	if scenery_total_label == null:
-		return
-	if active_instances >= 0:
-		scenery_total_label.text = "共 %d 个实例 · 当前加载 %d 个" % [total_instances, active_instances]
-	else:
-		scenery_total_label.text = "共 %d 个实例" % total_instances
-	var d := clampf(density, 0.4, 1.6)
-	if density_slider != null:
-		density_slider.set_value_no_signal(d)
-	if density_value_label != null:
-		density_value_label.text = "%.2f×" % d
-	_density_pending = d
-	_density_dirty = false
+	# 首页负责景物设置；控制中心不再展示调试计数。
+	_route_info.merge({"scenery_seed": seed_value, "density": density, "total_instances": total_instances, "active_instances": active_instances}, true)
 
 func reset_theme_colors() -> void:
 	if theme != null:
@@ -2018,20 +1607,6 @@ func refresh_visual_theme() -> void:
 			(target as Control).add_theme_color_override(String(b["key"]), (b["resolver"] as Callable).call(theme))
 			kept_colors.append(b)
 	_color_bindings = kept_colors
-	if scrim != null:
-		scrim.color = theme.color("scrim")
-	for r in _rule_rects:
-		var rr = r["target"]
-		if is_instance_valid(rr):
-			(rr as ColorRect).color = theme.with_alpha(String(r["color_key"]), float(r["alpha"]))
-	if _sidebar_mark != null:
-		_sidebar_mark.set_theme_ref(theme)
-	if sidebar_art != null:
-		sidebar_art.set_theme_ref(theme, "sidebar")
-	if paper_backdrop != null:
-		paper_backdrop.set_theme_ref(theme, "content")
-	if loco_glyph != null:
-		loco_glyph.set_theme_ref(theme)
 	if weather_panel != null:
 		weather_panel.set_theme_ref(theme)
 	if signal_widget != null:
@@ -2049,40 +1624,13 @@ func refresh_visual_theme() -> void:
 			p.queue_redraw()
 			kept_panels.append(p)
 	_surface_panels = kept_panels
-	if density_slider != null:
-		density_slider.add_theme_icon_override("grabber", theme.slider_grabber_texture(false))
-		density_slider.add_theme_icon_override("grabber_highlight", theme.slider_grabber_texture(false))
-		density_slider.add_theme_icon_override("grabber_disabled", theme.slider_grabber_texture(true))
-		var track := StyleBoxFlat.new()
-		track.bg_color = theme.color("steel_dark")
-		track.set_corner_radius_all(2)
-		track.set_border_width_all(1)
-		track.border_color = theme.color("line_soft")
-		track.content_margin_top = 6.0
-		track.content_margin_bottom = 6.0
-		var fill: StyleBoxFlat = track.duplicate()
-		fill.bg_color = theme.color("brass_dark")
-		fill.border_color = theme.color("brass")
-		density_slider.add_theme_stylebox_override("slider", track)
-		density_slider.add_theme_stylebox_override("grabber_area", fill)
-		density_slider.add_theme_stylebox_override("grabber_area_highlight", fill)
 	if speed_status_pill != null:
 		speed_status_pill.add_theme_color_override("font_color", theme.color(_last_status_color_key))
-	_update_nav_visuals()
-	_refresh_route_cards()
 	_refresh_theme_preset_buttons()
 	_refresh_sidebar_summary()
 	theme_refreshed.emit()
 
 func _refresh_sidebar_summary() -> void:
-	if sidebar_mod_status == null:
-		return
-	var total := 0
-	var active := 0
-	if gui_mods != null:
-		total = gui_mods.mods.size()
-		active = gui_mods.enabled_count()
-	sidebar_mod_status.text = "自定义界面 %d / %d 运行中" % [active, total]
 	if plugin_summary_label != null:
 		var p_total := 0
 		var p_on := 0

@@ -1,0 +1,11 @@
+{
+  "id": "morning_first",
+  "name": "清晨首班",
+  "version": "1.0.0",
+  "api_version": 1,
+  "category": "任务",
+  "entry": "plugin.gd",
+  "default_enabled": true,
+  "description": "驾驶 559 次列车，通过东郊所，经河湾所停靠后返回试验站。",
+  "task": "task.json"
+}

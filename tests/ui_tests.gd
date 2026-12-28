@@ -165,13 +165,13 @@ func _test_hud_and_mods() -> void:
 	hud.setup(null)
 	await process_frame
 	await process_frame
-	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and not hud.pages.has("plugins"), "设置中心包含 线路 / 车辆，插件页已移出侧栏")
+	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and not hud.pages.has("plugins"), "设置中心包含 任务 / 编组，插件页已移出侧栏")
 	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and not hud.nav_buttons.has("plugins"), "侧栏不再有插件管理导航入口")
 	var plugin_window_reqs: Array = []
 	hud.plugin_window_requested.connect(func() -> void: plugin_window_reqs.append(true))
 	hud.open_settings_page("plugins")
 	ok(plugin_window_reqs.size() == 1 and not hud.overlay.visible, "插件入口改为请求独立窗口，不再打开侧栏页")
-	ok(hud.route_cards.size() == JHCatalog.ROUTES.size(), "线路页覆盖全部预设线")
+	ok(hud.shell is JHRailHomeWidgets.GlassPanel and hud.nav_buttons.routes.label.text == "任务" and hud.nav_buttons.vehicles.label.text == "编组", "任务和编组使用玻璃控制中心")
 
 	# 驾驶菜单：半透明液态玻璃按钮 + 首页同款弹出菜单
 	ok(hud.menu_button is JHRailHomeWidgets.GlassButton and hud.menu_button.visible and hud.get("btn_center") == null and hud.get("btn_plugins") == null, "右上角改为单个半透明液态玻璃菜单按钮，旧插件/控制中心按钮已移除")
@@ -210,26 +210,33 @@ func _test_hud_and_mods() -> void:
 	hud._on_menu_catcher_input(outside_click)
 	ok(not hud.is_menu_open(), "点击菜单外部区域收起菜单")
 
-	var routed: Array = []
-	hud.route_requested.connect(func(rid: String, sd: int) -> void:
-		routed.append({"id": rid, "seed": sd})
-	)
-	var cyl_btn: Button = hud.route_cards["chengyu_1999"]["button"]
-	cyl_btn.pressed.emit()
-	ok(routed.size() == 1 and String(routed[0]["id"]) == "chengyu_1999" and int(routed[0]["seed"]) == 19991220, "点按线路卡发出正确 route_requested")
-
-	hud.set_scenery_info(123456, 1.0, 1000, 500)
-	ok(not hud.scenery_total_label.text.contains("123456") and hud.scenery_total_label.text.contains("500"), "set_scenery_info 只显示实例数")
-	var live_density: Array = []
-	hud.scenery_density_changed.connect(func(v: float) -> void: live_density.append(v))
-	hud._step_density(0.1)
-	await create_timer(0.08).timeout
-	ok(live_density.size() == 1 and approx(float(live_density[0]), 1.1, 0.001), "密度 + 按钮步进 0.1 并防抖发出信号")
-	hud.density_slider.value = 0.85
-	await create_timer(0.28).timeout
-	ok(live_density.size() == 2 and approx(float(live_density[1]), 0.85, 0.001), "滑杆拖动后防抖发出 0.85")
-	hud.update_hud({"speed_kmh": 42.0, "seed": 999, "total_instances": 777, "active_instances": 321, "track_len": 1000.0})
-	ok(not hud.scenery_total_label.text.contains("999") and hud.scenery_total_label.text.contains("777") and hud.scenery_total_label.text.contains("321"), "运行中 update_hud 持续刷新景物统计")
+	hud.driver_sim = TrainSim.new(Consist.ss1_freight(2, 1, "559"))
+	hud.set_overlay_visible(true, "vehicles")
+	ok(hud.train_title.text.begins_with("559次") and hud.strip.keys.size() == 4 and hud.strip.keys[1] == hud.strip.keys[2], "车次与棚车、敞车按实车顺序拼接，重复车型复用")
+	hud.driver_sim.set_consist(Consist.single_ss1("单5700"))
+	hud.update_hud({"vehicle_count": 1})
+	ok(hud.strip.keys.size() == 1 and hud.train_title.text.begins_with("单5700次"), "换编后立即更新编组和车次")
+	hud.driver_sim = null
+	hud.set_overlay_visible(false)
+	hud.update_hud({"vehicle_count": 4, "train_number": "559"})
+	var tasks := PluginManager.new()
+	win.add_child(tasks)
+	tasks.save_enabled = false
+	tasks.setup(PackedStringArray(), "user://test_tasks.json", PluginAPI.new())
+	var folder := "res://plugins/morning_first"
+	tasks.plugins["morning_first"] = tasks._load_manifest(folder, folder.path_join("plugin.json"))
+	tasks.resolve()
+	tasks.activate_all()
+	var task_hud := JHRailHUD.new()
+	win.add_child(task_hud)
+	task_hud.setup(tasks)
+	task_hud.set_overlay_visible(true, "routes")
+	task_hud.set_route_info({"route_id": "qingling"})
+	ok(task_hud.selected_task_plugin == "morning_first" and task_hud._tasks.morning_first.route_id == "jinghu_2000" and task_hud.task_times.get_child(0).text.contains("559次"), "切线不会换任务或改写 559 次计划")
+	tasks.set_enabled("morning_first", false)
+	ok(task_hud.task_info.get_child(0).text == "自由驾驶" and task_hud.task_times.get_child_count() == 0, "任务插件禁用后清空时刻表")
+	task_hud.queue_free()
+	tasks.queue_free()
 
 	print("\n[signal_ui] 信号页、常驻卡片与事件转发")
 	ok(hud.pages.has("signals") and hud.nav_buttons.has("signals") and hud.signal_widget != null and hud.signal_panel != null, "设置中心包含信号页、侧栏入口、HUD 信号卡与信号面板")
@@ -354,7 +361,7 @@ func _test_hud_and_mods() -> void:
 	hud._input(key_m)
 	await process_frame
 	await process_frame
-	ok(hud.overlay.visible and hud.current_page == "diagram" and hud.pages["diagram"].visible and hud.content_title.text == "列车运行图", "M 键可直达运行图并显示专属标题")
+	ok(hud.overlay.visible and hud.current_page == "diagram" and hud.pages["diagram"].visible and not hud.content_title.visible and diagram.get_plot_rect().size == diagram.size, "M 键直达纯画布运行图")
 	ok(not hud.pages["routes"].visible and not hud.pages["signals"].visible and not hud.pages["vehicles"].visible, "运行图显示时其余页面全部隐藏")
 	var drect := diagram.get_global_rect()
 	ok(drect.size.x > 600.0 and drect.size.y > 300.0, "1600×900 下运行图画布占据主内容区 (%.0f×%.0f)" % [drect.size.x, drect.size.y])
@@ -518,7 +525,7 @@ func _test_hud_and_mods() -> void:
 		if actual_min_h < 52.0:
 			bad_buttons.append("%s(%.0f)" % [b.name, actual_min_h])
 	ok(bad_buttons.is_empty(), "全部按钮触控最小高度 ≥ 52px（不合规: %s）" % str(bad_buttons))
-	ok(hud.density_slider.custom_minimum_size.y >= 56.0 and hud.density_minus_btn.custom_minimum_size.x >= 54.0, "滑杆行与加减按钮达到触屏尺寸")
+	ok(hud.nav_buttons.vehicles.custom_minimum_size.y >= 52.0, "编组入口满足触控尺寸")
 
 	ok(hud.get("help_panel") == null and hud.get("help_label") == null and hud.get("cam_hint_panel") == null and hud.get("cam_hint_label") == null, "底部操作提示条与环绕视角提示条控件已移除")
 
@@ -635,7 +642,7 @@ func on_attach(context: JHRailGuiContext) -> void:
 	var glb_mesh = JHRailGlbPropFactory.build(glb_asset)
 	ok(glb_mesh is Mesh and JHRailGlbPropFactory.triangle_count(glb_mesh) > 0, "GLB 运行时烘焙出可渲染 Mesh")
 	var create_data := {
-		"mode": "create", "id": "test_glb_plugin", "name": "测试 GLB 插件", "version": "1.0.0",
+		"mode": "create", "id": "02abcd1234", "name": "测试 GLB 插件", "version": "1.0.0",
 		"author": "测试", "category": "建筑与城市", "scenery_category": "building",
 		"tags": ["测试"], "description": "测试用", "glb_path": ProjectSettings.globalize_path(glb_asset),
 		"cover_path": "", "scale": 1.0,
@@ -643,14 +650,14 @@ func on_attach(context: JHRailGuiContext) -> void:
 	var created_dir := plugin_window._create_plugin_from_glb(create_data, "user://_jhrail_jhr_test/plugins")
 	ok(created_dir != "" and FileAccess.file_exists(created_dir.path_join("plugin.json")) and FileAccess.file_exists(created_dir.path_join("model.glb")) and FileAccess.file_exists(created_dir.path_join("plugin.gd")), "新建插件写出 plugin.json / plugin.gd / model.glb")
 	var created_manifest = JSON.parse_string(FileAccess.get_file_as_string(created_dir.path_join("plugin.json")))
-	ok(created_manifest is Dictionary and String(created_manifest.get("managed", "")) == "jhr_plugin_manager" and String(created_manifest.get("preview_prop", "")) == "test_glb_plugin_model", "新建插件清单带托管标记与预览 prop")
+	ok(created_manifest is Dictionary and String(created_manifest.get("managed", "")) == "jhr_plugin_manager" and String(created_manifest.get("preview_prop", "")) == "02abcd1234_model", "新建插件清单带托管标记与预览 prop")
 	var script_text := FileAccess.get_file_as_string(created_dir.path_join("plugin.gd"))
 	ok(script_text.contains("JHRailGlbPropFactory.build") and script_text.contains("api.register_prop"), "生成的 plugin.gd 注册 GLB 景物 builder")
-	var gen_script = load("user://_jhrail_jhr_test/plugins/test_glb_plugin/plugin.gd")
+	var gen_script = load("user://_jhrail_jhr_test/plugins/02abcd1234/plugin.gd")
 	ok(gen_script is GDScript, "生成的插件脚本可被 GDScript 加载")
 	var edit_data := {
-		"mode": "edit", "key": "content:test_glb_plugin", "dir": "user://_jhrail_jhr_test/plugins/test_glb_plugin",
-		"managed": true, "id": "test_glb_plugin", "name": "改名后的插件", "version": "2.0.0",
+		"mode": "edit", "key": "content:02abcd1234", "dir": "user://_jhrail_jhr_test/plugins/02abcd1234",
+		"managed": true, "id": "02abcd1234", "name": "改名后的插件", "version": "2.0.0",
 		"author": "测试2", "category": "工具", "scenery_category": "near",
 		"tags": ["改"], "description": "改过", "glb_path": "", "cover_path": "", "scale": 1.5,
 	}
@@ -982,17 +989,16 @@ func _test_main_integration() -> void:
 	ok(main.signal_system != null and main.signal_system.signal_entries.size() == 6 and approx(main.signal_system.signalling.track_length, main.track.length, 0.01), "切换线路后 6 架信号机与闭塞分区同步重建")
 	ok(main.current_scenery_seed == expected_sc and int(main.scenery.get_stats()["total_instances"]) > 0, "切换后景物按线路确定性种子重生成")
 	ok(approx(main.train_sim.s, 0.0, 0.001) and approx(main.train_sim.v, 0.0, 0.001), "切换线路后列车回段清零")
-	ok(main.hud.route_hero_name.text == "成渝·山城探索线" and main.hud.route_hero_code.text.contains("19991220"), "HUD 线路 Hero 同步更新")
-	ok(not main.hud.route_metric_values.has("seed"), "HUD 只展示线路指标")
+	ok(main.hud._route_info.name == "成渝·山城探索线" and main.hud._route_info.seed == 19991220, "控制中心同步线路元数据")
 	ok(int(main.hud.train_diagram.get_render_info()["seed"]) == 19991220 and String(main.hud.train_diagram.get_render_info()["route_id"]) == "chengyu_1999", "线路切换后运行图蓝色线路按新种子重算")
 	var main_diag: Dictionary = main.hud.train_diagram.get_render_info()
 	ok(main.train_sim.consist.train_number == "559" and String(main_diag["train_number_label"]) == "559次" and int(main_diag["active_car_count"]) == main.train_sim.consist.vehicles.size() and (main_diag["trains"] as Array).size() == JHRailTrainDiagram.PLANNED_TRAIN_COUNT + 1, "主场景编组的 559次车次与 4 节车厢同步进入运行图")
 
 	main._apply_route_choice("guangnan_2001", 20010101)
 	await process_frame
-	ok(main.current_route_id == "guangnan_2001" and main.track_seed == 20010101 and main.hud.route_hero_name.text == "粤海·南国晨光线", "第二次切换线路仍完整生效")
+	ok(main.current_route_id == "guangnan_2001" and main.track_seed == 20010101 and main.hud._route_info.name == "粤海·南国晨光线", "第二次切换线路仍完整生效")
 	main._on_scenery_density_changed(0.55)
-	ok(approx(float(main.scenery_overrides["density"]), 0.55, 0.001) and main.hud.density_value_label.text == "0.55×", "密度变更驱动景物重生成并回写 UI")
+	ok(approx(float(main.scenery_overrides["density"]), 0.55, 0.001) and approx(float(main.hud._route_info.density), 0.55), "密度变更驱动景物重生成并回写 UI")
 
 	main._on_camera_mode_requested(1)
 	ok(main.cam_rig.mode == 1 and main.hud._camera_mode == 1, "视角控制联动 CameraRig 与 HUD 状态（无视角按钮）")

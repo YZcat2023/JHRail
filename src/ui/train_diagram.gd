@@ -2,7 +2,7 @@ class_name JHRailTrainDiagram
 extends Control
 ## 控制中心“运行图”页：黑色制图底、蓝色铁路线路、由独立圆角车厢组成的灰色编组列车。
 ## 每个编组持车次属性（当前驾驶编组默认 559次）；地图位于可裁剪子控件内，
-## 支持按钮、滚轮、拖拽缩放平移，顶栏和图例保持固定尺寸。
+## 支持按钮、滚轮、拖拽缩放平移。
 
 const BG_COLOR := Color("04060a")
 const PLOT_BG := Color("060a11")
@@ -70,12 +70,9 @@ var _pan := Vector2.ZERO
 var _dragging := false
 var _drag_last := Vector2.ZERO
 
-var _panel_style: StyleBoxFlat
 var _plot_style: StyleBoxFlat
 var _train_style: StyleBoxFlat
 var _active_style: StyleBoxFlat
-var _mini_train_style: StyleBoxFlat
-var _mini_active_style: StyleBoxFlat
 var _toolbar_style: StyleBoxFlat
 var _tag_style: StyleBoxFlat
 var _station_tag_style: StyleBoxFlat
@@ -102,12 +99,9 @@ func _init() -> void:
 	_build_controls()
 
 func _make_styles() -> void:
-	_panel_style = _rounded_box(PANEL_BG, 8, BORDER_COLOR, 1)
 	_plot_style = _rounded_box(PLOT_BG, 10, BORDER_COLOR, 1)
 	_train_style = _rounded_box(TRAIN_GRAY, 3, Color.TRANSPARENT, 0)
 	_active_style = _rounded_box(ACTIVE_GRAY, 3, Color.TRANSPARENT, 0)
-	_mini_train_style = _rounded_box(TRAIN_GRAY, 2, Color.TRANSPARENT, 0)
-	_mini_active_style = _rounded_box(ACTIVE_GRAY, 2, Color.TRANSPARENT, 0)
 	_toolbar_style = _rounded_box(Color(0.024, 0.038, 0.061, 0.96), 10, Color("283d58"), 1)
 	_toolbar_style.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
 	_toolbar_style.shadow_size = 10
@@ -262,25 +256,8 @@ func _layout_controls() -> void:
 	_sync_view_chrome()
 	queue_redraw()
 
-func _layout_snapshot() -> Dictionary:
-	var margin := 16.0
-	var w := size.x
-	var show_side := w >= 900.0
-	var side_gap := 14.0
-	var side_w := 232.0 if show_side else 0.0
-	var plot_y := 78.0
-	var plot_w := maxf(w - margin * 2.0 - (side_w + side_gap if show_side else 0.0), 180.0)
-	var plot_h := maxf(size.y - plot_y - margin, 160.0)
-	var plot := Rect2(margin, plot_y, plot_w, plot_h)
-	return {
-		"show_side": show_side,
-		"plot": plot,
-		"side_rect": Rect2(plot.end.x + side_gap, plot_y, side_w, plot_h) if show_side else Rect2(),
-	}
-
 func _plot_rect() -> Rect2:
-	var layout := _layout_snapshot()
-	return layout["plot"]
+	return Rect2(Vector2.ZERO, size)
 
 func _toolbar_rect() -> Rect2:
 	var plot := _plot_rect()
@@ -693,42 +670,8 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 func _draw() -> void:
-	var w := size.x
-	var h := size.y
-	draw_rect(Rect2(Vector2.ZERO, size), BG_COLOR, true)
-	if w < 160.0 or h < 160.0:
-		return
-	draw_rect(Rect2(0.0, 0.0, w, 66.0), Color("070b12"), true)
-	draw_line(Vector2(0.0, 68.0), Vector2(w, 68.0), Color("17263a"), 1.0, true)
-	var margin := 16.0
-	_draw_metric_cards(Rect2(margin, 11.0, w - margin * 2.0, 46.0))
-	var layout := _layout_snapshot()
-	var plot: Rect2 = layout["plot"]
-	_draw_plot_base(plot)
-	if bool(layout["show_side"]):
-		_draw_side_panel(layout["side_rect"])
-	# 底部注记不压线路主体；地图裁剪在独立子控件中，放大时不会覆盖顶栏或侧栏。
-	var note := "非地理比例 · 纯蓝线 = 铁路线路 · 灰色小圆角矩形 = 多节编组 · 滚轮缩放 / 拖拽平移 / 双击复位"
-	draw_string(_body(), Vector2(margin + 4.0, h - 5.0), note, HORIZONTAL_ALIGNMENT_LEFT, w - margin * 2.0, 10, TEXT_DIM)
-
-func _draw_metric_cards(area: Rect2) -> void:
-	var gap := 10.0
-	var cw := (area.size.x - gap * 2.0) / 3.0
-	var cards := [
-		["当前线路 / ROUTE", _route_name, _route_code],
-		["当前列车 / LIVE", _active_train_label(), "SS1 0809 · %.1f km/h" % _speed_kmh],
-		["图定运行 / TIMETABLE", _clock_text, "对向单机 · 起动后 2 分钟" if _route_id=="qingling" else "图定 %d 列 · 10 分钟班距" % PLANNED_TRAIN_COUNT],
-	]
-	for i in cards.size():
-		var r := Rect2(area.position.x + float(i) * (cw + gap), area.position.y, cw, area.size.y)
-		draw_style_box(_panel_style, r)
-		var data: Array = cards[i]
-		var x := r.position.x + 14.0
-		var tw := r.size.x - 28.0
-		draw_string(_mono(), Vector2(x, r.position.y + 15.0), String(data[0]), HORIZONTAL_ALIGNMENT_LEFT, tw, 9, TEXT_MUTED)
-		draw_string(_display(), Vector2(x, r.position.y + 35.0), String(data[1]), HORIZONTAL_ALIGNMENT_LEFT, tw, 17, TEXT_COLOR)
-		if r.size.x >= 238.0:
-			draw_string(_body(), Vector2(x, r.position.y + 35.0), String(data[2]), HORIZONTAL_ALIGNMENT_RIGHT, tw, 11, TEXT_MUTED)
+	if size.x >= 160 and size.y >= 160:
+		_draw_plot_base(_plot_rect())
 
 func _draw_plot_base(plot: Rect2) -> void:
 	draw_style_box(_plot_style, plot)
@@ -754,77 +697,3 @@ func _draw_plot_base(plot: Rect2) -> void:
 		var sy := 1.0 if c.y <= inner.get_center().y else -1.0
 		draw_line(c + Vector2(8.0 * sx, 8.0 * sy), c + Vector2(22.0 * sx, 8.0 * sy), Color(RAIL_BLUE, 0.50), 1.2, true)
 		draw_line(c + Vector2(8.0 * sx, 8.0 * sy), c + Vector2(8.0 * sx, 22.0 * sy), Color(RAIL_BLUE, 0.50), 1.2, true)
-	draw_string(_mono(), inner.position + Vector2(34.0, 21.0), "TRACK SCHEMATIC / %s" % _route_code, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, TEXT_DIM)
-
-func _draw_mini_consist(x_center: float, y: float, active: bool) -> void:
-	for i in 3:
-		var r := Rect2(x_center - 15.6 + float(i) * 10.8, y - 3.2, 9.6, 6.4)
-		draw_style_box(_mini_active_style if active else _mini_train_style, r)
-
-func _draw_side_panel(rect: Rect2) -> void:
-	draw_style_box(_panel_style, rect)
-	var x := rect.position.x + 16.0
-	var right := rect.end.x - 16.0
-	var text_w := right - x
-	var foot_y := rect.end.y - 42.0
-	var y := rect.position.y + 25.0
-	draw_string(_mono(), Vector2(x, y), "图例 / LEGEND", HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	y += 28.0
-	draw_line(Vector2(x, y), Vector2(x + 38.0, y), RAIL_BLUE, 4.6, true)
-	draw_string(_body(), Vector2(x + 52.0, y + 4.0), "铁路线路", HORIZONTAL_ALIGNMENT_LEFT, text_w - 52.0, 13, TEXT_COLOR)
-	y += 29.0
-	_draw_mini_consist(x + 20.0, y, false)
-	draw_string(_body(), Vector2(x + 52.0, y + 4.0), "图定编组 · 4–5 节", HORIZONTAL_ALIGNMENT_LEFT, text_w - 52.0, 13, TEXT_COLOR)
-	y += 29.0
-	_draw_mini_consist(x + 20.0, y, true)
-	draw_string(_body(), Vector2(x + 52.0, y + 4.0), "当前驾驶 · %s" % _active_train_label(), HORIZONTAL_ALIGNMENT_LEFT, text_w - 52.0, 13, TEXT_COLOR)
-	y += 29.0
-	draw_circle(Vector2(x + 20.0, y), 7.0, PLOT_BG)
-	draw_circle(Vector2(x + 20.0, y), 4.4, RAIL_BLUE)
-	draw_string(_body(), Vector2(x + 52.0, y + 4.0), "车站 / 里程点", HORIZONTAL_ALIGNMENT_LEFT, text_w - 52.0, 13, TEXT_COLOR)
-	y += 19.0
-	draw_line(Vector2(x, y), Vector2(right, y), BORDER_COLOR, 1.0)
-	y += 22.0
-	draw_string(_mono(), Vector2(x, y), "实时运行 / LIVE", HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	y += 25.0
-	draw_string(_display(), Vector2(x, y), _active_train_label(), HORIZONTAL_ALIGNMENT_LEFT, text_w, 22, TEXT_COLOR)
-	y += 21.0
-	draw_string(_body(), Vector2(x, y), "SS1 0809 · %d 节 · 当前驾驶" % _active_car_count, HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	y += 23.0
-	draw_string(_body(), Vector2(x, y), "速度 %.1f km/h" % _speed_kmh, HORIZONTAL_ALIGNMENT_LEFT, text_w, 13, TEXT_MUTED)
-	y += 23.0
-	draw_string(_body(), Vector2(x, y), "线路进度 %d%%" % int(round(_last_active_progress * 100.0)), HORIZONTAL_ALIGNMENT_LEFT, text_w, 12, TEXT_MUTED)
-	y += 11.0
-	var bar := Rect2(x, y, right - x, 7.0)
-	draw_style_box(_rounded_box(Color("13243a"), 3, Color.TRANSPARENT, 0), bar)
-	var fill_w := maxf((right - x) * clampf(_last_active_progress, 0.0, 1.0), 3.0)
-	draw_style_box(_rounded_box(RAIL_BLUE, 3, Color.TRANSPARENT, 0), Rect2(bar.position, Vector2(fill_w, bar.size.y)))
-	y += 23.0
-	draw_string(_mono(), Vector2(x, y), "%.0f m / %.2f km" % [_train_s, _track_length / 1000.0], HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	y += 20.0
-	draw_line(Vector2(x, y), Vector2(right, y), BORDER_COLOR, 1.0)
-	y += 21.0
-	var nums: Array = []
-	for rec in _planned_records():
-		var item: Dictionary = rec
-		nums.append("%s次" % String(item["train_number"]))
-	if rect.size.y >= 500.0:
-		draw_string(_mono(), Vector2(x, y), "图定编组 / FORMATIONS", HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-		y += 21.0
-		var row1: Array = []
-		var row2: Array = []
-		for i in nums.size():
-			if i < 4:
-				row1.append(String(nums[i]))
-			else:
-				row2.append(String(nums[i]))
-		draw_string(_mono(), Vector2(x, y), " · ".join(PackedStringArray(row1)), HORIZONTAL_ALIGNMENT_LEFT, text_w, 10, TEXT_COLOR)
-		y += 18.0
-		draw_string(_mono(), Vector2(x, y), " · ".join(PackedStringArray(row2)), HORIZONTAL_ALIGNMENT_LEFT, text_w, 10, TEXT_COLOR)
-		y += 22.0
-		draw_string(_body(), Vector2(x, y), "各编组独立车次 · 10 分钟班距", HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	elif rect.size.y >= 425.0:
-		draw_string(_body(), Vector2(x, y), "单5701次 · 单机" if _route_id=="qingling" else "图定 %d 列 · 601–608次" % PLANNED_TRAIN_COUNT, HORIZONTAL_ALIGNMENT_LEFT, text_w, 11, TEXT_MUTED)
-	draw_line(Vector2(x, foot_y - 12.0), Vector2(right, foot_y - 12.0), BORDER_COLOR, 1.0)
-	draw_string(_body(), Vector2(x, foot_y), "运行图时钟  %s" % _clock_text, HORIZONTAL_ALIGNMENT_LEFT, text_w, 12, TEXT_MUTED)
-	draw_string(_body(), Vector2(x, foot_y + 18.0), "滚轮缩放 · 拖拽平移 · 双击复位", HORIZONTAL_ALIGNMENT_LEFT, text_w, 10, TEXT_DIM)

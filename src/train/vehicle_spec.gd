@@ -24,6 +24,7 @@ var davis_c: float = 0.0
 var cargo: String = ""
 var summary: String = ""
 var model_path: String = ""
+var side_view_path: String = ""  # 透明侧视图，车头朝左，轮缘贴底。
 var horn_sound_path: String = ""
 var engine_sound_path: String = ""
 # 车辆本地坐标（原点=车体中心轨面，+y 向上，车头朝 -z）

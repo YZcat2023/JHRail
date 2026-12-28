@@ -13,9 +13,6 @@ const LAMP_NAMES := ["红灯", "黄灯", "绿灯"]
 
 var theme_ref: JHRailMillenniumTheme
 var _built := false
-var _panel_bindings: Array = []
-var _color_bindings: Array = []
-var _button_bindings: Array = []
 var _last_snapshot: Dictionary = {}
 
 var _cur_block_label: Label
@@ -26,7 +23,7 @@ var _next_detail: Label
 var _next_hint: Label
 var _driver_state_label: Label
 var _trip_count_label: Label
-var _ack_btn: Button
+var _ack_btn: JHRailHomeWidgets.GlassButton
 var _sig_dots: Array = []
 var _sig_aspects: Array = []
 var _sig_ranges: Array = []
@@ -44,32 +41,30 @@ func setup(p_theme: JHRailMillenniumTheme) -> void:
 		_build()
 		_built = true
 
-func _card_style(kind: String) -> StyleBoxFlat:
-	match kind:
-		"hero":
-			return theme_ref._box(theme_ref.color("paper_bright"), 3, theme_ref.color("gold"), 1, 16, 12)
-		"warn":
-			return theme_ref._box(theme_ref.mix("paper_alt", "warning", 0.12), 2, theme_ref.with_alpha("warning", 0.70), 1, 14, 10)
-		"soft":
-			return theme_ref._box(theme_ref.color("paper_alt"), 2, theme_ref.with_alpha("line_soft", 0.90), 1, 12, 10)
-		_:
-			return theme_ref._box(theme_ref.color("paper_bright"), 3, theme_ref.with_alpha("line_soft", 0.95), 1, 16, 12)
+var _fonts := JHRailHomeWidgets.Fonts.new()
 
 func _card(kind: String = "card") -> PanelContainer:
-	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _card_style(kind))
-	_panel_bindings.append({"panel": p, "kind": kind})
-	return p
+	var card := JHRailHomeWidgets.GlassPanel.new()
+	card.apply_look(JHRailHome.LOOK_BLOCK if kind == "soft" else JHRailHome.LOOK_CARD)
+	card.set_margins(14, 12)
+	return card
 
-func _label(text: String, font_size: int, color_key: String = "text", font_kind: String = "body", bind: bool = true) -> Label:
+func _color(key: String) -> Color:
+	match key:
+		"danger": return Color("ff998e")
+		"warning": return Color("ffdc96")
+		"jade": return Color("96f2cc")
+		"text_muted": return Color("d4e0ed")
+		"gold": return Color("b6eaff")
+		_: return Color.WHITE
+
+func _label(text: String, font_size: int, color_key: String = "text", font_kind: String = "body", _bind: bool = true) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_override("font", theme_ref.font(font_kind))
+	l.add_theme_font_override("font", _fonts.bold if font_kind == "display" else _fonts.ui)
 	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_color", theme_ref.color(color_key))
-	if bind:
-		_color_bindings.append({"label": l, "color_key": color_key})
+	l.add_theme_color_override("font_color", _color(color_key))
 	return l
 
 func _wrap(text: String, font_size: int, color_key: String = "text_muted", bind: bool = true) -> Label:
@@ -78,51 +73,19 @@ func _wrap(text: String, font_size: int, color_key: String = "text_muted", bind:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return l
 
-func _apply_button_theme(b: Button, variant: String) -> void:
-	for state in ["normal", "hover", "pressed", "disabled"]:
-		b.add_theme_stylebox_override(state, theme_ref.button_style(variant, state))
-	b.add_theme_stylebox_override("focus", theme_ref.button_style(variant, "focus"))
-	b.add_theme_color_override("font_color", theme_ref.button_font_color(variant, "normal"))
-	b.add_theme_color_override("font_hover_color", theme_ref.button_font_color(variant, "hover"))
-	b.add_theme_color_override("font_pressed_color", theme_ref.button_font_color(variant, "pressed"))
-	b.add_theme_color_override("font_hover_pressed_color", theme_ref.button_font_color(variant, "pressed"))
-	b.add_theme_color_override("font_disabled_color", theme_ref.button_font_color(variant, "disabled"))
-	b.add_theme_color_override("font_focus_color", theme_ref.button_font_color(variant, "normal"))
-
-func _button(text: String, variant: String = "secondary", min_height: float = 52.0, font_size: int = 14) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(0.0, min_height)
-	b.focus_mode = Control.FOCUS_ALL
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.add_theme_font_override("font", theme_ref.font("body"))
-	b.add_theme_font_size_override("font_size", font_size)
-	_apply_button_theme(b, variant)
-	_button_bindings.append({"button": b, "variant": variant})
+func _button(text: String, variant: String = "secondary", min_height: float = 52.0, font_size: int = 14) -> JHRailHomeWidgets.GlassButton:
+	var b := JHRailHomeWidgets.GlassButton.new(_fonts)
+	b.configure(text, "", 52, min_height, JHRailHome.LOOK_BTN_PRIMARY if variant.contains("primary") else JHRailHome.LOOK_SMALL, font_size, 16, 4)
+	if variant.contains("danger"):
+		b.label.add_theme_color_override("font_color", _color("danger"))
+	b.toggled.connect(b.set_active)
 	return b
 
 func refresh_theme() -> void:
-	if theme_ref == null or not _built:
-		return
-	for entry in _panel_bindings:
-		var p = entry["panel"]
-		if is_instance_valid(p):
-			(p as PanelContainer).add_theme_stylebox_override("panel", _card_style(String(entry["kind"])))
-	for entry in _color_bindings:
-		var l = entry["label"]
-		if is_instance_valid(l):
-			(l as Label).add_theme_color_override("font_color", theme_ref.color(String(entry["color_key"])))
-	for entry in _button_bindings:
-		var b = entry["button"]
-		if is_instance_valid(b):
-			_apply_button_theme(b as Button, String(entry["variant"]))
 	if not _last_snapshot.is_empty():
 		update_from_snapshot(_last_snapshot)
 
 func _build() -> void:
-	_panel_bindings.clear()
-	_color_bindings.clear()
-	_button_bindings.clear()
 	_sig_dots.clear()
 	_sig_aspects.clear()
 	_sig_ranges.clear()
@@ -357,24 +320,26 @@ func update_from_snapshot(snap: Dictionary) -> void:
 		_next_detail.text = "距离 %d m  ·  保护 %s  ·  当前 %s" % [int(round(float(next.get("distance", 0.0)))), String(next.get("block_id", "B?")), String(snap.get("current_block_id", "B?"))]
 		_next_hint.text = _hint_text(asp, String(next.get("block_id", "B?")))
 	else:
-		_next_dot.add_theme_color_override("font_color", theme_ref.color("text_muted"))
+		_next_dot.add_theme_color_override("font_color", _color("text_muted"))
 		_next_title.text = "T— · 等待"
-		_next_title.add_theme_color_override("font_color", theme_ref.color("text"))
+		_next_title.add_theme_color_override("font_color", _color("text"))
 
 	var tripped := bool(snap.get("trip_active", false))
 	var speed := float(snap.get("speed_kmh", 0.0))
 	if tripped:
 		_driver_state_label.text = "自动停车"
-		_driver_state_label.add_theme_color_override("font_color", theme_ref.color("danger"))
+		_driver_state_label.add_theme_color_override("font_color", _color("danger"))
 		_trip_count_label.text = "冒进/自动停车记录 %d 次" % int(snap.get("trip_count", 0))
 		_ack_btn.disabled = speed > 0.5
-		_ack_btn.text = "停稳后解锁" if speed > 0.5 else "确认解锁  R"
+		_ack_btn.modulate.a = 0.5 if _ack_btn.disabled else 1.0
+		_ack_btn.set_label_text("停稳后解锁" if speed > 0.5 else "确认解锁  R")
 	else:
 		_driver_state_label.text = "正常"
-		_driver_state_label.add_theme_color_override("font_color", theme_ref.color("jade"))
+		_driver_state_label.add_theme_color_override("font_color", _color("jade"))
 		_trip_count_label.text = "冒进/自动停车记录 %d 次" % int(snap.get("trip_count", 0))
 		_ack_btn.disabled = true
-		_ack_btn.text = "确认解锁  R"
+		_ack_btn.modulate.a = 0.5 if _ack_btn.disabled else 1.0
+		_ack_btn.set_label_text("确认解锁  R")
 
 	var n := mini(blocks.size(), _sig_aspects.size())
 	for i in n:
@@ -389,16 +354,20 @@ func update_from_snapshot(snap: Dictionary) -> void:
 		(_sig_ranges[i] as Label).text = "%s · %s" % [String(b.get("block_id", "B%d" % (i + 1))), String(b.get("range_text", ""))]
 		var t_label := _track_labels[i] as Label
 		t_label.text = "轨道电路：%s" % String(b.get("reason", "未知"))
-		var t_col := theme_ref.color("jade")
+		var t_col := _color("jade")
 		if bool(b.get("train_occupied", false)):
-			t_col = theme_ref.color("danger")
+			t_col = _color("danger")
 		elif bool(b.get("manual_occupied", false)):
-			t_col = theme_ref.color("warning")
+			t_col = _color("warning")
 		t_label.add_theme_color_override("font_color", t_col)
-		(_occ_buttons[i] as Button).set_pressed_no_signal(bool(b.get("manual_occupied", false)))
+		var occ := _occ_buttons[i] as JHRailHomeWidgets.GlassButton
+		occ.set_pressed_no_signal(bool(b.get("manual_occupied", false)))
+		occ.set_active(occ.button_pressed)
 		var fails: Array = s.get("faults", []) if s.get("faults", []) is Array else []
 		var f_buttons: Array = _fault_buttons[i]
 		for lamp in 3:
 			var failed := bool(fails[lamp]) if lamp < fails.size() else false
-			(f_buttons[lamp] as Button).set_pressed_no_signal(failed)
+			var fault := f_buttons[lamp] as JHRailHomeWidgets.GlassButton
+			fault.set_pressed_no_signal(failed)
+			fault.set_active(failed)
 		# 故障状态由灯位颜色、显示降级和按下的故障按钮共同表达，避免把行宽撑出滚动区域。

@@ -35,7 +35,30 @@ static func list_manifests(dir_path: String = VEHICLE_DIR) -> Array:
 		var m := _read_manifest(path)
 		if not m.is_empty():
 			out.append(m)
+	if dir_path == VEHICLE_DIR:
+		var installed := DirAccess.open("user://plugins")
+		if installed != null:
+			for folder in installed.get_directories():
+				var entry := installed_manifest("user://plugins".path_join(folder))
+				if not entry.is_empty():
+					out.append(entry)
 	return out
+
+static func installed_manifest(folder: String) -> Dictionary:
+	for file in ["manifest.json", "vehicle.json", "plugin.json"]:
+		var path := folder.path_join(file)
+		if not FileAccess.file_exists(path):
+			continue
+		var m := _read_manifest(path)
+		if m.has("vehicles"):
+			return m
+		if file != "plugin.json" or String(m.get("id", "")).is_empty():
+			continue
+		if m.get("surface_group") == "vehicle" or m.get("category") in ["车辆与编组", "车辆", "vehicle"] or m.get("scenery_category") == "vehicle":
+			var id := String(m.id)
+			if m.has("model") or m.has("model_path"):
+				return {"id": id, "_dir": folder, "_path": path, "vehicles": {id: m}}
+	return {}
 
 ## Read the catalogue once, without loading vehicle scenes. Inherited templates
 ## aren't additional vehicles, and broken entries mustn't duplicate a fallback.
@@ -133,6 +156,13 @@ static func _collect_records(manifests: Array) -> Dictionary:
 			var r: Dictionary = (rec as Dictionary).duplicate(true)
 			if String(r.get("id", "")) == "":
 				r["id"] = rid
+			# 在继承前解析相对路径，跨包变体沿用基型包内的侧视图。
+			if r.has("side_view_path") and not r.has("side_view"):
+				r["side_view"] = r.side_view_path
+			if r.has("side_view"):
+				r.side_view = _resolve_path(String(r.side_view), String(m._dir)) if _non_empty(r.side_view) else ""
+			elif r.has("base") and (r.has("model") or r.has("model_path") or r.has("file")):
+				r["side_view"] = ""
 			r["_record_id"] = rid
 			r["_manifest_id"] = String(m["_id"])
 			r["_manifest_path"] = String(m["_path"])
@@ -411,6 +441,7 @@ static func _spec_from_data(requested_id: String, data: Dictionary) -> VehicleSp
 			tv.payload_kg = _num(data, ["payload_t"], tv.payload_kg / 1000.0) * 1000.0
 		tv.braked = bool(data.get("braked", tv.braked))
 
+	spec.side_view_path = String(data.get("side_view", ""))
 	var model_raw := ""
 	for key in ["model_path", "model", "file"]:
 		if data.has(key) and _non_empty(data[key]):
