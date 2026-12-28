@@ -1033,8 +1033,10 @@ func _apply() -> void:
 	# 静止时只保留较少雨丝，列车提速后相对气流变强、更多雨滴被扫入视野。
 	var rain_density := _precip_speed_density(speed_now)
 	var interior_view := _view_mode == 4
+	# 树冠 XZ 是水平风，Y 是实际降雨量，不随车速、视角或阵风改变。
+	var liquid := RainImpacts.liquid_amount(rain, snow)
+	RenderingServer.global_shader_parameter_set(&"foliage_weather", Vector3(wv.x * wind, liquid, wv.y * wind))
 	if rain_particles != null:
-		var liquid := RainImpacts.liquid_amount(rain, snow)
 		var emitting := liquid > 0.01 and not interior_view
 		rain_particles.emitting = emitting
 		rain_particles.amount_ratio = clampf(liquid * rain_density, 0.0, 1.0) if emitting else 0.0

@@ -420,13 +420,12 @@ func _create_materials() -> Dictionary:
 	wood.roughness = 0.9
 	mats["wood"] = wood
 
-	var fol := StandardMaterial3D.new()
-	fol.albedo_color = Color(0.19, 0.34, 0.15)
-	fol.roughness = 0.95
+	var fol := ShaderMaterial.new()
+	fol.shader = preload("res://src/city/street_canopy.gdshader")
+	fol.set_shader_parameter("tint", Color(0.19, 0.34, 0.15))
 	mats["foliage"] = fol
-	var fol2 := StandardMaterial3D.new()
-	fol2.albedo_color = Color(0.28, 0.43, 0.18)
-	fol2.roughness = 0.95
+	var fol2 := fol.duplicate() as ShaderMaterial
+	fol2.set_shader_parameter("tint", Color(0.28, 0.43, 0.18))
 	mats["foliage2"] = fol2
 
 	var pole := StandardMaterial3D.new()

@@ -24,6 +24,7 @@ uniform vec3 backlight : source_color = vec3(0.45, 0.5, 0.25);
 uniform float ao_light_affect : hint_range(0.0, 1.0) = 0.5;
 
 #include "res://src/weather/tree_wind.gdshaderinc"
+#include "res://src/weather/leaf_rain.gdshaderinc"
 uniform float wind_phase_scale : hint_range(0.0, 10.0, 0.01) = 2.0;
 
 float wind_wave(float t, float phase) {
@@ -39,6 +40,9 @@ void vertex() {
 	float sway = (1.0 - UV.y) * wind_strength * wind_wave(TIME * wind_speed, phase);
 	VERTEX += tree_bend(VERTEX, MODEL_MATRIX, TIME);
 	VERTEX += normalize(wind_direction * mat3(MODEL_MATRIX)) * sway;
+	// FoliageGen 每张叶卡四个顶点，两个叶尖共用一次冲击，枝端 (UV.y = 1) 不动。
+	vec2 card = vec2(float(VERTEX_ID / 4), tree_seed * 251.0);
+	VERTEX.y += (1.0 - UV.y) * leaf_rain_offset(card, TIME);
 }
 
 void fragment() {

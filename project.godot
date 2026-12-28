@@ -35,3 +35,9 @@ lights_and_shadows/contact_shadow/enabled=true
 anti_aliasing/quality/msaa_3d=2
 environment/volumetric_fog/volume_size=64
 environment/volumetric_fog/volume_depth=48
+
+[shader_globals]
+foliage_weather={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
