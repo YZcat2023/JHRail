@@ -66,9 +66,6 @@ var free_shake_clock := 0.0
 var ground_height := Callable()
 ## 地表其实是洞顶（隧道洞身）时返回 true：下方是空腔，相机不做贴地抬升；由主场景注入。
 var ground_open := Callable()
-var free_beacon: Node3D
-var free_coord_label := ""
-var free_coord_pos := Vector3.ZERO
 # 车内视角状态
 var interior_target := 0
 var interior_yaw := 0.0
@@ -101,10 +98,8 @@ func set_mode(m: int) -> void:
 	cancel_hold()
 	hover_target = -1
 	hover_coupler_gap = -1
-	if prev == Mode.FREE and mode != Mode.FREE:
-		_hide_free_beacon()
 	if mode == Mode.FREE and prev != Mode.FREE:
-		_enter_free_state(free_coord_label if free_coord_label != "" else "自由视角", free_coord_pos if free_coord_label != "" else _default_free_ground_pos())
+		_enter_free_state()
 		return
 	if mode == Mode.ORBIT and prev != Mode.ORBIT:
 		if prev == Mode.INTERIOR:
@@ -127,37 +122,7 @@ func cycle_mode() -> String:
 
 # ---------------- 自由视角 ----------------
 
-func _default_free_ground_pos() -> Vector3:
-	if track != null:
-		var s := 0.0
-		if train_node != null and train_node.sim != null:
-			s = train_node.sim.s
-		var p := track.point_at(s, 8.0, 0.0)
-		return Vector3(p.x, 0.06, p.z)
-	return Vector3.ZERO
-
-func _ensure_free_beacon() -> void:
-	if free_beacon != null and is_instance_valid(free_beacon):
-		return
-	free_beacon = preload("res://src/train/free_coord_beacon.gd").new()
-	free_beacon.name = "FreeCoordBeacon"
-	add_child(free_beacon)
-	free_beacon.setup()
-	free_beacon.visible = false
-
-func _show_free_beacon(label: String, ground_pos: Vector3) -> void:
-	_ensure_free_beacon()
-	free_coord_label = label
-	free_coord_pos = ground_pos
-	free_beacon.global_position = ground_pos
-	free_beacon.set_coordinate(label)
-	free_beacon.face_camera(cam.global_position if cam != null else Vector3.ZERO)
-
-func _hide_free_beacon() -> void:
-	if free_beacon != null and is_instance_valid(free_beacon):
-		free_beacon.hide_coordinate()
-
-func _enter_free_state(label: String, ground_pos: Vector3) -> void:
+func _enter_free_state() -> void:
 	free_pos = cam.global_position if cam != null else Vector3.ZERO
 	var fwd := -cam.global_transform.basis.z if cam != null else Vector3.FORWARD
 	free_yaw = atan2(-fwd.x, -fwd.z)
@@ -173,16 +138,13 @@ func _enter_free_state(label: String, ground_pos: Vector3) -> void:
 	_apply_interior_visibility()
 	if cam != null:
 		cam.fov = free_fov
-	_show_free_beacon(label, ground_pos)
 	_apply_free_pose()
-	if free_beacon != null and cam != null:
-		free_beacon.face_camera(cam.global_position)
 
-## 从环绕/其他视角进入自由视角：记录当前机位、显示贴地荧光坐标窗口。
-func enter_free(label: String, ground_pos: Vector3) -> bool:
+## 脱离列车，保留当前机位和朝向。
+func enter_free() -> bool:
 	if cam == null or train_node == null:
 		return false
-	_enter_free_state(label, ground_pos)
+	_enter_free_state()
 	return true
 
 func _free_look_dir() -> Vector3:
@@ -319,18 +281,6 @@ func free_click_move(screen_pos: Vector2) -> Vector3:
 	free_shake_clock = 0.0
 	return hit
 
-## 把坐标窗口挪到指定地面点（+0.06 m 贴地），可选同时改文字。
-func set_free_coord(ground_pos: Vector3, label: String = "") -> void:
-	if mode != Mode.FREE or free_beacon == null or not is_instance_valid(free_beacon):
-		return
-	if label != "":
-		free_coord_label = label
-	free_coord_pos = ground_pos
-	free_beacon.global_position = ground_pos
-	free_beacon.set_coordinate(free_coord_label)
-	if cam != null:
-		free_beacon.face_camera(cam.global_position)
-
 ## 自由视角车体拾取（收紧版）：只认车体实心中段，车顶上方、车底下方、两端收窄、两侧收窄，
 ## 避免点空白草地/天空时被大包围盒误判成“点中车体”而被迫回到原车。
 func pick_vehicle_strict(screen_pos: Vector2) -> int:
@@ -368,7 +318,6 @@ func focus_from_free(idx: int) -> bool:
 	orbit_target = idx
 	mode = Mode.ORBIT
 	free_glide_active = false
-	_hide_free_beacon()
 	cancel_hold()
 	hover_target = -1
 	_default_orbit_view(idx)
@@ -382,7 +331,6 @@ func exit_free() -> void:
 		return
 	mode = Mode.ORBIT
 	free_glide_active = false
-	_hide_free_beacon()
 	cancel_hold()
 	hover_target = -1
 	if cam != null:
@@ -544,7 +492,6 @@ func enter_interior(idx: int) -> bool:
 	var n := _vehicle_count()
 	if n <= 0:
 		return false
-	_hide_free_beacon()
 	interior_target = clampi(idx, 0, n - 1)
 	orbit_target = interior_target
 	cancel_hold()
@@ -815,8 +762,6 @@ func update(dt: float) -> void:
 	if mode == Mode.FREE:
 		_advance_free_glide(dt)
 		_apply_free_pose()
-		if free_beacon != null and is_instance_valid(free_beacon) and free_beacon.visible:
-			free_beacon.face_camera(cam.global_position)
 		return
 	if mode == Mode.ORBIT:
 		if hold_active:
@@ -864,7 +809,7 @@ func get_focus_info() -> Dictionary:
 	var hint := ""
 	if mode == Mode.FREE:
 		vname = "自由视角"
-		hint = "自由视角 · 坐标 %s · 拖动环顾 · 滚轮缩放 · ↑/↓ 升降高度 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕" % free_coord_label
+		hint = "自由视角 · 拖动环顾 · 滚轮缩放 · ↑/↓ 升降高度 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕"
 	elif mode == Mode.ORBIT:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:

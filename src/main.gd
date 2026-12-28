@@ -147,7 +147,6 @@ var _mouse_screen_pos := Vector2.ZERO
 var _coupler_hover_gap := -1
 var _cam_press_on_blank := false
 var _blank_release_pending := false
-var _free_coord_last_xz := Vector2(INF, INF)
 var _blank_click_count := 0
 var _blank_click_last_ms := 0
 const BLANK_CLICKS_FOR_FREE := 4
@@ -1296,25 +1295,6 @@ func _on_camera_cycle_requested() -> void:
 	cam_rig.cycle_mode()
 	_after_camera_mode_change(prev)
 
-## 自由视角坐标：取当前环绕目标车体所在里程，计算最近站名 + 行别 + K 里程，并给出贴地坐标点。
-func _free_coord_target() -> Dictionary:
-	if track == null or train_sim == null:
-		return {"label": "上行K0+000m", "pos": Vector3.ZERO}
-	var n := train_node.vehicle_count() if train_node != null else 0
-	var idx := clampi(cam_rig.orbit_target, 0, maxi(n - 1, 0))
-	var s := fposmod(train_sim.s, track.length)
-	if n > 0:
-		var offsets: Array = train_sim.placement_offsets()
-		if idx < offsets.size():
-			s = fposmod(train_sim.s - float(offsets[idx]) * float(train_sim.travel_sign), track.length)
-	var dir_label := "上行" if train_sim.travel_sign >= 0 else "下行"
-	var label := JHCatalog.coordinate_label(current_route_id, track.length, s, dir_label)
-	var p := track.point_at(s, 8.0, 0.0)
-	var gy := 0.0
-	if field != null:
-		gy = field.height_at(p.x, p.z)
-	return {"label": label, "pos": Vector3(p.x, gy + 0.06, p.z), "s": s}
-
 func _ground_height_at(x: float, z: float) -> float:
 	return field.height_at(x, z) if field != null else 0.0
 
@@ -1322,32 +1302,12 @@ func _ground_height_at(x: float, z: float) -> float:
 func _ground_open_at(x: float, z: float) -> bool:
 	return field != null and field.is_in_tunnel_sector(x, z, 0.0, TerrainField.TUNNEL_WALL_HALF)
 
-## 自由视角移动后：坐标窗口跟着相机脚下地面走，并按最近轨道里程刷新「站名+行别+K里程」。
-func _sync_free_coord_to_camera(force: bool = false) -> void:
-	if cam_rig == null or cam_rig.mode != CameraRig.Mode.FREE or track == null or field == null:
-		return
-	var cp := cam_rig.free_pos
-	if not force and Vector2(cp.x, cp.z).distance_to(_free_coord_last_xz) < 1.2:
-		return
-	_free_coord_last_xz = Vector2(cp.x, cp.z)
-	var gy := field.height_at(cp.x, cp.z)
-	var s := field._nearest_track_s(cp.x, cp.z)
-	if s < 0.0:
-		s = 0.0
-	var dir_label := "上行"
-	if train_sim != null and train_sim.travel_sign < 0:
-		dir_label = "下行"
-	var label := JHCatalog.coordinate_label(current_route_id, track.length, s, dir_label)
-	cam_rig.set_free_coord(Vector3(cp.x, gy + 0.06, cp.z), label)
-
 func _enter_free_view() -> void:
 	if cam_rig == null or cam_rig.mode == CameraRig.Mode.FREE:
 		return
 	var prev := cam_rig.mode
-	var coord := _free_coord_target()
-	if not cam_rig.enter_free(String(coord["label"]), coord["pos"] as Vector3):
+	if not cam_rig.enter_free():
 		return
-	_free_coord_last_xz = Vector2(cam_rig.free_pos.x, cam_rig.free_pos.z)
 	_after_camera_mode_change(prev)
 
 func _exit_free_to_orbit() -> void:
@@ -1386,8 +1346,6 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 		hud.set_camera_focus(cam_rig.get_focus_info())
 		if cam_rig.mode == CameraRig.Mode.INTERIOR and prev_mode != CameraRig.Mode.INTERIOR:
 			hud.show_toast("已进入 %s 车内 · 拖动环顾，右键 / Esc 返回环绕" % String(cam_rig.get_focus_info()["target_name"]), "success")
-		elif cam_rig.mode == CameraRig.Mode.FREE and prev_mode != CameraRig.Mode.FREE:
-			hud.show_toast("自由视角 · %s · 点击车体重新跟随" % cam_rig.free_coord_label, "info")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.FREE:
 			hud.show_toast("已重新跟随：%s" % String(cam_rig.get_focus_info()["target_name"]), "success")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.INTERIOR:
@@ -1557,7 +1515,6 @@ func _process(delta: float) -> void:
 	train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
-	_sync_free_coord_to_camera()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
 	var wind_dir := weather_model.wind_vector()
 	if grass != null:
@@ -2079,7 +2036,6 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				_cam_pointer_down = false
 				_cam_drag_moved = false
 				if was_blank_click:
-					# 开始平滑飞行到落点；坐标窗口在 _process 里随飞行过程跟随刷新
 					cam_rig.free_click_move(mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
@@ -2638,9 +2594,7 @@ func _sync_vegetation_paint_mode() -> void:
 		if vegetation_brush != null:
 			vegetation_brush.set_active_on(true)
 		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE and cam_rig.cam != null:
-			var cp := cam_rig.cam.global_position
-			var gp := Vector3(cp.x, field.height_at(cp.x, cp.z) if field != null else 0.0, cp.z)
-			cam_rig.enter_free("绿植作画", gp)
+			cam_rig.enter_free()
 	else:
 		if vegetation_brush != null:
 			vegetation_brush.set_active_on(false)

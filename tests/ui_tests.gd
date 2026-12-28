@@ -1380,7 +1380,7 @@ func _test_camera_orbit_interior(main) -> void:
 	main._after_camera_mode_change(CameraRig.Mode.INTERIOR)
 	ok(rig.mode == CameraRig.Mode.ORBIT and node.model_root.visible, "退出内饰后恢复机车外侧模型")
 
-	# --- 自由视角：空白处连续 4 下进入，贴地暖黄荧光坐标窗口，点击车体重新追随 ---
+	# --- 自由视角：不显示坐标，点击车体重新追随 ---
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
 	rig.focus_vehicle(0, true)
 	rig.orbit_yaw = 1.42
@@ -1419,12 +1419,8 @@ func _test_camera_orbit_interior(main) -> void:
 	_click_at(main, blank_sp)
 	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5, "连续敲击空白处 4 下进入自由视角")
 	ok(cam.global_position.distance_to(free_cam_pos_before) < 0.05, "进入自由视角后相机停在原机位")
-	var beacon = rig.free_beacon
-	ok(beacon != null and is_instance_valid(beacon) and beacon.visible, "自由视角下贴地荧光坐标窗口显示")
-	ok(beacon.global_position.y <= 0.8 and beacon.global_position.distance_to(rig.free_coord_pos) < 0.01, "坐标窗口贴着地面上方定位 (y=%.2f)" % beacon.global_position.y)
-	ok(rig.free_coord_label.contains("上行K") and rig.free_coord_label.ends_with("m") and beacon.face.main_text == rig.free_coord_label, "坐标窗口显示站名/行别/K里程文本 (%s)" % rig.free_coord_label)
-	var ground_y: float = main.field.height_at(beacon.global_position.x, beacon.global_position.z)
-	ok(absf(beacon.global_position.y - (ground_y + 0.06)) < 0.02, "坐标窗口高度贴合地表 (地面 %.2f → 窗口 %.2f)" % [ground_y, beacon.global_position.y])
+	ok(not rig.has_node("FreeCoordBeacon"), "进入自由视角不创建地面坐标牌")
+	ok(not main.hud.toast_panel.visible or not main.hud.toast_label.text.contains("自由视角"), "进入自由视角不弹出坐标通知")
 	var free_yaw0: float = rig.free_yaw
 	var free_pitch0: float = rig.free_pitch
 	rig.free_drag(Vector2(60.0, -30.0))
@@ -1432,11 +1428,11 @@ func _test_camera_orbit_interior(main) -> void:
 	var free_fov0: float = rig.free_fov
 	rig.orbit_zoom(2.0)
 	ok(rig.free_fov < free_fov0 and approx(cam.fov, rig.free_fov, 0.01), "自由视角滚轮缩放视野 (%.1f → %.1f°)" % [free_fov0, rig.free_fov])
-	# 列车开动后自由视角相机与坐标窗口留在原地
+	# 列车开动后自由视角相机留在原地
 	main.train_sim.set_state(free_s_before + 18.0, 0.0)
 	node.sync_to_track()
 	rig.update(0.0)
-	ok(cam.global_position.distance_to(free_cam_pos_before) < 0.05 and beacon.global_position.distance_to(rig.free_coord_pos) < 0.01, "列车移动后自由视角相机与坐标窗口停在原世界坐标")
+	ok(cam.global_position.distance_to(free_cam_pos_before) < 0.05, "列车移动后自由视角相机停在原世界坐标")
 	main.train_sim.set_state(free_s_before, 0.0)
 	node.sync_to_track()
 	rig.update(0.0)
@@ -1452,7 +1448,7 @@ func _test_camera_orbit_interior(main) -> void:
 			break
 	ok(picked_idx >= 0, "自由视角下至少有一节车体可点中 (%d)" % picked_idx)
 	_click_at(main, picked_sp)
-	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == picked_idx and not beacon.visible, "自由视角下点击车体：重新追随该车回到环绕视角")
+	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == picked_idx, "自由视角下点击车体：重新追随该车回到环绕视角")
 	ok(approx(rig.orbit_dist, node.vehicle_length(picked_idx) * 1.15 + 8.0, 0.01), "重新追随车体后恢复该车默认环绕距离")
 	# 再次连点 4 下进入自由视角，Esc 返回环绕
 	rig.focus_vehicle(0, true)
@@ -1464,7 +1460,7 @@ func _test_camera_orbit_interior(main) -> void:
 	blank_sp = cam.unproject_position(cam.global_position + Vector3.UP * 300.0)
 	for c in 4:
 		_click_at(main, blank_sp)
-	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "再次连点 4 下重新进入自由视角")
+	ok(rig.mode == CameraRig.Mode.FREE, "再次连点 4 下重新进入自由视角")
 
 	# --- 自由视角：车体拾取收紧（只有点准车体实心处才回原车） ---
 	var tf0: Transform3D = node.vehicle_world_transform(picked_idx)
@@ -1478,6 +1474,7 @@ func _test_camera_orbit_interior(main) -> void:
 	var pos_before_move: Vector3 = rig.free_pos
 	var agl0: float = rig.free_agl
 	rig.free_move_height(4.0)
+	ok(not rig.has_node("FreeCoordBeacon"), "自由升降不生成坐标牌")
 	ok(absf(rig.free_pos.y - (pos_before_move.y + 4.0)) < 0.01 and Vector2(rig.free_pos.x, rig.free_pos.z).distance_to(Vector2(pos_before_move.x, pos_before_move.z)) < 0.0001, "自由视角 ↑ 升高 4 m：只改高度，水平位置不动")
 	ok(absf((rig.free_agl - agl0) - 4.0) < 0.01, "自由视角升高后离地高度同步增加 (AGL %.2f → %.2f)" % [agl0, rig.free_agl])
 	rig.free_move_height(-4.0)
@@ -1500,6 +1497,7 @@ func _test_camera_orbit_interior(main) -> void:
 	ok(rig.free_glide_active and rig.free_pos.distance_to(glide_start) < 0.01, "点击空白地面不瞬移：开始时仍在原地并启动平滑飞行")
 	# 飞行中途：位置在起点与落点之间，且相机带运动抖动（相机位置偏离基准机位）
 	rig.update((rig.free_glide_dur) * 0.5)
+	ok(not rig.has_node("FreeCoordBeacon"), "飞行途中不显示坐标")
 	var glide_mid: Vector3 = rig.free_pos
 	ok(glide_mid.distance_to(glide_start) > 0.5 and glide_mid.distance_to(rig.free_glide_to) > 0.5, "点击地面移动为渐进动画：中途机位在起终点之间")
 	ok(cam.global_position.distance_to(rig.free_pos) > 0.004 and cam.global_position.distance_to(rig.free_pos) < 0.06, "点击地面飞行途中有柔和轻微运动抖动 (偏移 %.3f m)" % cam.global_position.distance_to(rig.free_pos))
@@ -1509,24 +1507,23 @@ func _test_camera_orbit_interior(main) -> void:
 	ok(cam.global_position.distance_to(rig.free_pos) < 0.01, "飞行结束后抖动归零，相机稳定停在落点")
 	var gy_click: float = main.field.height_at(rig.free_pos.x, rig.free_pos.z)
 	ok(absf((rig.free_pos.y - gy_click) - rig.free_agl) < 0.05, "点击地面移动后仍保持相对地面高度")
-	main._sync_free_coord_to_camera()
-	ok(beacon.visible and Vector2(beacon.global_position.x, beacon.global_position.z).distance_to(Vector2(rig.free_pos.x, rig.free_pos.z)) < 0.01, "点击地面移动后贴地坐标窗口跟到新机位脚下")
+	ok(not rig.has_node("FreeCoordBeacon"), "抵达后不显示坐标")
 	ok(absf(rig.free_fov - fov_before_ground) < 0.01, "点击地面移动不改变缩放倍率")
 	main._reset_camera_pointer()
 	var esc_key := InputEventKey.new()
 	esc_key.keycode = KEY_ESCAPE
 	esc_key.pressed = true
 	main._unhandled_input(esc_key)
-	ok(rig.mode == CameraRig.Mode.ORBIT and not beacon.visible, "自由视角按 Esc 返回环绕并隐藏坐标窗口")
+	ok(rig.mode == CameraRig.Mode.ORBIT, "自由视角按 Esc 返回环绕")
 
 	# --- C 键循环六种视角并正确收尾 ---
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
 	main._on_camera_cycle_requested()
 	ok(rig.mode == CameraRig.Mode.INTERIOR and main.hud._camera_mode == 4, "视角循环：环绕 → 车内")
 	main._on_camera_cycle_requested()
-	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5 and beacon.visible, "视角循环：车内 → 自由视角")
+	ok(rig.mode == CameraRig.Mode.FREE and main.hud._camera_mode == 5, "视角循环：车内 → 自由视角")
 	main._on_camera_cycle_requested()
-	ok(rig.mode == CameraRig.Mode.CHASE and main.hud._camera_mode == 0 and node.model_root.visible and not beacon.visible, "视角循环：自由视角 → 追尾并恢复外侧车体")
+	ok(rig.mode == CameraRig.Mode.CHASE and main.hud._camera_mode == 0 and node.model_root.visible, "视角循环：自由视角 → 追尾并恢复外侧车体")
 	ok(main.hud.find_child("CameraHoldPanel", true, false) == null, "非环绕视角也没有长按进度控件")
 
 	# --- 车内 / 追尾等其它视角同样可以空白处连点 4 下进入自由视角 ---
@@ -1534,7 +1531,7 @@ func _test_camera_orbit_interior(main) -> void:
 	var interior_blank := Vector2(800.0, 420.0)
 	for i in 4:
 		_click_at(main, interior_blank)
-	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "车内视角空白处连点 4 下进入自由视角（能离开机车）")
+	ok(rig.mode == CameraRig.Mode.FREE, "车内视角空白处连点 4 下进入自由视角（能离开机车）")
 	main._exit_free_to_orbit()
 	main._on_camera_mode_requested(CameraRig.Mode.INTERIOR)
 	main._reset_camera_pointer()
@@ -1559,7 +1556,7 @@ func _test_camera_orbit_interior(main) -> void:
 	main._on_camera_mode_requested(CameraRig.Mode.CHASE)
 	for i in 4:
 		_click_at(main, interior_blank)
-	ok(rig.mode == CameraRig.Mode.FREE and beacon.visible, "追尾视角空白处连点 4 下进入自由视角")
+	ok(rig.mode == CameraRig.Mode.FREE, "追尾视角空白处连点 4 下进入自由视角")
 	main._exit_free_to_orbit()
 	main._on_camera_mode_requested(CameraRig.Mode.CHASE)
 
