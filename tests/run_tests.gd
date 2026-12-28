@@ -490,10 +490,10 @@ func _test_camera_ground() -> void:
 	var rig := CameraRig.new()
 	rig.ground_height = func(_x: float, _z: float) -> float: return 10.0
 	# 平地 10 m：环绕机位若扎进地表，必须沿视线退回到地表以上
-	var low: Vector3 = rig._clear_of_ground(Vector3(0.0, 12.0, 0.0), Vector3(0.0, -8.0, 30.0))
-	ok(low.y >= 10.0 + CameraRig.GROUND_CLEARANCE - 0.001 and low.z < 29.0, "环绕机位扎进地表时沿视线退回地表以上 (y=%.2f, z=%.2f)" % [low.y, low.z])
-	var high: Vector3 = rig._clear_of_ground(Vector3(0.0, 12.0, 0.0), Vector3(0.0, 20.0, 30.0))
-	ok(high.is_equal_approx(Vector3(0.0, 20.0, 30.0)), "未扎进地表的环绕机位原样保留")
+	var low: Vector3 = rig._ground_clamped_pos(Vector3(0.0, -8.0, 30.0))
+	ok(approx(low.y, 10.0 + CameraRig.GROUND_CLEARANCE, 0.001) and approx(low.z, 30.0, 0.001), "扎进地表的机位原地抬到地表净空以上、水平位置不变 (y=%.2f, z=%.2f)" % [low.y, low.z])
+	var high: Vector3 = rig._ground_clamped_pos(Vector3(0.0, 20.0, 30.0))
+	ok(high.is_equal_approx(Vector3(0.0, 20.0, 30.0)), "未扎进地表的机位原样保留")
 	# 其它视角的兜底：机位在地表以下就抬回地表以上
 	var lifted: Vector3 = rig._ground_clamped_pos(Vector3(0.0, 2.0, -20.0))
 	ok(lifted.y >= 10.0 + CameraRig.GROUND_CLEARANCE - 0.001, "任意视角落到地表以下都被抬回 (y=%.2f)" % lifted.y)
@@ -510,7 +510,7 @@ func _test_camera_ground() -> void:
 	rig.free_pitch = 0.0
 	rig.free_agl = 6.0
 	rig._clamp_free_height()
-	ok(rig.free_pos.y >= 10.0 + CameraRig.FREE_MIN_AGL - 0.001, "自由视角机位贴回地表以上 1.2 m (y=%.2f)" % rig.free_pos.y)
+	ok(rig.free_pos.y >= 10.0 + CameraRig.FREE_MIN_AGL - 0.001, "自由视角机位贴回地表以上 %.1f m (y=%.2f)" % [CameraRig.FREE_MIN_AGL, rig.free_pos.y])
 	# 真实地形：沿整条线路铺一圈环绕机位，逐个核对都不在地表以下
 	var track := TrackPath.new()
 	track.generate(20261215)
@@ -530,12 +530,12 @@ func _test_camera_ground() -> void:
 				for yaw in [0.0, 1.6, 3.2, 4.8]:
 					var cp: float = cos(pitch)
 					var want: Vector3 = anchor + Vector3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp) * dist
-					var got: Vector3 = probe._clear_of_ground(anchor, want)
+					var got: Vector3 = probe._ground_clamped_pos(want)
 					var floor_y: float = probe._ground_floor(got.x, got.z)
 					if floor_y > -1.0e9:
 						worst = maxf(worst, floor_y - got.y)
 						checked += 1
-	ok(checked > 500 and worst <= 0.02, "真实地形 %d 个环绕机位全部停在地表以上 (最大越界 %.3f m)" % [checked, worst])
+	ok(checked > 500 and worst <= 0.02, "真实地形 %d 个环绕机位全部停在地表净空以上 (最大越界 %.3f m)" % [checked, worst])
 
 func _test_terrain() -> void:
 	print("\n[terrain] 1 km × 1 km 随机平缓起伏 + 约束整平 + 中档法线")

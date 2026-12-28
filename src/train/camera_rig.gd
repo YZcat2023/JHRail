@@ -32,9 +32,8 @@ const COUPLER_HOVER_HEIGHT := 1.0
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
-const GROUND_CLEARANCE := 0.8      # 机位离地最小净空：低于「地表 + 这个值」就抬回地表以上
-const GROUND_PROBE_SAMPLES := 24   # 环绕机位往轴心退回地表以上时的取样上限
-const FREE_MIN_AGL := 1.2          # 自由视角离地最小高度
+const GROUND_CLEARANCE := 2.2      # 机位离地最小净空：压到底也要高过草层（最高草叶约 1 m），不能钻进草里
+const FREE_MIN_AGL := 1.8          # 自由视角离地最小高度：同样要压过草层
 
 var mode: int = Mode.ORBIT
 var cam: Camera3D
@@ -128,7 +127,7 @@ func _enter_free_state() -> void:
 	free_yaw = atan2(-fwd.x, -fwd.z)
 	free_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
 	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
-	free_agl = clampf(free_pos.y - _free_ground_y(free_pos.x, free_pos.z), 1.6, 120.0)
+	free_agl = clampf(free_pos.y - _free_ground_y(free_pos.x, free_pos.z), FREE_MIN_AGL, 120.0)
 	mode = Mode.FREE
 	free_glide_active = false
 	free_shake_clock = 0.0
@@ -422,37 +421,11 @@ func _orbit_local_offset() -> Vector3:
 	var cp := cos(orbit_pitch)
 	return Vector3(sin(orbit_yaw) * cp, sin(orbit_pitch), cos(orbit_yaw) * cp) * orbit_dist
 
+## 环绕机位：方位角/俯仰/距离照旧，最后把机位抬到地表净空以上。压到最低俯仰时相机顺着地面平推，
+## 不会钻进草层，也不会像沿视线拉近那样一下贴到车身上。
 func _orbit_camera_position() -> Vector3:
 	var anchor := _orbit_anchor()
-	return _clear_of_ground(anchor, anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset())
-
-## 从 from（环绕轴心）到 to（期望机位）的连线若扎进地表，就沿这条线退回到地表以上的最后一点：
-## 方位角不变，等效把机位朝轴心拉近，既不穿地也不会突然跳到山坡顶上。
-func _clear_of_ground(from: Vector3, to: Vector3) -> Vector3:
-	if not ground_height.is_valid():
-		return to
-	if to.y >= _ground_floor(to.x, to.z):
-		return to
-	var span := to - from
-	var dist := span.length()
-	if dist < 0.001:
-		to.y = maxf(to.y, _ground_floor(to.x, to.z))
-		return to
-	var dir := span / dist
-	var step := maxf(dist / float(GROUND_PROBE_SAMPLES), 1.2)
-	var safe := 0.0
-	var t := step
-	while t <= dist:
-		var p := from + dir * t
-		if p.y < _ground_floor(p.x, p.z):
-			break
-		safe = t
-		t += step
-	if safe <= 0.0:
-		var near := from + dir * step
-		near.y = maxf(near.y, _ground_floor(near.x, near.z))
-		return near
-	return from + dir * safe
+	return _ground_clamped_pos(anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset())
 
 ## 环绕相机是否已进入目标车辆的包围盒（车体本地球坐标）。
 func _orbit_camera_inside_vehicle() -> bool:
