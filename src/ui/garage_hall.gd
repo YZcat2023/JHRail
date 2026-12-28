@@ -15,8 +15,6 @@ const RAIL := "858b8e"
 const FLOOR := "floor"
 const CRANE := "crane"
 const MASK := "shadow_mask"
-# 会投影的合批键：库房结构钢、桥吊、墙体、轨道；地板与窗格不投影。
-const CASTERS := [STEEL, GIRDER, DARK, ZINC, RAIL, CRANE, PALE, TEAL]
 
 var _windows := ShaderMaterial.new()
 var _bulbs := StandardMaterial3D.new()
@@ -193,8 +191,6 @@ func _hanging_lamps() -> void:
 				mount.basis = Basis.IDENTITY
 			batch.set_instance_transform(i, mount.translated_local(Vector3.UP * (float(part[3]) - PIVOT_Y)))
 		var fixture := MultiMeshInstance3D.new()
-		# 灯罩和吊杆自己也要投影：只有灯下面的聚光灯能照出它们的影子。
-		fixture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		fixture.multimesh = batch
 		fixture.material_override = part[4]
 		add_child(fixture)
@@ -230,10 +226,7 @@ func _flush() -> void:
 		for i in batch.size():
 			mesh.set_instance_transform(i, batch[i])
 		node.multimesh = mesh
-		# 钢架、桁架、墙体、灯架都要投影。以前整批默认 OFF，只有桥吊有影子，
-		# 库内一片「影子全无」的假亮（用户 2026-12-29）。地板和窗格仍旧不投影。
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if key in CASTERS \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if key == MASK:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		elif key == FLOOR:
@@ -255,6 +248,8 @@ func _flush() -> void:
 			steel.uv1_triplanar = true
 			node.material_override = steel
 		else:
+			if key == CRANE:
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			var mat := ShaderMaterial.new()
 			mat.shader = preload("res://src/ui/garage_steel.gdshader")
 			mat.set_shader_parameter("paint", Color(YELLOW if key == CRANE else key))
