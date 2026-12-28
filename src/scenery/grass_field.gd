@@ -8,6 +8,7 @@ extends Node3D
 ##   - 画质档（off / low / medium / high / ultra）与真实天气风速/风向驱动；
 ##   - 区域草层混合：主层 + 最多 2 个点缀层（各自独立 OpenGrass 参数/预设），用于四区植被插件。
 
+const Phenology := preload("res://src/weather/phenology.gd")
 const OPEN_GRASS_PRESET := "meadow"
 const QUALITIES: Array[String] = ["off", "low", "medium", "high", "ultra"]
 const DEFAULT_QUALITY := "medium"
@@ -65,6 +66,9 @@ var _snow_thickness := 0.13
 var _snow_dirty := true
 var _motion_lod := 0.0
 var _season: int = 1  # 0 春 / 1 夏 / 2 秋 / 3 冬（与 WeatherModel.Season 对齐）
+## 物候权重（x=秋，y=冬，0..1）：由「纬度 + 月份」算，草色按它连续过渡。
+var _autumn_weight := 0.0
+var _winter_weight := 0.0
 
 var _layer_nodes: Array[OpenGrass3D] = []
 var _layer_bases: Array[Dictionary] = []
@@ -467,7 +471,7 @@ func _rebuild_painted_grass() -> void:
 			used += 1
 		if used > 0:
 			built_groups += 1
-	_apply_layer_look(_painted_nodes, _painted_bases, _last_w(), _snow_cover)
+	_apply_layer_look(_painted_nodes, _painted_bases, [], _last_w(), _snow_cover)
 	_refresh_grass_visibility()
 
 func _last_w() -> float:
@@ -594,13 +598,34 @@ func set_calendar(month: int, calendar: WeatherModel.Calendar) -> void:
 	_herb_calendar = calendar
 	for herb in herb_layers.values():
 		herb.set_calendar(month, calendar)
+	set_phenology_from_month()
 
-## 季节驱动普通草色；小蓬草单独按月决定花果。
+## 季节档位（F 键 / 编辑器 / 旧调用）：只给满档权重，游戏里真正驱动的是月份。
 func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
-	if ns == _season:
+	var a := 1.0 if ns == WeatherModel.Season.AUTUMN else 0.0
+	var w := 1.0 if ns == WeatherModel.Season.WINTER else 0.0
+	if ns == _season and is_equal_approx(a, _autumn_weight) and is_equal_approx(w, _winter_weight):
 		return
 	_season = ns
+	_autumn_weight = a
+	_winter_weight = w
+	_apply_look()
+
+## 按当前月份 + 纬度重算物候权重（南半球、气候区与纬度偏移都在 Phenology 里处理）。
+func set_phenology_from_month() -> void:
+	var wt: Vector2 = Phenology.weights(float(_herb_month), _herb_calendar)
+	_season = int(_herb_calendar.season_at(_herb_month)) if _herb_calendar != null else _season
+	set_phenology(wt.x, wt.y)
+
+## 月份 + 纬度驱动的连续物候：8 月梢头见黄、9 月黄绿夹杂，不再整层按季节翻转。
+func set_phenology(autumn: float, winter: float) -> void:
+	var a := clampf(autumn, 0.0, 1.0)
+	var w := clampf(winter, 0.0, 1.0)
+	if absf(a - _autumn_weight) < 0.002 and absf(w - _winter_weight) < 0.002:
+		return
+	_autumn_weight = a
+	_winter_weight = w
 	_apply_look()
 
 ## 雨/雪/霜自动驱动草色与挂雪：湿了变深、下雪/结霜自动转冷变淡，并把积雪量 + 厚度写进 grass.gdshader 让草叶上端和草穗积雪。
@@ -624,15 +649,9 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 	_apply_look()
 	_refresh_grass_visibility()
 
-## 秋冬倒伏程度：冬天最明显，秋天次之，春夏不倒伏。
+## 倒伏程度按物候权重连续给：秋天轻、冬天重，春夏不倒伏。
 func _lodge_value() -> float:
-	match _season:
-		3:
-			return 0.62
-		2:
-			return 0.30
-		_:
-			return 0.0
+	return clampf(0.30 * _autumn_weight + 0.32 * _winter_weight, 0.0, 0.62)
 
 ## 积雪覆盖度 >30% 时草不再生成（整层让位给雪面）。
 func snow_buried() -> bool:
@@ -682,19 +701,35 @@ func _apply_look() -> void:
 		if parts.size() >= 2:
 			w = clampf(float(parts[0]), 0.0, 1.0)
 			sn = clampf(float(parts[1]), 0.0, 1.0)
-	_apply_layer_look(_layer_nodes, _layer_bases, w, sn)
-	_apply_layer_look(_painted_nodes, _painted_bases, w, sn)
+	_apply_layer_look(_layer_nodes, _layer_bases, _layer_meta, w, sn)
+	_apply_layer_look(_painted_nodes, _painted_bases, [], w, sn)
 	_push_snow_uniforms()
 
-func _apply_layer_look(nodes: Array[OpenGrass3D], bases: Array, w: float, sn: float) -> void:
+## 每层草自己的物候偏移：同一个月里早熟种先抽穗发黄、晚熟种还青着，草甸才有「有绿有黄」。
+func _layer_autumn(meta: Dictionary) -> float:
+	var key := String(meta.get("label", "")) + "|" + String(meta.get("preset", ""))
+	if key == "|":
+		return _autumn_weight
+	var h := 0
+	for c in key:
+		h = (h * 31 + c.unicode_at(0)) % 9973
+	var offset := (float(h) / 9973.0 - 0.5) * 0.8   # ±0.4 个月，确定性的错峰
+	return Phenology.weights(float(_herb_month) + offset, _herb_calendar).x
+
+func _apply_layer_look(nodes: Array[OpenGrass3D], bases: Array, metas: Array, w: float, sn: float) -> void:
 	var snow_col := Color(0.80, 0.85, 0.93)
 	for i in nodes.size():
 		var node := nodes[i]
 		if node == null or i >= bases.size():
 			continue
 		var base: Dictionary = bases[i]
-		# 草穗仅秋季生成。花朵使用同一网格开关，仍按原预设开花。
-		node.seed_heads = float(base["seed_heads"]) if _season == 2 or node.head_shape == 3 else 0.0
+		var meta: Dictionary = metas[i] if i < metas.size() and metas[i] is Dictionary else {}
+		var a := _layer_autumn(meta)
+		# 权重到观感要压一档：9 月（权重约 0.6）仍应是黄绿夹杂，不是整片枯黄。
+		var ac := pow(a, 1.4)
+		var ww := clampf(_winter_weight + (a - _autumn_weight) * 0.35, 0.0, 1.0)
+		# 草穗随物候逐步出现：明显见黄才抽穗，不是一到秋季整层同时打开。
+		node.seed_heads = float(base["seed_heads"]) if ac > 0.30 or node.head_shape == 3 else 0.0
 		var root_base: Color = base["root_color"]
 		var tip_base: Color = base["tip_color"]
 		var dry_base: Color = base["dry_color"]
@@ -702,24 +737,25 @@ func _apply_layer_look(nodes: Array[OpenGrass3D], bases: Array, w: float, sn: fl
 		var head2_base: Color = base["head_color_2"]
 		var dry_val := clampf(float(base["dryness"]), 0.0, 1.0)
 		# 春夏按品种折算枯草比例；草甸约 6% / 10%，高干度草原和留茬保留本色。
-		if _season <= 1:
-			var green_season := 0.34 if _season == 0 else 0.56
-			dry_val *= lerpf(green_season, 1.0, smoothstep(0.40, 1.0, dry_val))
-		elif _season == 2:
-			# 秋：叶尖和草穗转金褐，枯草比例大幅提高。
-			root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
-			tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
-			dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
-			head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
-			head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
-			dry_val = lerpf(dry_val, 0.92, 0.85)
-		elif _season == 3:
-			root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
-			tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
-			dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
-			head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
-			head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
-			dry_val = lerpf(dry_val, 0.95, 0.85)
+		var green_k := 0.34 if _season == WeatherModel.Season.SPRING else 0.56
+		var dry_green := dry_val * lerpf(green_k, 1.0, smoothstep(0.40, 1.0, dry_val))
+		var dry_autumn := lerpf(dry_val, 0.92, 0.85)
+		var dry_winter := lerpf(dry_val, 0.95, 0.85)
+		# 枯叶比例比叶色更晚跟上：9 月仍是绿底夹黄，不是过半枯黄。
+		dry_val = lerpf(dry_green, dry_autumn, ac * ac)
+		dry_val = lerpf(dry_val, dry_winter, ww)
+		# 秋：叶尖与草穗转金褐，按权重逐步加深（八月初只是梢头见黄）。
+		root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65 * ac)
+		tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82 * ac)
+		dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72 * ac)
+		head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85 * ac)
+		head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85 * ac)
+		# 冬：干枯发冷的土褐色。
+		root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70 * ww)
+		tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85 * ww)
+		dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80 * ww)
+		head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85 * ww)
+		head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85 * ww)
 		if w > 0.0 or sn > 0.0:
 			root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
 			tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
@@ -751,7 +787,7 @@ func _push_snow_uniforms() -> void:
 			continue
 		mat.set_shader_parameter(&"snow_cover", _snow_cover)
 		mat.set_shader_parameter(&"lodge", _lodge_value())
-		mat.set_shader_parameter(&"summer_leaf", _season == WeatherModel.Season.SUMMER)
+		mat.set_shader_parameter(&"summer_leaf", _autumn_weight < 0.35 and _winter_weight < 0.35)
 		mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
 		mat.set_shader_parameter(&"slope_mask", _slope_tex)
 		mat.set_shader_parameter(&"slope_mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))

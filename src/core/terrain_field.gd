@@ -794,9 +794,17 @@ func height_range() -> Vector2:
 		hi = maxf(hi, h)
 	return Vector2(lo, hi)
 
+## 旧调用：季节档位换算成物候权重（秋 2 / 冬 3），供测试与编辑器直取。
 func ground_color(x: float, z: float, season: int = 1) -> Color:
+	return ground_color_w(x, z, 1.0 if season == 2 else 0.0, 1.0 if season == 3 else 0.0)
+
+## 顶点色按「秋 / 冬」两个 0..1 连续权重混色：8 月绿里带黄、9 月黄绿夹杂，
+## 不再按季节枚举把整块地表一次换色。
+func ground_color_w(x: float, z: float, autumn: float = 0.0, winter: float = 0.0) -> Color:
+	var a := clampf(autumn, 0.0, 1.0)
+	var w := clampf(winter, 0.0, 1.0)
 	# 写实林地贴图自带绿苔/枯枝/土壤色：顶点色乘上去，只做宏观冷暖明暗与近轨土色过渡。
-	# 草地类型沿用历史季节配色；其余具体地表类型有各自色板，季节只做轻微冷暖偏移。
+	# 草地类型按物候权重在草甸绿/枯黄/冷灰之间插值；其余地表类型有各自色板，只做轻微冷暖偏移。
 	var n1 := _color_noise.get_noise_2d(x, z)
 	var n2 := _detail_noise.get_noise_2d(x, z)
 	var t := clampf(n1 * 0.5 + 0.5, 0.0, 1.0)
@@ -804,12 +812,11 @@ func ground_color(x: float, z: float, season: int = 1) -> Color:
 	var c := Color(0.82, 0.94, 0.80).lerp(Color(1.0, 1.0, 0.92), t)
 	if surface_type == "meadow":
 		c = c.lerp(Color(0.90, 0.98, 0.86), d2 * 0.35)
-		if season == 2:
-			c = Color(1.00, 0.86, 0.62).lerp(Color(1.14, 1.00, 0.78), t)
-			c = c.lerp(Color(1.06, 0.90, 0.66), d2 * 0.35)
-		elif season == 3:
-			c = Color(0.88, 0.86, 0.80).lerp(Color(1.04, 1.01, 0.94), t)
-			c = c.lerp(Color(0.95, 0.93, 0.88), d2 * 0.35)
+		var dry_c := Color(1.00, 0.86, 0.62).lerp(Color(1.14, 1.00, 0.78), t)
+		dry_c = dry_c.lerp(Color(1.06, 0.90, 0.66), d2 * 0.35)
+		var cold_c := Color(0.88, 0.86, 0.80).lerp(Color(1.04, 1.01, 0.94), t)
+		cold_c = cold_c.lerp(Color(0.95, 0.93, 0.88), d2 * 0.35)
+		c = c.lerp(dry_c, a).lerp(cold_c, w)
 	else:
 		var spec: Dictionary = surface_spec(surface_type)
 		var arr: Array = spec["color"]
@@ -834,10 +841,8 @@ func ground_color(x: float, z: float, season: int = 1) -> Color:
 				c = c.lerp(Color(0.66, 0.62, 0.54), smoothstep(0.35, 0.75, d2) * 0.40)
 			"bare":
 				c = c.lerp(Color(0.62, 0.52, 0.40), smoothstep(0.40, 0.80, d2) * 0.35)
-		if season == 2:
-			c = c.lerp(Color(1.0, 0.88, 0.70), 0.10)
-		elif season == 3:
-			c = c.lerp(Color(0.86, 0.90, 0.95), 0.12)
+		c = c.lerp(Color(1.0, 0.88, 0.70), 0.10 * a)
+		c = c.lerp(Color(0.86, 0.90, 0.95), 0.12 * w)
 	var d := distance_to_track(x, z)
 	var tunnel_cover := (not _tunnel_cover.is_empty()) and _bilinear(_tunnel_cover, x, z) > 0.5
 	var cut_face := (not tunnel_cover) and is_cut_face(x, z)
@@ -847,11 +852,8 @@ func ground_color(x: float, z: float, season: int = 1) -> Color:
 		var k := clampf(1.0 - (d - 5.2) / 12.8, 0.0, 1.0)
 		c = c.lerp(Color(0.84, 0.72, 0.56), k * 0.9)
 	elif cut_face and surface_type == "meadow":
-		# 切坡护坡内是植草格：压掉近轨土色，保持并略提草皮的青绿。
-		if season == 2:
-			c = c.lerp(Color(0.86, 0.78, 0.50), 0.28)
-		elif season == 3:
-			c = c.lerp(Color(0.80, 0.80, 0.74), 0.22)
-		else:
-			c = c.lerp(Color(0.66, 0.86, 0.52), 0.34)
+		# 切坡护坡内是植草格：压掉近轨土色，保持并略提草皮的青绿；黄绿程度跟随物候权重。
+		c = c.lerp(Color(0.66, 0.86, 0.52), 0.34 * (1.0 - maxf(a, w)))
+		c = c.lerp(Color(0.86, 0.78, 0.50), 0.28 * a)
+		c = c.lerp(Color(0.80, 0.80, 0.74), 0.22 * w)
 	return c

@@ -669,7 +669,7 @@ func _regional_flora_instance():
 func _set_flora_month(month: int) -> void:
 	var inst = _regional_flora_instance()
 	if inst != null and inst.has_method("set_month"):
-		inst.call("set_month", month)
+		inst.call("set_month", month, weather_model.calendar if weather_model != null else null)
 
 func _apply_flora_region(region: String) -> void:
 	var rid := region.strip_edges().to_lower()
@@ -2298,8 +2298,9 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	rail_mat.albedo_color = PropMeshFactory.wet_color(Color(0.76,0.78,0.82), w, 0.07).lerp(frost_tint, fr*0.45)
 	sleeper_mat.albedo_color = PropMeshFactory.wet_color(mats.tie_color, w, 0.25).lerp(frost_tint, fr*0.5)
 	sleeper_mat.roughness = lerpf(0.9, 0.72, w)
+	var phen: Vector2 = weather_model.phenology()
 	if terrain != null:
-		terrain.set_season(int(weather_model.season))
+		terrain.set_phenology(phen.x, phen.y, int(weather_model.season))
 	terrain.material.albedo_color = PropMeshFactory.wet_color(terrain.season_base_color, w, 0.23).lerp(Color(1.52,1.62,1.78),fr*0.80)
 	terrain.material.roughness = lerpf(0.95, 0.80, w)
 	terrain.material.metallic_specular = lerpf(0.22, 0.34, w)
@@ -2315,7 +2316,7 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 		pedestrians.set_weather(w, sn, fr)
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
 	if grass != null:
-		grass.set_season(int(weather_model.season))
+		grass.set_phenology(phen.x, phen.y)
 		grass.set_calendar(weather_model.month, weather_model.calendar)
 		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 	_set_flora_month(int(weather_model.month))

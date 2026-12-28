@@ -43,6 +43,7 @@ const SNOW_THICKNESS_MAX_M := 0.26
 enum Season { SPRING, SUMMER, AUTUMN, WINTER }
 const SEASON_NAMES := ["春季", "夏季", "秋季", "冬季"]
 const Calendar := preload("res://src/weather/route_calendar.gd")
+const Phenology := preload("res://src/weather/phenology.gd")
 var calendar := Calendar.new()
 var month := 7
 var season := Season.SUMMER
@@ -238,6 +239,11 @@ func set_month(value: int) -> void:
 
 func is_winter() -> bool:
 	return season == Season.WINTER
+
+## 当前月份的物候权重（x=秋，y=冬，0..1）：草地、树、地表都按它取色，
+## 不再用「季节枚举」二值切换 —— 8 月先零星见黄，9 月黄绿夹杂。
+func phenology() -> Vector2:
+	return Phenology.weights(float(month), calendar)
 
 ## 非冬季不降雪：选中「雪」预设时退回阴天，避免 HUD 显示雪却不下雪。
 func _season_adjusted_type(t: int) -> int:

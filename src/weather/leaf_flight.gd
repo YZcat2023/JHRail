@@ -16,7 +16,7 @@ func _ready() -> void:
 	extra_cull_margin = 230.0
 
 func _process(delta: float) -> void:
-	if PropMeshFactory.current_season() != PropMeshFactory.SEASON_AUTUMN:
+	if PropMeshFactory.autumn_weight() < 0.45:
 		started = false
 		return
 	var sm := material_override as ShaderMaterial

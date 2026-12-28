@@ -23,6 +23,8 @@ var ground_type := "meadow"
 var triangle_count: int = 0
 var season: int = 1
 var season_base_color := Color(0.86, 0.93, 0.78)
+## 物候权重（x=秋，y=冬，0..1），由「纬度 + 月份」算出；season 只留作贴图档位。
+var phenology := Vector2(0.0, 0.0)
 var _verts := PackedVector3Array()
 var _arrays: Array = []
 
@@ -34,7 +36,7 @@ func _load_tex(path: String) -> Texture2D:
 func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	field = p_field
 	ground_type = String(field.surface_type) if field != null else "meadow"
-	season_base_color = season_base_color_for(season, ground_type)
+	season_base_color = season_base_color_w(phenology.x, phenology.y, ground_type, season_base_color_for(WeatherModel.Season.SPRING if season == WeatherModel.Season.SPRING else WeatherModel.Season.SUMMER, ground_type))
 	field.ensure_baked()
 	var cols := TerrainField.COLS
 	var rows := TerrainField.ROWS
@@ -67,7 +69,7 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 			tangents[4*k+2] = tangent.z
 			tangents[4*k+3] = -1.0
 			uvs[k] = Vector2(x, z) / UV_TILE_M
-			vcols[k] = field.ground_color(x, z, season)
+			vcols[k] = field.ground_color_w(x, z, phenology.x, phenology.y)
 	for iz in cells_z:
 		for ix in cells_x:
 			# 隧道洞口净空内断开低路堑与高山体之间的地形连接，由洞门墙与衬砌遮住断口。
@@ -202,25 +204,43 @@ func set_ground_type(id: String) -> void:
 	ground_type = nid
 	if field != null:
 		field.apply_terrain_params({"surface_type": nid})
-		season = int(season)
-	season_base_color = season_base_color_for(season, ground_type)
+	season = int(season)
+	season_base_color = Color(0, 0, 0, 0)   # 强制下面按新地表重算
+	set_phenology(phenology.x, phenology.y, season)
+
+## 基底色按「秋 / 冬」权重在草甸绿 → 枯黄 → 冷灰之间插值（非草甸地表保持自己的色板）。
+static func season_base_color_w(a: float, w: float, p_ground_type: String = "meadow",
+		green: Color = Color(0.99, 1.19, 0.86)) -> Color:
+	if p_ground_type != "meadow":
+		return season_base_color_for(WeatherModel.Season.SUMMER, p_ground_type)
+	return green.lerp(season_base_color_for(WeatherModel.Season.AUTUMN, p_ground_type), clampf(a, 0.0, 1.0)) \
+		.lerp(season_base_color_for(WeatherModel.Season.WINTER, p_ground_type), clampf(w, 0.0, 1.0))
+
+## 月份 + 纬度驱动的连续物候：贴图档位与顶点色都按权重过渡，8 月绿里带黄、9 月黄绿夹杂。
+## season_hint 只决定「绿」那一端取春季还是夏季草甸色。
+func set_phenology(autumn: float, winter: float, season_hint: int = 1) -> void:
+	var a := clampf(autumn, 0.0, 1.0)
+	var w := clampf(winter, 0.0, 1.0)
+	var target_season := 3 if w >= 0.5 else (2 if a >= 0.5 else 1)
+	var spring_hint := clampi(season_hint, 0, 3) == WeatherModel.Season.SPRING
+	var green := season_base_color_for(WeatherModel.Season.SPRING if spring_hint else WeatherModel.Season.SUMMER, ground_type)
+	var base := season_base_color_w(a, w, ground_type, green)
+	if target_season == season and season_base_color.is_equal_approx(base) \
+			and absf(a - phenology.x) < 0.001 and absf(w - phenology.y) < 0.001:
+		return
+	phenology = Vector2(a, w)
+	season = target_season
+	season_base_color = base
 	if material != null:
 		_apply_ground_maps()
-		material.albedo_color = season_base_color
+		material.albedo_color = base
 	_refresh_season_colors()
 
-## 季节驱动地表贴图与顶点色：秋换落叶/枯草地表并转暖黄，冬换枯枝干草偏冷灰，春夏回草甸绿。
+## 季节档位（F 键 / 编辑器 / 旧调用）：等价于该季节的满档权重。
 func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
-	# 烘焙线路可能已是夏季，但仍保存着旧版草甸底色。
-	if ns == season and season_base_color == season_base_color_for(ns, ground_type):
-		return
-	season = ns
-	season_base_color = season_base_color_for(ns, ground_type)
-	if material != null:
-		_apply_ground_maps()
-		material.albedo_color = season_base_color
-	_refresh_season_colors()
+	set_phenology(1.0 if ns == WeatherModel.Season.AUTUMN else 0.0,
+		1.0 if ns == WeatherModel.Season.WINTER else 0.0, ns)
 
 func _refresh_season_colors() -> void:
 	if mesh_instance == null or _arrays.is_empty() or field == null:
@@ -229,7 +249,7 @@ func _refresh_season_colors() -> void:
 	vc.resize(_verts.size())
 	for i in _verts.size():
 		var v := _verts[i]
-		vc[i] = field.ground_color(v.x, v.z, season)
+		vc[i] = field.ground_color_w(v.x, v.z, phenology.x, phenology.y)
 	_arrays[Mesh.ARRAY_COLOR] = vc
 	var m := mesh_instance.mesh as ArrayMesh
 	if m == null:

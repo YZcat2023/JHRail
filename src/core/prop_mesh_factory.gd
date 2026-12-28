@@ -212,7 +212,8 @@ static func unregister_snow_material(sm: ShaderMaterial) -> void:
 	if sm.has_meta(SNOW_IN_SHADER_META):
 		sm.remove_meta(SNOW_IN_SHADER_META)
 
-## 季节材质（落叶树叶片 + 树下落叶层）：秋 2 显示枯黄/落叶，冬 3 让落叶树全部落叶。
+## 季节材质（落叶树叶片 + 树下落叶层 + 爬墙虎）：枯黄程度与落叶比例都由 0..1 的连续权重驱动，
+## 权重来自「纬度 + 月份」（Phenology），不是季节枚举 —— 8 月只是零星叶片先黄，9 月黄绿夹杂。
 static var _season_mats: Array[ShaderMaterial] = []
 const SEASON_SPRING := 0
 const SEASON_SUMMER := 1
@@ -220,32 +221,54 @@ const SEASON_AUTUMN := 2
 const SEASON_WINTER := 3
 static var _season := SEASON_SUMMER
 static var _season_bound := false
+static var _autumn_weight := 0.0
+static var _winter_weight := 0.0
 
 static func register_season_material(sm: ShaderMaterial) -> void:
 	if sm == null or _season_mats.has(sm):
 		return
 	_season_mats.append(sm)
-	_apply_season(sm, _season)
+	_apply_phenology(sm, _autumn_weight, _winter_weight)
 
 static func unregister_season_material(sm: ShaderMaterial) -> void:
 	_season_mats.erase(sm)
 
-static func set_season(season: int) -> void:
-	var s := clampi(season, SEASON_SPRING, SEASON_WINTER)
-	if _season_bound and s == _season:
+## 月份 + 纬度驱动的连续物候：树叶、落叶层、爬墙虎共用这套权重（0..1）。
+static func set_phenology(autumn: float, winter: float) -> void:
+	var a := clampf(autumn, 0.0, 1.0)
+	var w := clampf(winter, 0.0, 1.0)
+	if _season_bound and absf(a - _autumn_weight) < 0.0005 and absf(w - _winter_weight) < 0.0005:
 		return
-	_season = s
+	_autumn_weight = a
+	_winter_weight = w
 	_season_bound = true
+	_season = SEASON_WINTER if w >= 0.5 else (SEASON_AUTUMN if a >= 0.5 else SEASON_SUMMER)
 	var alive: Array[ShaderMaterial] = []
 	for sm in _season_mats:
 		if sm != null:
-			_apply_season(sm, s)
+			_apply_phenology(sm, a, w)
 			alive.append(sm)
 	_season_mats = alive
 
-static func _apply_season(sm: ShaderMaterial, season: int) -> void:
-	sm.set_shader_parameter("season_autumn", 1.0 if season == SEASON_AUTUMN else 0.0)
-	sm.set_shader_parameter("season_winter", 1.0 if season == SEASON_WINTER else 0.0)
+## 四季档位（F 键 / 编辑器）：等价于该季节的满档权重，不覆盖按月的连续值。
+static func set_season(season: int) -> void:
+	match clampi(season, SEASON_SPRING, SEASON_WINTER):
+		SEASON_AUTUMN:
+			set_phenology(1.0, 0.0)
+		SEASON_WINTER:
+			set_phenology(0.0, 1.0)
+		_:
+			set_phenology(0.0, 0.0)
+
+static func _apply_phenology(sm: ShaderMaterial, autumn: float, winter: float) -> void:
+	sm.set_shader_parameter("season_autumn", autumn)
+	sm.set_shader_parameter("season_winter", winter)
+
+static func autumn_weight() -> float:
+	return _autumn_weight
+
+static func winter_weight() -> float:
+	return _winter_weight
 
 static func current_season() -> int:
 	return _season

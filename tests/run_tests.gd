@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_test_weather()
 	_test_weather_controls()
 	_test_season_weather()
+	_test_phenology()
 	_test_weather_impacts()
 	_test_puddles()
 	_test_scenery()
@@ -717,11 +718,38 @@ func _test_slope_protection() -> void:
 	var gf_src := FileAccess.get_file_as_string("res://src/scenery/grass_field.gd")
 	ok(gf_src.contains("slope_mask") and gf_src.contains("is_cut_face"), "草地密度与压短遮罩由切坡面自动生成")
 
+## 测试夹具：客车 25G / 敞车 C64 / 棚车 P64 已从游戏移除，用例改用内存清单构造同尺寸拖车，
+## 拖车物理、编组、解挂、外观与内饰逻辑仍然照常覆盖。
+func _fixture_trailer(kind_id: String) -> VehicleSpec:
+	var dims := {
+		"boxcar": {"model": "P64", "name": "棚车 P64", "cargo": "棚车", "length": 15.5, "mass": 22.0, "payload": 60.0},
+		"flatcar": {"model": "C64", "name": "敞车 C64", "cargo": "敞车", "length": 13.5, "mass": 21.0, "payload": 61.0},
+		"coach_25g": {"model": "25G", "name": "客车 25G 硬座", "cargo": "客车", "length": 25.5, "mass": 48.0, "payload": 0.0},
+	}
+	var d: Dictionary = dims.get(kind_id, dims["coach_25g"])
+	var manifest := {
+		"schema": "jhrail.vehicle/1", "id": "fixture_" + kind_id, "model_name": String(d["model"]),
+		"units": {"speed": "km/h", "length": "m", "mass": "t", "region": "CN"},
+		"fallback": kind_id,
+		"vehicles": {
+			kind_id: {
+				"role": "base", "kind": "trailer", "display_name": String(d["name"]), "model_name": String(d["model"]),
+				"cargo": String(d["cargo"]), "length_m": float(d["length"]), "mass_t": float(d["mass"]),
+				"payload_t": float(d["payload"]), "max_speed_kmh": 100.0,
+				"brake": {"service_kn": 280.0, "emergency_kn": 320.0},
+				"resistance": {"a": 1300.0, "b": 45.0, "c": 5.0}, "bogey": true,
+			},
+		},
+	}
+	return VehicleRegistry.build_from_manifest(manifest, kind_id)
+
 func _test_train() -> void:
 	print("\n[train] 车辆分类与韶山一型电力机车动力学")
-	var mixed := Consist.by_preset("passenger")
+	var mixed := Consist.single_ss1("559")
+	for _i in 3:
+		mixed.add(_fixture_trailer("coach_25g"))
 	ok(mixed.train_number == "559" and mixed.train_number_label() == "559次", "每个编组带车次属性，默认驾驶编组为 559次")
-	var named_consist := Consist.by_preset("passenger", "K17")
+	var named_consist := Consist.single_ss1("K17")
 	ok(named_consist.train_number == "K17" and named_consist.train_number_label() == "K17次" and mixed.train_number == "559", "车次可按编组分别设置，互不串号")
 	ok(mixed.vehicles.size() == 4 and mixed.powered_count() == 1 and mixed.trailer_count() == 3, "编组 = 可动车辆 1 + 拖车 3")
 	var lead: VehicleSpec = mixed.vehicles[0]
@@ -744,12 +772,12 @@ func _test_train() -> void:
 		mixed_sim.update(0.05)
 	ok(mixed_sim.last_te > 0.0 and mixed_sim.v > 0.0, "可动车辆牵引整列前进 (Te %.0f kN)" % (mixed_sim.last_te / 1000.0))
 	mixed_sim.set_state(0.0, 0.0)
-	var towed := TrainSim.new([TrailerVehicle.boxcar(), TrailerVehicle.passenger_coach()])
+	var towed := TrainSim.new([_fixture_trailer("boxcar"), _fixture_trailer("coach_25g")])
 	towed.throttle = 1.0
 	for i in 60:
 		towed.update(0.05)
 	ok(towed.motored_count == 0 and towed.last_te == 0.0 and towed.v == 0.0 and towed.s == 0.0, "纯拖车编组没有牵引力、无法自行起步")
-	ok(approx((TrailerVehicle.boxcar() as TrailerVehicle).payload_kg, 60000.0, 0.01) and TrailerVehicle.boxcar().kind == "trailer", "拖车载重计入质量、类别仍为拖车")
+	ok(approx((_fixture_trailer("boxcar") as TrailerVehicle).payload_kg, 60000.0, 0.01) and _fixture_trailer("boxcar").kind == "trailer", "拖车载重计入质量、类别仍为拖车")
 	mixed_sim.throttle = 0.0
 	mixed_sim.brake = 1.0
 	mixed_sim.update(0.05)
@@ -812,7 +840,7 @@ func _test_train() -> void:
 func _test_vehicle_plugins() -> void:
 	print("\n[vehicle_plugins] 车辆插件 base / variant / fallback / 单位 / 动画")
 	var manifests := VehicleRegistry.list_manifests()
-	ok(manifests.size() >= 3, "扫描到 %d 个车辆插件清单" % manifests.size())
+	ok(manifests.size() == 1, "车辆插件目录只剩韶山一型一个清单（客车/货车已移除），扫描到 %d 个" % manifests.size())
 	var base := VehicleRegistry.build("ss1_base")
 	var v := VehicleRegistry.build("ss1_0809")
 	ok(base is PoweredVehicle and v is PoweredVehicle and base.display_name != "" and v.display_name != "", "SS1 基型与变体都是可显示、可实例化的可动车辆")
@@ -866,11 +894,11 @@ func _test_vehicle_plugins() -> void:
 	smoke_node._update_smoke(0.1)
 	ok(emitting_on and not smoke_node.smoke_particles.emitting, "起机时排烟、停机时停止")
 	smoke_node.free()
-	var box := TrailerVehicle.boxcar()
-	var flat := TrailerVehicle.flatcar()
-	var coach := TrailerVehicle.passenger_coach()
-	ok(box.model_name == "P64" and approx(box.length_m, 15.5, 0.01) and approx(box.payload_kg, 60000.0, 0.1), "无动力棚车由 freight 插件 base/variant 构造")
-	ok(flat.model_name == "C64" and approx(flat.length_m, 13.5, 0.01) and coach.model_name == "25G" and approx(coach.length_m, 25.5, 0.01), "敞车与客车同样由插件构造")
+	var box := _fixture_trailer("boxcar")
+	var flat := _fixture_trailer("flatcar")
+	var coach := _fixture_trailer("coach_25g")
+	ok(box.model_name == "P64" and approx(box.length_m, 15.5, 0.01) and approx(box.payload_kg, 60000.0, 0.1), "无动力拖车由车辆清单 base 条目构造（棚车夹具）")
+	ok(flat.model_name == "C64" and approx(flat.length_m, 13.5, 0.01) and coach.model_name == "25G" and approx(coach.length_m, 25.5, 0.01), "敞车与客车夹具同样由车辆清单构造")
 	var synth := {
 		"schema": "jhrail.vehicle/1", "id": "demo", "model_name": "Demo",
 		"units": {"speed": "mph", "region": "US"}, "fallback": "demo_fallback",
@@ -2184,6 +2212,49 @@ func _test_weather_controls() -> void:
 	ok(wf.sun.light_energy > 3.0, "手动云/雨/雾清零后阳光恢复（不再锁在雨天预设）energy=%.2f" % wf.sun.light_energy)
 	wf.model.clear_manual()
 	wf.free()
+
+func _test_phenology() -> void:
+	print("\n[phenology] 纬度 + 月份 -> 连续物候权重（草地与树不再按季节二值跳变）")
+	var Phen = load("res://src/weather/phenology.gd")
+	var wm := WeatherModel.new()                 # 华中 30.6N
+	wm.set_month(7)
+	var jul := wm.phenology().x
+	wm.set_month(8)
+	var aug := wm.phenology().x
+	wm.set_month(9)
+	var sep := wm.phenology().x
+	wm.set_month(10)
+	var oct := wm.phenology().x
+	ok(jul < 0.03, "7 月基本全绿（秋权重 %.2f）" % jul)
+	ok(aug > 0.08 and aug < 0.30, "8 月刚开始见黄（秋权重 %.2f）" % aug)
+	ok(sep > aug + 0.2 and sep < 0.85, "9 月黄绿夹杂，不是瞬间全黄（秋权重 %.2f）" % sep)
+	ok(oct > 0.99, "10 月才基本全黄（秋权重 %.2f）" % oct)
+	var north = load("res://src/weather/route_calendar.gd").new("central_china", 45.0, 126.0)
+	var south = load("res://src/weather/route_calendar.gd").new("central_china", 23.0, 113.0)
+	var aug_north := float(Phen.weights(8.0, north).x)
+	var aug_south := float(Phen.weights(8.0, south).x)
+	ok(aug_north > aug and aug_south < aug, "同一个月纬度越高黄得越早（45N %.2f / 30.6N %.2f / 23N %.2f）" % [aug_north, aug, aug_south])
+	ok(float(Phen.weights(1.0, wm.calendar).y) > 0.99 and float(Phen.weights(7.0, wm.calendar).y) < 0.01, "冬季权重只在冬半年升起")
+	# 树叶/落叶层材质拿到的是小数权重，不是 0/1
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://addons/cosmo_tree_gen/shaders/leaves.gdshader")
+	PropMeshFactory.register_season_material(sm)
+	PropMeshFactory.set_phenology(aug, 0.0)
+	ok(approx(float(sm.get_shader_parameter("season_autumn")), aug, 0.001), "树叶材质收到 8 月的小数权重（%.2f）" % aug)
+	PropMeshFactory.unregister_season_material(sm)
+	PropMeshFactory.set_season(WeatherModel.Season.SUMMER)
+	# 草地：8 月枯黄比例落在夏季与秋季之间
+	var gf := GrassField.new()
+	gf.open_grass = OpenGrass3D.new()
+	gf._capture_base_look()
+	gf.set_phenology(1.0, 0.0)
+	var autumn_dry: float = gf.open_grass.dryness
+	gf.set_phenology(0.0, 0.0)
+	var summer_dry: float = gf.open_grass.dryness
+	gf.set_phenology(aug, 0.0)
+	var aug_dry: float = gf.open_grass.dryness
+	ok(aug_dry > summer_dry and aug_dry < autumn_dry, "8 月草地枯黄比例介于夏秋之间（%.2f < %.2f < %.2f）" % [summer_dry, aug_dry, autumn_dry])
+	gf.free()
 
 func _test_weather_impacts() -> void:
 	print("\n[weather] 雨滴撞击：落地水花 / 涟漪 / 车顶溅水 / 檐口滴水 / 雪天抑制")

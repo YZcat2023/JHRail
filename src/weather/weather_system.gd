@@ -737,8 +737,10 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	_refresh_windshield_visible()
 
 func _apply(redraw_clouds := false) -> void:
-	# 季节 → 植被材质（落叶树冬季落光、秋季枯黄部分落叶，常绿树不受影响；同时驱动树下落叶）。
-	PropMeshFactory.set_season(int(model.season))
+	# 月份 + 纬度 → 植被材质：枯黄与落叶按 0..1 连续权重（8 月零星见黄、9 月黄绿夹杂），
+	# 落叶树冬季落光、秋季按比例落叶，常绿树不受影响；同时驱动树下落叶层。
+	var phen: Vector2 = model.phenology()
+	PropMeshFactory.set_phenology(phen.x, phen.y)
 	var p := model.current
 	var hour := model.time_hours
 	var cloud := clampf(float(p.get("cloud", 0.0)), 0.0, 1.0)

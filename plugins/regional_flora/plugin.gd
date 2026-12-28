@@ -15,6 +15,7 @@ const LEAF_SOURCES := {
 	"needle": "res://plugins/cosmo_trees/materials/conifer_leaves.tres",
 }
 const BARK_SOURCE := "res://addons/cosmo_tree_gen/materials/bark.tres"
+const Phenology := preload("res://src/weather/phenology.gd")
 const FLOWER_META := "flora_flower"
 
 var _regions: Dictionary = {}
@@ -31,6 +32,8 @@ var _leafout_materials: Array[Dictionary] = []
 var _active_region := ""
 var _enabled := false
 var _current_month := 7
+## 主程序传进来的线路日历（纬度/气候区），物候权重按它算。
+var _calendar_ref = null
 
 func on_load() -> void:
 	_load_catalog()
@@ -51,6 +54,10 @@ func on_enable() -> void:
 				total_herb += 1
 				continue
 			if form != "tree" and form != "shrub":
+				continue
+			# 2026-12-29 用户要求：质量/优化不达标的树种在目录里标 "hidden": true，先不生成，
+			# 数据保留，去掉该标记即可恢复。
+			if bool(sp.get("hidden", false)):
 				continue
 			var sid := String(sp.get("id", ""))
 			var prop_id := _prop_id(rid, sid)
@@ -114,9 +121,12 @@ func on_unload() -> void:
 	_region_props.clear()
 
 ## 按月份切换先花后叶与短花期；不重建树网格，只更新每种树的少量材质参数。
-func set_month(value: int) -> void:
+## calendar 传线路日历：黄绿程度由「纬度 + 月份」共同决定。
+func set_month(value: int, calendar = null) -> void:
 	var month := clampi(value, 1, 12)
-	if month == _current_month:
+	if calendar != null:
+		_calendar_ref = calendar
+	if month == _current_month and calendar == null:
 		return
 	_current_month = month
 	for mat in _flower_materials:
@@ -334,9 +344,10 @@ func _build_forsythia_mesh_set(prop_id: String, sp: Dictionary) -> bool:
 	return true
 
 func _apply_forsythia_month(mat: ShaderMaterial, month: int) -> void:
+	var wt: Vector2 = Phenology.weights(float(month), _calendar_ref)
 	mat.set_shader_parameter("season_month", float(month))
-	mat.set_shader_parameter("season_autumn", 1.0 if month in [9, 10, 11] else 0.0)
-	mat.set_shader_parameter("season_winter", 1.0 if month in [12, 1, 2] else 0.0)
+	mat.set_shader_parameter("season_autumn", wt.x)
+	mat.set_shader_parameter("season_winter", wt.y)
 
 func _winter_mesh(mesh: Mesh, deciduous: bool, leafout_month: int = 1) -> void:
 	for surface in mesh.get_surface_count():
@@ -451,6 +462,12 @@ func _make_preset(sp: Dictionary) -> CosmoTreePreset:
 			levels[-1].count += 2
 			fp.leaf_count += 3
 			fp.leaf_size *= 1.26
+	elif arch == "broad_poplar":
+		levels[0].count += 3
+		levels[-1].count += 2
+		fp.leaf_count += 3
+		fp.leaf_size *= 1.18
+		fp.leaf_double = true
 	elif conifer:
 		levels[0].count += 4
 		fp.leaf_size *= 1.30
@@ -461,6 +478,16 @@ func _make_preset(sp: Dictionary) -> CosmoTreePreset:
 		fp.leaf_count += 3
 		fp.leaf_size = maxf(fp.leaf_size * 1.4, hmax * 0.093)
 		fp.leaf_double = true
+
+	# 2026-12-29 用户反馈：阔叶树叶片太稀、叶卡之间断开像一片片碎叶。加密末级枝与每枝叶卡，
+	# 同时把叶卡放大到互相搭接、降低尺寸波动与起叶位置，让冠层连成整片而不是散点。针叶树不参与。
+	if not conifer:
+		levels[0].count += 8
+		levels[-1].count += 9
+		fp.leaf_count = int(round(float(fp.leaf_count) * 2.6))
+		fp.leaf_size *= 1.28
+		fp.leaf_size_variance = minf(fp.leaf_size_variance, 0.18)
+		fp.leaf_start = minf(fp.leaf_start, 0.05)
 
 	var preset := CosmoTreePreset.new()
 	preset.trunk_params = tp
@@ -592,7 +619,7 @@ func _attach_blossoms(src: Mesh, sp: Dictionary, far: bool) -> Mesh:
 		return src
 	var src_am := src as ArrayMesh
 	var bb := src_am.get_aabb()
-	var candidates := _branch_candidates(src_am, bb)
+	var candidates := _branch_candidates(src_am, bb, 0.24 if kind == "catkin" else 0.32, 0.24 if kind == "catkin" else 0.26)
 	if candidates.is_empty():
 		return src
 	var verts: Array = []
@@ -649,9 +676,9 @@ func _attach_blossoms(src: Mesh, sp: Dictionary, far: bool) -> Mesh:
 				var col := base_col.lightened(rng.randf_range(-0.12, 0.14))
 				_append_spike(verts, norms, cols, p, axis, length * rng.randf_range(0.8, 1.2), width, col)
 		"catkin":
-			var count := int(34.0 * count_scale)
-			var length := float(fl_d.get("inflorescence_cm", 8.0)) * 0.01 * 1.45
-			var width := maxf(diameter_m * 1.25, 0.012)
+			var count := int(50.0 * count_scale)
+			var length := float(fl_d.get("inflorescence_cm", 8.0)) * 0.01 * 1.50
+			var width := maxf(diameter_m * 1.35, 0.015)
 			for i in count:
 				var p: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
 				var outward := Vector3(p.x - ax, 0.0, p.z - az).normalized()
@@ -743,13 +770,13 @@ func _fruit_color(name: String) -> Color:
 		return Color(0.48, 0.60, 0.27)
 	return Color(0.60, 0.54, 0.32)
 
-func _branch_candidates(src_am: ArrayMesh, bb: AABB) -> Array:
+func _branch_candidates(src_am: ArrayMesh, bb: AABB, min_height_ratio: float = 0.32, min_radius_ratio: float = 0.26) -> Array:
 	var out: Array = []
 	var max_r := maxf(bb.size.x, bb.size.z) * 0.5
-	var y_min := bb.position.y + bb.size.y * 0.32
+	var y_min := bb.position.y + bb.size.y * min_height_ratio
 	var ax := bb.position.x + bb.size.x * 0.5
 	var az := bb.position.z + bb.size.z * 0.5
-	var min_rad := max_r * 0.26
+	var min_rad := max_r * min_radius_ratio
 	for si in src_am.get_surface_count():
 		if src_am.surface_get_name(si) != "bark":
 			continue
@@ -860,7 +887,7 @@ func _append_catkin(verts: Array, norms: Array, cols: Array, base: Vector3, outw
 			var n := (o0 + o1).normalized()
 			_append_tri(verts, norms, cols, p00, p10, p11, col, n)
 			_append_tri(verts, norms, cols, p00, p11, p01, col.lightened(0.035), n)
-	for i in 5:
+	for i in 3:
 		var t := 0.12 + 0.16 * float(i)
 		var angle := float(i) * 2.399963
 		var radial := side * cos(angle) + side2 * sin(angle)
@@ -926,6 +953,16 @@ func _archetype_params(arch: String, h: float, crown: float) -> Dictionary:
 					{"count": 4, "terminal": true, "start": 0.14, "end": 0.98, "angle": 43.0, "length": 0.46, "radius": 0.47, "segments": 1, "gnarl": 0.32, "up_force": 0.24},
 				],
 				"foliage": {"leaf_count": 5, "leaf_tip": true, "leaf_size": clampf(h * 0.034, 0.30, 0.48), "leaf_size_variance": 0.28, "leaf_length_influence": 0.30, "leaf_start": 0.16, "leaf_angle": 40.0, "leaf_gravity": 0.04, "leaf_canopy_normals": 0.52, "leaf_inner_ao": 0.20},
+			}
+		"broad_poplar":
+			return {
+				"create_trunk": true,
+				"trunk": [1, h * 0.72, clampf(h * 0.031, 0.18, 0.46), 0.040, 0.08, 0.18, 0.42, 0.22, 0.20],
+				"levels": [
+			{"count": 12, "terminal": false, "start": 0.15, "end": 0.92, "angle": 68.0, "length": 0.68 * crown, "radius": 0.52, "segments": 2, "gnarl": 0.24, "up_force": 0.32, "length_curve": [[0.0, 0.80], [0.55, 1.0], [1.0, 0.55]]},
+			{"count": 5, "terminal": true, "start": 0.16, "end": 0.98, "angle": 42.0, "length": 0.42, "radius": 0.44, "segments": 2, "gnarl": 0.28, "up_force": 0.12},
+				],
+				"foliage": {"leaf_count": 6, "leaf_tip": true, "leaf_size": clampf(h * 0.040, 0.42, 0.62), "leaf_size_variance": 0.28, "leaf_length_influence": 0.28, "leaf_start": 0.14, "leaf_angle": 37.0, "leaf_gravity": 0.05, "leaf_canopy_normals": 0.55, "leaf_inner_ao": 0.18},
 			}
 		"broad_fastigiate":
 			return {
