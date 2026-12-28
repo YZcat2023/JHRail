@@ -11,9 +11,9 @@ extends Node3D
 const SHADER := preload("res://src/ui/screen_trail.gdshader")
 const MIN_LINEAR_SPEED := 0.15
 const MIN_ANGULAR_SPEED := 0.005
-const GAIN_SOFT := 2.0
-const GAIN_STRONG := 2.9
-const MAX_SHIFT_FRAC := 0.055
+const GAIN_SOFT := 3.2
+const GAIN_STRONG := 5.0
+const MAX_SHIFT_FRAC := 0.12
 const MIN_SHIFT_PX := 0.2
 const RANGE_INNER_M := 12.0
 const RANGE_OUTER_M := 46.0
@@ -57,7 +57,7 @@ func set_trail(ms: int) -> void:
 
 ## train_tf: 列车模型当前世界位姿；box_min / box_max: 车体局部空间包围盒（米）。
 ## 不传列车盒时（测试或非列车场景）退回全屏按相机运动。
-func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min := Vector3.ZERO, box_max := Vector3.ZERO) -> void:
+func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min := Vector3.ZERO, box_max := Vector3.ZERO, lock_train := false) -> void:
 	if cam == null or trail_ms <= 0 or cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		_reset()
 		return
@@ -150,6 +150,7 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 		material.set_shader_parameter(&"box_max", box_max)
 		material.set_shader_parameter(&"range_inner", RANGE_INNER_M)
 		material.set_shader_parameter(&"range_outer", RANGE_OUTER_M)
+		material.set_shader_parameter(&"lock_train", 1.0 if lock_train else 0.0)
 	# 四边形顶点着色器直接写裁剪空间，位置只需跟上当前相机，避免被相机视锥裁掉。
 	quad.global_transform = pose
 

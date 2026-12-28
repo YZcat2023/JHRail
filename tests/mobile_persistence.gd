@@ -189,6 +189,18 @@ func _run() -> void:
 				down_soft += 1
 	_check("竖直运动残影朝消失点方向展开(向上)", up_soft >= 10, "up=%d" % up_soft)
 	_check("竖直运动不在运动前方(下方)拖尾", down_soft == 0, "down=%d" % down_soft)
+	# 环绕/追车锁定：旋转或移动相机时车体不参与视觉暂留，保持锐利。
+	await _prepare(3.0, 22)
+	trail.advance(cam, DT, tf_bar, lmin, lmax, true)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	cam.position.x -= 1.0
+	trail.advance(cam, DT, tf_bar, lmin, lmax, true)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	img = root.get_texture().get_image()
+	_check("环绕/追车时旋转相机不模糊车体", _nonbinary(img, 180, 280, 345) == 0,
+			"soft=%d" % _nonbinary(img, 180, 280, 345))
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

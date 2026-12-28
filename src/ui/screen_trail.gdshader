@@ -16,6 +16,8 @@ uniform float max_shift_px = 20.0;
 uniform float min_shift_px = 0.35;
 uniform vec2 pixel_size = vec2(0.0015625, 0.0027778);
 uniform float use_train = 0.0;
+// 1 = 跟车/环绕/车内：车体一律不参与暂留，旋转模型时车体保持锐利；0 = 自由视角/路边：车体按自身+相机相对运动模糊。
+uniform float lock_train = 0.0;
 uniform mat4 train_inv = mat4(1.0);
 uniform mat4 prev_train = mat4(1.0);
 uniform vec3 box_min = vec3(0.0);
@@ -43,7 +45,10 @@ vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 		float body_dist = length(local - nearest);
 		mask = 1.0 - smoothstep(range_inner, range_outer, body_dist);
 		if (body_dist < 0.001) {
-			// 车体像素：挪回上一帧车体位姿，再交给上一帧相机投影。
+			if (lock_train > 0.5) {
+				return vec2(0.0);
+			}
+			// 自由视角：车体像素按车体上一帧位姿 + 上一帧相机重投影；相机不动车在跑时由车体自身运动产生拖影。
 			old_world = (prev_train * vec4(local, 1.0)).xyz;
 		}
 		if (mask <= 0.0001) {
@@ -76,7 +81,7 @@ void fragment() {
 		vec2 dir = best_px / best_len;
 		// 朝运动方向由近到远探测，接住前景扫过附近背景时留下的残影。
 		for (int k = 0; k < 3; k++) {
-			float probe_px = k == 0 ? 4.0 : (k == 1 ? 10.0 : 18.0);
+			float probe_px = k == 0 ? 6.0 : (k == 1 ? 22.0 : 60.0);
 			vec2 cand = pixel_flow(SCREEN_UV + dir * probe_px * pixel_size, inv_proj, inv_view);
 			float cand_len = length(cand / pixel_size);
 			if (cand_len > best_len) {
@@ -88,9 +93,10 @@ void fragment() {
 		float jitter = interleaved_noise(FRAGCOORD.xy);
 		vec3 sum = vec3(0.0);
 		float weights = 0.0;
-		for (int i = 0; i < 3; i++) {
-			float u = i == 0 ? 0.0 : (float(i) + jitter) / 3.0;
-			float w = 1.0 - u;
+		// 5 点抖动曝光积分：长拖影也平滑，不出现 3 个离散重影。
+		for (int i = 0; i < 5; i++) {
+			float u = i == 0 ? 0.0 : (float(i) + jitter) / 5.0;
+			float w = 1.0 - u * 0.8;
 			vec2 p = clamp(SCREEN_UV + best * u, vec2(0.0), vec2(1.0));
 			sum += texture(screen_tex, p).rgb * w;
 			weights += w;

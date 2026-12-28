@@ -1669,7 +1669,10 @@ func _process(delta: float) -> void:
 			# 车体含车顶/受电弓：高度放宽到 8 m（实测车顶约 5.5 m），宽度 ±2.1 m 覆盖扶手与裙板。
 			trail_min = Vector3(-2.1, 0.35, -head_half)
 			trail_max = Vector3(2.1, 8.0, train_node.get_tail_behind_m())
-		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max)
+		# 环绕/追车/车内锁定车体不参与暂留（旋转模型时车体保持锐利）；自由视角与路边视角照常按相对运动模糊车体。
+		var trail_lock := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.CAB \
+				or cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.INTERIOR
+		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max, trail_lock)
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:
