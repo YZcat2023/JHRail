@@ -2,9 +2,11 @@ class_name JHRailScreenTrail
 extends Node3D
 ## 手机端动态模糊 / 视觉暂留的低开销近似。
 ## Forward Mobile 不能运行可回写颜色的 CompositorEffect，这里把一张全屏空间四边形挂在场景后段，
-## 读取场景深度，按每个像素对应的真实世界位置重投影到上一帧相机：
-## 近处位移大、远处位移小，消失点处自然归零，不再使用固定屏幕外圈或矩形保护区。
-## 沿运动方向再探测 3 个深度接住前景扫过背景的残影；每像素 4 次深度 + 最多 3 次颜色采样，静止时整层隐藏。
+## 读取场景深度，按每个像素对应的真实世界位置重投影到上一帧相机。
+## 范围围绕列车模型的真实世界包围盒：盒内及附近 range_inner 米内满强度，到 range_outer 米平滑衰减到 0，
+## 是逐渐过渡而不是瞬间截断；远处的山、田和其它区域不受影响。
+## 盒内车体按车体上一帧位姿重投影：追车时车体相对相机静止保持清晰，自由视角相机不动时才由车体自身运动产生拖影。
+## 沿运动方向再探测 3 个深度接住前景扫过附近背景的残影；每像素最多 4 次深度 + 3 次颜色采样，静止时整层隐藏。
 
 const SHADER := preload("res://src/ui/screen_trail.gdshader")
 const MIN_LINEAR_SPEED := 0.15
@@ -13,6 +15,8 @@ const GAIN_SOFT := 1.0
 const GAIN_STRONG := 1.45
 const MAX_SHIFT_FRAC := 0.055
 const MIN_SHIFT_PX := 0.35
+const RANGE_INNER_M := 12.0
+const RANGE_OUTER_M := 46.0
 
 var material: ShaderMaterial
 var quad: MeshInstance3D
@@ -24,6 +28,9 @@ var _last_tex_size := Vector2.ZERO
 var _canvas_size := Vector2.ZERO
 var _have_pose := false
 var _held_pose := Transform3D.IDENTITY
+var _last_train := Transform3D.IDENTITY
+var _held_train := Transform3D.IDENTITY
+var _last_had_train := false
 
 func _init() -> void:
 	name = "ScreenTrail"
@@ -48,7 +55,9 @@ func set_trail(ms: int) -> void:
 	_have_pose = false
 	visible = false
 
-func advance(cam: Camera3D, dt: float) -> void:
+## train_tf: 列车模型当前世界位姿；box_min / box_max: 车体局部空间包围盒（米）。
+## 不传列车盒时（测试或非列车场景）退回全屏按相机运动。
+func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min := Vector3.ZERO, box_max := Vector3.ZERO) -> void:
 	if cam == null or trail_ms <= 0 or cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		_reset()
 		return
@@ -61,12 +70,14 @@ func advance(cam: Camera3D, dt: float) -> void:
 	if canvas_size.x < 2.0 or canvas_size.y < 2.0 or tex_f.x < 2.0 or tex_f.y < 2.0:
 		_reset()
 		return
+	var has_train := box_max.x > box_min.x and box_max.y > box_min.y and box_max.z > box_min.z
 	var pose := cam.global_transform
 	var travel := pose.origin - _last_pose.origin
 	var turn := _basis_angle(_last_pose.basis, pose.basis)
 	var cut := not _have_pose or cam.get_instance_id() != _last_camera \
 			or _last_tex_size != tex_f or _canvas_size != canvas_size \
 			or dt <= 0.0 or dt > 0.1 or absf(cam.fov - _last_fov) > 5.0 \
+			or has_train != _last_had_train \
 			or travel.length() > maxf(3.0, dt * 150.0) or turn > deg_to_rad(50.0)
 	if cut:
 		_last_pose = pose
@@ -76,32 +87,49 @@ func advance(cam: Camera3D, dt: float) -> void:
 		_canvas_size = canvas_size
 		_held_pose = pose
 		_have_pose = true
+		_last_train = train_tf
+		_held_train = train_tf
+		_last_had_train = has_train
 		visible = false
 		return
 
-	var moving := travel.length() / dt >= MIN_LINEAR_SPEED or turn / dt >= MIN_ANGULAR_SPEED
+	var cam_moving := travel.length() / dt >= MIN_LINEAR_SPEED or turn / dt >= MIN_ANGULAR_SPEED
+	var train_rel_moving := false
+	if has_train:
+		var rel_now := pose.affine_inverse() * train_tf.origin
+		var rel_prev := _last_pose.affine_inverse() * _last_train.origin
+		var rel_turn := _basis_angle((pose.basis.inverse() * train_tf.basis), (_last_pose.basis.inverse() * _last_train.basis))
+		train_rel_moving = rel_now.distance_to(rel_prev) / dt >= MIN_LINEAR_SPEED or rel_turn / dt >= MIN_ANGULAR_SPEED
+	var moving := cam_moving or train_rel_moving
 	var prev_pose: Transform3D
 	var prev_fov := cam.fov
+	var prev_train := train_tf
 	if moving:
 		prev_pose = _last_pose
 		prev_fov = _last_fov
-		# 下一帧若停下，用刚才这一帧的前一机位留下最后一段残影。
+		prev_train = _last_train
 		_held_pose = _last_pose
+		_held_train = _last_train
 	else:
 		prev_pose = _held_pose
+		prev_train = _held_train
 
 	var held_distance := _held_pose.origin.distance_to(pose.origin)
 	var held_turn := _basis_angle(_held_pose.basis, pose.basis)
-	var active := moving or held_distance > 0.006 or held_turn > 0.0008
+	var held_train_dist := _held_train.origin.distance_to(train_tf.origin) if has_train else 0.0
+	var active := moving or held_distance > 0.006 or held_turn > 0.0008 or held_train_dist > 0.006
 	_last_pose = pose
 	_last_camera = cam.get_instance_id()
 	_last_fov = cam.fov
 	_last_tex_size = tex_f
 	_canvas_size = canvas_size
 	_have_pose = true
+	_last_train = train_tf
+	_last_had_train = has_train
 	visible = active
 	if not active:
 		_held_pose = pose
+		_held_train = train_tf
 		return
 
 	var gain := GAIN_STRONG if trail_ms >= 22 else GAIN_SOFT
@@ -112,13 +140,23 @@ func advance(cam: Camera3D, dt: float) -> void:
 	material.set_shader_parameter(&"max_shift_px", maxf(3.0, tex_f.y * MAX_SHIFT_FRAC))
 	material.set_shader_parameter(&"min_shift_px", MIN_SHIFT_PX)
 	material.set_shader_parameter(&"pixel_size", Vector2.ONE / tex_f)
+	material.set_shader_parameter(&"use_train", 1.0 if has_train else 0.0)
+	if has_train:
+		material.set_shader_parameter(&"train_inv", train_tf.affine_inverse())
+		material.set_shader_parameter(&"prev_train", prev_train)
+		material.set_shader_parameter(&"box_min", box_min)
+		material.set_shader_parameter(&"box_max", box_max)
+		material.set_shader_parameter(&"range_inner", RANGE_INNER_M)
+		material.set_shader_parameter(&"range_outer", RANGE_OUTER_M)
 	# 四边形顶点着色器直接写裁剪空间，位置只需跟上当前相机，避免被相机视锥裁掉。
 	quad.global_transform = pose
 
 	if not moving:
-		# 原地停住后让虚拟上一机位按配置时间常数追近当前机位，残影逐帧变短。
+		# 原地停住后让虚拟上一机位/上一车体位姿按配置时间常数追近，残影逐帧变短。
 		var decay := exp(-dt / maxf(float(trail_ms) * 0.001, 0.004))
 		_held_pose = _held_pose.interpolate_with(pose, 1.0 - decay)
+		if has_train:
+			_held_train = _held_train.interpolate_with(train_tf, 1.0 - decay)
 
 func _reset() -> void:
 	visible = false
@@ -126,4 +164,3 @@ func _reset() -> void:
 
 func _basis_angle(a: Basis, b: Basis) -> float:
 	return a.get_rotation_quaternion().angle_to(b.get_rotation_quaternion())
-

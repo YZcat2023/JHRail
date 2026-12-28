@@ -1,10 +1,11 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, blend_mix, fog_disabled, shadows_disabled;
 // 手机端低开销动态模糊 / 视觉暂留。
-// 每个像素先用场景深度重建真实世界坐标，再按上一帧相机（视图矩阵 + 垂直 FOV）手工投影回屏幕，
-// 得到由“实际距离 + 相机位移”决定的运动矢量：近处大、远处小、消失点归零，没有任何固定屏幕区域。
-// 为了让前景掠过后在身后的背景上留下尾迹，沿该像素运动方向再探测 3 个由近到远的深度，
-// 取运动最大的那个（近似速度膨胀）。静止时整层隐藏；只有真正运动的像素才做 3 次颜色采样。
+// 用深度重建每个像素的真实世界位置，再投回上一帧相机，得到按实际距离缩放的运动矢量。
+// 范围不是整屏或固定外圈：传入列车模型的真实世界包围盒（列车局部空间），只对包围盒及其
+// range_inner..range_outer 米范围内的世界景物生效；远处的山、田、其它区域保持清晰。
+// 包围盒内的像素属于车体，按车体上一帧位姿重投影：追车视角车体相对相机静止 → 清晰；
+// 自由视角相机不动而车在跑 → 只有车体产生拖影。静止时整层隐藏，运动像素最多 3 次颜色采样。
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform mat4 prev_view = mat4(1.0);
@@ -14,6 +15,13 @@ uniform float motion_gain = 1.0;
 uniform float max_shift_px = 20.0;
 uniform float min_shift_px = 0.35;
 uniform vec2 pixel_size = vec2(0.0015625, 0.0027778);
+uniform float use_train = 0.0;
+uniform mat4 train_inv = mat4(1.0);
+uniform mat4 prev_train = mat4(1.0);
+uniform vec3 box_min = vec3(0.0);
+uniform vec3 box_max = vec3(0.0);
+uniform float range_inner = 12.0;
+uniform float range_outer = 42.0;
 
 float interleaved_noise(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -27,18 +35,32 @@ vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 	vec4 view_pos = inv_proj * vec4(uv * 2.0 - 1.0, raw_depth, 1.0);
 	view_pos /= view_pos.w;
 	vec3 world = (inv_view * vec4(view_pos.xyz, 1.0)).xyz;
-	vec3 old_view = (prev_view * vec4(world, 1.0)).xyz;
+	vec3 old_world = world;
+	float mask = 1.0;
+	if (use_train > 0.5) {
+		vec3 local = (train_inv * vec4(world, 1.0)).xyz;
+		vec3 nearest = clamp(local, box_min, box_max);
+		float body_dist = length(local - nearest);
+		mask = 1.0 - smoothstep(range_inner, range_outer, body_dist);
+		if (body_dist < 0.001) {
+			// 车体像素：挪回上一帧车体位姿，再交给上一帧相机投影。
+			old_world = (prev_train * vec4(local, 1.0)).xyz;
+		}
+		if (mask <= 0.0001) {
+			return vec2(0.0);
+		}
+	}
+	vec3 old_view = (prev_view * vec4(old_world, 1.0)).xyz;
 	float old_w = -old_view.z;
 	if (old_w <= 0.0001) {
 		return vec2(0.0);
 	}
 	vec2 old_ndc = vec2(old_view.x * prev_focal / prev_aspect, old_view.y * prev_focal) / old_w;
 	vec2 old_uv = old_ndc * 0.5 + 0.5;
-	return (uv - old_uv) * motion_gain;
+	return (uv - old_uv) * motion_gain * mask;
 }
 
 void vertex() {
-	// 2×2 四边形直接覆盖裁剪空间。
 	POSITION = vec4(VERTEX.xy, 0.5, 1.0);
 }
 
@@ -51,7 +73,7 @@ void fragment() {
 	vec3 col = texture(screen_tex, SCREEN_UV).rgb;
 	if (best_len >= min_shift_px) {
 		vec2 dir = best_px / best_len;
-		// 朝运动方向由近到远找更近的景物，接住前景扫过背景时留下的残影。
+		// 朝运动方向由近到远探测，接住前景扫过附近背景时留下的残影。
 		for (int k = 0; k < 3; k++) {
 			float probe_px = k == 0 ? 4.0 : (k == 1 ? 10.0 : 18.0);
 			vec2 cand = pixel_flow(SCREEN_UV + dir * probe_px * pixel_size, inv_proj, inv_view);
@@ -62,7 +84,6 @@ void fragment() {
 			}
 		}
 		best *= min(1.0, max_shift_px / max(best_len, 0.0001));
-		// 曝光区间 [0, 1] 的 3 点抖动积分，按真实运动矢量在当前景物后方展开。
 		float jitter = interleaved_noise(FRAGCOORD.xy);
 		vec3 sum = vec3(0.0);
 		float weights = 0.0;

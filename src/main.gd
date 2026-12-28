@@ -1653,13 +1653,22 @@ func _process(delta: float) -> void:
 				_update_coupler_hover(_mouse_screen_pos)
 			hud.set_camera_focus(cam_rig.get_focus_info())
 	weather.update_view(cam_rig.cam, cam_rig.mode)
-	# 手机端动态模糊 / 视觉暂留：节点常驻但默认隐藏，只有相机真的在动时才按真实深度重投影采样。
+	# 手机端动态模糊 / 视觉暂留：节点常驻但默认隐藏；模糊范围跟随列车模型包围盒，并随实际距离逐渐衰减。
 	if screen_trail == null and mobile_render and RenderingServer.get_rendering_device() != null:
 		screen_trail = ScreenTrail.new()
 		add_child(screen_trail)
 		screen_trail.set_trail(motion_persistence)
 	if screen_trail != null:
-		screen_trail.advance(cam_rig.cam, dt)
+		# 模糊范围挂在列车模型的真实世界包围盒上：车体局部 X 半宽、Y 高度、Z 从车头到车尾。
+		var trail_tf := Transform3D.IDENTITY
+		var trail_min := Vector3.ZERO
+		var trail_max := Vector3.ZERO
+		if train_node != null and train_node.vehicle_count() > 0:
+			trail_tf = train_node.global_transform
+			var head_half := train_node.vehicle_length(0) * 0.5
+			trail_min = Vector3(-1.75, 0.45, -head_half)
+			trail_max = Vector3(1.75, 4.8, train_node.get_tail_behind_m())
+		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max)
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:

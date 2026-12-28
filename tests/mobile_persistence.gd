@@ -131,6 +131,40 @@ func _run() -> void:
 	img = await _frame(0.0)
 	_check("关闭档完全隐藏", not trail.visible and _nonbinary(img, 180, 0, 640) == 0)
 
+	# 范围挂在列车模型包围盒上：只糊车体附近世界，按实际距离逐渐衰减。
+	await _prepare(3.0, 22)
+	var tf_bar := Transform3D(Basis.IDENTITY, Vector3(2, 0, -10))
+	var lmin := Vector3(-0.25, -15.0, -0.5)
+	var lmax := Vector3(0.25, 15.0, 0.5)
+	trail.advance(cam, DT, tf_bar, lmin, lmax)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	cam.position.x -= 1.0
+	trail.advance(cam, DT, tf_bar, lmin, lmax)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	img = root.get_texture().get_image()
+	var near_soft := _nonbinary(img, 180, 305, 335)
+	var far_soft := _nonbinary(img, 180, 150, 200)
+	_check("模型包围盒内的车体附近画面被模糊", near_soft >= 8, "soft=%d" % near_soft)
+	_check("远离模型的景物逐渐衰减到很弱", far_soft <= 3 and far_soft < near_soft / 2, "near=%d far=%d" % [near_soft, far_soft])
+
+	# 自由视角相机不动、车体自己运动：车体产生拖影，静止背景清晰。
+	await _prepare(3.0, 22)
+	var tf_a := Transform3D(Basis.IDENTITY, Vector3(2, 0, -10))
+	var fmin := Vector3(-5.0, -20.0, -5.0)
+	var fmax := Vector3(5.0, 20.0, 5.0)
+	trail.advance(cam, DT, tf_a, fmin, fmax)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var tf_b := Transform3D(Basis.IDENTITY, Vector3(3, 0, -10))
+	trail.advance(cam, DT, tf_b, fmin, fmax)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	img = root.get_texture().get_image()
+	_check("自由视角静止相机下车体自身模糊", trail.visible and _nonbinary(img, 180, 230, 305) > 3,
+			"mid=%d" % _nonbinary(img, 180, 230, 305))
+	_check("自由视角静止背景保持清晰", _nonbinary(img, 180, 350, 620) == 0)
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

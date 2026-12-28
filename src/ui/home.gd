@@ -1641,7 +1641,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var persistence := int(_quality_main_val("motion_persistence", 12))
 		var section_title := "视觉暂留" if has_shutter else "动态模糊 · 视觉暂留"
 		var hint_text := "掠过的景物逐渐淡去；关闭后只保留快门模糊" if has_shutter \
-				else "按场景真实深度与相机位移计算：近处拖影明显、远处和消失点减弱，停下后短暂淡去"
+				else "范围跟随列车模型：只模糊车体附近，随实际距离逐渐减弱到清晰；追车时车体保持清晰，自由视角下由车体自身运动产生拖影"
 		var fv := _quality_section(v, section_title, hint_text)
 		for ms in MOTION_PERSISTENCE:
 			var b := _quality_btn(MOTION_PERSISTENCE[ms], persistence == ms, 112.0, _on_motion_persistence.bind(ms))
