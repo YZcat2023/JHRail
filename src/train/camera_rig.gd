@@ -32,6 +32,17 @@ const COUPLER_HOVER_HEIGHT := 1.0
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
+## 贴地夹紧的跟随速度（米/秒）与允许的下沉余量（米）：
+## 机位被地形顶起来时不再瞬间贴上去，否则骑过路堤/边坡时视角会猛地点头（“前后顿”）。
+const GROUND_FOLLOW_MPS := 22.0
+## 贴地夹紧的前视距离（米）：机位贴着地面跑时，把前方这么远的地面高度也纳入夹紧，
+## 于是在撞上边坡之前就开始抬起来，而不是到了坡脚才一帧跳上去。
+const GROUND_LOOKAHEAD := 14.0
+const GROUND_CLIP_SLACK := 0.0
+## 高速时额外的贴地净空（米）：跑起来时别让机位贴着地面擦，否则边坡一起伏就得猛抬镜头。
+const GROUND_SPEED_MARGIN := 3.0
+## 地面高度本身也做时间平滑（秒）：前视窗口里突然进来一座高边坡时，夹紧目标不能一步跳上去。
+const GROUND_FLOOR_TAU := 0.22
 const GROUND_CLEARANCE := 0.35     # 只管不穿地：贴到地面上（像趴在地上）也允许，只留一点避免近裁剪面切到地表
 const FREE_MIN_AGL := 0.35         # 自由视角同样不设最低高度，只保证机位不落到地表以下
 
@@ -40,6 +51,17 @@ var cam: Camera3D
 var train_node: TrainNode
 var track: TrackPath
 var _pos := Vector3.ZERO
+# 贴地夹紧用的平滑高度，以及“用户正在操作镜头”的剩余秒数（>0 时夹紧不做平滑，直接贴合）。
+var _ground_y := INF
+var _ground_floor_smooth := INF
+# 由车速换来的额外净空，update() 里刷新。
+var _ground_bonus := 0.0
+var _ground_dt := 0.0
+var _user_touch := 0.0
+# 机位上一帧的水平位置与行进方向（用于贴地夹紧的前视）。
+var _last_xz := Vector2.ZERO
+var _ground_dir := Vector2.ZERO
+var _has_last_xz := false
 var _look := Vector3.ZERO
 var _lineside_s := 0.0
 
@@ -185,6 +207,7 @@ func _advance_free_glide(dt: float) -> void:
 		free_glide_active = false
 
 func free_drag(delta: Vector2) -> void:
+	_user_touch = 0.35
 	if mode != Mode.FREE:
 		return
 	free_yaw = wrapf(free_yaw - delta.x * 0.0045, -PI, PI)
@@ -192,6 +215,7 @@ func free_drag(delta: Vector2) -> void:
 	_apply_free_pose()
 
 func free_zoom(steps: float) -> void:
+	_user_touch = 0.35
 	if mode != Mode.FREE:
 		return
 	free_fov = clampf(free_fov * pow(0.90, steps), FREE_FOV_MIN, FREE_FOV_MAX)
@@ -222,7 +246,18 @@ func _ground_floor(x: float, z: float) -> float:
 		return -INF
 	if _ground_is_open(x, z):
 		return -INF
-	return _free_ground_y(x, z) + GROUND_CLEARANCE
+	return _free_ground_y(x, z) + GROUND_CLEARANCE + _ground_bonus
+
+## 贴地夹紧要用的地面高度：当前点与前进方向前方若干采样点里最高的那一个。
+## 贴地机位因此在接近路堤/边坡之前就开始抬起，视角是缓慢上抬，不会在坡脚被一帧顶起来。
+func _ground_floor_ahead(x: float, z: float) -> float:
+	var best := _ground_floor(x, z)
+	if best == -INF or _ground_dir.length_squared() < 1e-6:
+		return best
+	for k in 4:
+		var d := GROUND_LOOKAHEAD * float(k + 1) / 4.0
+		best = maxf(best, _ground_floor(x + _ground_dir.x * d, z + _ground_dir.y * d))
+	return best
 
 ## 自由视角升降（上下键）：只改高度（z/高度），水平位置不动；保持不等式离地 1.2~160 m。
 func free_move_height(amount: float) -> void:
@@ -390,6 +425,7 @@ func focus_vehicle(idx: int, reset_view: bool = true) -> bool:
 # ---------------- 环绕 / 车内输入 ----------------
 
 func orbit_drag(delta: Vector2) -> void:
+	_user_touch = 0.35
 	if mode != Mode.ORBIT:
 		return
 	orbit_yaw = wrapf(orbit_yaw - delta.x * 0.0052, -PI, PI)
@@ -398,6 +434,7 @@ func orbit_drag(delta: Vector2) -> void:
 ## steps > 0 拉近，< 0 拉远：环绕模式下改变焦距，车内模式下缩放视野。
 ## 环绕模式下持续拉近直到相机进入目标车辆包围盒（近裁剪面开始切割车体）时，自动切到该车车内视角。
 func orbit_zoom(steps: float) -> void:
+	_user_touch = 0.35
 	if mode == Mode.ORBIT:
 		orbit_dist = clampf(orbit_dist * pow(0.88, steps), ORBIT_DIST_MIN, ORBIT_DIST_MAX)
 		if steps > 0.0 and _orbit_camera_inside_vehicle():
@@ -437,6 +474,7 @@ func _orbit_camera_inside_vehicle() -> bool:
 	return train_node.vehicle_pick_bounds(idx).has_point(local)
 
 func interior_look(delta: Vector2) -> void:
+	_user_touch = 0.35
 	if mode != Mode.INTERIOR:
 		return
 	interior_yaw = clampf(interior_yaw - delta.x * 0.0042, -INTERIOR_LOOK_YAW_LIMIT, INTERIOR_LOOK_YAW_LIMIT)
@@ -687,6 +725,9 @@ func _apply_interior_pose() -> void:
 func _snap() -> void:
 	if cam == null or train_node == null or track == null:
 		return
+	# 切机位、恢复存档、传送：不做平滑，直接贴合当前地形。
+	_ground_dt = 0.0
+	_user_touch = 0.5
 	if mode == Mode.FREE:
 		_apply_free_pose()
 		return
@@ -715,10 +756,23 @@ func _snap() -> void:
 	_apply_look(_pos, _look)
 
 ## 最后一道防穿地：所有视角（追尾/司机室/线路旁/环绕/自由/车内）的机位都不许落到地表以下。
+## 用户不在操作镜头时，被地形顶起来的高度按 GROUND_FOLLOW_MPS 平滑跟随（最多下沉 GROUND_CLIP_SLACK），
+## 这样骑过路堤、边坡时视角是缓慢抬起/落下，而不是一帧跳好几米把画面抡一下。
 func _ground_clamped_pos(pos: Vector3) -> Vector3:
-	var floor_y := _ground_floor(pos.x, pos.z)
-	if pos.y < floor_y:
-		pos.y = floor_y
+	var floor_y := _ground_floor_ahead(pos.x, pos.z)
+	var target := pos.y
+	if floor_y != -INF:
+		target = maxf(pos.y, floor_y)
+	if _user_touch > 0.0 or _ground_dt <= 0.0 or not is_finite(_ground_y):
+		_ground_y = target
+		pos.y = target
+		return pos
+	# 抬起来、以及从洞身/桥下放开时，都按限速过渡，避免镜头一帧里纵向跳几米把画面抡一下。
+	var next := move_toward(_ground_y, target, _ground_dt * GROUND_FOLLOW_MPS)
+	if floor_y != -INF:
+		next = maxf(next, floor_y - GROUND_CLIP_SLACK)
+	_ground_y = next
+	pos.y = next
 	return pos
 
 func _apply_look(pos: Vector3, look: Vector3) -> void:
@@ -731,6 +785,17 @@ func _apply_look(pos: Vector3, look: Vector3) -> void:
 func update(dt: float) -> void:
 	if cam == null or train_node == null or track == null:
 		return
+	_ground_dt = dt
+	_user_touch = maxf(_user_touch - dt, 0.0)
+	if train_node != null and train_node.sim != null:
+		var target_bonus: float = clampf(absf(float(train_node.sim.v)) / 25.0, 0.0, 1.0) * GROUND_SPEED_MARGIN
+		_ground_bonus = lerpf(_ground_bonus, target_bonus, 1.0 - exp(-dt * 2.0))
+	if cam != null:
+		var xz := Vector2(cam.global_position.x, cam.global_position.z)
+		if _has_last_xz and xz.distance_to(_last_xz) > 0.01:
+			_ground_dir = (xz - _last_xz).normalized()
+		_last_xz = xz
+		_has_last_xz = true
 	if mode == Mode.FREE:
 		_advance_free_glide(dt)
 		_apply_free_pose()
@@ -785,7 +850,7 @@ func get_focus_info() -> Dictionary:
 	elif mode == Mode.ORBIT:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:
-		hint = "车内视角 · %s · 左键拖动环顾 · 滚轮缩放 · 右键 / Esc 返回环绕" % vname
+		hint = "车内视角 · %s · 左键拖动环顾 · 滚轮缩放 · Esc 返回环绕" % vname
 	return {
 		"mode": mode,
 		"target_index": idx,
