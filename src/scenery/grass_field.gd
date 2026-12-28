@@ -63,6 +63,7 @@ var _snow_cover := 0.0
 var _snow_ground := 0.0
 var _snow_thickness := 0.13
 var _snow_dirty := true
+var _motion_lod := 0.0
 var _season: int = 1  # 0 春 / 1 夏 / 2 秋 / 3 冬（与 WeatherModel.Season 对齐）
 
 var _layer_nodes: Array[OpenGrass3D] = []
@@ -128,6 +129,18 @@ func set_quality(p_quality: String) -> void:
 	if not QUALITIES.has(p_quality):
 		return
 	_set_quality(p_quality)
+
+## 不改画质预设，也不重烘地形。30–80 km/h 连续过渡；急停时约半秒恢复。
+func update_motion_lod(speed_kmh: float, delta: float) -> void:
+	var target := smoothstep(30.0, 80.0, speed_kmh)
+	var next := move_toward(_motion_lod, target, delta / (0.65 if target > _motion_lod else 0.5))
+	if next == _motion_lod:
+		return
+	_motion_lod = next
+	for node in _layer_nodes:
+		node.set_motion_lod(_motion_lod)
+	for node in _painted_nodes:
+		node.set_motion_lod(_motion_lod)
 
 ## 近景草丛加载半径（米）；传入 <=0 恢复跟随草地质量档的默认半径。
 func set_load_radius(m: float) -> void:
@@ -742,6 +755,7 @@ func _process(_delta: float) -> void:
 func _apply_node_quality(node: OpenGrass3D) -> void:
 	if node == null:
 		return
+	node.set_motion_lod(_motion_lod)
 	if quality == "off" or snow_buried():
 		node.visible = false
 		node.set_process(false)

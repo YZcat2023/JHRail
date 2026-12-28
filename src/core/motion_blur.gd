@@ -10,6 +10,8 @@ const USAGE := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXT
 
 var shutter_hz := 120
 var persistence_ms := 0
+## 只计入本次连续曝光中的相机水平运动。路边固定机位不随列车降档。
+var ground_speed_kmh := 0.0
 var _last_mode := -1
 var _last_pose := Transform3D.IDENTITY
 var _last_fov := 0.0
@@ -37,11 +39,13 @@ func _init() -> void:
 func advance(cam: Camera3D, mode: int, dt: float) -> void:
 	# 展示首页与正常环绕共用同一台相机，但首页有 20 m 横向镜头偏移。
 	var pose := cam.get_camera_transform()
+	var travel := pose.origin - _last_pose.origin
 	# 切机位、路边相机跳站、瞬移或卡顿都不是一次连续曝光。
 	var cut := _last_camera != cam.get_instance_id() or mode != _last_mode \
 			or absf(cam.fov - _last_fov) > 5.0 or dt <= 0.0 or dt > 0.1 \
-			or pose.origin.distance_to(_last_pose.origin) > maxf(3.0, dt * 150.0) \
+			or travel.length() > maxf(3.0, dt * 150.0) \
 			or pose.basis.z.dot(_last_pose.basis.z) < 0.94
+	ground_speed_kmh = 0.0 if cut or shutter_hz <= 0 else Vector2(travel.x, travel.z).length() * 3.6 / dt
 	var previous_w := Vector4(0, 0, 0, 1)
 	if not cut and persistence_ms > 0 and cam.projection != Camera3D.PROJECTION_ORTHOGONAL:
 		# 本帧裁剪坐标 → 上帧相机空间。透视投影的 w 是 -Z，只传这一行。

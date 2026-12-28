@@ -1610,6 +1610,8 @@ func _process(delta: float) -> void:
 				_update_coupler_hover(_mouse_screen_pos)
 			hud.set_camera_focus(cam_rig.get_focus_info())
 	weather.update_view(cam_rig.cam, cam_rig.mode)
+	if grass != null:
+		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:
 		birds.set_capture_ui_hidden(capture_mode or _capture_running or (home != null and home.is_open()) or (hud != null and hud.is_overlay_open()) or _editor_open() or not _hud_visible)
 		if birds.season != int(weather_model.season):

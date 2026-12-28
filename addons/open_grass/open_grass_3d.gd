@@ -7,6 +7,7 @@ const MAX_BODIES := 16
 ## Heights of each ring of vertices per LOD (the tip is added); the upper ones carry the arch and the seed plume.
 const PROFILES: Array[PackedFloat32Array] = [[0.0, 0.38, 0.7, 0.86], [0.0, 0.7, 0.86], [0.0, 0.8], [0.0]]
 const LOD_FRACTIONS: Array[float] = [1.0, 0.5, 0.2, 0.08]
+const FAST_NEAR_FRACTION := 0.60 # above LOD 1, so the distance fade still joins it
 const SHADER := preload("grass.gdshader")
 
 ## Applies a whole grass type (overwrites the Field and Look values below).
@@ -81,6 +82,8 @@ var _trails := OpenGrassTrails.new()
 var _height_image: Image
 var _upload_wait := 0.0
 var _meshes: Array[MultiMesh] = []
+var _near_detail: Mesh
+var _motion_lod := 0.0
 var _tiles: Array[MultiMeshInstance3D] = []
 var _cells: Array[Vector2i] = []
 var _center := Vector2i(1 << 30, 0)
@@ -206,8 +209,31 @@ func blade_count() -> int:
 	var n := 0
 	for t in _tiles:
 		if t.visible:
-			n += t.multimesh.instance_count
+			var mm := t.multimesh
+			n += mm.instance_count if mm.visible_instance_count < 0 else mm.visible_instance_count
 	return n
+
+## Keep the same points and tile assignments. Only the nearest bucket changes its draw budget.
+func set_motion_lod(amount: float) -> void:
+	if amount == _motion_lod:
+		return
+	_motion_lod = amount
+	if not _dirty:
+		_apply_motion_lod()
+
+func _apply_motion_lod() -> void:
+	var near_mm := _meshes[0]
+	var keep := lerpf(1.0, FAST_NEAR_FRACTION, smoothstep(0.0, 1.0, _motion_lod))
+	# The shader shrinks each blade to zero before it leaves the submitted prefix.
+	near_mm.visible_instance_count = ceili(near_mm.instance_count * keep)
+	_material.set_shader_parameter(&"motion_keep", keep)
+	_material.set_shader_parameter(&"motion_morph", smoothstep(0.15, 0.75, _motion_lod))
+	# Exchange the index buffers only while the profiles coincide. Hysteresis avoids churn.
+	if _motion_lod >= 0.9 and near_mm.mesh == _near_detail:
+		# Reuse the three-triangle profile, not the smaller bucket's instance buffer.
+		near_mm.mesh = _meshes[2 - lod_bias].mesh
+	elif _motion_lod <= 0.75 and near_mm.mesh != _near_detail:
+		near_mm.mesh = _near_detail
 
 func _process(delta: float) -> void:
 	var cam := _camera()
@@ -295,8 +321,10 @@ func _rebuild() -> void:
 		mm.instance_count = maxi(1, int(full * LOD_FRACTIONS[l]))
 		for i in mm.instance_count:
 			mm.set_instance_transform(i, Transform3D(Basis(), Vector3(points[i].x, 0, points[i].y)))
-			mm.set_instance_custom_data(i, Color((i + 0.5) / full, 0, 0, 0))
+			mm.set_instance_custom_data(i, Color((i + 0.5) / full, 1.0 if l == 0 else 0.0, 0, 0))
 		_meshes.append(mm)
+	_near_detail = _meshes[0].mesh
+	_apply_motion_lod()
 
 	var span := ceili(radius / tile_size)
 	for z in range(-span, span + 1):

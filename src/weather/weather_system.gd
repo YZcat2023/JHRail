@@ -262,6 +262,11 @@ func _build() -> void:
 	_build_windshield()
 	_apply()
 
+func motion_speed_kmh() -> float:
+	if _motion_blur == null or not _motion_blur.enabled:
+		return 0.0
+	return _motion_blur.ground_speed_kmh
+
 ## 镜头快门独立于天气。灰天摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
 func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 	if _clouds3_comp == null or RenderingServer.get_rendering_device() == null:

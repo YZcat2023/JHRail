@@ -22,6 +22,8 @@ uniform int head_shape = 0;
 uniform vec3 head_color_2 : source_color = vec3(0.8, 0.66, 0.4);
 uniform float radius = 70.0;
 uniform float near_distance = 14.0;
+uniform float motion_keep = 1.0;
+uniform float motion_morph = 0.0;
 uniform vec2 edge_center; // with edge_radius > 0 the field ends round this point (a strategy camera), not round the camera
 uniform float edge_radius = 0.0;
 uniform float dim = 1.0; // for a game that darkens its night itself
@@ -103,6 +105,12 @@ vec3 trodden(vec2 at) {
 }
 
 void vertex() {
+	// 仅近景：0.38 环并入根部，0.70 / 0.86 环合到三角简模的 0.80 环。
+	// 切换实际网格前后的位置、穗宽和颜色一致，减速时沿原路展开。
+	float morph = motion_morph * INSTANCE_CUSTOM.y;
+	float coarse_t = UV.y < 0.5 ? 0.0 : (UV.y < 0.95 ? 0.8 : 1.0);
+	float shoulder = mix(step(0.8, UV.y), step(0.8, coarse_t), morph);
+	UV.y = mix(UV.y, coarse_t, morph);
 	t = UV.y;
 	vec3 root = MODEL_MATRIX[3].xyz;
 	// every tile shares one pattern: world-space hashes break the repeat
@@ -121,6 +129,7 @@ void vertex() {
 
 	float d = distance(root, focus);
 	float keep = d <= near_distance ? 1.0 : pow(near_distance / d, 1.5);
+	keep = min(keep, mix(1.0, motion_keep, INSTANCE_CUSTOM.y));
 	float alive = smoothstep(0.0, 0.2, 1.0 - INSTANCE_CUSTOM.x / keep); // thin out without popping
 	if (edge_radius > 0.0) {
 		alive *= 1.0 - smoothstep(edge_radius * 0.75, edge_radius, distance(root.xz, edge_center));
@@ -240,15 +249,15 @@ void vertex() {
 		// width up the stalk: rings sit at t = 0, 0.38, 0.7, 0.86 and the tip
 		float neck = t < 0.65 ? 0.35 : 0.0;
 		if (head_shape == 1) { // feather: a long fine awn, soft all the way
-			shape = neck > 0.0 ? neck : (t < 0.8 ? 1.8 : (t < 0.99 ? 1.3 : 0.3));
+			shape = neck > 0.0 ? neck : (t < 0.99 ? mix(1.8, 1.3, shoulder) : 0.3);
 		} else if (head_shape == 2) { // ear of grain
-			shape = neck > 0.0 ? neck : (t < 0.8 ? 1.4 : (t < 0.99 ? 2.6 : 0.4));
+			shape = neck > 0.0 ? neck : (t < 0.99 ? mix(1.4, 2.6, shoulder) : 0.4);
 		} else if (head_shape == 3) { // flower
-			shape = t < 0.65 ? 0.3 : (t < 0.8 ? 0.5 : (t < 0.99 ? 3.2 : 0.8));
+			shape = t < 0.65 ? 0.3 : (t < 0.99 ? mix(0.5, 3.2, shoulder) : 0.8);
 		} else if (head_shape == 4) { // cattail
 			shape = t < 0.65 ? 0.2 : (t < 0.99 ? 2.1 : 0.1);
 		} else {
-			shape = neck > 0.0 ? neck : (t < 0.8 ? 1.2 : (t < 0.99 ? 1.6 : 0.2));
+			shape = neck > 0.0 ? neck : (t < 0.99 ? mix(1.2, 1.6, shoulder) : 0.2);
 		}
 	}
 	float hw = 0.5 * blade_width * shape * min(inversesqrt(max(keep, 0.001)), 3.0) * step(0.001, alive);
