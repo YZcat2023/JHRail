@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, world_vertex_coords;
+render_mode cull_disabled, world_vertex_coords, depth_draw_never;
 
 uniform vec3 root_color : source_color;
 uniform vec3 tip_color : source_color;
