@@ -3,11 +3,15 @@ render_mode blend_mix, depth_draw_never, cull_disabled, ambient_light_disabled;
 uniform bool snow;
 uniform float daylight = 1.0;
 uniform float visible_dist = 4.0;
+uniform bool contact_drop = false;
+uniform float contact_top = -10000.;
 varying float seed;
 varying float opacity;
+varying float in_beam;
 
 void vertex() {
 	seed = INSTANCE_CUSTOM.y;
+	in_beam = contact_drop ? INSTANCE_CUSTOM.x : 0.;
 	vec3 center_view = MODELVIEW_MATRIX[3].xyz;
 	// 写 POSITION 时也要让 Forward+ 用真实滴心计算局部灯距离与光锥。
 	if (snow) {
@@ -23,7 +27,8 @@ void vertex() {
 	} else {
 		// 雨滴：相机空间 billboard，长轴沿相对相机的速度方向（风 + 车速产生的迎面/侧甩）。
 		float dist = length(center_view);
-		if (dist > visible_dist || center_view.z > -0.45) {
+		float reach = mix(visible_dist,38.,in_beam);
+		if (dist > reach || center_view.z > -0.45) {
 			opacity = 0.0;
 			POSITION = vec4(2.0, 2.0, 2.0, 1.0);
 		} else {
@@ -35,13 +40,19 @@ void vertex() {
 			vec2 side = vec2(-axis.y, axis.x);
 			float slope = length(INSTANCE_CUSTOM.zw);
 			float w = 0.0035 + 0.003 * seed;
+			// 光锥内远滴保留亚像素覆盖，宽度仍有限，不能拉成水柱。
+			float pixel_m = abs(2.*center_view.z/(VIEWPORT_SIZE.y*PROJECTION_MATRIX[1][1]));
+			w = mix(w,max(w,min(.043,2.1*pixel_m)),in_beam);
 			float exposure_limit = min(.052, 0.009 * (2.6 + 3.4 * slope));
 			float h = w + min(exposure_limit, proj_len * (0.010 + 0.019 * seed));
+			h += in_beam*min(.046,pixel_m*1.55*proj_len);
 			vec2 offset = side * (VERTEX.x * w) + axis * (VERTEX.y * h);
 			POSITION = PROJECTION_MATRIX * vec4(center_view + vec3(offset, 0.0), 1.0);
 			float near_fade = smoothstep(0.45, 1.15, dist);
-			float far_fade = 1.0 - smoothstep(visible_dist * 0.62, visible_dist, dist);
-			opacity = near_fade * far_fade * pow(clamp(1.0 - dist / visible_dist, 0.0, 1.0), 0.7);
+			float far_fade = 1.0 - smoothstep(reach * 0.62, reach, dist);
+			float air = smoothstep(contact_top-1.1,contact_top,MODEL_MATRIX[3].y);
+			float handoff = contact_drop ? mix(1.-air,1.,in_beam) : air;
+			opacity = handoff*near_fade*far_fade*pow(clamp(1.-dist/reach,0.,1.),.7);
 		}
 	}
 	VERTEX = vec3(0.);
@@ -62,22 +73,23 @@ void fragment() {
 	} else {
 		// Keep a uniform width and fade only the tips.
 		float core = 1.0 - smoothstep(0.0, 1.0, abs(p.x));
+		core = mix(core,pow(core,1.55),in_beam);
 		float ends = 1.0 - smoothstep(0.78, 1.0, abs(p.y));
 		ALBEDO = vec3(0.60, 0.66, 0.72);
-		a = core * ends * (0.12 + 0.10 * seed);
+		a = core * ends * (.16+.14*seed+.42*in_beam);
 	}
 	float light = smoothstep(0.0, 0.60, daylight);
-	EMISSION = ALBEDO * mix(snow ? 0.19 : 0.14, 1.0, light);
+	EMISSION = ALBEDO * mix(snow ? 0.19 : 0.14, 1.0, light)*(1.-in_beam);
 	ALBEDO = vec3(0.);
 	SPECULAR = 0.;
-	ALPHA = a * opacity * mix(snow ? 0.50 : 0.34, 1.0, light);
+	ALPHA = a * opacity * mix(snow ? .50 : .34,1.,light)*mix(1.,.16,in_beam);
 }
 
 void light() {
 	// 只让真实局部光源散射；太阳已经计入昼光基色。背光与大滴最显眼。
 	if (!snow && !LIGHT_IS_DIRECTIONAL) {
 		float phase = .34+.66*pow(max(0.,-dot(LIGHT,VIEW)),4.);
-		float gain = mix(4.4,.65,smoothstep(0.,.7,daylight));
+		float gain = mix(4.4,.65,smoothstep(0.,.7,daylight))*(1.+8.*in_beam);
 		SPECULAR_LIGHT += LIGHT_COLOR*ATTENUATION*phase*gain*(.38+.62*seed);
 	}
 }

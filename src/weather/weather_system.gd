@@ -119,7 +119,7 @@ func attach_world(p_track: TrackPath, p_train: Node3D, _p_field: Variant = null)
 	if impacts != null:
 		impacts.attach_world(p_track, p_train, pf)
 	if puddles != null:
-		puddles.build_for_track(p_track, pf)
+		puddles.build_for_track(p_track,pf,impacts.ballast_shell if impacts != null else null)
 
 func set_terrain(p_field: TerrainField) -> void:
 	_terrain_field = p_field
@@ -248,6 +248,7 @@ func _build() -> void:
 	impacts.name = "RainImpacts"
 	add_child(impacts)
 	impacts.setup(model, null, null)
+	impacts.air_draw = rain_particles.draw_pass_1.material
 
 	puddles = PuddleLayer.new()
 	add_child(puddles)

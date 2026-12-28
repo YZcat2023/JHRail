@@ -434,6 +434,7 @@ func _add_spot_for_node(n: Node3D, tier: String) -> void:
 	var cfg: Array = LIGHT_TIER_CONFIG.get(tier, LIGHT_TIER_CONFIG["l"])
 	var scale := _light_scale_for(tier, float(cfg[0]))
 	var sl := SpotLight3D.new()
+	sl.add_to_group("rain_lights")
 	sl.name = "Headlight_" + String(n.name).replace(" ", "_")
 	var tr := _node_transform_in_train(n)
 	sl.transform = Transform3D(tr.basis.orthonormalized(), tr.origin)
@@ -458,6 +459,7 @@ func _add_default_headlights() -> void:
 	var half := _target_loco_length() * 0.5
 	for sx in [-0.95, 0.95]:
 		var sl := SpotLight3D.new()
+		sl.add_to_group("rain_lights")
 		sl.name = "Headlight_%s" % ("L" if sx < 0.0 else "R")
 		sl.position = Vector3(sx, 2.0, -half - 0.35)
 		sl.spot_range = 95.0
@@ -612,6 +614,7 @@ func _add_lights() -> void:
 		if not lamp_groups[group].is_empty() or (group == 2 and not marker_lenses.is_empty()): continue
 		for side in [-1,1]:
 			var lamp := SpotLight3D.new()
+			lamp.add_to_group("rain_lights")
 			lamp.position = Vector3(side*1.0,2.3 if group!=0 else 3.7,-half-.1)
 			lamp.spot_range = [95,42,2][group]
 			lamp.spot_angle = [24,38,65][group]

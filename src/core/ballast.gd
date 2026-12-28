@@ -2,6 +2,13 @@ extends RefCounted
 ## Shared tile, in metres. The stone rank in alpha is multiplied by shoulder density.
 const TILE := 1.85
 const CUT := 0.245
+const OFFSETS := [0.0, 0.0, 0.16, 0.38, 0.68, 1.0]
+
+## 每两环间每条横向带两个三角面，中央一带为道床，两侧各一带为边坡。
+static func contact_region(face: int) -> String:
+	var middle := OFFSETS.size()-1
+	var band := absi(((face >> 1) % (2*middle+1))-middle)
+	return "ballast_top" if band==0 else ("ballast_slope" if band==1 else "ballast_bench")
 
 static func material() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -34,7 +41,7 @@ static func _build(track: TrackPath, top: float, base: float, shell: bool) -> Ar
 	# Four spans per segment include its midpoint and both boundaries.
 	var steps := track.ballast_radius.size() * 4
 	var repeats := roundf(track.length / TILE)
-	var offsets := [0.0, 0.0, 0.16, 0.38, 0.68, 1.0]
+	var offsets := OFFSETS
 	var density := [1.0, 0.93, 0.57, 0.39, 0.29, 0.19]
 	var stride := offsets.size() * 2
 	for i in range(steps + 1):

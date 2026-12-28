@@ -6,7 +6,7 @@ extends Node3D
 ## - 滴水落地再触发小水花与涟漪（“嘀嗒”）。
 ## 全部参数由 WeatherModel 的有效雨强、雪量、风驱动；纯逻辑与渲染分离，可无头测试。
 
-const MAX_SPLASH := 1280
+const MAX_SPLASH := 2048
 const MAX_RING := 3072
 const MAX_DRIP := 200
 const MAX_SPRAY := 96
@@ -17,31 +17,25 @@ const RAIN_COUNT := 2600
 const RAIN_LIFETIME := 1.45
 const RAIN_EMITTER_WIDTH := 8.4
 const SNOW_EMITTER_WIDTH := 46.0
-# 降水通量（滴 / s / m²）沿用旧标定：决定地面水花与车顶溅水密度，不随渲染盒收窄而改变。
-const EMITTER_WIDTH := 46.0
-const SPLASH_HALF := 13.5
-const FLUX := 12500.0 / (RAIN_LIFETIME * EMITTER_WIDTH * EMITTER_WIDTH)
-# Only a fraction of hits produce a visible crown and ring.
-const GROUND_SPAWN_RATE := FLUX * 4.0 * SPLASH_HALF * SPLASH_HALF * 0.25
+# 把原来分散到 27×27 m、只取 1/4 的预算集中到可分辨的近景；
+# 最后一段下落、水花与涟漪共享落点和碰撞时刻。
+const FLUX := 5.5
+const CONTACT_RADIUS := 7.6
+const GROUND_SPAWN_RATE := FLUX * PI * CONTACT_RADIUS * CONTACT_RADIUS
+const LIGHT_RANGE := 34.
+const LIGHT_RATE := 940.
+const MAX_LIGHTS := 5
 
 static func liquid_amount(rain: float, _snow: float) -> float:
 	# 面板各天气项可叠加：雨与雪同时开启时各自生效，雪不再把雨量乘成 0。
 	return clampf(rain, 0.0, 1.0)
 
-const FOCUS_DIST := 9.0
 const GRAVITY := 9.81
 const GCELL := 2.0
 const GN := 500                   # 覆盖 -500..500 的 2m 高度栅格
 const GN_HALF := 250
 const GROUND_GRID_RADIUS := 7.2   # 覆盖道砟顶面/边坡/外侧平台（外沿最大约 6.4m）+ 余量
 
-const KIND_GROUND := 0
-const KIND_ROOF := 1
-const BALLAST_TOP := -0.37
-const BALLAST_BASE := -0.77
-const BALLAST_BENCH_TOP := -0.763      # 道砟外侧平台面（base + 0.007）
-const BALLAST_BENCH_LIP := -0.752      # 平台内沿一行（base + 0.018）
-const BALLAST_TOE_BASE := 2.95
 const SLEEPER_HALF := 1.30
 const SLEEPER_SPACING := 0.6
 const SLEEPER_HALF_LEN := 0.093        # 枕中半宽扣除纵向抖动
@@ -59,12 +53,22 @@ var spawned_rings: int = 0
 var spawned_drips: int = 0
 var eave_hits := 0
 
+var air_draw: ShaderMaterial
+var _fall_mm: MultiMesh
+var _fall_mat: ShaderMaterial
 var _splash_mm: MultiMesh
 var _splash_mat: ShaderMaterial
-# 有符号波形在受雨面上合成，不再绘制逐圈透明面片。每格最多读 4 个邻近落点。
-const WAVE_CELLS := 32
+var _crown_mm: MultiMesh
+var _crown_mat: ShaderMaterial
+const CROWN_SIDES := 22
+const CROWN_BEADS := 7
+const CROWN_NEAR := 1.85
+const CROWN_FAR := 2.65
+var _spray_mat: ShaderMaterial
+# 有符号波形在受雨面上合成，不再绘制逐圈透明面片。
+const WAVE_CELLS := 40
 const WAVE_STEP := .4
-const WAVE_SLOTS := 4
+const WAVE_SLOTS := 6
 var _waves := Image.create(WAVE_CELLS*WAVE_SLOTS*2,WAVE_CELLS,false,Image.FORMAT_RGBAF)
 var _wave_tex: ImageTexture
 var _wave_counts := PackedByteArray()
@@ -77,6 +81,8 @@ var _spray_n := 0
 # --- 水花池（地面 + 车顶）---
 var _s_pos := PackedVector3Array()
 var _s_vel := PackedVector3Array()
+var _s_fall := PackedVector3Array()
+var _s_lit := PackedByteArray()
 var _s_age := PackedFloat32Array()
 var _s_life := PackedFloat32Array()
 var _s_size := PackedFloat32Array()
@@ -90,7 +96,7 @@ var _r_velocity := PackedVector3Array()
 var _r_age := PackedFloat32Array()
 var _r_life := PackedFloat32Array()
 var _r_size := PackedFloat32Array()
-var _r_seed := PackedFloat32Array()
+var _r_launch := PackedFloat32Array()
 var _r_nrm := PackedVector3Array()
 var _r_n: int = 0
 
@@ -123,11 +129,20 @@ var building_eaves: Array = []
 var _runoff_time := 0.0
 var _roof_wetness := 0.0
 var _spawn_accum := 0.0
+var _light_accum := 0.0
+var _light_cursor := 0
+var _light_candidates: Array[Light3D] = []
+var _airflow := Vector3.ZERO
+var _train_velocity := Vector3.ZERO
+var _last_eye := Vector3.INF
+var _eye_velocity := Vector2.ZERO
+var _contact_top := 0.
+var _cover_boxes: Array[Dictionary] = []
 var _cam: Camera3D
-var _focus := Vector3(0.0, 0.0, -9.0)
 var _cam_right := Vector3.RIGHT
 var _cam_up := Vector3.UP
-var _ballast_noise: FastNoiseLite
+var ballast_shell: ArrayMesh
+var _ballast_tri: TriangleMesh
 
 func setup(p_model: WeatherModel, p_track: TrackPath = null, p_train: Node3D = null, p_field: TerrainField = null) -> void:
 	model = p_model
@@ -137,9 +152,7 @@ func setup(p_model: WeatherModel, p_track: TrackPath = null, p_train: Node3D = n
 	rng.seed = 20261215
 	_resize_pools()
 	_build_visuals()
-	if track != null:
-		_init_ballast_profile()
-		_build_ground_grid()
+	_build_ground_grid()
 
 func attach_world(p_track: TrackPath, p_train: Node3D, p_field: TerrainField = null) -> void:
 	track = p_track
@@ -147,9 +160,7 @@ func attach_world(p_track: TrackPath, p_train: Node3D, p_field: TerrainField = n
 	field = p_field
 	_vehicles_built = false
 	_vehicles.clear()
-	if track != null:
-		_init_ballast_profile()
-		_build_ground_grid()
+	_build_ground_grid()
 
 func set_terrain(p_field: TerrainField) -> void:
 	field = p_field
@@ -157,34 +168,8 @@ func set_terrain(p_field: TerrainField) -> void:
 ## 轨道走廊以外的受雨面：跟随自然起伏地表；未挂高度场时退回平地。
 func _terrain_surface(x: float, z: float) -> Dictionary:
 	if field != null:
-		return {"y": field.height_at(x, z), "normal": field.ground_normal(x, z), "kind": "terrain"}
+		return PuddleLayer.rain_surface(field,x,z,model.standing_water if model != null else 0.)
 	return {"y": 0.0, "normal": Vector3.UP, "kind": "terrain"}
-
-func _init_ballast_profile() -> void:
-	_ballast_noise = FastNoiseLite.new()
-	if track != null:
-		_ballast_noise.seed = track.seed_value
-	_ballast_noise.frequency = 0.68
-
-## 与 Ballast.build() 相同的断面噪声/半径规则，得到该里程处道砟顶宽、平台内沿/外沿半径。
-func _band_limits(si: int, lat_signed: float, s_est: float) -> Dictionary:
-	if _ballast_noise == null:
-		_init_ballast_profile()
-	var ax := _frame_x[si]
-	var side := -1.0 if lat_signed < 0.0 else 1.0
-	var right := Vector3(ax.x, 0.0, ax.z)
-	if right.length_squared() < 1e-8:
-		right = Vector3.RIGHT
-	right = right.normalized()
-	var toe := _frame_pos[si] + right * side * BALLAST_TOE_BASE
-	var bank := _ballast_noise.get_noise_2d(toe.x, toe.z)
-	var radius := track.ballast_radius_at(clampf(s_est, 0.0, maxf(track.length - 0.001, 0.0))) if track != null else 3.0
-	var base_shift := BALLAST_TOE_BASE + bank * 0.44
-	return {
-		"w_top": 1.72 + 0.09 * bank,
-		"w1": base_shift + radius * 0.16,
-		"w5": base_shift + radius,
-	}
 
 func refresh_vehicles() -> void:
 	_vehicles_built = false
@@ -194,10 +179,16 @@ func roof_wetness() -> float:
 	return _roof_wetness
 
 func active_splashes() -> int:
-	return _s_n
+	var count := 0
+	for i in _s_n:
+		count += int(_s_age[i]>=0.)
+	return count
 
 func active_rings() -> int:
-	return _r_n
+	var count := 0
+	for i in _r_n:
+		count += int(_r_age[i]>=0.)
+	return count
 
 func active_drips() -> int:
 	return _d_n
@@ -208,10 +199,11 @@ func prime_precipitation(amount: float = 1.0) -> void:
 
 func _resize_pools() -> void:
 	_s_pos.resize(MAX_SPLASH); _s_vel.resize(MAX_SPLASH); _s_age.resize(MAX_SPLASH)
+	_s_fall.resize(MAX_SPLASH); _s_lit.resize(MAX_SPLASH)
 	_s_life.resize(MAX_SPLASH); _s_size.resize(MAX_SPLASH); _s_seed.resize(MAX_SPLASH); _s_nrm.resize(MAX_SPLASH)
 	_r_velocity.resize(MAX_RING)
 	_r_pos.resize(MAX_RING); _r_age.resize(MAX_RING); _r_life.resize(MAX_RING)
-	_r_size.resize(MAX_RING); _r_seed.resize(MAX_RING); _r_nrm.resize(MAX_RING)
+	_r_size.resize(MAX_RING); _r_launch.resize(MAX_RING); _r_nrm.resize(MAX_RING)
 	_d_pos.resize(MAX_DRIP); _d_vel.resize(MAX_DRIP); _d_age.resize(MAX_DRIP)
 	_d_life.resize(MAX_DRIP); _d_size.resize(MAX_DRIP); _d_seed.resize(MAX_DRIP)
 	_d_source.resize(MAX_DRIP)
@@ -247,17 +239,58 @@ func _make_multimesh(cap: int, shader_path: String, node_name: String, plane: bo
 
 func set_view_hidden(hidden: bool) -> void:
 	_hidden = hidden
-	for nm in ["SplashMultiMesh", "DripMultiMesh", "SprayMultiMesh"]:
+	for nm in ["ContactRain", "SplashMultiMesh", "CrownMultiMesh", "DripMultiMesh", "SprayMultiMesh"]:
 		var node := get_node_or_null(nm) as MultiMeshInstance3D
 		if node != null:
 			node.visible = not hidden
 
+# 一份共用的开口薄壳（3 圈）和离散八面体小滴，144 三角形/次撞击。
+# UV.x 是角度/小滴序号，UV.y 区分薄壳与小滴。顶点动画只依赖本次撞击。
+static func _crown_mesh() -> ArrayMesh:
+	var vertices := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for row in 3:
+		for j in CROWN_SIDES:
+			var a := TAU*j/CROWN_SIDES
+			vertices.append(Vector3(cos(a),row*.5,sin(a)))
+			uv.append(Vector2(a,0.))
+			if row > 0:
+				var k := row*CROWN_SIDES+j
+				var n := row*CROWN_SIDES+(j+1)%CROWN_SIDES
+				indices.append_array(PackedInt32Array([k,n,k-CROWN_SIDES,n,n-CROWN_SIDES,k-CROWN_SIDES]))
+	for i in CROWN_BEADS:
+		var base := vertices.size()
+		for dir in [Vector3.UP,Vector3.DOWN,Vector3.RIGHT,Vector3.BACK,Vector3.LEFT,Vector3.FORWARD]:
+			vertices.append(dir)
+			uv.append(Vector2(i,1.))
+		for j in 4:
+			var a := base+2+j
+			var b := base+2+(j+1)%4
+			indices.append_array(PackedInt32Array([base,a,b,base+1,b,a]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return result
+
 func _build_visuals() -> void:
+	_fall_mm = _make_multimesh(MAX_SPLASH,"res://src/weather/precipitation.gdshader","ContactRain",false)
+	_fall_mat = get_node("ContactRain").material_override
+	_fall_mat.set_shader_parameter("contact_drop",true)
+	_fall_mat.set_shader_parameter("visible_dist",RAIN_VISIBLE_DIST)
 	_splash_mm = _make_multimesh(MAX_SPLASH, "res://src/weather/rain_splash.gdshader", "SplashMultiMesh", false)
+	_crown_mm = _make_multimesh(MAX_SPLASH,"res://src/weather/rain_crown.gdshader","CrownMultiMesh",false)
+	_crown_mm.mesh = _crown_mesh()
+	_crown_mat = get_node("CrownMultiMesh").material_override
 	_wave_counts.resize(WAVE_CELLS*WAVE_CELLS)
 	_wave_tex = ImageTexture.create_from_image(_waves)
 	_drip_mm = _make_multimesh(MAX_DRIP, "res://src/weather/rain_drip.gdshader", "DripMultiMesh", false)
 	_spray_mm = _make_multimesh(MAX_SPRAY, "res://src/weather/train_spray.gdshader", "SprayMultiMesh", false)
+	_spray_mat = get_node("SprayMultiMesh").material_override
 	# 水花翻页图集（4×5 帧，取自参考 demo 的 Splash.png）
 	var sn := get_node_or_null("SplashMultiMesh") as MultiMeshInstance3D
 	if sn != null:
@@ -269,14 +302,18 @@ func _build_visuals() -> void:
 
 # ---------------------------------------------------------------- 地面高度栅格
 func _build_ground_grid() -> void:
+	_grid_ready = false
+	ballast_shell = null
+	_ballast_tri = null
+	if track == null:
+		return
+	ballast_shell = TrackBuilder.Ballast.build_puddle_shell(track,TrackBuilder.BALLAST_TOP,TrackBuilder.BALLAST_BASE)
+	_ballast_tri = ballast_shell.generate_triangle_mesh()
 	_ground_station.resize(GN * GN)
 	_ground_station.fill(-1)
 	_ground_dist.resize(GN * GN)
 	_ground_dist.fill(1e9)
 	_frame_pos.clear(); _frame_x.clear(); _frame_y.clear(); _frame_f.clear()
-	_grid_ready = false
-	if track == null:
-		return
 	var steps := maxi(int(ceil(track.length)), 16)
 	_frame_pos.resize(steps); _frame_x.resize(steps); _frame_y.resize(steps); _frame_f.resize(steps)
 	for i in steps:
@@ -311,7 +348,7 @@ func _build_ground_grid() -> void:
 	_grid_ready = true
 
 ## 返回任意 (x, z) 处受雨面的真实高度、法线与类别（rail/sleeper/ballast_top/ballast_slope/ballast_bench/terrain）。
-## 轨枕按默认间距与枕面保守内区判定；道砟平台按其噪声后的真实边界判定。
+## 轨枕按默认间距与枕面保守内区判定；道砟平台用真实三角面。
 func _surface_at(x: float, z: float) -> Dictionary:
 	if not _grid_ready:
 		return _terrain_surface(x, z)
@@ -337,13 +374,8 @@ func _surface_at(x: float, z: float) -> Dictionary:
 		return _terrain_surface(x, z)
 	var lon := d.dot(fw)
 	var s_est := clampf(float(si) + lon, 0.0, maxf(track.length - 0.001, 0.0)) if track != null else float(si)
-	var lim := _band_limits(si, lat_h, s_est)
-	var w_top: float = lim["w_top"]
-	var w1: float = lim["w1"]
-	var w5: float = lim["w5"]
 	var kind := "terrain"
 	var py := 0.0
-	var world_y := false
 	if absf(a - RAIL_HALF_GAUGE) <= RAIL_TOP_HALF:
 		kind = "rail"
 		py = 0.0
@@ -353,32 +385,18 @@ func _surface_at(x: float, z: float) -> Dictionary:
 		if on_sleeper:
 			kind = "sleeper"
 			py = TrackBuilder.sleeper_height(lat_h)
-		elif a <= w_top:
-			kind = "ballast_top"
-			py = BALLAST_TOP
-		elif a < w1:
-			kind = "ballast_slope"
-			var t_slope := clampf((a - w_top) / maxf(w1 - w_top, 0.01), 0.0, 1.0)
-			py = lerpf(BALLAST_TOP, BALLAST_BENCH_LIP, t_slope)
-		elif a <= w5:
-			kind = "ballast_bench"
-			var t_bench := clampf((a - w1) / maxf(w5 - w1, 0.01), 0.0, 1.0)
-			py = lerpf(BALLAST_BENCH_LIP, BALLAST_BENCH_TOP, smoothstep(0.0, 0.15, t_bench))
-			world_y = true
 		else:
-			return _terrain_surface(x, z)
-	if world_y:
-		return {"y": c.y + py, "normal": Vector3.UP, "kind": kind, "lat": lat_h, "s": s_est}
-	var y := c.y + lat_h * ax.y + py * ay.y
+			# 复用道砟水洼壳的原始三角面。不要再按独立噪声和估算坡度重建第二套高度。
+			var hit := _ballast_tri.intersect_ray(Vector3(x,c.y+1.,z),Vector3.DOWN)
+			if hit.is_empty():
+				return _terrain_surface(x,z)
+			kind = TrackBuilder.Ballast.contact_region(hit.face_index)
+			return {"y":hit.position.y,"normal":hit.normal,"kind":kind,"lat":lat_h,"s":s_est}
+	var y := c.y + (lat_h-py*ay.dot(u))*ax.y/maxf(.01,ax.dot(u)) + py * ay.y
 	var n := ay
 	if kind == "sleeper":
 		var slope := (TrackBuilder.sleeper_height(lat_h + 0.001) - TrackBuilder.sleeper_height(lat_h - 0.001)) / 0.002
 		n = (ay - ax * slope).normalized()
-	if kind == "ballast_slope":
-		var dh := (BALLAST_BENCH_LIP - BALLAST_TOP) / maxf(w1 - w_top, 0.01)
-		n = (ax * signf(lat_h) + ay * dh).normalized().cross(fw).normalized()
-		if n.y < 0.0:
-			n = -n
 	return {"y": y, "normal": n, "kind": kind, "lat": lat_h, "s": s_est}
 
 func ground_y(x: float, z: float) -> float:
@@ -387,8 +405,7 @@ func ground_y(x: float, z: float) -> float:
 func ground_normal(x: float, z: float) -> Vector3:
 	return _surface_at(x, z)["normal"]
 
-## 支撑检查：中心周围整圈采样必须落在同一类表面且高度连续，水花/涟漪才不会跨到钢轨、轨枕、
-## 道砟边坡、平台外沿或地形与道砟的交界边缘上。
+## 整圈支撑只用于判断能否扩散大波纹，窄面仍有局部水花。
 func _ground_edge_safe(x: float, z: float, radius: float) -> bool:
 	var center := _surface_at(x, z)
 	var kind := str(center.get("kind", "terrain"))
@@ -658,47 +675,53 @@ func _roof_edge_safe(v: Dictionary, lx: float, lz: float, radius: float, center_
 	return true
 
 func _emit_ground_impact(x: float, z: float, surf: Dictionary, size: float, life: float,
-		ring_size: float, ring_life: float, ring_vel: Vector3 = Vector3.ZERO) -> bool:
-	var edge_r := maxf(size * 0.775, ring_size * 0.5) + 0.035
-	if not _ground_edge_safe(x, z, edge_r):
-		return false
+		ring_size: float, ring_life: float, fall := Vector3.ZERO, delay := 0., lit := false) -> void:
 	var p := Vector3(x, float(surf["y"]), z)
 	var gn: Vector3 = surf["normal"]
-	_spawn_splash(p, gn, ring_vel, size, life, KIND_GROUND)
-	_spawn_ring(p, gn, ring_size, ring_life, ring_vel)
-	return true
+	if surf.kind not in ["terrain","receiver"] and not _ground_edge_safe(x,z,ring_size*.5):
+		size = minf(size,.048)
+		ring_size = minf(ring_size,.057)
+	_strike(p,gn,Vector3.ZERO,size,life,ring_size,ring_life,fall,delay,lit)
+
+# 普通、受灯光照明、檐滴和车顶撞击都在此成对分配。即使池满，也不能只留下大圈。
+func _strike(pos: Vector3, normal: Vector3, vel: Vector3, size: float, life: float,
+		diameter: float, duration: float, fall := Vector3.ZERO, delay := 0., lit := false) -> void:
+	if _s_n >= MAX_SPLASH or _r_n >= MAX_RING:
+		return
+	_spawn_splash(pos,normal,vel,size,life,fall,delay,lit)
+	_spawn_ring(pos,normal,diameter,duration,vel,delay,size)
 
 # ---------------------------------------------------------------- 生成器
-func _spawn_splash(pos: Vector3, normal: Vector3, vel: Vector3, size: float, life: float, _kind: int) -> void:
-	var i: int
-	if _s_n < MAX_SPLASH:
-		i = _s_n
-		_s_n += 1
-	else:
-		i = rng.randi() % MAX_SPLASH
+func _spawn_splash(pos: Vector3, normal: Vector3, vel: Vector3, size: float, life: float,
+		fall := Vector3.ZERO, delay := 0., lit := false) -> void:
+	if _s_n >= MAX_SPLASH:
+		return
+	var i := _s_n
+	_s_n += 1
 	_s_pos[i] = pos
 	_s_nrm[i] = normal.normalized() if normal.length_squared() > 1e-8 else Vector3.UP
 	_s_vel[i] = vel
-	_s_age[i] = 0.0
+	_s_age[i] = -delay
+	_s_fall[i] = fall
+	_s_lit[i] = int(lit)
 	_s_life[i] = maxf(life, 0.02)
 	_s_size[i] = size
 	_s_seed[i] = rng.randf()
 	spawned_splashes += 1
 
-func _spawn_ring(pos: Vector3, normal: Vector3, size: float, life: float, velocity := Vector3.ZERO) -> void:
-	var i: int
-	if _r_n < MAX_RING:
-		i = _r_n
-		_r_n += 1
-	else:
-		i = rng.randi() % MAX_RING
+func _spawn_ring(pos: Vector3, normal: Vector3, size: float, life: float, velocity := Vector3.ZERO,
+		delay := 0., crown := 0.) -> void:
+	if _r_n >= MAX_RING:
+		return
+	var i := _r_n
+	_r_n += 1
 	_r_pos[i] = pos
 	_r_nrm[i] = normal.normalized() if normal.length_squared() > 1e-8 else Vector3.UP
 	_r_velocity[i] = velocity
-	_r_age[i] = 0.0
+	_r_age[i] = -delay
 	_r_life[i] = maxf(life, 0.02)
 	_r_size[i] = size
-	_r_seed[i] = rng.randf()
+	_r_launch[i] = clampf(crown/size,.0,.5)
 	spawned_rings += 1
 
 func _drip_visibility(pos: Vector3) -> float:
@@ -806,16 +829,139 @@ func _spawn_drip(pos: Vector3, vel: Vector3, size: float, hang := 0.0, car := {}
 	_d_seed[i] = rng.randf()
 	spawned_drips += 1
 
+# 可见体积内的雨沿风下落；近地段由同一份落点数据反推，不向 GPU 回读粒子。
+func _fall_speed() -> Vector3:
+	return _airflow + Vector3(rng.randf_range(-.95,.95),-rng.randf_range(10.,15.),rng.randf_range(-.95,.95))
+
+func _contact_surface(x: float, z: float) -> Dictionary:
+	var surf := _surface_at(x,z)
+	if not _receivers.is_empty():
+		var bottom := Vector3(x,surf.y,z)
+		surf = _intercept(bottom+Vector3.UP*24.,bottom,surf)
+	return surf
+
+func _covered(p: Vector3) -> bool:
+	for cover in _cover_boxes:
+		var local: Vector3 = cover.inv*p
+		var box: AABB = cover.box
+		if local.y < box.end.y and local.x > box.position.x and local.x < box.end.x \
+				and local.z > box.position.z and local.z < box.end.z:
+			return true
+	return field != null and field.is_in_tunnel_sector(p.x,p.z,0.,TerrainField.TUNNEL_FOOT_HALF)
+
+func _rain_strike(p: Vector3, surf: Dictionary, rain: float, velocity: Vector3, delay: float, lit: bool) -> void:
+	if _covered(p):
+		return
+	var weight := rng.randf()
+	var size := lerpf(.047,.091,weight)*(.85+.24*rain)
+	_emit_ground_impact(p.x,p.z,surf,size,rng.randf_range(.165,.26),
+		lerpf(.085,.234,weight),rng.randf_range(.32,.68),velocity,delay,lit)
+
+func _ground_rain(dt: float, rain: float) -> void:
+	var eye := _cam.global_position if _cam != null else Vector3.ZERO
+	var floor_y := ground_y(eye.x,eye.z)
+	_contact_top = minf(eye.y+1.45,floor_y+5.2)
+	if air_draw != null:
+		air_draw.set_shader_parameter("contact_top",_contact_top)
+	_fall_mat.set_shader_parameter("contact_top",_contact_top)
+	_spawn_accum = minf(72.,_spawn_accum+rain*GROUND_SPAWN_RATE*dt)
+	var budget := int(_spawn_accum)
+	_spawn_accum -= budget
+	# 移动机位要向前预留落地时间，不能把整片水花落在已经驶过的地方。
+	var lead := maxf(0.,(_contact_top-floor_y)/12.5)
+	var center := Vector2(eye.x,eye.z)+_eye_velocity*(lead+.055)
+	var patch := center
+	var forward := _cam_up.cross(_cam_right)
+	var bearing := Vector2(forward.x,forward.z).angle()
+	var view_bias := .59*(1.-smoothstep(.52,.94,absf(forward.y)))
+	for j in budget:
+		# 留出大片空隙，部分雨滴在一小片区域紧接着落下；格子不参与采样。
+		if j == 0 or rng.randf() > .28*rain:
+			var radius := CONTACT_RADIUS*pow(rng.randf(),.82)
+			var angle := bearing+rng.randf_range(-1.32,1.32) if rng.randf()<view_bias else rng.randf()*TAU
+			patch = center + Vector2.from_angle(angle)*radius
+		var q := patch + Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(.015,.37)
+		var surf := _contact_surface(q.x,q.y)
+		var velocity := _fall_speed()
+		var delay := clampf((_contact_top-surf.y)/-velocity.y,0.,.62) if _cam != null else 0.
+		_rain_strike(Vector3(q.x,surf.y,q.y),surf,rain,velocity,delay-rng.randf()*dt,false)
+
+# 对真实光源做重要性采样：直接在光锥截面内放入有世界速度的雨滴。
+# 射灯按局部 -Z，路灯池的点光源只取灯头下半部。散射由实际照明决定。
+func _lit_rain(dt: float, rain: float) -> void:
+	_light_candidates.clear()
+	if _cam == null or not is_inside_tree() or _hidden or rain <= .01:
+		_light_accum = 0.
+		return
+	var eye := _cam.global_position
+	for light in get_tree().get_nodes_in_group("rain_lights"):
+		if not (light is SpotLight3D or light is OmniLight3D) or not light.is_visible_in_tree() or light.light_energy<=.01:
+			continue
+		var distance := eye.distance_squared_to(light.global_position)
+		if distance > LIGHT_RANGE*LIGHT_RANGE:
+			continue
+		var j := 0
+		while j < _light_candidates.size() and eye.distance_squared_to(_light_candidates[j].global_position)<=distance:
+			j += 1
+		if j < MAX_LIGHTS:
+			_light_candidates.insert(j,light)
+			if _light_candidates.size()>MAX_LIGHTS:
+				_light_candidates.pop_back()
+	if _light_candidates.is_empty():
+		_light_accum = 0.
+		return
+	_light_accum += minf(48.,LIGHT_RATE*sqrt(rain)*dt)
+	var budget := int(_light_accum)
+	_light_accum -= budget
+	for i in budget:
+		_light_cursor = (_light_cursor+1)%_light_candidates.size()
+		var light := _light_candidates[_light_cursor]
+		var spot := light as SpotLight3D
+		var reach := minf(15.,spot.spot_range if spot else (light as OmniLight3D).omni_range)
+		var angle := deg_to_rad(minf(58.,spot.spot_angle) if spot else 35.)
+		var axis := light.global_basis.orthonormalized() if spot else Basis(Vector3.RIGHT,Vector3.FORWARD,Vector3.UP)
+		var d := reach*lerpf(.055,.96,pow(rng.randf(),1.4))
+		var disk := Vector2.from_angle(rng.randf()*TAU)*sqrt(rng.randf())*tan(angle)*d*.92
+		var start := light.global_position + axis*Vector3(disk.x,disk.y,-d).limit_length(reach*.98)
+		var vel := _fall_speed()
+		var delay := (start.y-ground_y(start.x,start.z))/-vel.y
+		if delay<=.0:
+			continue
+		var p := start+vel*delay
+		var surf := _surface_at(p.x,p.z)
+		delay = (start.y-surf.y)/-vel.y
+		if delay<=.0:
+			continue
+		p = start+vel*delay
+		surf = _surface_at(p.x,p.z)
+		if not _receivers.is_empty():
+			surf = _intercept(start,p+Vector3.DOWN*.05,surf)
+			p = surf.get("position",p)
+		p.y = surf.y
+		delay = (start.y-p.y)/-vel.y
+		if delay > .0:
+			_rain_strike(p,surf,rain,vel,delay,true)
+
 # ---------------------------------------------------------------- 每帧推进
 func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2, cam: Camera3D, train_vel: Vector3) -> void:
 	if dt <= 0.0:
 		return
 	if _splash_mat != null and model != null:
-		_splash_mat.set_shader_parameter("daylight", model.daylight(model.time_hours))
+		var day := model.daylight(model.time_hours)
+		_splash_mat.set_shader_parameter("daylight",day)
+		_crown_mat.set_shader_parameter("daylight",day)
+		_spray_mat.set_shader_parameter("daylight",day)
+		_fall_mat.set_shader_parameter("daylight",day)
 	if not _vehicles_built and train_node != null:
 		_rebuild_vehicles()
 	_cam = cam
 	_update_view_vectors()
+	_eye_velocity = Vector2.ZERO
+	if _cam != null and _last_eye.is_finite():
+		var dv := (_cam.global_position-_last_eye)/dt
+		if dv.length_squared() < 75.*75.:
+			_eye_velocity = Vector2(dv.x,dv.z)
+	_last_eye = _cam.global_position if _cam != null else Vector3.INF
 	# 降雨、降雪可独立叠加；已积雪的表面不再产生自由流水。
 	var liquid := liquid_amount(rain, snow)
 	if liquid > 0.02:
@@ -833,27 +979,11 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 	_building_drips(dt, _roof_wetness * gate)
 	_nearby_motion(dt,runoff)
 
-	# 地面水花与涟漪
-	if liquid > 0.01:
-		_spawn_accum = minf(32.0, _spawn_accum + liquid * GROUND_SPAWN_RATE * dt)
-		var budget := int(_spawn_accum)
-		_spawn_accum -= budget
-		for hit in budget:
-
-			var x := _focus.x + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
-			var z := _focus.z + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
-			var surf := _surface_at(x, z)
-			if not _receivers.is_empty():
-				var bottom := Vector3(x,surf.y,z)
-				surf = _intercept(bottom+Vector3.UP*12.,bottom,surf)
-			# 对照 3.1 m 宽的 SS1 车身：雨滴水花 3-8 cm、涟漪直径 7-16 cm，不再是几十厘米大的水柱。
-			var size := rng.randf_range(0.035, 0.080) * (0.78 + 0.42 * liquid)
-			var life := rng.randf_range(0.15, 0.25)
-			var ring_size := rng.randf_range(0.07, 0.16)
-			var ring_life := rng.randf_range(0.40, 0.66)
-			_emit_ground_impact(x, z, surf, size, life, ring_size, ring_life)
-	else:
-		_spawn_accum = 0.0
+	_step_splashes(dt)
+	_step_rings(dt)
+	_cover_boxes.clear()
+	_airflow = Vector3(_wind_vec.x,0.,_wind_vec.y)*_wind*7.5
+	_train_velocity = train_vel
 
 	# 车顶溅水 + 檐口滴水
 	_spray_n = 0
@@ -881,10 +1011,11 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 		_car_spray(v, gx, dt, speed, 0.0 if sheltered else liquid * gate, distance_m)
 		if distance_m > PropMeshFactory.RUNOFF_RANGE.y + aabb.size.length()*.5:
 			continue
+		_cover_boxes.append({"inv":gx.affine_inverse(),"box":aabb})
 		var car_scale := minf(1.,aabb.size.z/12.)
 		var cx := aabb.position.x + aabb.size.x * 0.5
 		var cz := aabb.position.z + aabb.size.z * 0.5
-		if liquid > 0.01 and not sheltered:
+		if liquid > 0.01 and not sheltered and not _hidden:
 			v["roof_accum"] = float(v["roof_accum"]) + liquid * FLUX * aabb.size.x * aabb.size.z * 0.84 * 0.90 * dt
 			var b2 := 0
 			while float(v["roof_accum"]) >= 1.0 and b2 < 80:
@@ -900,16 +1031,16 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 				var wn := _normal_world(gx, ln)
 				if wn.y < 0.12:
 					continue
-				var size := rng.randf_range(0.030, 0.068)
-				var life := rng.randf_range(0.21, 0.32)
-				var ring_size := rng.randf_range(0.06, 0.13)
-				var ring_life := rng.randf_range(0.28, 0.44)
-				var edge_r := maxf(size * 0.775, ring_size * 0.5) + 0.035
-				if not _roof_edge_safe(v, lx, lz, edge_r, lp, ln):
-					continue
+				var size := rng.randf_range(.043,.078)
+				var ring_size := rng.randf_range(.067,.161)
+				if not _roof_edge_safe(v,lx,lz,ring_size*.5,lp,ln):
+					size = minf(.036,size)
+					ring_size = .046
 				var wp := gx * lp
-				_spawn_splash(wp, wn, velocity * 0.95, size, life, KIND_ROOF)
-				_spawn_ring(wp, wn, ring_size, ring_life, velocity)
+				var fall := _fall_speed()
+				var delay := clampf((_cam.global_position.y+1.45-wp.y)/-fall.y,0.,.52) if _cam != null else 0.
+				delay -= rng.randf()*dt
+				_strike(wp,wn,velocity,size,rng.randf_range(.17,.26),ring_size,rng.randf_range(.31,.5),fall,delay)
 		# 檐口滴水（依赖车顶湿润度：雨停后还会持续约十几秒）
 		var wet := _roof_wetness * gate
 		if wet > 0.03 and not sheltered:
@@ -925,8 +1056,11 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 				var hang := rng.randf_range(.17,.54) * (1.-.86*rush)
 				_spawn_drip(gx*ep, Vector3.ZERO, rng.randf_range(.82,1.30), hang, v, ep)
 
-	_step_splashes(dt)
-	_step_rings(dt)
+	if liquid > .01 and not _hidden:
+		_ground_rain(dt,liquid)
+	else:
+		_spawn_accum = 0.
+	_lit_rain(dt,liquid)
 	_step_drips(dt, _wind_vec * _wind)
 	_render_pools()
 
@@ -944,36 +1078,52 @@ func _car_spray(car: Dictionary, frame: Transform3D, dt: float, speed: float, ra
 	var right := axis.normalized() if axis.length_squared()>.06 else _cam_right
 	var up := _cam_right.cross(_cam_up).cross(right).normalized()
 	if up.y < 0.: up = -up
-	var count := clampi(ceili(box.size.z/3.7),2,6)
-	var height := clampf(box.size.y*.3,.45,1.)
-	for side in [-1.,1.]:
+	# 同一批面片包围真实车身。下部密，外侧向上卷到车顶，端部薄；
+	# 保留车体深度遮挡，不能拿屏幕蒙版盖住前景。
+	var count := clampi(ceili(box.size.z/3.3),2,7)
+	var height := maxf(.8,box.size.y)
+	var along := box.size.z/count
+	var eye := _cam.global_position
+	var face_on := absf(rear.dot(_cam_right.cross(_cam_up)))
+	var strength := amount*(1.-.55*face_on)
+	for side: float in [-1.,1.]:
 		for j in count:
-			if _spray_n >= MAX_SPRAY:
-				return
-			var phase := fmod(_runoff_time*(.64+.27*amount)+j*.381+(.5 if side>0 else 0.),1.)
-			var loc := Vector3(box.get_center().x+side*(box.size.x*.5+height*(.22+phase*.44)),height*(.44+phase*.38),
-				box.position.z + box.size.z*(.08+.84*j/(count-1.)))
-			var center := frame*loc + rear*(phase*(1.1+amount*2.85)*height)
-			var alpha := amount*sin(phase*PI)*smoothstep(1.2,3.8,center.distance_to(_cam.global_position))
-			var b := Basis(right*(2.1+phase*2.5+amount*1.8)*height,up*(.94+phase*1.28)*height,_cam_right.cross(_cam_up))
-			_spray_mm.set_instance_transform(_spray_n,Transform3D(b,center))
-			_spray_mm.set_instance_custom_data(_spray_n,Color(alpha,phase,j+side*7.,0.))
-			_spray_n += 1
+			for layer in 2:
+				if _spray_n >= MAX_SPRAY:
+					return
+				var seed := j*.381+side*.21+layer*.47
+				var phase := fposmod(_runoff_time*(.61+.23*amount)+seed,1.)
+				var low := layer == 0
+				var loc := Vector3(box.get_center().x+side*(box.size.x*.5+height*(.027+phase*.1)),
+					box.position.y+height*((.075+phase*.17) if low else (.46+.24*phase)),
+					box.position.z+along*(j+.5))
+				var center := frame*loc+rear*along*(phase-.29)*(.62+amount*.42)
+				var alpha := strength*sin(phase*PI)*1.24*smoothstep(.35,1.9,center.distance_to(eye))
+				var width := along*(2.45+phase*.51)
+				var h := height*((.60+.2*phase) if low else (1.35+.28*phase))
+				var b := Basis(right*width,up*h,_cam_right.cross(_cam_up))
+				_spray_mm.set_instance_transform(_spray_n,Transform3D(b,center))
+				_spray_mm.set_instance_custom_data(_spray_n,Color(alpha,phase,seed*21.,float(layer)))
+				_spray_n += 1
+	# 迎风端、尾流和车顶，正面及高机位不能只看见车侧两条雾带。
+	for end: float in [-1.,1.]:
+		if _spray_n >= MAX_SPRAY:
+			break
+		var cap := frame*box.get_center()+rear*end*(box.size.z*.5+.18)
+		var fade := smoothstep(.65,2.,cap.distance_to(eye))
+		var b := Basis(_cam_right*box.size.x*1.85,_cam_up*height*1.72,_cam_right.cross(_cam_up))
+		_spray_mm.set_instance_transform(_spray_n,Transform3D(b,cap))
+		_spray_mm.set_instance_custom_data(_spray_n,Color(amount*fade,_runoff_time*.5,end*81.,1.))
+		_spray_n += 1
 
 func _update_view_vectors() -> void:
 	if _cam != null and is_instance_valid(_cam):
 		var cb := _cam.global_transform.basis
 		_cam_right = cb.x.normalized()
 		_cam_up = cb.y.normalized()
-		var fwd := -cb.z
-		fwd.y = 0.0
-		if fwd.length_squared() < 0.0001:
-			fwd = Vector3(0.0, 0.0, -1.0)
-		_focus = _cam.global_position + fwd.normalized() * FOCUS_DIST
 	else:
 		_cam_right = Vector3.RIGHT
 		_cam_up = Vector3.UP
-		_focus = Vector3(0.0, 0.0, -FOCUS_DIST)
 
 func _step_splashes(dt: float) -> void:
 	var i := _s_n - 1
@@ -986,6 +1136,8 @@ func _step_splashes(dt: float) -> void:
 				_s_pos[i] = _s_pos[last]
 				_s_nrm[i] = _s_nrm[last]
 				_s_vel[i] = _s_vel[last]
+				_s_fall[i] = _s_fall[last]
+				_s_lit[i] = _s_lit[last]
 				_s_age[i] = _s_age[last]
 				_s_life[i] = _s_life[last]
 				_s_size[i] = _s_size[last]
@@ -1007,7 +1159,7 @@ func _step_rings(dt: float) -> void:
 				_r_age[i] = _r_age[last]
 				_r_life[i] = _r_life[last]
 				_r_size[i] = _r_size[last]
-				_r_seed[i] = _r_seed[last]
+				_r_launch[i] = _r_launch[last]
 			_r_n -= 1
 		i -= 1
 
@@ -1071,14 +1223,11 @@ func _eave_impact(pos: Vector3, surf: Dictionary, size: float) -> void:
 	pos.y = surf.y
 	var crown := clampf(.125*size,.092,.158)
 	var ring := crown*2.12
-	if surf.kind != "receiver" and not _ground_edge_safe(pos.x,pos.z,ring*.5+.035):
-		return
 	eave_hits += 1
-	_spawn_splash(pos,surf.normal,Vector3.ZERO,crown,.31,KIND_GROUND)
-	_spawn_ring(pos,surf.normal,ring,.72)
-	if size > .95:
+	_emit_ground_impact(pos.x,pos.z,surf,crown,.31,ring,.72)
+	if size > .95 and (surf.kind == "receiver" or _ground_edge_safe(pos.x,pos.z,.08)):
 		var offset := Vector3(rng.randf_range(-.043,.043),0.,rng.randf_range(-.043,.043))
-		_spawn_splash(pos+offset.slide(surf.normal),surf.normal,Vector3.ZERO,crown*.54,.22,KIND_GROUND)
+		_spawn_splash(pos+offset.slide(surf.normal),surf.normal,Vector3.ZERO,crown*.54,.22)
 
 func _remove_drip(i: int) -> void:
 	_d_n -= 1
@@ -1129,7 +1278,7 @@ func _wave_field() -> void:
 	_waves.fill(Color(0.,0.,0.,0.))
 	for i in _r_n:
 		var p := _r_pos[i]
-		if p.distance_squared_to(eye)>36.:
+		if _r_age[i]<0. or p.distance_squared_to(eye)>CONTACT_RADIUS*CONTACT_RADIUS:
 			continue
 		var center := Vector2(p.x,p.z)-origin
 		var r := _r_size[i]*.5
@@ -1145,7 +1294,7 @@ func _wave_field() -> void:
 					continue
 				var u := (x*WAVE_SLOTS+slot)*2
 				_waves.set_pixel(u,z,Color(p.x,p.y,p.z,r))
-				_waves.set_pixel(u+1,z,Color(n.x,n.y,n.z,age))
+				_waves.set_pixel(u+1,z,Color(n.x,n.z,_r_launch[i],age))
 				_wave_counts[k] += 1
 	_wave_tex.update(_waves)
 	if not _wave_active:
@@ -1159,21 +1308,46 @@ func _render_pools() -> void:
 	var right := _cam_right
 	var up := _cam_up
 	var nz := right.cross(up).normalized()
-	_splash_mm.visible_instance_count = _s_n
+	var hits := 0
+	var crowns := 0
+	var falling := 0
+	var eye := _cam.global_position if _cam != null else Vector3.INF
 	for i in _s_n:
+		if _s_age[i]<0.:
+			var vel := _s_fall[i]
+			var p := _s_pos[i]+(vel-_s_vel[i])*_s_age[i]
+			var rel := (vel-_train_velocity)/maxf(-vel.y,1.)
+			_fall_mm.set_instance_transform(falling,Transform3D(Basis.IDENTITY,p))
+			_fall_mm.set_instance_custom_data(falling,Color(float(_s_lit[i]),_s_seed[i],rel.x,rel.z))
+			falling += 1
+			continue
 		var age_k := clampf(_s_age[i] / maxf(_s_life[i], 0.001), 0.0, 1.0)
-		var pulse := smoothstep(0.0, 0.42, age_k) * (1.0 - smoothstep(0.42, 1.0, age_k))
-		var near_k := 0.0 if _cam == null else 1.0-smoothstep(1.6,4.2,_s_pos[i].distance_to(_cam.global_position))
-		var size := _s_size[i] * lerpf(0.22 + 0.78 * pulse,1.,near_k)
+		var dist := _s_pos[i].distance_to(eye)
+		var lod := smoothstep(CROWN_NEAR,CROWN_FAR,dist)
 		var nrm := _s_nrm[i]
+		if lod < 1.:
+			var axes := _ring_basis(nrm,_s_size[i])
+			axes.y *= _s_size[i]
+			_crown_mm.set_instance_transform(crowns,Transform3D(axes,_s_pos[i]+nrm*.0008))
+			_crown_mm.set_instance_custom_data(crowns,Color(age_k,_s_seed[i],_s_life[i],1.-lod))
+			crowns += 1
+			if lod <= 0.:
+				continue
+		var pulse := smoothstep(0.0, 0.42, age_k) * (1.0 - smoothstep(0.42, 1.0, age_k))
+		var near_k := 1.0-smoothstep(3.6,7.35,dist)
+		var size := _s_size[i] * lerpf(.62+.38*pulse,1.,near_k)
 		# 水花仍然朝向相机，但“向上”方向取受雨面法线在相机平面内的投影。
 		var up_dir := _splash_up(nrm, up, nz)
 		var right_dir := up_dir.cross(nz).normalized()
 		var b := Basis(right_dir * size * 1.55, up_dir * size, nz)
 		# 水花底边贴合受雨面：沿受雨面法线抬 2 mm 防穿插，而不是把整张面片浮在法线上。
 		var anchor := _s_pos[i] + up_dir * (size * 0.5) + nrm * 0.002
-		_splash_mm.set_instance_transform(i, Transform3D(b, anchor))
-		_splash_mm.set_instance_custom_data(i, Color(age_k, _s_seed[i], near_k, 0.0))
+		_splash_mm.set_instance_transform(hits, Transform3D(b, anchor))
+		_splash_mm.set_instance_custom_data(hits, Color(age_k, _s_seed[i], near_k, lod))
+		hits += 1
+	_fall_mm.visible_instance_count = falling
+	_crown_mm.visible_instance_count = crowns
+	_splash_mm.visible_instance_count = hits
 
 	_wave_field()
 

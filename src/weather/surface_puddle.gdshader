@@ -14,6 +14,7 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float time_s = 0.0;
 uniform float noise_seed = 3.17;
 uniform bool road_surface = false;
+uniform bool porous_ground = false;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -59,13 +60,16 @@ void fragment() {
 	float field = mobile_shell ? 0.0 : basin_field(p, noise_seed, road_surface ? 0.34 : 0.52);
 	float d = field - fill_line(standing_water) + (road_surface ? 0.045 : -0.045);
 	float aa = clamp(footprint*0.68, 0.001, 0.05);
-	float flat_k = smoothstep(0.976, 0.998, up);
+	// 水膜只留在可承雨的平面；曲面保留本体高光和挂珠，碎石不变镜子。
+	float bend_rate = length(fwidth(v_world_normal))/max(.00001,length(fwidth(v_world_pos)));
+	float flat_k = smoothstep(0.996, 0.9998, up)*(1.-smoothstep(.025,.13,bend_rate));
+	float level_k = 1.-smoothstep(.0001,.001, fwidth(v_world_pos.y)/max(.00001,length(fwidth(p))));
 	float dist_fade = 1.0 - smoothstep(70.0, 150.0, distance(v_world_pos, CAMERA_POSITION_WORLD));
-	float puddle = smoothstep(-aa, aa + 0.006, d) * flat_k * snow_gate * dist_fade * smoothstep(0.0, 0.05, standing_water);
+	float puddle = smoothstep(-aa, aa + 0.006, d) * flat_k * level_k * snow_gate * dist_fade * smoothstep(0.0, 0.05, standing_water);
 
 	float break_n = mobile_shell ? 0.5 : 0.5 + 0.5 * fbm2((p + 7.3) * 1.7);
 	float sheen_a = sheen * mix(0.10, 0.24, break_n) * (1.0 - smoothstep(0.55, 0.85, field));
-	float film = rain_film(rain_amount) * flat_k * snow_gate * dist_fade;
+	float film = porous_ground ? 0. : rain_film(rain_amount) * flat_k * snow_gate * dist_fade;
 	float water = max(puddle,film);
 	float alpha = max(water, sheen_a);
 	if (alpha < 0.01 && beads.x < 0.01) {
@@ -73,19 +77,18 @@ void fragment() {
 	}
 
 	// 水洼按水平水面打光；湿膜保持模型法线
-	if (water > 0.02 && !mobile_shell) {
+	if (water > 0.02) {
 		vec3 wn = pool_normal(v_world_pos, time_s, rain_amount, max(puddle,.48*film), dist);
-		NORMAL = mat3(VIEW_MATRIX) * wn;
+		NORMAL = mat3(VIEW_MATRIX) * normalize(wn+(v_world_normal-vec3(0.,1.,0.))*(1.-level_k));
 	}
 
 	vec3 sheen_col = vec3(0.030, 0.038, 0.043);
 	vec3 water_col = vec3(0.030, 0.042, 0.048);
 	// 物体上的浅水洼也透出本体材质：近处低不透明度，掠射角用菲涅耳增强反光；湿膜保持轻薄。
-	vec3 view_w = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-	float up_w = clamp(dot(normalize(vec3(0.0, 1.0, 0.0)), view_w), 0.0, 1.0);
+	float up_w = clamp(dot(NORMAL,VIEW),0.,1.);
 	float fres = pow(1.0 - up_w, 4.0);
 	float depth_k = max(.63*film,smoothstep(0.0, 0.045, d));
-	float water_alpha = water * clamp(mix(0.20, 0.50, depth_k) + fres * 0.46, 0.0, 0.86);
+	float water_alpha = shallow_alpha(0.,depth_k,fres,water);
 	ALBEDO = mix(sheen_col, water_col, water);
 	ROUGHNESS = mix(0.20, mix(.085,.038,depth_k), water);
 	SPECULAR = mix(0.50, 0.62, water);

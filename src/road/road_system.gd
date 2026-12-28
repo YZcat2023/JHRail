@@ -52,6 +52,7 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 	concrete_materials = ConcreteSurfaceFactory.create_materials()
 	underpass_root = RoadUnderpassBuilder.build_all(network, concrete_materials)
 	road_root.add_child(underpass_root)
+	register_rain_surfaces()
 	start_traffic(target_vehicles if build_traffic else 0, p_seed)
 	built = true
 	last_build_stats = get_stats()
@@ -61,6 +62,15 @@ func setup(field: TerrainField, target_vehicles: int = 34, p_seed: int = 2026121
 		int(last_build_stats["network"]["dead_ends"]), int(last_build_stats["network"]["underpasses"]),
 		float(last_build_stats["network"]["asphalt_m"]), float(last_build_stats["network"]["gravel_m"]),
 		target_vehicles, library.entry_count(), float(last_build_stats["build_ms"])])
+
+func register_rain_surfaces() -> void:
+	# 现场路网与烘焙线路走同一入口，按材质而非道路节点名登记。
+	for node in road_root.get_children():
+		if node is MeshInstance3D and node.material_override != null \
+				and node.material_override in [materials.get("asphalt"),materials.get("gravel")]:
+			node.add_to_group("rain_receivers")
+	if snow_pass_gravel != null and snow_pass_gravel.next_pass is ShaderMaterial:
+		snow_pass_gravel.next_pass.set_shader_parameter("porous_ground",true)
 
 func start_traffic(target_vehicles: int, p_seed: int) -> void:
 	library = RoadVehicleLibrary.new()

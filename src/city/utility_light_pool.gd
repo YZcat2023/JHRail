@@ -30,6 +30,7 @@ func clear_lights() -> void:
 func _ensure_omnis() -> void:
 	while _omnis.size() < pool_size:
 		var l := OmniLight3D.new()
+		l.add_to_group("rain_lights")
 		l.name = "UtilityOmni_%02d" % _omnis.size()
 		l.shadow_enabled = false
 		l.omni_attenuation = 0.82

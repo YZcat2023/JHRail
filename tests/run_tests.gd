@@ -2205,8 +2205,15 @@ func _test_weather_impacts() -> void:
 	var left_p := fr300.origin - fr300.basis.x * 2.35
 	var n_right := ri.ground_normal(right_p.x, right_p.z)
 	var n_left := ri.ground_normal(left_p.x, left_p.z)
-	ok(n_right.y < 0.99 and n_right.y > 0.8 and n_right.dot(fr300.basis.x) > 0.12, "右侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_right.x, n_right.y, n_right.z])
-	ok(n_left.y < 0.998 and n_left.y > 0.8 and n_left.dot(fr300.basis.x) < -0.12, "左侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_left.x, n_left.y, n_left.z])
+	# 外倾角相对水平横轴，不相对带超高的轨道轴。再和渲染用道砟原网格对照。
+	var lateral := fr300.basis.x.slide(Vector3.UP).normalized()
+	ok(n_right.y < 0.99 and n_right.y > 0.8 and n_right.dot(lateral) > 0.12, "右侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_right.x, n_right.y, n_right.z])
+	ok(n_left.y < 0.998 and n_left.y > 0.8 and n_left.dot(lateral) < -0.12, "左侧道砟边坡法线向外倾 n=(%.2f,%.2f,%.2f)" % [n_left.x, n_left.y, n_left.z])
+	var rock := TrackBuilder.Ballast.build(track,TrackBuilder.BALLAST_TOP,TrackBuilder.BALLAST_BASE).generate_triangle_mesh()
+	for p: Vector3 in [left_p,right_p]:
+		var hit := rock.intersect_ray(p+Vector3.UP,Vector3.DOWN)
+		var impact := ri._surface_at(p.x,p.z)
+		ok(impact.kind=="ballast_slope" and absf(impact.y-hit.position.y)<.0005 and impact.normal.dot(hit.normal)>.9999,"水花落点高度和方向与道砟坡面三角形一致")
 	var top_p := fr300.origin + fr300.basis.x * 0.5
 	var n_top := ri.ground_normal(top_p.x, top_p.z)
 	ok(n_top.dot(fr300.basis.y) > 0.999, "道砟顶面法线跟随轨道超高/侧倾")

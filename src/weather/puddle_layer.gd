@@ -1,10 +1,10 @@
 class_name PuddleLayer
 extends MeshInstance3D
-## 地面积水（水洼）渲染层：与地形同网格（251×251，4 m 格）贴合起伏地表，+世界坐标程序化着色器（puddle.gdshader）。
+## 水洼只取水平三角形和闭合低点。洼底的水面共用一个标高，岸线由地形截出。
 ## - 随机分布：洼地倾向来自真实地形高度场（当前格低于 24 m 邻域均值 = 易汇水），再叠加由轨道种子偏移的
 ##   程序化噪声洼地；轨旁排水沟/露土（R 通道）更易汇水，轨道走廊（G 通道）内不生成；
 ## - 水位由 WeatherModel.standing_water 驱动：水位上升则水洼扩大、合并，下降则收缩、分裂直至消失；
-## - 透明湿边与浅水只读深度，通过 PBR 反射环境，不抬高网格。
+## - 透明湿边与浅水只读深度；不把自然地面当作连续承雨膜。
 
 const Ballast := preload("res://src/core/ballast.gd")
 
@@ -16,6 +16,10 @@ const MASK_CELL := WORLD_SIZE / float(MASK_RES)
 const CORRIDOR_RADIUS := 18.0
 const BASIN_BLUR_RADIUS := 6          # 4 m 格 × 6 ≈ 24 m 邻域均值，判断地形洼地
 const BASIN_DEPTH_SCALE := 0.45       # 低于邻域均值多少米视为满强度洼地
+const MAX_DEPTH := 0.036
+const STRIDE := TerrainField.COLS
+# 与 Terrain 的 a-b-c / b-d-c 对角线一致，环绕中心的六个相邻顶点。
+const RIM := [1, STRIDE, STRIDE-1, -1, -STRIDE, 1-STRIDE]
 
 var material: ShaderMaterial
 var mask_texture: ImageTexture
@@ -40,7 +44,47 @@ func _init() -> void:
 	extra_cull_margin = 24.0
 	visible = false
 
-## 地形高度变化（建筑地基/换线重铺）后，按最新高度场重建贴合地面的水洼网格。
+## 最低溢出口限定水位；坡上任一相邻点更低就不能蓄水。
+static func capacity(h: PackedFloat32Array, k: int) -> float:
+	if k < STRIDE or k >= h.size()-STRIDE or k%STRIDE == 0 or k%STRIDE == STRIDE-1:
+		return 0.
+	var base := h[k]
+	var depth := MAX_DEPTH
+	for offset: int in RIM:
+		depth = minf(depth,h[k+offset]-base)
+		if depth < .001:
+			return 0.
+	return depth
+
+# 雨滴必须命中渲染三角形而不是未采样的程序地形。低点用和顶点着色器相同的水位。
+static func rain_surface(field: TerrainField, x: float, z: float, water: float) -> Dictionary:
+	var g := (Vector2(x,z)+Vector2.ONE*TerrainField.HALF)/TerrainField.CELL_SIZE
+	var ix := clampi(floori(g.x),0,STRIDE-2)
+	var iz := clampi(floori(g.y),0,TerrainField.ROWS-2)
+	var f := (g-Vector2(ix,iz)).clamp(Vector2.ZERO,Vector2.ONE)
+	var k := iz*STRIDE+ix
+	var s := 1
+	if f.x+f.y > 1.:
+		k += STRIDE+1
+		s = -1
+		f = Vector2.ONE-f
+	var h := field.grid_heights()
+	var b := k+s
+	var c := k+s*STRIDE
+	var dx := h[b]-h[k]
+	var dz := h[c]-h[k]
+	var y := h[k]+f.x*dx+f.y*dz
+	var normal := Vector3(-dx*s,TerrainField.CELL_SIZE,-dz*s).normalized()
+	if water > .003 and (dx != 0. or dz != 0.):
+		var low := b if h[b]<h[k] else k
+		if h[c]<h[low]:
+			low = c
+		var surface := h[low]+capacity(h,low)*water
+		if surface > y:
+			y = surface
+			normal = Vector3.UP
+	return {"y":y,"normal":normal,"kind":"terrain"}
+
 func set_terrain(field: TerrainField) -> void:
 	_field = field
 	_ensure_terrain_mesh(field)
@@ -69,6 +113,7 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 			norms[k] = field.grid_normal(ix, iz)
 			uvs[k] = Vector2(x, z) / 8.0
 	var idx := PackedInt32Array()
+	var h := field.grid_heights()
 	idx.resize((cols - 1) * (rows - 1) * 6)
 	var t := 0
 	for iz in rows - 1:
@@ -79,9 +124,14 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 			var b := a + 1
 			var c := a + cols
 			var d := c + 1
-			idx[t] = a; idx[t + 1] = b; idx[t + 2] = c
-			idx[t + 3] = b; idx[t + 4] = d; idx[t + 5] = c
-			t += 6
+			if h[b] != h[c]:
+				continue
+			if h[a] == h[b]:
+				idx[t] = a; idx[t+1] = b; idx[t+2] = c
+				t += 3
+			if h[d] == h[b]:
+				idx[t] = b; idx[t+1] = d; idx[t+2] = c
+				t += 3
 	idx.resize(t)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -90,7 +140,40 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var surface := ArrayMesh.new()
-	surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if t > 0:
+		surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	# 每个闭合洼地一张水平扇面。UV2 存最大水深和离洼底的原地表高度；
+	# 水位变化只动 GPU 上的标高，不重建几何，也不向斜坡延展水皮。
+	var beds := PackedVector3Array()
+	var depths := PackedVector2Array()
+	var faces := PackedInt32Array()
+	for k in h.size():
+		var depth := capacity(h,k)
+		if depth <= 0.:
+			continue
+		var ix := k%cols
+		@warning_ignore("integer_division")
+		var iz := k/cols
+		if field.should_skip_terrain_cell(ix,iz) or field.should_skip_terrain_cell(ix-1,iz) \
+				or field.should_skip_terrain_cell(ix,iz-1) or field.should_skip_terrain_cell(ix-1,iz-1):
+			continue
+		var center := beds.size()
+		beds.append(verts[k])
+		depths.append(Vector2(depth,0.))
+		for j in RIM.size():
+			var p := verts[k+RIM[j]]
+			depths.append(Vector2(depth,p.y-h[k]))
+			p.y = h[k]
+			beds.append(p)
+			faces.append(center)
+			faces.append(center+1+j)
+			faces.append(center+1+(j+1)%RIM.size())
+	if not faces.is_empty():
+		arrays.fill(null)
+		arrays[Mesh.ARRAY_VERTEX] = beds
+		arrays[Mesh.ARRAY_TEX_UV2] = depths
+		arrays[Mesh.ARRAY_INDEX] = faces
+		surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mesh = surface
 	position = Vector3.ZERO
 	_terrain_version = field.version
@@ -111,21 +194,21 @@ func _ensure_ballast_node() -> void:
 
 ### 直接复制实际道砟网格（逐顶点、逐三角形重合，不抬高）作为水洼壳；
 ## UV2 支撑遮罩由着色器把边坡、边缘和道砟外沿排除，水洼只贴在实际道床顶面/外侧平台内部。
-func _ensure_ballast_mesh(track: TrackPath) -> void:
+func _ensure_ballast_mesh(track: TrackPath, shell: ArrayMesh) -> void:
 	_ensure_ballast_node()
 	if track == null or ballast_material == null:
 		return
-	_ballast_mesh = Ballast.build_puddle_shell(track, TrackBuilder.BALLAST_TOP, TrackBuilder.BALLAST_BASE)
+	_ballast_mesh = shell if shell != null else Ballast.build_puddle_shell(track, TrackBuilder.BALLAST_TOP, TrackBuilder.BALLAST_BASE)
 	_ballast_node.mesh = _ballast_mesh
 	_ballast_node.visible = visible and level > 0.003
 
 # 按轨道线形烘焙 512² 区域掩码：R = 轨旁汇水倾向（排水沟/露土），G = 轨道走廊阻挡，
 ## B = 真实地形洼地倾向（低于邻域均值），A = 相对高度。同一线路种子结果完全一致。
-func build_for_track(track: TrackPath, field: TerrainField = null) -> void:
+func build_for_track(track: TrackPath, field: TerrainField = null, shell: ArrayMesh = null) -> void:
 	if track == null:
 		return
 	noise_seed = float(absi(track.seed_value) % 10007) * 0.173 + 1.37
-	_ensure_ballast_mesh(track)
+	_ensure_ballast_mesh(track,shell)
 	if ballast_material != null:
 		ballast_material.set_shader_parameter("noise_seed", noise_seed)
 	if field != null:
@@ -298,6 +381,6 @@ func update_state(p_level: float, liquid: float, p_wetness: float, elapsed: floa
 		material.set_shader_parameter("cam_pos", cam.global_position)
 		if ballast_material != null:
 			ballast_material.set_shader_parameter("cam_pos", cam.global_position)
-	visible = has_mask and (level > 0.003 or liquid > 0.35) and snow < 0.16
+	visible = has_mask and level > 0.003 and snow < 0.16
 	if _ballast_node != null:
 		_ballast_node.visible = visible and _ballast_node.mesh != null and ballast_material != null

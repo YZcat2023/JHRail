@@ -22,6 +22,8 @@ func wet_layer(mat: Material) -> ShaderMaterial:
 	return null
 
 func run() -> void:
+	test_waterline()
+	test_contacts()
 	var smooth := StandardMaterial3D.new()
 	smooth.roughness = .21
 	var rough := StandardMaterial3D.new()
@@ -48,9 +50,9 @@ func run() -> void:
 	var puddles := PuddleLayer.new()
 	root.add_child(puddles)
 	puddles.has_mask = true
-	for level in [.35,.425,.50]:
+	for level in [.35,.425,.50,1.]:
 		puddles.update_state(0.,level,.0,1.,null,Vector2.ZERO,1.)
-		check(puddles.visible == (level>.35),"零积水时独立浸润 "+str(level))
+		check(not puddles.visible,"自然地面零积水不因雨强变水面 "+str(level))
 	puddles.update_state(1.,1.,1.,1.,null,Vector2.ZERO,1.,.7)
 	check(not puddles.visible,"积雪盖住水层")
 	puddles.free()
@@ -62,8 +64,9 @@ func run() -> void:
 	root.add_child(cam)
 	ri._cam = cam
 	for x in [-.045,.045]:
-		ri._spawn_ring(Vector3(x,0.,0.),Vector3.UP,.30,.8)
+		ri._strike(Vector3(x,0.,0.),Vector3.UP,Vector3.ZERO,.12,.3,.30,.8)
 	ri._step_rings(.26)
+	ri._step_splashes(.26)
 	ri._wave_field()
 	var mid := RainImpacts.WAVE_CELLS >> 1
 	var u := mid*RainImpacts.WAVE_SLOTS*2
@@ -71,6 +74,7 @@ func run() -> void:
 	var b := ri._waves.get_pixel(u+2,mid)
 	check(a.r<0. and b.r>0. and is_equal_approx(a.a,.15) and is_equal_approx(b.a,.15),"相交落点共用同一波场格，不覆盖邻滴")
 	check(is_equal_approx(ri._waves.get_pixel(u+1,mid).a,.325),"波场相位随水滴年龄推进")
+	check(is_equal_approx(ri._waves.get_pixel(u+1,mid).b,.4),"首波从对应水冠外沿张开")
 	ri._step_rings(1.)
 	ri._wave_field()
 	check(not ri._wave_active,"波纹耗散后停止上传")
@@ -145,3 +149,90 @@ func run() -> void:
 	cam.free()
 	print("RAIN RESULT ",checked-failed,"/",checked)
 	quit(int(failed>0))
+
+func test_waterline() -> void:
+	# 造一个有最低溢出口的封闭浅坑，旁边则是高地和平面。
+	var field := TerrainField.new()
+	var n := TerrainField.COLS*TerrainField.ROWS
+	field._grid_h.resize(n)
+	field._grid_h.fill(.08)
+	field._grid_n.resize(n)
+	field._grid_n.fill(Vector3.UP)
+	field._baked_version = field.version
+	var k := n >> 1
+	field._grid_h[k] = 0.
+	field._grid_h[k+1] = .024
+	var layer := PuddleLayer.new()
+	layer.set_terrain(field)
+	check(layer.mesh.get_surface_count()==2,"水平地块和封闭洼地分开建面")
+	var flat := true
+	for s in layer.mesh.get_surface_count():
+		var arrays := layer.mesh.surface_get_arrays(s)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for i in range(0,ids.size(),3):
+			if v[ids[i]].y!=v[ids[i+1]].y or v[ids[i]].y!=v[ids[i+2]].y:
+				flat = false
+				break
+	check(flat,"水面没有沿地形起伏的三角形")
+	var a := PuddleLayer.rain_surface(field,0.,0.,.5)
+	var b := PuddleLayer.rain_surface(field,.2,.2,.5)
+	check(is_equal_approx(a.y,.012) and is_equal_approx(a.y,b.y) and b.normal==Vector3.UP,"不同坡点共用水平水位，雨点命中水面")
+	field._grid_h[k-1] = -.003
+	check(PuddleLayer.capacity(field.grid_heights(),k)==0.,"有下泄坡口时不积水")
+	layer.free()
+
+func test_contacts() -> void:
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.position = Vector3(0.,.7,0.)
+	var ri := RainImpacts.new()
+	root.add_child(ri)
+	ri.setup(WeatherModel.new())
+	ri._cam = cam
+	var p := Vector3(.14,0.,-1.)
+	ri._strike(p,Vector3.UP,Vector3.ZERO,.13,.32,.28,.7,Vector3(2.,-12.,0.),.05)
+	ri._render_pools()
+	check(ri._fall_mm.visible_instance_count==1 and ri.active_splashes()==0 and ri.active_rings()==0,"落地前只有雨滴，无提前水花或涟漪")
+	ri._step_rings(.08)
+	ri._step_splashes(.08)
+	ri._render_pools()
+	check(ri._fall_mm.visible_instance_count==0 and ri._crown_mm.visible_instance_count==1 and ri._splash_mm.visible_instance_count==0,"近处撞击切成立体水冠，不叠纸片")
+	check(ri._r_pos[0]==p and ri._s_pos[0]==p and ri._r_age[0]==ri._s_age[0],"大圈与水冠同位置同起点")
+	cam.position.z = 3.
+	ri._render_pools()
+	check(ri._crown_mm.visible_instance_count==0 and ri._splash_mm.visible_instance_count==1,"拉远退到同一事件的二维水花")
+	ri._r_n = RainImpacts.MAX_RING
+	ri._strike(p,Vector3.UP,Vector3.ZERO,.13,.32,.28,.7)
+	check(ri._s_n==1,"波场池满时不拆散撞击对")
+	ri.free()
+	ri = RainImpacts.new()
+	root.add_child(ri)
+	ri.setup(WeatherModel.new())
+	var lamp := SpotLight3D.new()
+	lamp.position = Vector3(0.,4.,-2.)
+	lamp.rotation.y = .7
+	lamp.spot_angle = 18.
+	lamp.spot_range = 8.
+	lamp.add_to_group("rain_lights")
+	root.add_child(lamp)
+	ri.step(.016,1.,0.,.0,Vector2.ZERO,cam,Vector3.ZERO)
+	var lit := 0
+	var in_cone := true
+	for i in ri._s_n:
+		if ri._s_lit[i]:
+			var q := lamp.to_local(ri._s_pos[i]+ri._s_fall[i]*ri._s_age[i])
+			in_cone = in_cone and q.z<0. and q.length()<lamp.spot_range and Vector2(q.x,q.y).length()<-q.z*tan(deg_to_rad(lamp.spot_angle))
+			lit += 1
+	check(lit>=8 and in_cone,"旋转灯锥内实际生成世界空间雨滴")
+	lamp.hide()
+	ri.step(.016,1.,0.,0.,Vector2.ZERO,cam,Vector3.ZERO)
+	check(ri._light_candidates.is_empty(),"关灯停止定向加密")
+	lamp.free()
+	for i in 90:
+		ri.step(.016,1.,0.,0.,Vector2.ZERO,cam,Vector3.ZERO)
+	check(ri._crown_mm.visible_instance_count>18 and ri.spawned_splashes==ri.spawned_rings,"暴雨近处有密集水冠，所有波纹有对应撞击")
+	ri.set_view_hidden(true)
+	check(not ri.get_node("CrownMultiMesh").visible and not ri.get_node("ContactRain").visible,"车内不绘制近处立体水花和下落雨滴")
+	ri.free()
+	cam.free()

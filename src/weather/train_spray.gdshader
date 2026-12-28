@@ -1,7 +1,8 @@
 shader_type spatial;
-render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled;
-// 同批次的低位雾片。随车速和降雨生成，沿局部后向散开，不调整全局雾。
-varying vec3 spray;
+render_mode blend_mix, cull_disabled, depth_draw_never, ambient_light_disabled, specular_disabled;
+// 中性散射基色，环境明暗由昼光控制；真实局部灯光仍可染色。
+uniform float daylight = 1.;
+varying vec4 spray;
 float spray_hash(vec2 p) {
 	vec3 h=fract(p.xyx*vec3(.103,.117,.127));
 	h+=dot(h,h.yzx+33.33);
@@ -13,13 +14,18 @@ float mist_noise(vec2 p) {
 	return mix(mix(spray_hash(i),spray_hash(i+vec2(1.,0.)),f.x),
 		mix(spray_hash(i+vec2(0.,1.)),spray_hash(i+1.),f.x),f.y);
 }
-void vertex() { spray=INSTANCE_CUSTOM.xyz; }
+void vertex() { spray=INSTANCE_CUSTOM; }
 void fragment() {
 	vec2 q=UV*2.-1.;
 	vec2 p=q*vec2(3.8,1.9)+vec2(spray.z,spray.y*1.6);
 	float curl=.7*mist_noise(p)+.3*mist_noise(p*2.9);
-	float cloud=(1.-smoothstep(.03,1.,dot(q,q)))*smoothstep(.14,.78,curl);
-	ALBEDO=vec3(.61,.68,.72);
-	ROUGHNESS=1.;
-	ALPHA=cloud*spray.x*.24;
+	float cloud=(1.-smoothstep(.0,1.,dot(q,q)))*(.36+.64*smoothstep(.10,.84,curl));
+	ALBEDO=vec3(.12);
+	EMISSION=vec3(.46,.455,.44)*mix(.011,1.,smoothstep(.0,.84,daylight));
+	ALPHA=cloud*spray.x*mix(.225,.139,spray.w);
+}
+void light() {
+	if (!LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT+=LIGHT_COLOR*ATTENUATION*.13;
+	}
 }

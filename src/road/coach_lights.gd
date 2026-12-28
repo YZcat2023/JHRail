@@ -59,6 +59,7 @@ func lamp_material(rear: bool) -> StandardMaterial3D:
 func install(half_length: float, height: float, half_width: float, lamp_y: float):
 	for side in [-1,1]:
 		var beam := SpotLight3D.new()
+		beam.add_to_group("rain_lights")
 		beam.position = Vector3(side*(half_width-.35),lamp_y,-half_length-.085)
 		beam.rotation.x = -.088
 		beam.light_color = Color("ffe2ac")

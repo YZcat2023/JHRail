@@ -203,7 +203,7 @@ func _station(root: Node3D, end: bool) -> void:
 				PropMeshFactory.attach_surface_wet_after(mat, part.mesh == deck)
 		if part.mesh.has_meta("rain_eaves"):
 			part.add_to_group("rain_eaves")
-		if part.mesh == deck:
+		if part.mesh == deck or part.mesh.has_meta("rain_eaves"):
 			part.add_to_group("rain_receivers")
 	for x in [-24,24]:
 		var post := Label3D.new()

@@ -81,6 +81,7 @@ func mount(w) -> void:
 	roads.network._field = field
 	roads.road_root = data.road_mesh.instantiate()
 	roads.add_child(roads.road_root)
+	roads.register_rain_surfaces()
 	roads.underpass_root = roads.road_root.get_node(data.underpass)
 	w.road_system = roads
 	w.add_child(roads)
