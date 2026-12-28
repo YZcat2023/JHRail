@@ -32,8 +32,8 @@ const COUPLER_HOVER_HEIGHT := 1.0
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
-const GROUND_CLEARANCE := 2.2      # 机位离地最小净空：压到底也要高过草层（最高草叶约 1 m），不能钻进草里
-const FREE_MIN_AGL := 1.8          # 自由视角离地最小高度：同样要压过草层
+const GROUND_CLEARANCE := 0.35     # 只管不穿地：贴到地面上（像趴在地上）也允许，只留一点避免近裁剪面切到地表
+const FREE_MIN_AGL := 0.35         # 自由视角同样不设最低高度，只保证机位不落到地表以下
 
 var mode: int = Mode.ORBIT
 var cam: Camera3D
@@ -421,8 +421,7 @@ func _orbit_local_offset() -> Vector3:
 	var cp := cos(orbit_pitch)
 	return Vector3(sin(orbit_yaw) * cp, sin(orbit_pitch), cos(orbit_yaw) * cp) * orbit_dist
 
-## 环绕机位：方位角/俯仰/距离照旧，最后把机位抬到地表净空以上。压到最低俯仰时相机顺着地面平推，
-## 不会钻进草层，也不会像沿视线拉近那样一下贴到车身上。
+## 环绕机位：方位角/俯仰/距离照旧，最后只做一道「不许低于地表」的抬升，允许一路压到贴着地面。
 func _orbit_camera_position() -> Vector3:
 	var anchor := _orbit_anchor()
 	return _ground_clamped_pos(anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset())
