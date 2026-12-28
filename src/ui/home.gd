@@ -7,7 +7,7 @@ extends CanvasLayer
 
 const PAGE_META := {
 	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度。"},
-	"vehicles": {"title": "车辆", "subtitle": "点按车型查看参数"},
+	"vehicles": {"title": "车辆"},
 	"network": {"title": "联机", "subtitle": "本地环线入口；联机服务接入后在这里扩展大厅与房间。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
 }
@@ -43,8 +43,9 @@ var backdrop_mat: ShaderMaterial
 var tiles: Dictionary = {}
 var gear_tile: JHRailHomeWidgets.HomeTile
 var page_panel: JHRailHomeWidgets.GlassPanel
-var vehicle_panel: JHRailHomeWidgets.GlassPanel
-var _vehicle_catalog: Array[VehicleSpec] = []
+const VehicleGallery := preload("res://src/ui/vehicle_gallery.gd")
+var vehicle_gallery: VehicleGallery
+var home_margin: MarginContainer
 var page_host: VBoxContainer
 var tile_center: CenterContainer
 var tile_grid: GridContainer
@@ -138,7 +139,7 @@ func enter_driving() -> void:
 
 func refresh_state() -> void:
 	_refresh_display_state()
-	if _is_open and page != "":
+	if _is_open and page != "" and page != "vehicles":
 		_build_page()
 
 func show_page(page_id: String) -> void:
@@ -148,17 +149,23 @@ func show_page(page_id: String) -> void:
 	_capture_action = ""
 	notice = ""
 	_update_nav_state()
+	# 车库独占首页，返回时销毁独立世界；不切驾驶镜头、不重排运行编组。
 	var vehicles := page == "vehicles"
-	if vehicles:
-		_vehicle_catalog = VehicleRegistry.catalog()
-		_set_hover_tile(null)
-	tile_center.visible = not vehicles
-	vehicle_panel.visible = vehicles
+	home_margin.visible = not vehicles
+	backdrop.visible = not vehicles
 	page_panel.visible = page != "" and not vehicles
-	home_dock.visible = page == "" or vehicles
-	var host := vehicle_panel if vehicles else page_panel
-	if page_host.get_parent() != host:
-		page_host.reparent(host, false)
+	home_dock.visible = page == ""
+	if vehicles:
+		_set_hover_tile(null)
+		if vehicle_gallery == null:
+			vehicle_gallery = VehicleGallery.new()
+			root.add_child(vehicle_gallery)
+			vehicle_gallery.setup(self, VehicleRegistry.catalog())
+		return
+	if vehicle_gallery != null:
+		root.remove_child(vehicle_gallery)
+		vehicle_gallery.queue_free()
+		vehicle_gallery = null
 	if page != "":
 		_build_page()
 
@@ -198,6 +205,7 @@ func _build_ui() -> void:
 	root.add_child(backdrop)
 
 	var margin := MarginContainer.new()
+	home_margin = margin
 	margin.name = "HomeMargin"
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -266,13 +274,6 @@ func _build_ui() -> void:
 		tile.activated.connect(_on_tile_activated.bind(String(d["id"])))
 		tile_grid.add_child(tile)
 		tiles[String(d["id"])] = tile
-
-	vehicle_panel = _make_card(LOOK_PANEL, 20.0, 16.0)
-	vehicle_panel.name = "VehicleListPanel"
-	vehicle_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	vehicle_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vehicle_panel.hide()
-	left.add_child(vehicle_panel)
 
 	var foot := _make_label("千禧环线 · 本地运行", 11, COL_FAINT)
 	foot.name = "HomeFoot"
@@ -591,8 +592,6 @@ func _build_page(preserve_scroll: bool = false) -> void:
 	match page:
 		"routes":
 			_build_routes_page(body)
-		"vehicles":
-			_build_vehicles_page(body)
 		"network":
 			_build_network_page(body)
 		"settings":
@@ -621,8 +620,6 @@ func _build_page_header(title: String, subtitle: String) -> HBoxContainer:
 	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(_on_back_home_pressed)
 	h.add_child(back)
-	if page == "vehicles":
-		return h # The right-hand dock already has the driving button.
 	var enter := _make_glass_button("进入驾驶", "train", 126.0, 42.0, LOOK_BTN_PRIMARY, 13, 18, 11.0, true)
 	enter.name = "PageEnterDriving"
 	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -871,105 +868,12 @@ func _on_density_step(delta: float) -> void:
 	notice = "景物密度已调整为 %.2f×" % nxt
 	_build_page()
 
-
-
-# ---------------- 车辆页 ----------------
-
-func _build_vehicles_page(body: VBoxContainer) -> void:
-	var sim: TrainSim = main_ref.train_sim if main_ref != null else null
-	var counts := {}
-	if sim != null and sim.consist != null:
-		for car in sim.consist.vehicles:
-			counts[car.id] = counts.get(car.id, 0) + 1
-	var list := VBoxContainer.new()
-	list.name = "VehicleList"
-	list.add_theme_constant_override("separation", 8)
-	body.add_child(list)
-	for vehicle in _vehicle_catalog:
-		var title := vehicle.display_name
-		if vehicle.id == JHCatalog.VEHICLE.id:
-			title = "%s   %s" % [JHCatalog.VEHICLE.code, JHCatalog.VEHICLE.name]
-		var status := ""
-		if counts.has(vehicle.id):
-			status = "编组中 ×%d" % counts[vehicle.id] if counts[vehicle.id] > 1 else "编组中"
-		_add_vehicle_row(list, vehicle.id, title, status, _fill_vehicle_info.bind(vehicle))
-	if _vehicle_catalog.is_empty():
-		list.add_child(_make_strip("没有发现车辆清单。"))
-	if sim != null and sim.consist != null:
-		_add_vehicle_row(body, "Consist", "当前编组  ·  " + sim.consist.train_number_label(),
-			"%d 辆" % sim.consist.vehicles.size(), _fill_consist_info.bind(sim))
-
-	var controls := _make_flow(10.0, 8.0)
-	body.add_child(controls)
-	var task := _make_glass_button("打开任务编辑", "mission", 150.0, 46.0, LOOK_BTN, 13, 17, 10.0)
-	task.pressed.connect(_on_open_task_editor)
-	controls.add_child(task)
-	var horn := _make_glass_button("鸣笛", "", 90.0, 46.0, LOOK_BTN, 13)
-	horn.pressed.connect(_on_horn_pressed)
-	controls.add_child(horn)
-
-func _add_vehicle_row(parent: VBoxContainer, id: String, title: String, status: String, fill: Callable) -> void:
-	var row := _make_glass_button(title, "train", 0.0, 64.0, LOOK_BTN, 16, 23, 18.0)
-	row.name = "VehicleRow_" + id.validate_node_name()
-	row.toggle_mode = true
-	row.label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	row.label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	if status != "":
-		row.row.add_child(_make_label(status, 12, COL_ACCENT))
-	var action := _make_label("＋ 展开", 12, COL_TEXT)
-	row.row.add_child(action)
-	parent.add_child(row)
-	var detail := VBoxContainer.new()
-	detail.name = "VehicleInfo_" + id.validate_node_name()
-	detail.add_theme_constant_override("separation", 8)
-	detail.hide()
-	parent.add_child(detail)
-	# Keep the list in place while toggling. Build the heavier spec cards only
-	# on first expansion, never on a normal visit to the vehicle list.
-	row.toggled.connect(func(open: bool):
-		if open and detail.get_child_count() == 0:
-			fill.call(detail)
-		detail.visible = open
-		row.set_active(open)
-		action.text = "− 收起" if open else "＋ 展开"
-	)
-
-func _fill_vehicle_info(detail: VBoxContainer, vehicle: VehicleSpec) -> void:
-	var summary := vehicle.summary
-	if vehicle.id == JHCatalog.VEHICLE.id:
-		summary = JHCatalog.VEHICLE.summary
-	if not summary.is_empty():
-		detail.add_child(_make_label(summary, 13, COL_MUTED, false, false, true))
-	var specs := _make_flow()
-	detail.add_child(specs)
-	specs.add_child(_make_info_block("整备质量" if vehicle is PoweredVehicle else "自重", str(vehicle.mass_kg / 1000.0), "t", 128.0))
-	specs.add_child(_make_info_block("车长", "%.1f" % vehicle.length_m, "m", 128.0))
-	specs.add_child(_make_info_block("构造限速", "%.0f" % vehicle.max_speed_display_value(), vehicle.speed_unit, 128.0))
-	if vehicle is PoweredVehicle:
-		specs.add_child(_make_info_block("恒功率", "%.0f" % (vehicle.power_w / 1000.0), "kW", 128.0))
-		specs.add_child(_make_info_block("最大牵引力", "%.0f" % (vehicle.max_traction_n / 1000.0), "kN", 128.0))
-	elif vehicle is TrailerVehicle and vehicle.payload_kg > 0.0:
-		specs.add_child(_make_info_block("载重", "%.0f" % (vehicle.payload_kg / 1000.0), "t", 128.0))
-
-func _fill_consist_info(detail: VBoxContainer, sim: TrainSim) -> void:
-	var cls := sim.classification()
-	var text := "动力车 %d 辆 · 拖车 %d 辆 · 总重 %.0f t · 全长 %.1f m" % [
-		cls.motored_count, cls.trailer_count, cls.total_mass_t, cls.train_length_m]
-	detail.add_child(_make_strip(text))
-
 func _on_touch_toggle_pressed() -> void:
 	if main_ref == null or main_ref.hud == null:
 		return
 	var cur := bool(main_ref.hud._touch_drive_enabled)
 	main_ref.hud.set_touch_drive_enabled(not cur, true)
 	notice = "触屏驾驶面板已%s。" % ("开启" if not cur else "关闭")
-	_build_page()
-
-func _on_horn_pressed() -> void:
-	if main_ref != null and main_ref.has_method("_on_horn_requested"):
-		main_ref._on_horn_requested()
-	notice = "已鸣笛。"
 	_build_page()
 
 # ---------------- 插件管理页 ----------------
@@ -1575,5 +1479,5 @@ func _on_open_route_editor() -> void:
 
 func _on_open_task_editor() -> void:
 	if main_ref != null and main_ref.has_method("open_task_editor"):
-		main_ref.open_task_editor("fleet" if page == "vehicles" else "mission")
+		main_ref.open_task_editor("mission")
 

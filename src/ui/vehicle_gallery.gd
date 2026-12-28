@@ -1,0 +1,273 @@
+extends Control
+## 首页车辆图鉴：侧栏只操作展车，不修改当前任务/编组。
+const Garage := preload("res://src/ui/garage_view.gd")
+const INK := Color("f5f9fc")
+const SOFT := Color("edf4fb")
+const ACCENT := Color("fff0c6")
+const GAP := 32.0
+
+var view := Garage.new()
+var sidebar: JHRailHomeWidgets.GlassPanel
+var details: JHRailHomeWidgets.GlassPanel
+var search := LineEdit.new()
+var selected: VehicleSpec
+var _home
+var _glass: Dictionary
+var _active: Dictionary
+var _catalog: Array[VehicleSpec]
+var _rows := {}
+var _filters := {}
+var _category := "全部"
+var _count: Label
+var _empty: Label
+var _list_scroll := ScrollContainer.new()
+var _toggle: JHRailHomeWidgets.GlassButton
+var _specs := HBoxContainer.new()
+var _caption: Label
+var _notice: Label
+var _hint: Label
+
+func setup(home, catalog: Array[VehicleSpec]) -> void:
+	_home = home
+	_glass = home.LOOK_BTN.duplicate()
+	_glass.tint = Color(0.08, 0.11, 0.13, 0.30)
+	_active = home.LOOK_BTN_PRIMARY.duplicate()
+	_active.tint = Color(0.84, 0.91, 0.98, 0.59)
+	_active.border = 0.96
+	_catalog = catalog
+	name = "VehicleGallery"
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(view)
+	view.setup(catalog)
+	_build_sidebar()
+	_build_controls()
+	_build_details()
+	resized.connect(_layout)
+	_layout()
+	_filter()
+
+func _text(value: String, points: int, color := INK, bold := false) -> Label:
+	return _home._make_label(value, points, color, bold)
+
+func _button(title: String, w: float, height: float, callback: Callable) -> JHRailHomeWidgets.GlassButton:
+	var b: JHRailHomeWidgets.GlassButton = _home._make_glass_button(title, "", w, height, _glass, 15, 18, 10)
+	b.pressed.connect(callback)
+	return b
+
+func _build_sidebar() -> void:
+	sidebar = _home._make_card(_home.LOOK_PANEL, 22, 22)
+	sidebar.name = "VehicleListPanel"
+	sidebar.mouse_filter = MOUSE_FILTER_STOP
+	add_child(sidebar)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 16)
+	sidebar.add_child(column)
+	var header := HBoxContainer.new()
+	column.add_child(header)
+	var title := _text("车辆", 25, INK, true)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	header.add_child(title)
+	_count = _text("", 14, SOFT)
+	header.add_child(_count)
+
+	search.name = "VehicleSearch"
+	search.placeholder_text = "搜索车型、车号或用途"
+	search.clear_button_enabled = true
+	search.custom_minimum_size.y = 50
+	search.add_theme_font_override("font", _home.fonts.ui)
+	search.add_theme_font_size_override("font_size", 18)
+	search.add_theme_color_override("font_color", INK)
+	search.add_theme_color_override("font_placeholder_color", SOFT)
+	for state in ["normal", "focus"]:
+		var style := StyleBoxFlat.new()
+		style.set_corner_radius_all(14)
+		style.set_border_width_all(1)
+		style.bg_color = Color("10203242") if state == "normal" else Color.TRANSPARENT
+		style.border_color = Color("a5bdd260") if state == "normal" else ACCENT
+		style.content_margin_left = 16
+		style.content_margin_right = 14
+		search.add_theme_stylebox_override(state, style)
+	search.text_changed.connect(func(_value: String): _filter())
+	search.text_submitted.connect(func(_value: String): search.release_focus())
+	column.add_child(search)
+
+	var filters := HBoxContainer.new()
+	filters.add_theme_constant_override("separation", 8)
+	column.add_child(filters)
+	for category in ["全部", "机车", "客车", "货车"]:
+		var b := _button(category, 0, 44, _on_category.bind(category))
+		b.name = "Filter_" + category
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		filters.add_child(b)
+		_filters[category] = b
+	_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_list_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	column.add_child(_list_scroll)
+	var list := VBoxContainer.new()
+	list.name = "VehicleList"
+	list.size_flags_horizontal = SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	_list_scroll.add_child(list)
+	for spec in _catalog:
+		var row := _button(_title(spec), 0, 76, _select.bind(spec))
+		row.name = "VehicleRow_" + spec.id.validate_node_name()
+		row.icon_view.visible = true
+		row.icon_view.set_icon("train", 24, INK)
+		row.label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.label.size_flags_horizontal = SIZE_EXPAND_FILL
+		row.label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.label.add_theme_font_size_override("font_size", 18)
+		row.row.add_theme_constant_override("separation", 12)
+		row.row.add_child(_text("%.1f m" % spec.length_m, 12, SOFT))
+		row.tooltip_text = _title(spec) + "  ·  " + spec.cargo
+		list.add_child(row)
+		_rows[spec] = row
+	_empty = _text("暂无匹配车辆", 15, SOFT)
+	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_empty.custom_minimum_size.y = 74
+	list.add_child(_empty)
+	var clear := _button("清除筛选", 120, 44, _clear_filters)
+	clear.name = "ClearFilters"
+	column.add_child(clear)
+
+func _build_controls() -> void:
+	var bar := HBoxContainer.new()
+	bar.set_anchors_preset(PRESET_TOP_RIGHT)
+	bar.grow_horizontal = GROW_DIRECTION_BEGIN
+	bar.offset_right = -GAP
+	bar.offset_left = -GAP
+	bar.offset_top = GAP
+	bar.add_theme_constant_override("separation", 10)
+	add_child(bar)
+	_toggle = _button("收起面板", 116, 48, _toggle_panel)
+	_toggle.name = "TogglePanel"
+	bar.add_child(_toggle)
+	var reset := _button("视角复位", 116, 48, view.reset_view)
+	reset.name = "ResetView"
+	bar.add_child(reset)
+	var back := _button("返回首页", 116, 48, _home._on_back_home_pressed)
+	back.name = "PageBackHome"
+	bar.add_child(back)
+	_notice = _text("", 18, INK, true)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(_notice)
+	_hint = _text("拖动环绕   /   滚轮缩放   /   双击复位", 13)
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_hint)
+
+func _build_details() -> void:
+	details = _home._make_card(_home.LOOK_PANEL, 24, 16)
+	details.name = "VehicleInfo"
+	add_child(details)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	details.add_child(v)
+	_caption = _text("", 18, INK, true)
+	_caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	v.add_child(_caption)
+	_specs.add_theme_constant_override("separation", 18)
+	v.add_child(_specs)
+
+func _layout() -> void:
+	var w := clampf(size.x * 0.265, 392, 470)
+	sidebar.position = Vector2(GAP, GAP)
+	sidebar.size = Vector2(w, size.y - GAP * 2)
+	var left := w + GAP * 2 if sidebar.visible else GAP
+	var width := size.x - left - GAP
+	details.position = Vector2(left, size.y - GAP - 138)
+	details.size = Vector2(width, 138)
+	_hint.position = Vector2(left, details.position.y - 38)
+	_hint.size.x = width
+	_notice.position = Vector2(left, size.y * 0.41)
+	_notice.size.x = width
+	view.set_inset(left - GAP, 112 if sidebar.visible else 0)
+
+func _toggle_panel() -> void:
+	search.release_focus()
+	sidebar.visible = not sidebar.visible
+	details.visible = sidebar.visible and selected != null
+	_hint.visible = sidebar.visible
+	_toggle.set_label_text("收起面板" if sidebar.visible else "展开面板")
+	_layout()
+
+func _on_category(category: String) -> void:
+	_category = category
+	_filter()
+
+func _clear_filters() -> void:
+	search.text = ""
+	_on_category("全部")
+
+func _title(spec: VehicleSpec) -> String:
+	if spec.id == JHCatalog.VEHICLE.id:
+		return "%s   %s" % [JHCatalog.VEHICLE.code, JHCatalog.VEHICLE.name]
+	return spec.display_name
+
+func _kind(spec: VehicleSpec) -> String:
+	if spec is PoweredVehicle:
+		return "机车"
+	if spec.manifest_id == "passenger" or "客车" in spec.cargo or "客车" in spec.display_name:
+		return "客车"
+	return "货车"
+
+func _highlight(button: JHRailHomeWidgets.GlassButton, active: bool) -> void:
+	button.glass.apply_look(_active if active else _glass)
+	button.set_active(active)
+	var ink := Color("132b3a") if active else INK
+	button.label.add_theme_color_override("font_color", ink)
+	button.label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT if active else Color("08111bcd"))
+	if button.icon_view.visible:
+		button.icon_view.set_icon("train", 24, ink)
+		var length_label := button.row.get_child(-1) as Label
+		length_label.add_theme_color_override("font_color", ink)
+		length_label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT if active else Color("08111bcd"))
+
+func _filter() -> void:
+	for key in _filters:
+		_highlight(_filters[key], key == _category)
+	var query := search.text.strip_edges().to_lower()
+	var matches: Array[VehicleSpec] = []
+	for spec in _catalog:
+		var kind := _kind(spec)
+		var terms := " ".join([_title(spec), spec.model_name, spec.id, kind, spec.cargo]).to_lower()
+		var hit := (_category == "全部" or _category == kind) and (query.is_empty() or terms.contains(query))
+		_rows[spec].visible = hit
+		if hit:
+			matches.append(spec)
+	_count.text = "%d / %d 款" % [matches.size(), _catalog.size()]
+	_empty.visible = matches.is_empty()
+	_list_scroll.scroll_vertical = 0
+	if selected not in matches:
+		_select(null if matches.is_empty() else matches[0])
+
+func _select(spec: VehicleSpec) -> void:
+	if spec == selected and spec != null:
+		return
+	selected = spec
+	for key in _rows:
+		_highlight(_rows[key], spec == key)
+	var loaded := view.present(spec)
+	_notice.text = "该车辆的模型不可用" if not loaded and spec != null else ""
+	details.visible = sidebar.visible and spec != null
+	for child in _specs.get_children():
+		_specs.remove_child(child)
+		child.queue_free()
+	if spec == null:
+		return
+	_caption.text = _title(spec) + ("    ·    " + spec.cargo if spec.cargo != "" and spec.cargo not in _title(spec) else "")
+	_caption.tooltip_text = JHCatalog.VEHICLE.summary if spec.id == JHCatalog.VEHICLE.id else spec.summary
+	_stat("整备质量" if spec is PoweredVehicle else "自重", "%s t" % (spec.mass_kg / 1000.0))
+	_stat("车长", "%.1f m" % spec.length_m)
+	_stat("构造限速", "%.0f %s" % [spec.max_speed_display_value(), spec.speed_unit])
+	if spec is PoweredVehicle:
+		_stat("恒功率", "%.0f kW" % (spec.power_w / 1000.0))
+		_stat("最大牵引力", "%.0f kN" % (spec.max_traction_n / 1000.0))
+	elif spec is TrailerVehicle and spec.payload_kg > 0.0:
+		_stat("载重", "%.0f t" % (spec.payload_kg / 1000.0))
+
+func _stat(label: String, value: String) -> void:
+	var block := VBoxContainer.new()
+	block.size_flags_horizontal = SIZE_EXPAND_FILL
+	block.add_child(_text(label, 12, SOFT))
+	block.add_child(_text(value, 18, INK, true))
+	_specs.add_child(block)

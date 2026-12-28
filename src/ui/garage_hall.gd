@@ -1,0 +1,330 @@
+extends Node3D
+## 三线检修库。重复的梁、窗格、扣件按材质合批，不给每个构件单独挂节点。
+const SPACING := 18.0
+const STEEL := "344d55"
+const GIRDER := "536e76"
+const DARK := "1d3038"
+const ZINC := "8aa0a7"
+const PALE := "b4c6c4"
+const TEAL := "296374"
+const YELLOW := "f5af24"
+const BLACK := "21282a"
+const WINDOW := "d4eff5"
+const LAMP := "fff6dc"
+const RAIL := "858b8e"
+const FLOOR := "floor"
+const CRANE := "crane"
+const MASK := "shadow_mask"
+
+var _windows := ShaderMaterial.new()
+var _bulbs := StandardMaterial3D.new()
+var _sun := DirectionalLight3D.new()
+var _fill := DirectionalLight3D.new()
+var _lamps := Node3D.new()
+var _env := Environment.new()
+var _hour := -1
+
+var floor_paint := ShaderMaterial.new()
+var _batches := {}
+
+func build() -> void:
+	name = "InspectionHall"
+	floor_paint.shader = preload("res://src/ui/garage_floor.gdshader")
+	floor_paint.set_shader_parameter("bay_spacing", SPACING)
+	floor_paint.set_shader_parameter("epoxy", preload("res://assets/textures/normals/ground_mid_nor_gl.png"))
+	floor_paint.set_shader_parameter("concrete", preload("res://assets/textures/concrete/concrete_normal.png"))
+	floor_paint.set_shader_parameter("slab", preload("res://assets/textures/concrete/concrete_albedo.png"))
+	_windows.shader = preload("res://src/ui/garage_glass.gdshader")
+	# 轨顶 y=0；沿三条轨道为地沟预留开口。
+	for side in [-1, 1]:
+		_box(FLOOR, side * SPACING * 0.5, -0.28, 0, SPACING - 1.2, 0.24, 84)
+		_box(FLOOR, side * 20.8, -0.28, 0, 4.4, 0.24, 84)
+	for i in [-1, 0, 1]:
+		_track(i * SPACING)
+		_end_door(i * SPACING, -1, i + 2)
+		_end_door(i * SPACING, 1, 2 - i)
+	for side in [-1, 1]:
+		_wall(side)
+		_box(STEEL, 0, 7, side * 42, 46, 15, 0.3)
+		_box(PALE, 0, 5, side * 41.8, 46, 10, 0.2)
+		_box(TEAL, 0, 0.9, side * 41.6, 46, 2.1, 0.25)
+	for z in range(-42, 43, 6):
+		_truss(z)
+	for x in range(-22, 23, 2):
+		_box(STEEL, x, 13.95, 0, 0.12, 0.24, 84)
+	_box(GIRDER, 0, 14.4, 0, 46, 0.32, 84)
+	for x in [-17, -6, 6, 17]:
+		_box(WINDOW, x, 14.15, 0, 3.2, 0.1, 84)
+	for z in [-24, 9, 30]:
+		_crane(z)
+	_flush()
+	_hanging_lamps()
+	_lighting()
+
+func _track(x: float) -> void:
+	# 沿轨面连续铺设沟口、槽钢、轨腰和反光踏面。
+	_box("0f1a20", x, -1.52, 0, 1.2, 0.12, 84)
+	for side in [-1, 1]:
+		var rx: float = x + side * 0.754
+		_box(DARK, rx, -0.81, 0, 0.36, 1.44, 84)
+		_box(STEEL, rx, -0.081, 0, 0.045, 0.126, 84)
+		_box(RAIL, rx, -0.018, 0, 0.074, 0.036, 84)
+		_box(ZINC, x + side * 0.96, -0.093, 0, 0.06, 0.044, 84)
+		for z in range(-41, 42):
+			_box(GIRDER, rx, -0.08, z, 0.31, 0.045, 0.17)
+		for z in range(-38, 40, 4):
+			_box(LAMP, x + side * 0.56, -0.36, z, 0.045, 0.07, 1.55)
+
+func _end_door(x: float, side: int, index: int) -> void:
+	var z := side * 41.4
+	_box(DARK, x, 3.3, z, 6.6, 7.0, 0.42)
+	_box(TEAL, x, 3.2, z - side * 0.24, 6.0, 6.6, 0.2)
+	for row in 17:
+		_box(STEEL, x, row * 0.39, z - side * 0.36, 6, 0.038, 0.05)
+	for i in range(-2, 3):
+		_box(WINDOW, x + i * 1.1, 3.4, z - side * 0.4, 0.94, 0.65, 0.08)
+	_box(DARK, x, 7.45, z, 6.4, 1.15, 0.33)
+	var sign := Label3D.new()
+	sign.text = "%02d   检  修  工  位" % index
+	sign.font_size = 60
+	sign.pixel_size = 0.0105
+	sign.outline_size = 0
+	sign.shaded = false
+	sign.position = Vector3(x, 7.45, z - side * 0.25)
+	sign.rotation.y = PI if side > 0 else 0.0
+	add_child(sign)
+
+func _wall(side: int) -> void:
+	var x := 22.5 * side
+	_box(ZINC, x, 7, 0, 0.4, 15, 84)
+	_box(PALE, x - side * 0.27, 2.85, 0, 0.18, 6, 84)
+	_box(TEAL, x - side * 0.38, 0.85, 0, 0.12, 2.05, 84)
+	# 只有窗洞透光；独立投影几何和不透明的室外亮窗分开。
+	for band in [[1.34, 2.74], [7.24, 4.22], [13.1, 2.7]]:
+		_box(MASK, x, band[0], 0, 0.1, band[1], 84)
+	for z in range(-42, 43, 6):
+		_box(MASK, x, 7, z, 0.1, 15, 1.0)
+		_box(STEEL, x - side * 0.6, 7, z, 0.64, 14, 0.27)
+		for s in [-1, 1]:
+			_box(DARK, x - side * 0.6, 7, z + s * 0.16, 0.7, 14, 0.06)
+		_box(YELLOW, x - side * 0.68, 0.72, z, 0.87, 1.8, 0.62)
+		for y in [0.26, 0.94]:
+			_box(BLACK, x - side * 0.68, y, z, 0.9, 0.29, 0.66)
+		if z == 42:
+			continue
+		for y in [3.92, 10.56]:
+			_box(DARK, x - side * 0.46, y, z + 3, 0.16, 2.64, 5.36)
+			_box(MASK, x, y, z + 3, 0.1, 0.12, 5.36)
+			for bar in 4:
+				_box(MASK, x, y, z + 1.485 + bar * 1.01, 0.1, 2.65, 0.105)
+			for i in 5:
+				for j in 2:
+					_box(WINDOW, x - side * 0.56, y + (j-0.5)*1.21, z + 0.98 + i*1.01, 0.08, 1.13, 0.94)
+		# 沿墙的电控箱、通风栅及红色消防管。
+		_box(GIRDER, x - side, 0.84, z + 1.24, 1.2, 2, 1.26)
+		_box(ZINC, x - side * 1.64, 0.85, z + 1.24, 0.08, 1.84, 1.11)
+		for k in 5:
+			_box(STEEL, x - side * 1.7, 1.21 + k * 0.08, z + 1.24, 0.04, 0.03, 0.8)
+	for y in [5.9, 6.25, 6.6]:
+		_box("974d38" if y == 6.6 else STEEL, x - side, y, 0, 0.14, 0.13, 84)
+	_box(YELLOW, x - side * 1.25, 8.0, 0, 0.66, 0.75, 84)
+	for y in [7.59, 8.41]:
+		_box(STEEL, x - side * 1.25, y, 0, 0.85, 0.1, 84)
+
+func _truss(z: float) -> void:
+	for y in [12.15, 13.8]:
+		_box(STEEL, 0, y, z, 44.4, 0.21, 0.24)
+	for i in 22:
+		_box(GIRDER, -21 + i * 2, 13.0, z, 2.57, 0.13, 0.14, 0.69 if i % 2 else -0.69)
+
+func _hanging_lamps() -> void:
+	# 吊杆竖直，灯头和光轴绕吊点同向偏转。最低处仍高过桥吊护栏。
+	_lamps.name = "WorkLights"
+	add_child(_lamps)
+	var enamel := StandardMaterial3D.new()
+	enamel.albedo_color = Color("41545a")
+	enamel.metallic = 0.45
+	enamel.roughness = 0.48
+	enamel.normal_enabled = true
+	enamel.normal_texture = preload("res://assets/textures/normals/concrete_nor_gl.png")
+	enamel.normal_scale = 0.19
+	var rim := StandardMaterial3D.new()
+	rim.albedo_color = Color("adbac0")
+	const PIVOT_Y := 11.61
+	var mounts: Array[Transform3D] = []
+	for x in [-15, -5, 5, 15]:
+		var tilt := deg_to_rad(-23.0 if abs(x) == 5 else 18.0) * signi(x)
+		for z in range(-36, 37, 6):
+			var mount := Transform3D(Basis(Vector3.BACK, tilt), Vector3(x, PIVOT_Y, z))
+			mounts.append(mount)
+			# 中间工位每盏独立投光，侧线合并照明区；只让主车附近两盏投射阴影。
+			if abs(x) == 5 or z % 12 == 0:
+				var light := SpotLight3D.new()
+				_lamps.add_child(light)
+				light.transform = mount * Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3.DOWN * 0.62)
+				light.spot_range = 19.0
+				light.spot_angle = 35.0 if abs(x) == 5 else 39.0
+				light.spot_angle_attenuation = 1.3
+				light.spot_attenuation = 0.70
+				light.light_color = Color("fff0d6")
+				light.light_energy = 6.0
+				light.light_volumetric_fog_energy = 7.0
+				light.shadow_enabled = abs(x) == 5 and z == 0
+	for part in [[0.033, 0.033, 0.48, 11.82, enamel], [0.155, 0.155, 0.25, 11.52, enamel],
+			[0.175, 0.48, 0.30, 11.26, enamel], [0.50, 0.50, 0.072, 11.09, rim],
+			[0.46, 0.43, 0.065, 11.05, _bulbs]]:
+		var shape := CylinderMesh.new()
+		shape.top_radius = part[0]
+		shape.bottom_radius = part[1]
+		shape.height = part[2]
+		shape.radial_segments = 24
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = shape
+		batch.instance_count = mounts.size()
+		for i in mounts.size():
+			var mount := mounts[i]
+			if part[3] > PIVOT_Y:
+				mount.basis = Basis.IDENTITY
+			batch.set_instance_transform(i, mount.translated_local(Vector3.UP * (float(part[3]) - PIVOT_Y)))
+		var fixture := MultiMeshInstance3D.new()
+		fixture.multimesh = batch
+		fixture.material_override = part[4]
+		add_child(fixture)
+
+func _crane(z: float) -> void:
+	for dz in [-1.05, 1.05]:
+		_box(CRANE, 0, 9.16, z + dz, 43, 0.93, 0.48)
+		for y in [8.65, 9.66, 10.4]:
+			_box(YELLOW, 0, y, z + dz, 43, 0.085, 0.62 if y < 10.0 else 0.07)
+		for x in range(-21, 22, 2):
+			_box(YELLOW, x, 10, z + dz, 0.065, 0.85, 0.065)
+	var tx := 13.4 if z > 0.0 else -12.4
+	_box(STEEL, tx, 10.05, z, 3.5, 0.82, 3.1)
+	_box(YELLOW, tx, 10.55, z, 3.0, 0.4, 2.55)
+	for dx in [-0.36, 0.36]:
+		_box(BLACK, tx + dx, 8.44, z, 0.052, 3.05, 0.052)
+	_box(YELLOW, tx, 6.95, z, 1.04, 0.6, 0.55)
+
+func _box(key: String, x: float, y: float, z: float, w: float, h: float, d: float, tilt := 0.0) -> void:
+	if not _batches.has(key):
+		_batches[key] = []
+	var basis := Basis(Vector3.BACK, tilt) * Basis.from_scale(Vector3(w, h, d))
+	_batches[key].append(Transform3D(basis, Vector3(x, y, z)))
+
+func _flush() -> void:
+	for key: String in _batches:
+		var batch: Array = _batches[key]
+		var node := MultiMeshInstance3D.new()
+		var mesh := MultiMesh.new()
+		mesh.transform_format = MultiMesh.TRANSFORM_3D
+		mesh.mesh = BoxMesh.new()
+		mesh.instance_count = batch.size()
+		for i in batch.size():
+			mesh.set_instance_transform(i, batch[i])
+		node.multimesh = mesh
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if key == MASK:
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		elif key == FLOOR:
+			node.material_override = floor_paint
+		elif key == WINDOW:
+			node.material_override = _windows
+		elif key == LAMP:
+			node.material_override = _bulbs
+		elif key == RAIL:
+			var steel := StandardMaterial3D.new()
+			steel.albedo_color = Color(key)
+			steel.roughness = 0.32
+			steel.metallic = 0.62
+			steel.normal_enabled = true
+			steel.normal_texture = preload("res://assets/textures/normals/ground_mid_nor_gl.png")
+			steel.normal_scale = 0.13
+			steel.uv1_scale = Vector3(0.6, 4.0, 72.0)
+			steel.uv1_world_triplanar = true
+			steel.uv1_triplanar = true
+			node.material_override = steel
+		else:
+			if key == CRANE:
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var mat := ShaderMaterial.new()
+			mat.shader = preload("res://src/ui/garage_steel.gdshader")
+			mat.set_shader_parameter("paint", Color(YELLOW if key == CRANE else key))
+			mat.set_shader_parameter("crane", key == CRANE)
+			mat.set_shader_parameter("masonry", key in [PALE, TEAL])
+			mat.set_shader_parameter("relief", preload("res://assets/textures/normals/concrete_rough_nor_gl.png") if key in [PALE, TEAL] else preload("res://assets/textures/normals/concrete_nor_gl.png"))
+			node.material_override = mat
+		add_child(node)
+	_batches.clear()
+
+func _lighting() -> void:
+	var world := WorldEnvironment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color("b6d2da")
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color("dbeaf5")
+	_env.tonemap_exposure = 0.86
+	_env.tonemap_white = 3.1
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.adjustment_enabled = true
+	_env.adjustment_contrast = 1.10
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		# 只在库内做短距体积散射；按需重绘不能依赖上一帧的雾历史。
+		_env.volumetric_fog_enabled = true
+		_env.volumetric_fog_length = 64.0
+		_env.volumetric_fog_detail_spread = 1.1
+		_env.volumetric_fog_temporal_reprojection_enabled = false
+		_env.volumetric_fog_anisotropy = 0.32
+		_env.volumetric_fog_albedo = Color("c0d1d9")
+		_env.volumetric_fog_ambient_inject = 0.055
+		_env.ssao_enabled = true
+		_env.ssao_radius = 1.35
+		_env.ssao_intensity = 2.8
+		_env.ssr_enabled = true
+		_env.ssr_max_steps = 40
+		_env.glow_enabled = true
+		_env.glow_intensity = 0.48
+		# 梁下与高窗一带的浮尘比轨面浓，近车不罩一层灰。
+		var dust := FogVolume.new()
+		dust.size = Vector3(44, 7.6, 81)
+		dust.position.y = 9.4
+		var haze := FogMaterial.new()
+		haze.density = 0.014
+		haze.albedo = Color("d1dadf")
+		haze.edge_fade = 0.35
+		dust.material = haze
+		add_child(dust)
+	world.environment = _env
+	add_child(world)
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_max_distance = 70.0
+	_sun.directional_shadow_pancake_size = 50.0
+	_sun.light_angular_distance = 0.35
+	_sun.light_volumetric_fog_energy = 2.0
+	add_child(_sun)
+	_fill.rotation_degrees = Vector3(-38, -46, 0)
+	_fill.light_color = Color("c2e9ff")
+	_fill.light_volumetric_fog_energy = 0.0
+	add_child(_fill)
+	_bulbs.albedo_color = Color("cbcebf")
+	_bulbs.emission = Color(LAMP)
+
+# 使用电脑本地时间，避免模拟时钟或天气预设改变检修库。
+func set_hour(hour: int) -> bool:
+	if _hour == hour:
+		return false
+	_hour = hour
+	var day := hour >= 6 and hour < 18
+	var noon := sin((hour - 6) * PI / 12.0)
+	_sun.visible = day
+	_sun.rotation_degrees = Vector3(-13.0 - noon * 11.0, -90.0 + (hour - 12) * 4.5, 0.0)
+	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), clampf(noon, 0, 1))
+	_sun.light_energy = 1.7 + noon * 1.4
+	_fill.light_energy = 0.27 if day else 0.17
+	_env.ambient_light_energy = 0.26 if day else 0.14
+	_env.volumetric_fog_density = 0.0038 if day else 0.0048
+	_windows.set_shader_parameter("day", day)
+	_lamps.visible = not day
+	_bulbs.emission_enabled = not day
+	_bulbs.emission_energy_multiplier = 5.6 if not day else 0.0
+	return true

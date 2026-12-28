@@ -72,7 +72,7 @@ func _drain() -> void:
 		rendered.emit(key)
 	_busy = false
 
-func _body(v: VehicleSpec) -> Node3D:
+static func _body(v: VehicleSpec) -> Node3D:
 	var path := v.model_path
 	if path.is_empty():
 		var factory := TrailerVisual.new()
@@ -90,7 +90,7 @@ func _body(v: VehicleSpec) -> Node3D:
 	return null
 
 # 只复制网格，避免激活车辆脚本、相机和声源。
-func _collect(n: Node, parent: Transform3D, stage: Node3D, boxes: Array[AABB], ss1: bool, bogie := false) -> void:
+static func _collect(n: Node, parent: Transform3D, stage: Node3D, boxes: Array[AABB], ss1: bool, bogie := false) -> void:
 	var xf := parent
 	bogie = bogie or (ss1 and String(n.name).begins_with("bogey_"))
 	if n is Node3D:
@@ -117,23 +117,48 @@ func _collect(n: Node, parent: Transform3D, stage: Node3D, boxes: Array[AABB], s
 	for c in n.get_children():
 		_collect(c, xf, stage, boxes, ss1, bogie)
 
-func _render(v: VehicleSpec) -> Image:
-	var body := _body(v)
-	if body == null:
-		return null
-	var stage := Node3D.new()
+# 侧视图和检修库共用网格副本。SS1 在检修库用行车时的部件剔除、轮缘定位和灯罩。
+static func build_meshes(v: VehicleSpec, stage: Node3D, garage := false) -> AABB:
+	var ss1 := v.model_path == TrainNode.LOCO_SCENE_PATH
 	var boxes: Array[AABB] = []
-	_collect(body, Transform3D.IDENTITY, stage, boxes, v.model_path == TrainNode.LOCO_SCENE_PATH)
-	body.free()
+	if garage and ss1:
+		var train := TrainNode.new()
+		train.sim = TrainSim.new(Consist.new().add(v))
+		train._load_model()
+		train._add_lights()
+		if train.model_loaded:
+			_collect(train.model_root, Transform3D.IDENTITY, stage, boxes, true)
+		train.free()
+	else:
+		var body := _body(v)
+		if body == null:
+			return AABB()
+		_collect(body, Transform3D.IDENTITY, stage, boxes, ss1)
+		body.free()
 	if boxes.is_empty():
-		stage.free()
-		return null
+		return AABB()
 	var bounds := boxes[0]
 	for box in boxes:
 		bounds = bounds.merge(box)
 	if bounds.size.x > bounds.size.z:
 		stage.rotation.y = PI * 0.5
 		bounds = stage.transform * bounds
+	if not garage:
+		return bounds
+	if not ss1 and not v.model_path.is_empty() and bounds.size.z > 0.0:
+		var scale := v.length_m / bounds.size.z
+		stage.scale *= scale
+		bounds = Transform3D.IDENTITY.scaled(Vector3.ONE * scale) * bounds
+	stage.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
+	bounds.position += stage.position
+	return bounds
+
+func _render(v: VehicleSpec) -> Image:
+	var stage := Node3D.new()
+	var bounds := build_meshes(v, stage)
+	if not bounds.has_surface():
+		stage.free()
+		return null
 	var vp := SubViewport.new()
 	vp.own_world_3d = true
 	vp.transparent_bg = true
