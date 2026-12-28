@@ -1,0 +1,13 @@
+{
+  "id": "0398471592",
+  "name": "沿线野生灌丛",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "category": "植被与树林",
+  "description": "三种未定名阔叶灌丛低面数变体；沿轨成片疏密交错生成，不遮挡轨道、路口和房屋。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true,
+  "tags": ["野生灌丛", "轨旁植被", "低面数", "程序化生成"]
+}

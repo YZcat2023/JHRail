@@ -212,6 +212,10 @@ func _fingerprint() -> String:
 		var e: Dictionary = catalog[id]
 		if not _prop_allowed_in_region(e):
 			continue
+		# Track-edge scrub has its own deterministic strip below. Keeping it out of
+		# the woodland fingerprint preserves the existing tree/house scatter seed.
+		if bool(e.get("trackside_scrub", false)):
+			continue
 		s += "%s:%.2f:%s;%s:%s;" % [String(id), float(e["weight"]), String(e["category"]), str(e["scale"]), "1" if e.has("_mesh_far") else "0"]
 	return s.sha256_text()
 
@@ -330,7 +334,11 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var nb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scn, scn, scn))
 			_add_item(item_map, tg, Transform3D(nb, tp))
 	# 4) 随机树丛：簇中心随机 + 簇内正态随机偏移 → 自然聚散
-	var tree_ids := _ids_in_category("tree")
+	var all_tree_ids := _ids_in_category("tree")
+	var scrub_ids: Array = all_tree_ids.filter(func(id: String) -> bool:
+		return bool(catalog[id].get("trackside_scrub", false)))
+	var tree_ids: Array = all_tree_ids.filter(func(id: String) -> bool:
+		return not bool(catalog[id].get("trackside_scrub", false)))
 	if not tree_ids.is_empty():
 		# 环线首尾在同一机位，按树的实际平面位置筛选。替换及新增落叶不消耗布局随机流。
 		var start := track.point_at(0.0, 0.0, 0.0)
@@ -421,6 +429,46 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			_add_item(item_map, st, sxf)
 			if _is_deciduous(st):
 				_add_litter_around(litter_xf, litter_custom, local_rng if replaced else rng, sxf, field, st)
+	# Wild, unnamed trackside scrub: short broken belts beyond the running line,
+	# generated from a separate RNG so adding shrubs never reshuffles the woodland.
+	if not scrub_ids.is_empty():
+		var scrub_rng := RandomNumberGenerator.new()
+		scrub_rng.seed = hash([base_seed, ci, "trackside_scrub"])
+		var scrub_clusters := int(round(scrub_rng.randf_range(9.0, 13.0) * clampf(density, 0.0, 1.6) * tree_density_scale))
+		for _cluster_index in scrub_clusters:
+			var cluster_s := s0 + scrub_rng.randf() * chunk_len
+			var side := -1.0 if scrub_rng.randf() < 0.5 else 1.0
+			var spread := scrub_rng.randf_range(8.0, 15.0)
+			var inner_edge := track.line_offset(cluster_s) + scrub_rng.randf_range(3.0, 9.5)
+			var population := scrub_rng.randi_range(11, 17)
+			for _plant_index in population:
+				var plant_s := s0 + fposmod(cluster_s - s0 + scrub_rng.randfn(0.0, spread * 0.66), chunk_len)
+				var lateral := track.line_offset(plant_s) + maxf(3.2, inner_edge - track.line_offset(cluster_s) + scrub_rng.randfn(0.0, spread * 0.32))
+				if lateral > MAX_LATERAL - 4.0:
+					continue
+				var shrub_pos := track.point_at(plant_s, side * lateral, 0.0)
+				if field.slope_at(shrub_pos.x, shrub_pos.z) > 0.70 or field.is_cut_face(shrub_pos.x, shrub_pos.z):
+					continue
+				if field.is_in_tunnel_sector(shrub_pos.x, shrub_pos.z, 8.0, MAX_LATERAL) or _in_keep_clear(shrub_pos.x, shrub_pos.z):
+					continue
+				var shrub_xz := Vector2(shrub_pos.x, shrub_pos.z)
+				var house_blocked := false
+				for house_xz in houses:
+					if (house_xz as Vector2).distance_to(shrub_xz) < 11.0:
+						house_blocked = true
+						break
+				if house_blocked:
+					continue
+				shrub_pos.y = field.height_at(shrub_pos.x, shrub_pos.z) - 0.04
+				var shrub_id := _weighted_pick(scrub_rng, scrub_ids)
+				if shrub_id == "":
+					continue
+				var shrub_scale := _rand_scale(scrub_rng, shrub_id)
+				var shrub_basis := Basis(Vector3.UP, scrub_rng.randf() * TAU).scaled(Vector3.ONE * shrub_scale)
+				var shrub_xf := Transform3D(shrub_basis, shrub_pos)
+				_add_item(item_map, shrub_id, shrub_xf)
+				if _is_deciduous(shrub_id):
+					_add_litter_around(litter_xf, litter_custom, scrub_rng, shrub_xf, field, shrub_id)
 	if not track.curve.closed and ci == 19:
 		_ridge_grove(item_map)
 	# 登记建筑地基：建筑坐在整平的地基上（占地包围圆 + 平滑过渡），避免坡地上悬空/穿地。
