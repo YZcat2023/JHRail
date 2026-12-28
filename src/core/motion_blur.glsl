@@ -17,6 +17,7 @@ layout(push_constant, std430) uniform Params {
 	float tau;
 	float history_valid;
 	float padding;
+	vec4 previous_w;
 } params;
 
 layout(set = 0, binding = 0) uniform sampler2D velocity;
@@ -91,6 +92,12 @@ void main() {
 		return;
 	}
 	float z = texelFetch(depth, p, 0).r;
+	vec2 pos = vec2(p) + 0.5;
+	// Camera3D 投影用 Y 向上、Z ∈ [-1,1]；深度纹理为 reverse Z。
+	// 后视贴地时，地面可能已跨过上帧镜头。负 w 的透视除法把矢量反向了。
+	// 只修正单向暂留；对称快门不分正反，跟车的静止像素已在上面退出。
+	vec2 ndc = (pos / params.size - 0.5) * vec2(2.0, -2.0);
+	if (dot(params.previous_w, vec4(ndc, 1.0 - 2.0 * z, 1.0)) < 0.0) v = -v;
 	// 用指数衰减的积分补齐两帧之间的运动，而不是叠加两幅相隔数十像素的清晰轮廓。
 	// 相机前进时矢量自然沿消失点向外展开；横看时主要沿钢轨方向。
 	vec2 axis = v / distance_px;
@@ -100,7 +107,6 @@ void main() {
 	float step_px = span / float(count);
 	float decay = exp(-step_px / sweep);
 	float softness = smoothstep(1.0, 10.0, sweep) * min(1.25, params.size.y * 0.0025);
-	vec2 pos = vec2(p) + 0.5;
 	float w = 1.0;
 	float weight = 0.0;
 	vec3 sum = vec3(0.0);

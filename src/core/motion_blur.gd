@@ -19,6 +19,7 @@ var _last_camera := 0
 var _half_frames := 0.0
 var _dt := 0.0
 var _tau := 0.0
+var _previous_w := Vector4(0, 0, 0, 1)
 var _history_frames: Dictionary[int, int] = {}
 var _rd: RenderingDevice
 var _shaders: Array[RID] = []
@@ -41,14 +42,19 @@ func advance(cam: Camera3D, mode: int, dt: float) -> void:
 			or absf(cam.fov - _last_fov) > 5.0 or dt <= 0.0 or dt > 0.1 \
 			or pose.origin.distance_to(_last_pose.origin) > maxf(3.0, dt * 150.0) \
 			or pose.basis.z.dot(_last_pose.basis.z) < 0.94
+	var previous_w := Vector4(0, 0, 0, 1)
+	if not cut and persistence_ms > 0 and cam.projection != Camera3D.PROJECTION_ORTHOGONAL:
+		# 本帧裁剪坐标 → 上帧相机空间。透视投影的 w 是 -Z，只传这一行。
+		var prev := Projection(_last_pose.inverse() * pose) * cam.get_camera_projection().inverse()
+		previous_w = -Vector4(prev.x.z, prev.y.z, prev.z.z, prev.w.z)
 	_last_camera = cam.get_instance_id()
 	_last_mode = mode
 	_last_pose = pose
 	_last_fov = cam.fov
 	var half_frames := 0.0 if cut or shutter_hz <= 0 else 0.5 / (dt * shutter_hz)
-	RenderingServer.call_on_render_thread(_set_exposure.bind(half_frames, dt, persistence_ms * 0.001))
+	RenderingServer.call_on_render_thread(_set_exposure.bind(half_frames, dt, persistence_ms * 0.001, previous_w))
 
-func _set_exposure(value: float, dt: float, tau: float) -> void:
+func _set_exposure(value: float, dt: float, tau: float, previous_w: Vector4) -> void:
 	# half_frames × dt 为快门时间的一半。帧率抖动时继续积分，真正换快门才重置。
 	if value <= 0.0 or tau != _tau or not is_equal_approx(value * dt, _half_frames * _dt):
 		for id in _history_frames:
@@ -56,6 +62,7 @@ func _set_exposure(value: float, dt: float, tau: float) -> void:
 	_half_frames = value
 	_dt = dt
 	_tau = tau
+	_previous_w = previous_w
 
 func _prepare() -> void:
 	_rd = RenderingServer.get_rendering_device()
@@ -135,7 +142,8 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	_history_frames[viewport_id] = frame if _tau > 0.0 else -2
 	var radius := minf(float(TILE), size.x * 0.025)
 	var params := PackedFloat32Array([size.x, size.y, _half_frames, radius,
-			_dt, _tau, 1.0 if valid else 0.0, 0.0]).to_byte_array()
+			_dt, _tau, 1.0 if valid else 0.0, 0.0,
+			_previous_w.x, _previous_w.y, _previous_w.z, _previous_w.w]).to_byte_array()
 	for view in views:
 		var scene := buffers.get_color_layer(view)
 		var color := _texture(2, scene)

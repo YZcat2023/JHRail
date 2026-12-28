@@ -215,6 +215,27 @@ func _test_near_ground() -> void:
 	await _frame(0.0, true, 2, 1.0 / 30.0)
 	_check_light("stationary ground detail", _row_contrast(_image(), 320), 0.84, 0.04)
 
+	# 贴地向车尾看，上一帧的镜头平面穿过地面。用连续的亮度坡道测跨线跳变，
+	# 而非只测锐度：反向的暂留一样会糊，却会把另一侧的颜色拖过来。
+	mat.shader.code = """shader_type spatial;
+	render_mode unshaded, world_vertex_coords;
+	varying float z;
+	void vertex() { z = VERTEX.z; }
+	void fragment() { ALBEDO = vec3(clamp(-1.25 * z - 0.55, 0.0, 1.0)); }"""
+	for height in [0.24, 0.32]:
+		cam.position.y = height
+		var crossing := roundi(180.0 + 180.0 * height / (tan(deg_to_rad(cam.fov * 0.5)) * step))
+		for ms in [0, 12, 22]:
+			blur.persistence_ms = ms
+			for i in range(3, -1, -1):
+				cam.position.z = -i * step
+				await _frame(0.0, true, 3, 1.0 / 30.0)
+			var img := _image()
+			var jump := 0.0
+			for y in range(crossing - 6, crossing + 6):
+				jump = maxf(jump, absf(img.get_pixel(320, y).r - img.get_pixel(320, y + 1).r))
+			_check_light("rear ground %d ms row %d" % [ms, crossing], jump, 0.0, 0.025)
+
 func _row_contrast(img: Image, y: int) -> float:
 	var lo := 1.0
 	var hi := 0.0
