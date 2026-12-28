@@ -116,4 +116,4 @@ func _draw_sidebar() -> void:
 		draw_rect(box, Color(ink, 0.28), true)
 		draw_rect(box, Color(brass, 0.26), false, 1.0)
 		draw_string(f, Vector2(box.position.x + 10.0, box.position.y + 18.0), "CONTROL DESK / 2000", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(enamel, 0.42))
-		draw_string(f, Vector2(box.position.x + 10.0, box.position.y + 35.0), "中国干线电力 · 检验牌 NO. 0809", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(brass, 0.46))
+		draw_string(f, Vector2(box.position.x + 10.0, box.position.y + 35.0), "中国干线电力 · 检验牌 NO. " + JHCatalog.vehicle_number(), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(brass, 0.46))

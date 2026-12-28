@@ -41,12 +41,17 @@ const ROUTES := [
 	},
 ]
 
+## 机车全名统一写作「韶山一型电力机车 SS1 1101」：中文车型名 + 型号 + 空格 + 四位车号，
+## 不用连字符，也不用阿拉伯数字型别（2026-12-28 用户命名规范）。
+const LOCO_NAME := "韶山一型电力机车"
+const LOCO_MODEL := "SS1"
+
 static var VEHICLE := {
 	"id": "ss1_0809",
-	"code": "SS1-0809",
-	"name": "韶山1型电力机车",
+	"code": "SS1 0809",
+	"name": "韶山一型电力机车",
 	"era": "千禧干线 · 电力机车",
-	"summary": "本作垂直切片使用韶山1型 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，模型来自项目内 GLB 资源。",
+	"summary": "本作垂直切片使用韶山一型电力机车 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，模型来自项目内 GLB 资源。",
 	"file": "res://assets/models/ss1/ss1_r24.glb",
 	"specs": [
 		{"label": "整备质量", "value": "138", "unit": "t"},
@@ -63,8 +68,31 @@ static func _static_init() -> void:
 	rng.randomize()
 	var num := "%04d" % rng.randi_range(1, 3999)
 	VEHICLE["number"] = num
-	VEHICLE["code"] = "SS1-" + num
+	VEHICLE["code"] = LOCO_MODEL + " " + num
+	VEHICLE["label"] = "%s %s" % [LOCO_NAME, VEHICLE["code"]]
 	VEHICLE["summary"] = String(VEHICLE["summary"]).replace("0809 号车体", num + " 号车体")
+
+## 机车全名与车号：界面文案一律从这里取，不在别处拼字符串。
+static func vehicle_name() -> String:
+	return String(VEHICLE.get("name", LOCO_NAME))
+
+static func vehicle_number() -> String:
+	return String(VEHICLE.get("number", "0000"))
+
+static func vehicle_code() -> String:
+	return String(VEHICLE.get("code", LOCO_MODEL + " 0000"))
+
+## 韶山一型电力机车的完整全名，例如「韶山一型电力机车 SS1 1101」。
+static func vehicle_label() -> String:
+	return "%s %s" % [vehicle_name(), vehicle_code()]
+
+## 传 VehicleSpec：韶山一型用统一全名，其余车辆照旧用自己的显示名。
+static func vehicle_label_for(spec) -> String:
+	if spec == null:
+		return ""
+	if String(spec.id) == String(VEHICLE.get("id", "")):
+		return vehicle_label()
+	return String(spec.display_name)
 
 const CAMERA_MODES := [
 	{"id": 0, "name": "追尾视角", "hint": "全车与线路"},

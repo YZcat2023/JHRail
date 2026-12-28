@@ -1,6 +1,6 @@
 class_name JHRailLocoGlyph
 extends Control
-## 韶山1型 0809 号机车写实工程侧视图：
+## 韶山一型电力机车 0809 号机车写实工程侧视图：
 ## 蓝晒图纸底、细网格、车体板缝/百叶窗/司机室窗、受电弓、三轴转向架与轮对、接触网与尺寸线。
 
 var theme_ref: JHRailMillenniumTheme
@@ -103,7 +103,7 @@ func _draw() -> void:
 	var f_title := int(clampf(round(10.0 * _sc), 8.0, 13.0))
 	var f_small := int(clampf(round(8.0 * _sc), 7.0, 11.0))
 	var f_tiny := int(clampf(round(7.0 * _sc), 6.0, 10.0))
-	draw_string(f, _pt(10.0, 12.0), String(JHCatalog.VEHICLE.get("code", "SS1-0809")), HORIZONTAL_ALIGNMENT_LEFT, -1, f_title, theme_ref.with_alpha("enamel", 0.88))
+	draw_string(f, _pt(10.0, 12.0), JHCatalog.vehicle_code(), HORIZONTAL_ALIGNMENT_LEFT, -1, f_title, theme_ref.with_alpha("enamel", 0.88))
 	draw_string(f, _pt(10.0, 22.0), "SIDE ELEVATION / 1:50", HORIZONTAL_ALIGNMENT_LEFT, -1, f_tiny, theme_ref.with_alpha("enamel", 0.55))
 	var top_txt := "ENG. DWG. 2000 / 25 kV"
 	var top_w := f.get_string_size(top_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, f_tiny).x
@@ -210,7 +210,7 @@ func _draw() -> void:
 		_line(hx, 61.0, hx, 109.0, theme_ref.with_alpha("enamel", 0.46), 0.9)
 	# 铭牌
 	_box(135.0, 88.0, 38.0, 12.0, ink, brass, 0.9)
-	var num_txt := String(JHCatalog.VEHICLE.get("code", "SS1-0809"))
+	var num_txt := JHCatalog.vehicle_code()
 	var num_w := f.get_string_size(num_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, f_small).x
 	draw_string(f, _pt(154.0 - num_w / (2.0 * _sc), 97.2), num_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, f_small, brass)
 	# 端部车灯、缓冲器与车钩

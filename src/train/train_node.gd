@@ -1,6 +1,6 @@
 class_name TrainNode
 extends Node3D
-## 列车视觉节点：第一辆可动车辆加载 HST 导出的韶山1型 GLB（自动适配长度/朝向/落地），
+## 列车视觉节点：第一辆可动车辆加载 HST 导出的韶山一型电力机车 GLB（自动适配长度/朝向/落地），
 ## 拖车与后续可动车辆交给 TrailerVisual 沿同一条 TrackPath 跟随；附带前照灯。
 
 const LOCO_SCENE_PATH := "res://assets/models/ss1/ss1_r24.glb"
@@ -1334,7 +1334,7 @@ func sync_to_track(s_override: float = NAN) -> void:
 		_aim_ss1_lights()
 	if track == null or sim == null:
 		return
-	# self 的原点始终是第一辆可动车辆（韶山1型机车）的中心。
+	# self 的原点始终是第一辆可动车辆（韶山一型电力机车）的中心。
 	var s := float(sim.s) if is_nan(s_override) else s_override
 	_render_s = s
 	global_transform = track.sample_transform(s)

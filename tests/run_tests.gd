@@ -713,7 +713,7 @@ func _test_slope_protection() -> void:
 	ok(gf_src.contains("slope_mask") and gf_src.contains("is_cut_face"), "草地密度与压短遮罩由切坡面自动生成")
 
 func _test_train() -> void:
-	print("\n[train] 车辆分类与韶山1型动力学")
+	print("\n[train] 车辆分类与韶山一型电力机车动力学")
 	var mixed := Consist.by_preset("passenger")
 	ok(mixed.train_number == "559" and mixed.train_number_label() == "559次", "每个编组带车次属性，默认驾驶编组为 559次")
 	var named_consist := Consist.by_preset("passenger", "K17")
@@ -811,7 +811,8 @@ func _test_vehicle_plugins() -> void:
 	var base := VehicleRegistry.build("ss1_base")
 	var v := VehicleRegistry.build("ss1_0809")
 	ok(base is PoweredVehicle and v is PoweredVehicle and base.display_name != "" and v.display_name != "", "SS1 基型与变体都是可显示、可实例化的可动车辆")
-	ok(v.model_name == "SS1" and v.variant_of == "ss1_base" and v.display_name.contains("SS1-0809"), "SS1 为型号名，ss1_0809 继承 base 并保留自己的显示名")
+	ok(v.model_name == "SS1" and v.variant_of == "ss1_base" and v.display_name.contains("SS1 0809"), "SS1 为型号名，ss1_0809 继承 base 并保留自己的显示名")
+	ok(JHCatalog.vehicle_label().begins_with("韶山一型电力机车 SS1 ") and not JHCatalog.vehicle_label().contains("-") and JHCatalog.vehicle_number().length() == 4, "机车全名按「韶山一型电力机车 SS1 车号」书写：空格分隔、无连字符、四位车号")
 	ok(v.bogey_specified and v.bogey_nodes.size() == 2 and v.bogey_nodes[0] == "bogey_A" and v.bogey_nodes[1] == "bogey_B", "变体省略 bogey 时继承基型转向架清单")
 	ok(v.interior_file.ends_with("interior_cab.json") and v.eye_local_overridden and v.orbit_anchor_overridden and v.pick_bounds_overridden, "变体省略 interior_file 时继承基型车内视角文件")
 	ok(v.eye_local.distance_to(Vector3(0.0, 2.62, -8.70)) < 0.001 and v.orbit_anchor.distance_to(Vector3(0.0, 2.0, 0.0)) < 0.001, "eye_local / orbit_anchor 解析正确 %s %s" % [str(v.eye_local), str(v.orbit_anchor)])

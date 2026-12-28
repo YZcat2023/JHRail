@@ -2,17 +2,17 @@
   "schema": "jhrail.vehicle/1",
   "id": "ss1",
   "model_name": "SS1",
-  "description": "韶山1型电力机车；SS1 为型号名。",
+  "description": "韶山一型电力机车；SS1 为型号名，全名写作「韶山一型电力机车 SS1 车号」。",
   "units": { "speed": "km/h", "length": "m", "mass": "t", "region": "CN" },
   "fallback": "ss1_base",
   "vehicles": {
     "ss1_base": {
       "role": "base",
       "kind": "powered",
-      "display_name": "韶山1型 SS1（基础型）",
+      "display_name": "韶山一型电力机车 SS1（基础型）",
       "model_name": "SS1",
       "cargo": "电力机车",
-      "summary": "韶山1型电力机车基础型，可由任意变体继承。",
+      "summary": "韶山一型电力机车基础型，可由任意变体继承。",
       "length_m": 21.5,
       "mass_t": 138.0,
       "max_speed_kmh": 90.0,
@@ -49,9 +49,9 @@
     "ss1_0809": {
       "role": "variant",
       "base": "ss1_base",
-      "display_name": "韶山1型 SS1-0809",
+      "display_name": "韶山一型电力机车 SS1 0809",
       "number": "0809",
-      "summary": "本作垂直切片使用韶山1型 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，外观与部件来自插件模型。"
+      "summary": "本作垂直切片使用韶山一型电力机车 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，外观与部件来自插件模型。"
     }
   }
 }

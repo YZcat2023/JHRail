@@ -8,7 +8,7 @@ const MASS := 138000.0
 const G := 9.81
 const MAX_POWER_W := 3780.0e3
 const MAX_TRACTION_N := 430.0e3
-const MAX_SPEED_MPS := 25.0  # 90 km/h：韶山1型定型最高运行速度
+const MAX_SPEED_MPS := 25.0  # 90 km/h：韶山一型定型最高运行速度
 const MAX_BRAKE_N := 320.0e3
 const EMERGENCY_BRAKE_N := 385.0e3
 const VEHICLE_GAP_M := Consist.VEHICLE_GAP_M
@@ -123,7 +123,7 @@ func set_consist(p_consist = null) -> void:
 			if item is VehicleSpec:
 				next.add(item as VehicleSpec)
 	if next.vehicles.is_empty():
-		push_warning("TrainSim: 空编组，自动加入单台韶山1型可动车辆")
+		push_warning("TrainSim: 空编组，自动加入单台韶山一型电力机车")
 		next = Consist.single_ss1()
 	consist = next
 	_recalculate_consist()

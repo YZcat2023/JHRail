@@ -199,9 +199,8 @@ func _clear_filters() -> void:
 	_on_category("全部")
 
 func _title(spec: VehicleSpec) -> String:
-	if spec.id == JHCatalog.VEHICLE.id:
-		return "%s   %s" % [JHCatalog.VEHICLE.code, JHCatalog.VEHICLE.name]
-	return spec.display_name
+	# 韶山一型按「韶山一型电力机车 SS1 车号」书写，其余车辆用自己的显示名。
+	return JHCatalog.vehicle_label_for(spec)
 
 func _kind(spec: VehicleSpec) -> String:
 	if spec is PoweredVehicle:
