@@ -160,7 +160,7 @@ func _build_controls() -> void:
 	_notice = _text("", 18, INK, true)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_notice)
-	_hint = _text("拖动环绕   /   滚轮缩放   /   双击复位", 13)
+	_hint = _text("拖动环绕  /  滚轮缩放  /  连点 4 下自由视角", 13)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_hint)
 

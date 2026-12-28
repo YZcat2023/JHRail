@@ -106,8 +106,8 @@ func _run() -> void:
 	mouse(page.sidebar.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN, true)
 	mouse(page.sidebar.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN, false)
 	check(is_equal_approx(view.zoom, zoom), "滚动列表不缩放车库")
-	mouse(pos, MOUSE_BUTTON_LEFT, true, true)
-	mouse(pos, MOUSE_BUTTON_LEFT, false)
+	click(page.find_child("ResetView", true, false))
+	check(view.zoom == 1.0 and is_equal_approx(view.yaw, view.START_YAW), "视角复位按钮回到初始视角")
 	check(view.zoom == 1 and view.yaw == view.START_YAW, "双击复位")
 	click(page._filters["机车"])
 	await process_frame

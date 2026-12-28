@@ -147,7 +147,8 @@ func _register_click() -> void:
 			free_view = false
 		else:
 			free_view = true
-			free_pos = camera.position.clamp(FREE_MIN, FREE_MAX)
+			# 自由视角从一人高起步：站进库里用眼睛看，而不是从吊车高度俯看。
+		free_pos = Vector3(camera.position.x, 1.8, camera.position.z).clamp(FREE_MIN, FREE_MAX)
 		_frame()
 		return
 	# 第 5 下：调试用，切车库白天 / 夜里（不再跟随系统时间）。
@@ -230,11 +231,6 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			if event.double_click:
-				_clicks.clear()
-				reset_view()
-				accept_event()
-				return
 			_moved = false
 			accept_event()
 			return
