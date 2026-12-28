@@ -162,6 +162,7 @@ func _apply_free_pose() -> void:
 	if cam == null:
 		return
 	cam.fov = free_fov
+	free_pos = _push_out_of_train(free_pos)
 	_clamp_free_height()
 	var pos := free_pos
 	var dir := _free_look_dir()
@@ -226,6 +227,41 @@ func _clamp_free_height() -> void:
 		free_pos.y = floor_y
 		free_agl = maxf(free_agl, FREE_MIN_AGL)
 
+## 自由视角不许钻进车体：把机位推到这个位置周围车壳之外（留 FREE_BODY_CLEARANCE 余量）。
+## 车体框沿用拾取用的 vehicle_pick_bounds，按各车的世界 transform 换算，沿穿入最浅的一侧推出。
+const FREE_BODY_CLEARANCE := 0.85
+func _push_out_of_train(p: Vector3) -> Vector3:
+	if train_node == null or not is_instance_valid(train_node):
+		return p
+	var out_pos := p
+	for i in _vehicle_count():
+		var tf := train_node.vehicle_world_transform(i)
+		var inv := tf.affine_inverse()
+		var local := inv * out_pos
+		var base := train_node.vehicle_pick_bounds(i)
+		var pad := AABB(base.position - Vector3.ONE * FREE_BODY_CLEARANCE,
+				base.size + Vector3.ONE * (FREE_BODY_CLEARANCE * 2.0))
+		if not pad.has_point(local):
+			continue
+		var best_depth := INF
+		var best_axis := 0
+		var best_low := true
+		for a in 3:
+			var lo := pad.position[a]
+			var hi := lo + pad.size[a]
+			if local[a] - lo < best_depth:
+				best_depth = local[a] - lo
+				best_axis = a
+				best_low = true
+			if hi - local[a] < best_depth:
+				best_depth = hi - local[a]
+				best_axis = a
+				best_low = false
+		var pushed := local
+		var lo_face := pad.position[best_axis]
+		pushed[best_axis] = lo_face - 0.05 if best_low else lo_face + pad.size[best_axis] + 0.05
+		out_pos = tf * pushed
+	return out_pos
 ## 相机在 (x, z) 处允许的最低高度：地表以上 GROUND_CLEARANCE；没有地形或下方是空腔时返回 -INF（不限制）。
 func _ground_floor(x: float, z: float) -> float:
 	if not ground_height.is_valid():
@@ -243,6 +279,7 @@ func free_move_height(amount: float) -> void:
 	free_glide_active = false
 	var gy := _free_ground_y(free_pos.x, free_pos.z)
 	free_pos.y = clampf(free_pos.y + amount, gy + FREE_MIN_AGL, gy + 160.0)
+	free_pos = _push_out_of_train(free_pos)
 	free_agl = free_pos.y - gy
 	_apply_free_pose()
 
