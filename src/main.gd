@@ -36,8 +36,8 @@ var terrain_seed := 8801
 var scenery_seed_cli := 0
 var config_seed := 0
 var initial_weather := "partly_cloudy"
-## 进入驾驶的默认时刻 6:24（清晨）。
-var initial_time := 6.4
+## 进入驾驶的默认时刻 7:50（清晨）。
+var initial_time := 7.833333
 var time_scale_override := -1.0
 var consist_preset := "solo"  # 2026-12-27：默认只跑 SS1 单机，之前自建的 3 节客车不再出现。
 var snow_thickness_cli := -1
@@ -75,11 +75,14 @@ var _emergency_moved := false
 var quick_world := false
 const MobileRoute = preload("res://src/core/mobile_route.gd")
 const LoadTransition = preload("res://src/ui/load_transition.gd")
+const ScreenTrail = preload("res://src/ui/screen_trail.gd")
 var _mobile_route: MobileRoute
 var quick_season := -1
 var _plugins_activated := false
 var _quick_overrides: Dictionary = {}
 var _world_overlay: CanvasLayer = null
+## 手机端视觉暂留：Forward Mobile 写不回颜色，只能在画布层做屏幕空间拖影。
+var screen_trail: Node
 var _promoting_full := false
 # 演示快捷键：按住 T 时间加速、G 四季演示、Z/V 前后切换季节。
 const TIME_FAST_SCALE := 600.0 / 3600.0
@@ -243,7 +246,7 @@ func _parse_args() -> void:
 	terrain_seed = int(args.get("terrain-seed", str(track_seed + 17)))
 	scenery_seed_cli = int(args.get("scenery-seed", "0"))
 	initial_weather = String(args.get("weather", "partly_cloudy"))
-	initial_time = float(args.get("time", "6.4"))
+	initial_time = float(args.get("time", "7.833333"))
 	time_scale_override = float(args.get("time-scale", "-1"))
 	consist_preset = "solo" if current_route_id == "qingling" else String(args.get("consist", "solo"))
 	snow_thickness_cli = int(args.get("snow-thickness", "-1"))
@@ -304,13 +307,13 @@ func _parse_args() -> void:
 			_prefs["mobile_quality_v"] = 2
 			JHRailPrefs.save_patch({"mobile_quality_v": 2, "quality_aa": aa_mode, "shadow_quality": shadow_quality})
 
-## 进入驾驶的起始环境：6:24、云量 31%、风 70%、无雨无雪。
+## 进入驾驶的起始环境：7:50、云量 31%、风 70%、无雨无雪。
 ## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
 func _apply_start_environment() -> void:
 	if weather_model == null:
 		return
 	if not args.has("time"):
-		weather_model.set_time(6.4)
+		weather_model.set_time(7.833333)
 	if not args.has("weather"):
 		weather_model.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
 		weather_model.set_manual("cloud", 0.31)
@@ -1301,6 +1304,10 @@ func set_post_effect(key: String, enabled: bool) -> void:
 		weather._apply()
 	_save_quality_prefs()
 
+func supports_persistence() -> bool:
+	# 手机端没有可写颜色附件，用画布层屏幕空间拖影近似；桌面端走真正的快门合成器。
+	return supports_motion_blur() or screen_trail != null
+
 func supports_motion_blur() -> bool:
 	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
 			and RenderingServer.get_rendering_device() != null
@@ -1314,10 +1321,13 @@ func set_motion_shutter(hz: int) -> void:
 	JHRailPrefs.save_patch({"motion_shutter": hz})
 
 func set_motion_persistence(ms: int) -> void:
-	if not supports_motion_blur() or not JHRailHome.MOTION_PERSISTENCE.has(ms) or ms == motion_persistence:
+	if not supports_persistence() or not JHRailHome.MOTION_PERSISTENCE.has(ms) or ms == motion_persistence:
 		return
 	motion_persistence = ms
-	weather.set_motion_shutter(motion_shutter, ms)
+	if supports_motion_blur():
+		weather.set_motion_shutter(motion_shutter, ms)
+	if screen_trail != null:
+		screen_trail.set_trail(ms)
 	_prefs["motion_persistence"] = ms
 	JHRailPrefs.save_patch({"motion_persistence": ms})
 
@@ -1637,6 +1647,13 @@ func _process(delta: float) -> void:
 				_update_coupler_hover(_mouse_screen_pos)
 			hud.set_camera_focus(cam_rig.get_focus_info())
 	weather.update_view(cam_rig.cam, cam_rig.mode)
+	# 手机端视觉暂留：按需建画布层拖影，只在暂留打开时可见。
+	if screen_trail == null and false and mobile_render and motion_persistence > 0:
+		screen_trail = ScreenTrail.new()
+		add_child(screen_trail)
+		screen_trail.set_trail(motion_persistence)
+	if screen_trail != null:
+		screen_trail.advance(cam_rig.cam, dt)
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:

@@ -1627,20 +1627,24 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn("%s · %s" % [String(pb[1]), "开" if on else "关"], on, 112.0, _on_quality_post.bind(pk))
 		b.name = "QualityPost_" + pk
 		fpost.add_child(b)
-	if main_ref != null and main_ref.has_method("supports_motion_blur") and main_ref.supports_motion_blur():
-		var shutter := int(_quality_main_val("motion_shutter", 120))
+	var has_shutter: bool = main_ref != null and main_ref.has_method("supports_motion_blur") and main_ref.supports_motion_blur()
+	var has_trail: bool = main_ref != null and main_ref.has_method("supports_persistence") and main_ref.supports_persistence()
+	var shutter := int(_quality_main_val("motion_shutter", 120))
+	if has_shutter:
 		var fm := _quality_section(v, "运动模糊", "快门越慢，拖影越长。默认 1/120 秒，不随预设改变")
 		for hz in MOTION_SHUTTERS:
 			var b := _quality_btn(MOTION_SHUTTERS[hz], shutter == hz, 112.0, _on_motion_shutter.bind(hz))
 			b.name = "MotionShutter_%d" % hz
 			fm.add_child(b)
-		if shutter != 0:
-			var persistence := int(_quality_main_val("motion_persistence", 12))
-			var fv := _quality_section(v, "视觉暂留", "掠过的景物逐渐淡去；关闭后只保留快门模糊")
-			for ms in MOTION_PERSISTENCE:
-				var b := _quality_btn(MOTION_PERSISTENCE[ms], persistence == ms, 112.0, _on_motion_persistence.bind(ms))
-				b.name = "MotionPersistence_%d" % ms
-				fv.add_child(b)
+	# 手机端没有快门（Forward Mobile 写不回颜色），但视觉暂留用画布层拖影实现，单独给开关。
+	if has_trail and (not has_shutter or shutter != 0):
+		var persistence := int(_quality_main_val("motion_persistence", 12))
+		var hint_text := "掠过的景物逐渐淡去；关闭后只保留快门模糊" if has_shutter else "手机上以屏幕拖影近似：掠过的景物逐渐淡去"
+		var fv := _quality_section(v, "视觉暂留", hint_text)
+		for ms in MOTION_PERSISTENCE:
+			var b := _quality_btn(MOTION_PERSISTENCE[ms], persistence == ms, 112.0, _on_motion_persistence.bind(ms))
+			b.name = "MotionPersistence_%d" % ms
+			fv.add_child(b)
 	# 全局 LOD：同时决定景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值
 	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
 	var fod := _quality_section(v, "全局 LOD", "景物分块、草地加载半径、农田近/中景 LOD 共用这一档（当前 %.0f m）" % cur_od)
