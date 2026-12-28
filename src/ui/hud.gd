@@ -1365,23 +1365,24 @@ func show_task(doc: JHRailTaskDoc) -> void:
 		_line(task_info, route, 18, false, SUBTLE)
 		_line(task_info, "当前没有启用的任务。")
 		return
-	var time := "不限时" if doc.unlimited else doc.format_sec(doc.start_sec) + " – " + doc.format_sec(doc.end_sec)
+	var time := "不限时" if doc.unlimited else doc.display_time(doc.start_sec) + " – " + doc.display_time(doc.end_sec)
 	route = "不限线路" if doc.route_id.is_empty() else String(JHCatalog.route_by_id(doc.route_id).get("name", doc.route_id))
 	if not doc.route_id.is_empty() and doc.route_id != _route_info.get("route_id"):
 		route = "任务线路：" + route + "（当前未加载）"
 	_line(task_info, doc.name, 30, true)
 	_line(task_info, route + "      " + time, 17, false, SUBTLE)
-	if not doc.briefing.is_empty():
-		_line(task_info, doc.briefing, 21)
-	if not doc.prestart_hint.is_empty():
-		_line(task_info, "出发提示    " + doc.prestart_hint, 17, false, Color("b6eaff"))
-	for obj in doc.objectives:
-		if not obj.get("enabled", true):
-			continue
-		if task_goals.get_child_count() == 0:
-			task_goals.get_parent().show()
-			_line(task_goals, "任务目标", 22, true)
-		_line(task_goals, doc.objective_summary(obj), 17)
+	var content := doc.task_content()
+	if not content.description.is_empty():
+		_line(task_info, "任务描述", 19, true)
+		_line(task_info, content.description, 20)
+	if not content.rules.is_empty() or not content.errors.is_empty():
+		task_goals.get_parent().show()
+		_line(task_goals, "任务要求", 22, true)
+	for rule in content.rules:
+		var color := JHRailTaskDoc.Conditions.BAN if rule.ban else JHRailTaskDoc.Conditions.MUST
+		_line(task_goals, ("禁止    " if rule.ban else "强制    ") + rule.text, 18, true, color)
+	for message in content.errors:
+		_line(task_goals, "条件错误    " + message, 16, false, Color("ffcf7b"))
 	var player := doc.player_train()
 	for event in doc.timetable:
 		if player.is_empty() or event.get("train_id") != player.get("id", "player"):
@@ -1393,9 +1394,9 @@ func show_task(doc: JHRailTaskDoc) -> void:
 			task_times.get_parent().show()
 			_line(task_times, "计划时刻    " + String(player.get("code", "")).trim_suffix("次") + "次", 22, true)
 		var kind := String(event.get("kind", ""))
-		var at := doc.format_sec(float(event.get("dep" if kind == "depart" else "arr", 0)))
+		var at := doc.display_time(float(event.get("dep" if kind == "depart" else "arr", 0)))
 		if kind == "stop":
-			at += " – " + doc.format_sec(float(event.get("dep", 0)))
+			at += " – " + doc.display_time(float(event.get("dep", 0)))
 		var action := String({"depart":"始发", "pass":"通过", "stop":"停靠", "arrive":"终到"}.get(kind, kind))
 		_line(task_times, "%s    %s    %s" % [at, action, doc.checkpoints[idx].get("name", "")], 17)
 

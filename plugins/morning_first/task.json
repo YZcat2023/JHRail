@@ -3,8 +3,8 @@
   "name": "清晨首班",
   "route_id": "jinghu_2000",
   "task_type": "timetable",
-  "briefing": "驾驶 559 次列车从试验站出发，通过东郊所，在河湾所停车 20 秒后返回试验站。",
-  "prestart_hint": "注意沿途信号，提前制动，在河湾所停车标前后 1.5 米内停稳。",
+  "briefing": "驾驶 559 次列车从试验站出发，经东郊所前往河湾所。注意沿途信号，提前制动，在河湾所停稳后返回试验站。{dwell@河湾所>=06:02:50}",
+  "prestart_hint": "",
   "start_sec": 21600,
   "end_sec": 22200,
   "fleet": [

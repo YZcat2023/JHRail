@@ -339,30 +339,68 @@ func objective_title(type_id: String) -> String:
 			return String(o["name"])
 	return type_id
 
-func objective_summary(obj: Dictionary) -> String:
+const Conditions := preload("res://src/editor/task_conditions.gd")
+
+static func display_time(sec: float) -> String:
+	var stamp := format_sec(sec)
+	if roundi(sec) % 60 == 0:
+		return stamp.left(5) + stamp.substr(8)
+	return stamp
+
+func description_source() -> String:
+	var main := briefing.strip_edges()
+	var hint := prestart_hint.strip_edges()
+	if hint.is_empty() or main.ends_with(hint):
+		return main
+	return (main + " " + hint).strip_edges()
+
+func set_description(value: String) -> void:
+	briefing = value
+	prestart_hint = ""
+
+func objective_lines(obj: Dictionary) -> Array:
 	var p: Dictionary = obj.get("params", {})
 	var tr := train_by_id(String(p.get("train_id", "player")))
-	var tname := String(tr.get("code", "玩家")) + "（玩家）" if String(tr.get("role", "")) == "player" else String(tr.get("code", "AI")) + "（AI）"
+	var prefix := ""
+	if tr.get("role") == "ai":
+		prefix = String(tr.get("code", "")).trim_suffix("次") + "次 · "
+	var rows := []
+	var cp := int(p.get("checkpoint", 0))
+	var place := String(checkpoints[cp].get("name", "")) if cp >= 0 and cp < checkpoints.size() else "指定检查点"
 	match String(obj.get("type", "")):
 		"punctual":
-			return "%s · 全部检查点 · 到点 / 开点偏差 ≤ ±%d s" % [tname, int(p.get("tolerance_s", 30))]
+			rows.append({"ban":false, "text":"各检查点到发时间偏差 ≤ %d 秒" % int(p.get("tolerance_s", 30))})
 		"stop_accuracy":
-			var cp_i := clampi(int(p.get("checkpoint", 0)), 0, maxi(checkpoints.size() - 1, 0))
-			var cp: Dictionary = checkpoints[cp_i] if checkpoints.size() > 0 else {"name": "—", "s_m": 0}
-			return "%s · %s %d m · 容差 ±%.1f m · 速度归零" % [tname, String(cp.get("name", "检查点")), int(round(float(cp.get("s_m", 0.0)))), float(p.get("tolerance_m", 1.5))]
+			rows.append({"ban":false, "text":"在%s停稳，停车位置偏差 ≤ %.1f 米" % [place, float(p.get("tolerance_m", 1.5))]})
 		"signal":
-			return "%s · 冒进 %d 次 · 超速（+%d km/h 持续 %d s）%d 次" % [tname, int(p.get("max_trips", 0)), int(p.get("max_overspeed_kmh", 5)), int(p.get("overspeed_hold_s", 2)), 0]
+			var trips := int(p.get("max_trips", 0))
+			rows.append({"ban":true, "text":"冒进停车信号" if trips == 0 else "冒进次数超过 %d 次" % trips})
+			rows.append({"ban":true, "text":"超出限速 %d km/h 并持续 %d 秒" % [int(p.get("max_overspeed_kmh", 5)), int(p.get("overspeed_hold_s", 2))]})
 		"ai_ops":
-			return "%s · 完成率 %d%% · 准点率 ≥ %d%%" % [tname, int(p.get("completion_pct", 100)), int(p.get("punctual_pct", 90))]
+			rows.append({"ban":false, "text":"完成率 ≥ %d%%，准点率 ≥ %d%%" % [int(p.get("completion_pct", 100)), int(p.get("punctual_pct", 90))]})
 		"distance":
-			return "玩家 · 行驶里程 ≥ %d m" % int(p.get("distance_m", 500))
+			rows.append({"ban":false, "text":"累计行驶里程 ≥ %d 米" % int(p.get("distance_m", 500))})
 		"deadline":
-			var cp_d := clampi(int(p.get("checkpoint", 0)), 0, maxi(checkpoints.size() - 1, 0))
-			var cp_name := String(checkpoints[cp_d].get("name", "检查点")) if checkpoints.size() > 0 else "检查点"
-			return "玩家 · %s 前到达 %s" % [format_sec(float(p.get("deadline_sec", start_sec + 300.0))), cp_name]
+			rows.append({"ban":false, "text":"在 %s 前到达%s" % [display_time(float(p.get("deadline_sec", start_sec + 300.0))), place]})
 		"smoothness":
-			return "玩家 · 冲动指数 ≤ %.1f" % float(p.get("limit", 2.0))
-	return "未设置"
+			rows.append({"ban":true, "text":"冲动指数 > %.1f" % float(p.get("limit", 2.0))})
+	for row in rows:
+		row.text = prefix + row.text
+	return rows
+
+func objective_summary(obj: Dictionary) -> String:
+	var lines := PackedStringArray()
+	for row in objective_lines(obj):
+		lines.append(("禁止  " if row.ban else "强制  ") + row.text)
+	return "；".join(lines)
+
+func task_content() -> Dictionary:
+	var content := Conditions.parse(description_source(), checkpoints)
+	for obj in objectives:
+		if obj.get("enabled", true):
+			for row in objective_lines(obj):
+				content.rules.append(row)
+	return content
 
 func add_objective(type_id: String) -> Dictionary:
 	var params := {}
@@ -409,6 +447,8 @@ func normalized_score_weights() -> Dictionary:
 # ---------------------------------------------------------------- 校验
 func validate(track_length: float) -> Array:
 	var issues: Array = []
+	for message in Conditions.parse(description_source(), checkpoints).errors:
+		issues.append({"level":"error", "text":"任务描述：" + message})
 	var L := maxf(track_length, 1.0)
 	# 检查点
 	if checkpoints.size() < 2:

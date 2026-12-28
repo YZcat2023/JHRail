@@ -441,11 +441,15 @@ func _build_mission_panel(parent: VBoxContainer) -> void:
 		var dv := d
 		_make_pill(dh, "%d 星" % d, doc.difficulty == d, func(): doc.difficulty = dv; _rebuild_panel())
 
-	var brief := _make_section(parent, "任务简报与发车前提示", "纯文本，用于任务卡片展示。")
-	var be := _add_line_field(brief, "任务简报", doc.briefing, 780, func(v: String): doc.briefing = v.substr(0, 200), "说明任务目标与运营背景")
+	var brief := _make_section(parent, "任务描述", JHRailTaskDoc.Conditions.HELP)
+	var be := _add_line_field(brief, "描述", doc.description_source(), 780, doc.set_description, "填写行车说明和任务条件")
 	be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var he := _add_line_field(brief, "发车前提示", doc.prestart_hint, 780, func(v: String): doc.prestart_hint = v.substr(0, 160), "例如：雪后轨面湿滑，注意提前制动")
-	he.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var syntax := JHRailEditorKit.make_label(fonts, JHRailTaskDoc.Conditions.help_text(), 13, JHRailEditorKit.COL_MUTED, false, true)
+	syntax.hide()
+	var show_syntax := func():
+		syntax.visible = not syntax.visible
+	_make_pill(brief, "条件语法", false, show_syntax)
+	brief.add_child(syntax)
 
 	var sum := _make_section(parent, "当前任务摘要", "由各书签配置实时汇总。")
 	var flow := HFlowContainer.new()
@@ -736,7 +740,9 @@ func _build_objective_panel(parent: VBoxContainer) -> void:
 		var v := JHRailEditorKit.make_vbox(card, 6)
 		var head := JHRailEditorKit.make_hbox(v, 8)
 		head.add_child(JHRailEditorKit.make_chip_label(fonts, doc.objective_title(String(o.get("type", ""))), JHRailEditorKit.COL_ACCENT))
-		var summary := JHRailEditorKit.make_label(fonts, doc.objective_summary(o), 12, JHRailEditorKit.COL_TEXT, false, true)
+		var rows := doc.objective_lines(o)
+		var tint := JHRailTaskDoc.Conditions.BAN if not rows.is_empty() and rows[0].ban else JHRailTaskDoc.Conditions.MUST
+		var summary := JHRailEditorKit.make_label(fonts, doc.objective_summary(o), 12, tint, false, true)
 		summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		head.add_child(summary)
 		_make_pill(head, "启用" if enabled else "停用", enabled, func():
