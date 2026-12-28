@@ -47,13 +47,22 @@ if ($versionLine -notmatch '^4\.8\.stable') {
   Write-Warning "当前 Godot 版本为 $versionLine，导出模板按 4.8.stable 准备。"
 }
 
-$tplDir = Join-Path $env:APPDATA 'Godot\export_templates\4.8.stable'
-$tplExe = Join-Path $tplDir 'windows_release_x86_64.exe'
-if (-not (Test-Path -LiteralPath $tplExe)) {
-  throw ("缺少 Windows 导出模板: $tplExe`n" +
-    "请从国内镜像下载 Godot_v4.8-stable_export_templates.tpz 后，把其中的 templates/windows_release_x86_64.exe 与 " +
-    "templates/windows_release_x86_64_console.exe 解压到 $tplDir，并写入 version.txt（内容 4.8.stable）。")
+# 模板查找顺序：%APPDATA% 标准位置 -> 项目内 .toolchain\appdata（2026-12-28 本机实际安装位置）
+$tplCandidates = @(
+  (Join-Path $env:APPDATA 'Godot\export_templates\4.8.stable'),
+  (Join-Path $root '.toolchain\appdata\Godot\export_templates\4.8.stable')
+)
+$tplDir = $null
+foreach ($cand in $tplCandidates) {
+  if (Test-Path -LiteralPath (Join-Path $cand 'windows_release_x86_64.exe')) { $tplDir = $cand; break }
 }
+if (-not $tplDir) {
+  throw ("缺少 Windows 导出模板，已查找: " + ($tplCandidates -join '; ') + "`n" +
+    "请从国内镜像下载 Godot_v4.8-stable_export_templates.tpz 后，把其中的 templates/windows_release_x86_64.exe 与 " +
+    "templates/windows_release_x86_64_console.exe 解压到上述任一目录。")
+}
+$appdataOverride = $null
+if ($tplDir -eq $tplCandidates[1]) { $appdataOverride = (Join-Path $root '.toolchain\appdata') }
 
 $presetFile = Join-Path $root 'export_presets.cfg'
 if (-not (Test-Path -LiteralPath $presetFile)) { throw "缺少 export_presets.cfg" }
@@ -82,8 +91,14 @@ if (-not $SkipImport) {
 Write-Host "[2/3] 导出 Windows release（preset: $Preset）..."
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
+if ($appdataOverride) {
+  Write-Host "      导出模板位于项目内 .toolchain\appdata，本次导出临时把 APPDATA 指向该目录"
+}
+$savedAppData = $env:APPDATA
+if ($appdataOverride) { $env:APPDATA = $appdataOverride }
 $exportOutput = & $godotExe --headless --path $root --export-release $Preset $outExe 2>&1
 $exportCode = $LASTEXITCODE
+if ($appdataOverride) { $env:APPDATA = $savedAppData }
 $ErrorActionPreference = $oldEap
 $exportOutput | Set-Content -LiteralPath $log -Encoding UTF8
 if ($exportCode -ne 0) {
