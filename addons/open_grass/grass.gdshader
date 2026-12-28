@@ -280,9 +280,17 @@ void fragment() {
 	vec3 tint = mix(green_tint, vec3(1.0), dry) * mix(0.91, 1.09, hue);
 	vec3 tip = mix(tip_color, dry_color, dry) * tint;
 	vec3 base = root_color * tint;
-	vec3 c = mix(base, tip, smoothstep(0.0, 0.85, t));
+	// 青叶尖随叶身过渡，避免最上段整片顶到明亮的预设尖色。
+	float fresh = (1.0 - dry) * (1.0 - smoothstep(0.48, 0.78, dryness));
+	tip = mix(tip, vec3(min(tip.r, tip.g * 0.40), tip.g * 0.82, tip.b), fresh);
+	vec3 c = mix(base, tip, smoothstep(0.0, 0.98, t));
 	float plume = head * smoothstep(head_shape == 3 ? 0.75 : 0.68, head_shape == 3 ? 0.8 : 0.76, UV.y);
-	c = mix(c, mix(head_color, head_color_2, step(0.6, hue)), plume);
+	vec3 ear = mix(head_color, head_color_2, step(0.6, hue));
+	// 普通草穗随植株成熟；花朵、谷穗、香蒲保留物种配色。
+	if (head_shape == 0 || head_shape == 1) {
+		ear = mix(ear * 0.75, tip * vec3(1.08, 1.04, 0.98), fresh);
+	}
+	c = mix(c, ear, plume);
 	// feathery edge on the plumes, only where they are big enough on screen to show it
 	if (head_shape < 2 && plume > 0.5 && cover > 0.7 && abs(UV.x - 0.5) > 0.16 && fract(UV.y * 38.0 + abs(UV.x - 0.5) * 9.0) > 0.55) {
 		discard;
@@ -309,7 +317,7 @@ void fragment() {
 void light() {
 	float wrap = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.5, 0.0, 1.0);
 	// the sun behind a thin blade shines through it, mostly near the tip
-	float through = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 3.0) * backlight * UV.y * UV.y * (1.0 + 0.25 * head);
+	float through = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 3.0) * backlight * UV.y * UV.y * (1.0 - 0.45 * head);
 	// 晴天暖色直射光容易把叶尖推入色调映射的高亮区；仅压强光，保留阴天层次。
 	vec3 beam = LIGHT_COLOR / PI;
 	float peak = max(beam.r, max(beam.g, beam.b));
