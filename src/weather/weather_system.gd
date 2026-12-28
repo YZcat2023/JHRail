@@ -54,9 +54,6 @@ var quality_volumetric_fog := true
 var volumetric_allowed := true
 ## 桌面合成器是否按天气挂载。手机端使用独立云缓存，不创建合成器。
 var clouds_runtime_switch := true
-## 2026-12-29 用户临时要求：除雨天外一律不出云（体积云、晨昏薄云、手机云缓存全部压到 0）。
-## 改回 false 即恢复按天气云量的原表现。
-var clouds_only_in_rain := true
 var mobile_clouds := false
 const MobileCloudCache := preload("res://src/weather/mobile_cloud_cache.gd")
 var _mobile_cloud_cache: MobileCloudCache
@@ -272,25 +269,22 @@ func motion_speed_kmh() -> float:
 
 ## 镜头快门独立于天气。灰天摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
 func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
-	if RenderingServer.get_rendering_device() == null:
+	if _clouds3_comp == null or RenderingServer.get_rendering_device() == null:
 		return
 	if hz > 0:
 		if _motion_blur == null:
 			_motion_blur = MotionBlur.new()
 			_motion_only = Compositor.new()
 			_motion_only.compositor_effects = [_motion_blur]
-			if _clouds3_comp != null:
-				_clouds3_comp.compositor_effects = [clouds3, _motion_blur]
-			# 手机端没有体积云合成器（mobile_clouds），快门合成器要自己挂到世界环境上。
-			if _clouds3_comp == null or world_env.compositor == null:
+			_clouds3_comp.compositor_effects = [clouds3, _motion_blur]
+			if world_env.compositor == null:
 				world_env.compositor = _motion_only
 		_motion_blur.shutter_hz = hz
 		_motion_blur.persistence_ms = persistence_ms
 	elif _motion_blur != null:
 		if world_env.compositor == _motion_only:
-			world_env.compositor = _clouds3_comp
-		if _clouds3_comp != null:
-			_clouds3_comp.compositor_effects = [clouds3]
+			world_env.compositor = null
+		_clouds3_comp.compositor_effects = [clouds3]
 		_motion_only = null
 		_motion_blur = null
 
@@ -338,16 +332,9 @@ func _build_clouds3() -> void:
 	_clouds3_light.drive_light_color = false
 	_clouds3_light.energy_multiplier = 1.0
 
-func _clouds_visible() -> bool:
-	if not clouds_only_in_rain:
-		return true
-	# 只有正在下雨（含雷雨）时才放云；其余天气云量按 0 处理。
-	return model != null and float(model.current.get("rain", 0.0)) > 0.001
-
 func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: float, storm: float, flash: float, low: float, day: float, wv: Vector2, wind: float, fog_k: float = 0.0) -> void:
 	if clouds3 == null or clouds_driver == null:
 		return
-	var cloud_vis := 1.0 if _clouds_visible() else 0.0
 	# 云量：晴(cloud=0.04)→几乎无云；多云(0.34)→散云；阴(0.86)→接近满云盖；雨雪→满云盖
 	# （层 cloud_coverage=1，所以这里就是有效覆盖率：阴 0.86≈0.84，雨雪≈0.96~1.0）
 	# 低太阳时保留第三方云合成器来叠体积云，但关掉它自带的大气层：
@@ -363,7 +350,7 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 			# 日落后渐入夜：晨昏补光随太阳沉入地平线以下淡出，避免云比天空亮到入夜才突然变暗。
 			fade_night_k = smoothstep(0.0, 0.35, low)
 	var tw_light_k := tw_amb_k * fade_night_k
-	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0) * cloud_vis
+	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
 	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压住霞光的灰幕；
 	# 晨昏期间压低云量系数，白天再随大气重新接回（在白天阈值两侧连续，不跳云量）。
 	var cov_scale := 0.55
@@ -904,7 +891,7 @@ func _apply() -> void:
 			var clear_sky := 1.0 - smoothstep(0.02, 0.45, gray_k)
 			warm_weight = smoothstep(-0.18, -0.01, sin_elev) * (1.0 - smoothstep(0.10, 0.46, sin_elev))
 			warm_weight *= clear_sky
-			sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud) * (1.0 if _clouds_visible() else 0.0))
+			sky_twilight_mat.set_shader_parameter("evening_clouds", clear_sky * smoothstep(0.0, 0.20, cloud))
 		sky_twilight_mat.set_shader_parameter("warm_strength", clampf(warm_weight, 0.0, 1.0))
 		sky_twilight_mat.set_shader_parameter("glow_strength", 0.95)
 		sky_twilight_mat.set_shader_parameter("anti_strength", clampf(0.42 * warm_weight, 0.0, 0.55))
@@ -918,7 +905,7 @@ func _apply() -> void:
 			sky_twilight_mat.set_shader_parameter("veil_style", _veil_rng.randi_range(0, 3))
 			if not mobile_clouds:
 				sky_twilight_mat.set_shader_parameter("veil_origin", Vector2(_veil_rng.randf(), _veil_rng.randf()))
-		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud) * (1.0 if _clouds_visible() else 0.0))
+		sky_twilight_mat.set_shader_parameter("veil_amount", smoothstep(0.0, 0.55, cloud))
 		var veil_backend_weight := 1.0 if mobile_clouds else 0.0
 		sky_twilight_mat.set_shader_parameter("veil_weight", veil_k * smoothstep(0.0, 0.55, low + day * 2.0) * veil_backend_weight)
 		if not mobile_clouds:
@@ -926,7 +913,7 @@ func _apply() -> void:
 	if mobile_clouds:
 		var pos := camera.global_position if is_instance_valid(camera) else Vector3.ZERO
 		_mobile_cloud_cache.refresh(elapsed, Vector2(pos.x, pos.z) - drift * 3.0,
-				sky_mode, cloud if _clouds_visible() else 0.0, gray_k, skylight, sun_dir, top, hor, dusk_ground_hor)
+				sky_mode, cloud, gray_k, skylight, sun_dir, top, hor, dusk_ground_hor)
 	env.background_energy_multiplier = 1.0 + flash * 2.4
 
 	# --- 太阳 / 夜间月光 / 闪电 ---
