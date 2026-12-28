@@ -23,8 +23,10 @@ layout(set = 0, binding = 0) uniform sampler2D velocity;
 
 vec2 motion(ivec2 p) {
 	vec2 v = texelFetch(velocity, p, 0).xy;
-	// 无效投影（例如上一帧在镜头后面）不能决定整个邻域的方向。
-	if (any(greaterThanEqual(abs(v), vec2(1.0))) || any(isnan(v))) {
+	// 这是两帧投影的差，不是采样坐标。贴地掠过时位移可以超过一屏；
+	// 除非是 Forward+ 独立运动通道的清屏值 (-1,-1) 或非有限值，否则保留方向。
+	// 快门和暂留各自在像素空间限制采样距离。
+	if (v == vec2(-1.0) || any(isnan(v)) || any(isinf(v))) {
 		return vec2(0.0);
 	}
 	return v * params.size;

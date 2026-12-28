@@ -114,6 +114,7 @@ func _run() -> void:
 	await _frame(0.0)
 	_check("MSAA 4x", _transition(_image(), 260, 180), 12)
 	await _test_persistence()
+	await _test_near_ground()
 	print("motion blur failures: ", failures)
 	quit(1 if failures else 0)
 
@@ -184,3 +185,41 @@ func _test_persistence() -> void:
 	blur.persistence_ms = 0
 	await _frame(2.2, false, 1)
 	_check("shutter only after switch", roundi(_image().get_pixel(260, 180).r * 255), 0)
+
+func _test_near_ground() -> void:
+	# 89.5 km/h、30 fps、离地 14 cm 横移。第 288 行开始，地表每帧位移超过一屏。
+	# 对比同一块地面上下两段的细纹，不能刚越过一屏就整段恢复成静止的锐度。
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(24, 24)
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """shader_type spatial;
+	render_mode unshaded, world_vertex_coords;
+	varying float x;
+	void vertex() { x = VERTEX.x; }
+	void fragment() { ALBEDO = vec3(0.5 + 0.48 * sin(x * 690.0)); }"""
+	plane.material = mat
+	var ground := MeshInstance3D.new()
+	ground.mesh = plane
+	root.add_child(ground)
+	cam.fov = 62.0
+	cam.position.y = 0.14
+	var step := 89.5 / 3.6 / 30.0
+	for ms in [0, 12]:
+		blur.persistence_ms = ms
+		await _frame(-step, true, 2, 1.0 / 30.0)
+		await _frame(0.0, true, 2, 1.0 / 30.0)
+		var img := _image()
+		for y in [282, 288, 320, 348]:
+			_check_light("ground %d ms row %d" % [ms, y], _row_contrast(img, y), 0.0, 0.12)
+	await _frame(0.0, true, 2, 1.0 / 30.0)
+	_check_light("stationary ground detail", _row_contrast(_image(), 320), 0.84, 0.04)
+
+func _row_contrast(img: Image, y: int) -> float:
+	var lo := 1.0
+	var hi := 0.0
+	for x in range(80, 560):
+		var r := img.get_pixel(x, y).r
+		lo = minf(lo, r)
+		hi = maxf(hi, r)
+	return hi - lo
