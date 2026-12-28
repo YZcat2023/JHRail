@@ -34,10 +34,15 @@ void fragment() {
 		if (abs(v - 0.56) < 0.052 && ray < -0.45) discard;
 		base = mix(vec3(0.87,0.83,0.71),vec3(0.81,0.53,0.095),smoothstep(0.65,0.75,v));
 		base *= 0.92 + 0.10*ray;
-	} else {
+	} else if (UV.x < 9.5) {
 		float bristle = sin(194.78*u + v*2.0) * cos(87.96*u);
 		if (abs(v - 0.56) < 0.17 && bristle < -0.22) discard;
 		base *= 0.74 + 0.24*bristle;
+	} else {
+		// 黄色舌状花：五齿裂尖和纵向细脉。
+		float groove = cos(31.41593*u);
+		if (v > 0.965 - groove*0.032) discard;
+		base *= 0.94 + 0.055 * groove;
 	}
 	if (!FRONT_FACING) NORMAL = -NORMAL;
 	ALBEDO = mix(base * (1.0 - wetness*0.24), vec3(0.78,0.84,0.87), frost * 0.56);

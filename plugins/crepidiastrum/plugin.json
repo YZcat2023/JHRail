@@ -1,0 +1,34 @@
+{
+  "id": "03dc9ff83e",
+  "name": "尖裂假还阳参 · 轨旁草本",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "category": "植被与树林",
+  "description": "路肩草本，锯齿状莲座叶、抱茎叶、伞房状分枝与黄色舌状花。北半球 3–5 月花果期。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true,
+  "preview_prop": "crepidiastrum",
+  "tags": [
+    "草本",
+    "尖裂假还阳参",
+    "Crepidiastrum sonchifolium"
+  ],
+  "herb": {
+    "name": "尖裂假还阳参",
+    "latin": "Crepidiastrum sonchifolium",
+    "patches_per_km": 38,
+    "regional_rates": {
+      "central_china": 31,
+      "north_china": 39,
+      "south_china": 21,
+      "southwest": 24,
+      "northeast": 35
+    },
+    "cluster_size": [
+      14,
+      32
+    ]
+  }
+}

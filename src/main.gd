@@ -633,19 +633,28 @@ func _farmland_region() -> String:
 func _regional_flora_instance():
 	if plugins == null:
 		return null
-	var rec: Dictionary = plugins.plugins.get("regional_flora", {})
-	if not bool(rec.get("enabled", false)):
-		return null
-	var inst = rec.get("instance")
-	if inst != null and is_instance_valid(inst):
-		return inst
+	# 插件记录按 plugin.json 的 10 位 ID 索引，不能用目录名作字典键。
+	for rec_v in plugins.plugins.values():
+		var rec: Dictionary = rec_v
+		var dir := String(rec.get("dir", "")).trim_suffix("/")
+		if dir.get_file() != "regional_flora" or not bool(rec.get("enabled", false)):
+			continue
+		var inst = rec.get("instance")
+		if inst != null and is_instance_valid(inst):
+			return inst
 	return null
+
+func _set_flora_month(month: int) -> void:
+	var inst = _regional_flora_instance()
+	if inst != null and inst.has_method("set_month"):
+		inst.call("set_month", month)
 
 func _apply_flora_region(region: String) -> void:
 	var rid := region.strip_edges().to_lower()
 	var inst = _regional_flora_instance()
 	if inst != null and inst.has_method("set_region") and bool(inst.call("set_region", rid)):
 		flora_region = rid
+		_set_flora_month(int(weather_model.month) if weather_model != null else 7)
 		return
 	flora_region = ""
 	if scenery != null and is_instance_valid(scenery):
@@ -830,6 +839,8 @@ func _on_plugins_changed() -> void:
 			hud.refresh_plugins()
 		return
 	_apply_flora_region(_resolve_flora_region())
+	if grass != null and grass.has_method("set_herb_weights"):
+		grass.set_herb_weights(scenery_overrides.get("weights", {}))
 	_generate_scenery(current_scenery_seed)
 	if hud != null:
 		hud.refresh_plugins()
@@ -2225,6 +2236,7 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 		grass.set_season(int(weather_model.season))
 		grass.set_calendar(weather_model.month, weather_model.calendar)
 		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
+	_set_flora_month(int(weather_model.month))
 	if farmland != null:
 		farmland.set_season(int(weather_model.season))
 		farmland.set_weather(w, sn, fr, weather_model.snow_thickness_m())
@@ -2534,6 +2546,8 @@ func _apply_editor_scenery_overrides(doc: JHRailRouteDoc) -> void:
 	for k in w_in.keys():
 		w_out[String(k)] = clampf(float(w_in[k]), 0.0, 3.0)
 	scenery_overrides["weights"] = w_out
+	if grass != null and grass.has_method("set_herb_weights"):
+		grass.set_herb_weights(w_out)
 	scenery_overrides["keep_clear"] = doc.keep_clear_areas().duplicate(true) if doc != null else []
 
 ## 植被系统（画刷 + 手植层 + 手绘草区）的懒创建；目录与地形切线后会重挂。

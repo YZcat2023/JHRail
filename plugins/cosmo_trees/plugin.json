@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "api_version": 1,
   "author": "JHRail / Cosmonaut Frog (MIT)",
+  "category": "植被与树林",
+  "tags": ["乔木", "针叶树", "落叶树", "参数化模型"],
   "description": "调用 Cosmo Tree Gen 1.1.1 生成白蜡树与云杉的 LOD0/LOD2 网格，接入随机景物目录。",
   "entry": "plugin.gd",
   "dependencies": [],

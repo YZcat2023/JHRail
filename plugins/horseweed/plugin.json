@@ -1,0 +1,37 @@
+{
+  "id": "03f51fa952",
+  "name": "小蓬草 · 轨旁草本",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "JHRail",
+  "category": "植被与树林",
+  "description": "不规则大丛与散株混生，华中较密。北半球 5–9 月错峰开花，秋季留冠毛。",
+  "entry": "plugin.gd",
+  "dependencies": [],
+  "default_enabled": true,
+  "preview_prop": "horseweed",
+  "tags": [
+    "草本",
+    "小蓬草",
+    "飞蓬",
+    "小飞蓬",
+    "加拿大蓬",
+    "Erigeron canadensis"
+  ],
+  "herb": {
+    "name": "小蓬草",
+    "latin": "Erigeron canadensis",
+    "patches_per_km": 48,
+    "regional_rates": {
+      "central_china": 48,
+      "north_china": 38,
+      "south_china": 37,
+      "southwest": 34,
+      "northeast": 30
+    },
+    "cluster_size": [
+      32,
+      72
+    ]
+  }
+}

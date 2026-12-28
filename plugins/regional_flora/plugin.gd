@@ -1,6 +1,6 @@
 extends JHPlugin
 ## 四区铁路沿线植被插件：
-## - regions.json 收录华北/华南/西南/东北各 16 种代表植被（乔木、灌木、草本）；
+## - regions.json 收录华北/西南/东北各 17 种、华南 16 种代表植被（乔木、灌木、草本）；
 ## - 乔木/灌木由第三方 Cosmo Tree Gen（MIT，addons/cosmo_tree_gen）按原型参数生成低面数 LOD0/LOD2；
 ##   叶片只用单层薄片卡片（leaf_double=false），枝条低分段、低周向面数，不追求水密；
 ## - 草本不生成单株高模，交给 OpenGrass 的 3 层区域群落（垫层、高草穗层、杂类草层）参数化呈现；
@@ -25,8 +25,12 @@ var _region_props: Dictionary = {}
 var _mesh_sets: Dictionary = {}
 var _model_stats: Dictionary = {}
 var _winter_materials: Array = []
+var _flower_materials: Array[ShaderMaterial] = []
+var _forsythia_materials: Array[ShaderMaterial] = []
+var _leafout_materials: Array[Dictionary] = []
 var _active_region := ""
 var _enabled := false
+var _current_month := 7
 
 func on_load() -> void:
 	_load_catalog()
@@ -67,7 +71,9 @@ func on_enable() -> void:
 				"regions": [rid],
 				"region": rid,
 				"species_id": sid,
+				"archetype": String(sp.get("archetype", "")),
 				"name_cn": String(sp.get("name_cn", sid)),
+				"display_name": String(sp.get("name_cn", sid)),
 				"latin": String(sp.get("latin", "")),
 				"flora_form": form,
 			})
@@ -98,11 +104,46 @@ func on_unload() -> void:
 			PropMeshFactory.unregister_wind_material(mat)
 			PropMeshFactory.unregister_season_material(mat)
 	_winter_materials.clear()
+	_flower_materials.clear()
+	_forsythia_materials.clear()
+	_leafout_materials.clear()
 	_mesh_sets.clear()
 	_model_stats.clear()
 	_species_by_prop.clear()
 	_prop_region.clear()
 	_region_props.clear()
+
+## 按月份切换先花后叶与短花期；不重建树网格，只更新每种树的少量材质参数。
+func set_month(value: int) -> void:
+	var month := clampi(value, 1, 12)
+	if month == _current_month:
+		return
+	_current_month = month
+	for mat in _flower_materials:
+		if mat == null:
+			continue
+		var bloom_months: Array = mat.get_meta("flora_bloom_months", [])
+		mat.set_shader_parameter("bloom_visible", 1.0 if _month_is_active(bloom_months, month) else 0.0)
+	for mat in _forsythia_materials:
+		if mat != null:
+			_apply_forsythia_month(mat, month)
+	var alive: Array[Dictionary] = []
+	for rec in _leafout_materials:
+		var mat: ShaderMaterial = rec.get("material", null)
+		if mat == null:
+			continue
+		var leafout_month := clampi(int(rec.get("month", 1)), 1, 12)
+		mat.set_shader_parameter("leaf_visible", 1.0 if month >= leafout_month else 0.0)
+		alive.append(rec)
+	_leafout_materials = alive
+
+func _month_is_active(months: Array, month: int) -> bool:
+	if months.is_empty():
+		return true
+	for value in months:
+		if int(value) == month:
+			return true
+	return false
 
 ## 运行时切换区域：同时切换随机景物过滤与 OpenGrass 区域草层；返回是否生效。
 func set_region(region: String) -> bool:
@@ -197,6 +238,8 @@ func _build_mesh_set(prop_id: String) -> bool:
 	var sp: Dictionary = _species_by_prop.get(prop_id, {})
 	if sp.is_empty():
 		return false
+	if String(sp.get("id", "")) == "lianqiao":
+		return _build_forsythia_mesh_set(prop_id, sp)
 	var t0 := Time.get_ticks_msec()
 	var preset := _make_preset(sp)
 	if preset == null:
@@ -221,12 +264,14 @@ func _build_mesh_set(prop_id: String) -> bool:
 	if near == null or far == null:
 		api.write_log("%s: Cosmo Tree Gen 未返回有效网格" % prop_id)
 		return false
-	# 春季显花种沿枝干挂低面数花/花序；先花后叶种（木棉、兴安杜鹃）预设不生成叶层。
+	# 春季显花种沿枝干挂低面数花/花序；先花后叶的展叶月份另由叶材质控制。
 	near = _attach_blossoms(near, sp, false)
 	far = _attach_blossoms(far, sp, true)
-	_winter_mesh(near, deciduous)
+	near = _attach_samaras(near, sp, false)
+	far = _attach_samaras(far, sp, true)
+	_winter_mesh(near, deciduous, int(sp.get("leafout_month", 1)))
 	if far != near:
-		_winter_mesh(far, deciduous)
+		_winter_mesh(far, deciduous, int(sp.get("leafout_month", 1)))
 	_mesh_sets[prop_id] = {"near": near, "far": far}
 	var near_tris := _tri_count(near)
 	var far_tris := _tri_count(far)
@@ -252,23 +297,71 @@ func _build_mesh_set(prop_id: String) -> bool:
 	print("[regional_flora] " + msg)
 	return true
 
-func _winter_mesh(mesh: Mesh, deciduous: bool) -> void:
+func _build_forsythia_mesh_set(prop_id: String, sp: Dictionary) -> bool:
+	var t0 := Time.get_ticks_msec()
+	var seed_value := int(hash("jhrail-forsythia:" + prop_id) & 0x7fffffff)
+	var near_builder := ForsythiaShrubBuilder.new()
+	var far_builder := ForsythiaShrubBuilder.new()
+	var near: Mesh = near_builder.build(false, seed_value)
+	var far: Mesh = far_builder.build(true, seed_value)
+	for mat in [near_builder.material, far_builder.material]:
+		if mat != null:
+			_apply_forsythia_month(mat, _current_month)
+			_forsythia_materials.append(mat)
+	_mesh_sets[prop_id] = {"near": near, "far": far}
+	var near_tris := _tri_count(near)
+	var far_tris := _tri_count(far)
+	var bb := near.get_aabb()
+	var ms := Time.get_ticks_msec() - t0
+	_model_stats[prop_id] = {
+		"name_cn": String(sp.get("name_cn", "连翘")),
+		"latin": String(sp.get("latin", "Forsythia suspensa")),
+		"form": String(sp.get("form", "shrub")),
+		"archetype": "arched_canes",
+		"region": String(_prop_region.get(prop_id, "")),
+		"tris_lod0": near_tris,
+		"tris_far": far_tris,
+		"branches": near_builder.branch_count,
+		"flowers": near_builder.flower_count,
+		"fruits": near_builder.fruit_count,
+		"height_m": snappedf(bb.size.y, 0.01),
+		"spread_m": snappedf(maxf(bb.size.x, bb.size.z), 0.01),
+		"build_ms": ms,
+	}
+	var msg := "%s [连翘/拱垂枝] LOD0=%d tris / far=%d tris / H=%.1fm W=%.1fm / %d ms" % [prop_id, near_tris, far_tris, bb.size.y, maxf(bb.size.x, bb.size.z), ms]
+	api.write_log(msg)
+	print("[regional_flora] " + msg)
+	return true
+
+func _apply_forsythia_month(mat: ShaderMaterial, month: int) -> void:
+	mat.set_shader_parameter("season_month", float(month))
+	mat.set_shader_parameter("season_autumn", 1.0 if month in [9, 10, 11] else 0.0)
+	mat.set_shader_parameter("season_winter", 1.0 if month in [12, 1, 2] else 0.0)
+
+func _winter_mesh(mesh: Mesh, deciduous: bool, leafout_month: int = 1) -> void:
 	for surface in mesh.get_surface_count():
 		var original := mesh.surface_get_material(surface)
 		if original is ShaderMaterial:
 			var leaf := original.duplicate() as ShaderMaterial
 			if original.has_meta(FLOWER_META):
-				# 花瓣不参与落叶/积雪/风动着色器参数，只登记以便卸载时回收。
+				# 花/果不参与落叶/积雪/风动着色器参数，只登记以便季相切换和卸载回收。
 				leaf.set_meta(FLOWER_META, true)
+				var bloom_months: Array = original.get_meta("flora_bloom_months", [])
+				leaf.set_meta("flora_bloom_months", bloom_months)
+				leaf.set_shader_parameter("bloom_visible", 1.0 if _month_is_active(bloom_months, _current_month) else 0.0)
 				mesh.surface_set_material(surface, leaf)
 				_winter_materials.append(leaf)
+				_flower_materials.append(leaf)
 				continue
 			leaf.set_shader_parameter("deciduous", deciduous)
+			leaf.set_shader_parameter("leaf_visible", 1.0 if _current_month >= clampi(leafout_month, 1, 12) else 0.0)
 			mesh.surface_set_material(surface, leaf)
 			PropMeshFactory.register_snow_material(leaf)
 			PropMeshFactory.register_wind_material(leaf)
 			if deciduous:
 				PropMeshFactory.register_season_material(leaf)
+				if leafout_month > 1:
+					_leafout_materials.append({"material": leaf, "month": leafout_month})
 			_winter_materials.append(leaf)
 		elif original is StandardMaterial3D:
 			var bark := original.duplicate() as StandardMaterial3D
@@ -377,10 +470,9 @@ func _make_preset(sp: Dictionary) -> CosmoTreePreset:
 	preset.foliage_material = _make_leaf_material(sp)
 	preset.combine_trunk_and_foliage = true
 	preset.flat_shading = false
-	var fl_d: Dictionary = sp.get("flower", {})
-	var flower_before_leaves := String(fl_d.get("kind", "none")) != "none" and String(fl_d.get("phenology", "")) == "先花后叶"
 	preset.create_trunk = bool(shape.get("create_trunk", true))
-	preset.create_foliage = false if flower_before_leaves else bool(shape.get("create_foliage", true))
+	# 先花后叶不是“全年无叶”：叶片仍建模，由物候材质在展叶月之前隐藏。
+	preset.create_foliage = bool(shape.get("create_foliage", true))
 	preset.lod_trunk_share = 0.36
 	return preset
 
@@ -451,7 +543,9 @@ func _make_flower_material() -> ShaderMaterial:
 	sh.code = """
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert, specular_disabled;
+uniform float bloom_visible = 1.0;
 void fragment() {
+	if (bloom_visible < 0.5) discard;
 	ALBEDO = COLOR.rgb;
 	ROUGHNESS = 0.88;
 	EMISSION = COLOR.rgb * 0.26;
@@ -484,6 +578,8 @@ func _flower_color(fl_d: Dictionary) -> Color:
 		return Color(0.78, 0.24, 0.34)
 	if c.begins_with("黄色"):
 		return Color(0.84, 0.50, 0.020)
+	if c.contains("黄绿") or c.contains("灰白"):
+		return Color(0.48, 0.50, 0.36)
 	return Color(0.70, 0.10, 0.20)
 
 ## 把花/花序面片沿树干与枝条网格顶点附着到 LOD 网格，返回新的 ArrayMesh（不修改源网格）。
@@ -552,6 +648,25 @@ func _attach_blossoms(src: Mesh, sp: Dictionary, far: bool) -> Mesh:
 				var axis := (Vector3.UP * 0.92 + outward * rng.randf_range(0.08, 0.38) + Vector3(rng.randf_range(-0.18, 0.18), 0.0, rng.randf_range(-0.18, 0.18))).normalized()
 				var col := base_col.lightened(rng.randf_range(-0.12, 0.14))
 				_append_spike(verts, norms, cols, p, axis, length * rng.randf_range(0.8, 1.2), width, col)
+		"catkin":
+			var count := int(34.0 * count_scale)
+			var length := float(fl_d.get("inflorescence_cm", 8.0)) * 0.01 * 1.45
+			var width := maxf(diameter_m * 1.25, 0.012)
+			for i in count:
+				var p: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
+				var outward := Vector3(p.x - ax, 0.0, p.z - az).normalized()
+				p += outward * rng.randf_range(0.06, 0.16) + Vector3(rng.randf_range(-0.04, 0.04), 0.02, rng.randf_range(-0.04, 0.04))
+				var col := base_col.lightened(rng.randf_range(-0.08, 0.12))
+				_append_catkin(verts, norms, cols, p, outward, length * rng.randf_range(0.82, 1.18), width, col, rng)
+		"cluster":
+			var count := int(50.0 * count_scale)
+			var radius := maxf(diameter_m * 0.5 * 2.0, 0.012)
+			for i in count:
+				var p: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
+				var outward := Vector3(p.x - ax, 0.0, p.z - az).normalized()
+				p += outward * rng.randf_range(0.025, 0.08)
+				var facing := (outward * 0.42 + Vector3.UP * 0.68 + Vector3(rng.randf_range(-0.3, 0.3), 0.0, rng.randf_range(-0.3, 0.3))).normalized()
+				_append_flower_cluster(verts, norms, cols, p, facing, radius * rng.randf_range(0.8, 1.2), base_col.lightened(rng.randf_range(-0.08, 0.10)), rng)
 	if verts.is_empty():
 		return src
 	var out := ArrayMesh.new()
@@ -565,9 +680,68 @@ func _attach_blossoms(src: Mesh, sp: Dictionary, far: bool) -> Mesh:
 	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(norms)
 	arrays[Mesh.ARRAY_COLOR] = PackedColorArray(cols)
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	out.surface_set_material(out.get_surface_count() - 1, _make_flower_material())
-	out.surface_set_name(out.get_surface_count() - 1, "blossom")
+	var flower_mat := _make_flower_material()
+	flower_mat.set_meta("flora_bloom_months", fl_d.get("months", []))
+	flower_mat.set_shader_parameter("bloom_visible", 1.0 if _month_is_active(fl_d.get("months", []), _current_month) else 0.0)
+	out.surface_set_material(out.get_surface_count() - 1, flower_mat)
+	out.surface_set_name(out.get_surface_count() - 1, "flora_" + kind)
 	return out
+
+## 榆树翅果：只在各区物候月份显示，近圆薄翅围住中央种核。
+func _attach_samaras(src: Mesh, sp: Dictionary, far: bool) -> Mesh:
+	if src == null or not (src is ArrayMesh):
+		return src
+	var fruit: Dictionary = sp.get("fruit", {})
+	if String(fruit.get("kind", "")) != "samaras":
+		return src
+	var src_am := src as ArrayMesh
+	var bb := src_am.get_aabb()
+	var candidates := _branch_candidates(src_am, bb)
+	if candidates.is_empty():
+		return src
+	var verts: Array = []
+	var norms: Array = []
+	var cols: Array = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(hash("flora-samara:" + String(sp.get("id", "")) + ("-far" if far else "")) & 0x7fffffff)
+	var scale := 0.42 if far else 1.0
+	var count := int(float(fruit.get("count", 90.0)) * scale)
+	var axis_len := maxf(float(fruit.get("size_cm", 1.8)) * 0.01 * 1.65, 0.024)
+	var wing_width := axis_len * 0.78
+	var color := _fruit_color(String(fruit.get("color", "浅绿")))
+	var ax := bb.position.x + bb.size.x * 0.5
+	var az := bb.position.z + bb.size.z * 0.5
+	for i in count:
+		var p: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
+		var outward := Vector3(p.x - ax, 0.0, p.z - az).normalized()
+		p += outward * rng.randf_range(0.025, 0.10) + Vector3(rng.randf_range(-0.03, 0.03), rng.randf_range(0.0, 0.05), rng.randf_range(-0.03, 0.03))
+		var axis := (Vector3.UP * 0.52 + outward * 0.30 + Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(-0.25, 0.25), rng.randf_range(-0.55, 0.55))).normalized()
+		_append_samara(verts, norms, cols, p, axis, axis_len * rng.randf_range(0.82, 1.18), wing_width * rng.randf_range(0.82, 1.18), color.lightened(rng.randf_range(-0.06, 0.10)))
+	if verts.is_empty():
+		return src
+	var out := ArrayMesh.new()
+	for si in src_am.get_surface_count():
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, src_am.surface_get_arrays(si))
+		out.surface_set_material(out.get_surface_count() - 1, src_am.surface_get_material(si))
+		out.surface_set_name(out.get_surface_count() - 1, src_am.surface_get_name(si))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(verts)
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(norms)
+	arrays[Mesh.ARRAY_COLOR] = PackedColorArray(cols)
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mat := _make_flower_material()
+	var months: Array = fruit.get("months", [])
+	mat.set_meta("flora_bloom_months", months)
+	mat.set_shader_parameter("bloom_visible", 1.0 if _month_is_active(months, _current_month) else 0.0)
+	out.surface_set_material(out.get_surface_count() - 1, mat)
+	out.surface_set_name(out.get_surface_count() - 1, "samaras")
+	return out
+
+func _fruit_color(name: String) -> Color:
+	if name.contains("浅绿") or name.contains("绿色"):
+		return Color(0.48, 0.60, 0.27)
+	return Color(0.60, 0.54, 0.32)
 
 func _branch_candidates(src_am: ArrayMesh, bb: AABB) -> Array:
 	var out: Array = []
@@ -661,6 +835,68 @@ func _append_raceme(verts: Array, norms: Array, cols: Array, base: Vector3, outw
 		var rr := width * lerpf(0.24, 0.16, t)
 		_append_octa(verts, norms, cols, p, rr, rr * 1.2, rr, col.lightened(rng.randf_range(0.0, 0.08)))
 
+func _append_catkin(verts: Array, norms: Array, cols: Array, base: Vector3, outward: Vector3, length: float, width: float, col: Color, rng: RandomNumberGenerator) -> void:
+	var dir := (Vector3.DOWN * 0.94 + outward * rng.randf_range(0.10, 0.34) + Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))).normalized()
+	var helper := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
+	var side := dir.cross(helper).normalized()
+	var side2 := dir.cross(side).normalized()
+	# 柔荑花序由细轴和交错的小苞片构成，避免做成醒目的花瓣串。
+	for seg in 3:
+		var t0 := float(seg) / 3.0
+		var t1 := float(seg + 1) / 3.0
+		var c0 := base + dir * length * t0
+		var c1 := base + dir * length * t1
+		var r0 := width * lerpf(0.38, 0.14, t0)
+		var r1 := width * lerpf(0.38, 0.14, t1)
+		for k in 4:
+			var a0 := TAU * float(k) / 4.0
+			var a1 := TAU * float(k + 1) / 4.0
+			var o0 := side * cos(a0) + side2 * sin(a0)
+			var o1 := side * cos(a1) + side2 * sin(a1)
+			var p00 := c0 + o0 * r0
+			var p01 := c0 + o1 * r0
+			var p10 := c1 + o0 * r1
+			var p11 := c1 + o1 * r1
+			var n := (o0 + o1).normalized()
+			_append_tri(verts, norms, cols, p00, p10, p11, col, n)
+			_append_tri(verts, norms, cols, p00, p11, p01, col.lightened(0.035), n)
+	for i in 5:
+		var t := 0.12 + 0.16 * float(i)
+		var angle := float(i) * 2.399963
+		var radial := side * cos(angle) + side2 * sin(angle)
+		var p := base + dir * (length * t) + radial * width * 0.52
+		var bract_col := col.lightened(rng.randf_range(-0.10, 0.12))
+		_append_octa(verts, norms, cols, p, width * 0.54, width * 0.42, width * 0.46, bract_col)
+
+func _append_flower_cluster(verts: Array, norms: Array, cols: Array, center: Vector3, facing: Vector3, radius: float, col: Color, rng: RandomNumberGenerator) -> void:
+	var n := facing.normalized()
+	var ref := Vector3.UP if absf(n.y) < 0.92 else Vector3.RIGHT
+	var t1 := n.cross(ref).normalized()
+	var t2 := n.cross(t1).normalized()
+	_append_octa(verts, norms, cols, center, radius * 0.30, radius * 0.30, radius * 0.30, col.darkened(0.08))
+	for k in 5:
+		var angle := TAU * float(k) / 5.0
+		var radial := t1 * cos(angle) + t2 * sin(angle)
+		var p := center + radial * radius * 0.54 + n * rng.randf_range(-radius * 0.16, radius * 0.16)
+		_append_octa(verts, norms, cols, p, radius * 0.27, radius * 0.22, radius * 0.27, col.lightened(rng.randf_range(-0.03, 0.08)))
+
+func _append_samara(verts: Array, norms: Array, cols: Array, center: Vector3, axis: Vector3, length: float, width: float, color: Color) -> void:
+	var a := axis.normalized()
+	var ref := Vector3.FORWARD if absf(a.dot(Vector3.FORWARD)) < 0.88 else Vector3.RIGHT
+	var side := a.cross(ref).normalized()
+	var normal := a.cross(side).normalized()
+	var outline: Array[Vector3] = [
+		center + a * (length * 0.50),
+		center + a * (length * 0.20) + side * (width * 0.47),
+		center - a * (length * 0.25) + side * (width * 0.38),
+		center - a * (length * 0.50),
+		center - a * (length * 0.25) - side * (width * 0.38),
+		center + a * (length * 0.20) - side * (width * 0.47),
+	]
+	for i in outline.size():
+		_append_tri(verts, norms, cols, center, outline[i], outline[(i + 1) % outline.size()], color, normal)
+	_append_octa(verts, norms, cols, center, length * 0.10, width * 0.12, width * 0.12, color.darkened(0.28))
+
 func _append_spike(verts: Array, norms: Array, cols: Array, base: Vector3, axis: Vector3, length: float, width: float, col: Color) -> void:
 	var a := axis.normalized()
 	var ref := Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.FORWARD
@@ -681,6 +917,16 @@ func _append_spike(verts: Array, norms: Array, cols: Array, base: Vector3, axis:
 ## 树形原型参数：全部只给出低面数 Cosmo Tree Gen 参数，不含任何烘焙网格。
 func _archetype_params(arch: String, h: float, crown: float) -> Dictionary:
 	match arch:
+		"broad_elm":
+			return {
+				"create_trunk": true,
+				"trunk": [1, h * 0.60, clampf(h * 0.031, 0.18, 0.48), 0.040, 0.24, 0.28, 0.50, 0.22, 0.22],
+				"levels": [
+					{"count": 10, "terminal": false, "start": 0.28, "end": 0.96, "angle": 45.0, "length": 0.48 * crown, "radius": 0.50, "segments": 2, "gnarl": 0.36, "up_force": 0.62, "length_curve": [[0.0, 1.0], [0.55, 0.92], [1.0, 0.58]]},
+					{"count": 4, "terminal": true, "start": 0.14, "end": 0.98, "angle": 43.0, "length": 0.46, "radius": 0.47, "segments": 1, "gnarl": 0.32, "up_force": 0.24},
+				],
+				"foliage": {"leaf_count": 5, "leaf_tip": true, "leaf_size": clampf(h * 0.034, 0.30, 0.48), "leaf_size_variance": 0.28, "leaf_length_influence": 0.30, "leaf_start": 0.16, "leaf_angle": 40.0, "leaf_gravity": 0.04, "leaf_canopy_normals": 0.52, "leaf_inner_ao": 0.20},
+			}
 		"broad_fastigiate":
 			return {
 				"create_trunk": true,

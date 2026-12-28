@@ -4,7 +4,9 @@
   "version": "1.0.0",
   "api_version": 1,
   "author": "JHRail",
-  "description": "华北、华南、西南、东北四区各 16 种代表植被：木本由 Cosmo Tree Gen 参数化生成低面数 LOD 网格，草本由 OpenGrass 区域群落层驱动，支持运行时切换区域。",
+  "category": "植被与树林",
+  "tags": ["区域植被", "木本", "草本", "季相"],
+  "description": "华北 18 种、华南 16 种、西南/东北各 17 种代表植被：乔木/灌木由季相参数模型生成，草本由 OpenGrass 群落层驱动，支持运行时切换区域。",
   "entry": "plugin.gd",
   "dependencies": [],
   "default_enabled": true

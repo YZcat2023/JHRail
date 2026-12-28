@@ -12,6 +12,8 @@ uniform float snow_thickness_m = 0.13;
 // 季节（只作用于落叶树；常绿树 deciduous=false 完全不受影响）。
 uniform float season_autumn : hint_range(0.0, 1.0) = 0.0;
 uniform float season_winter : hint_range(0.0, 1.0) = 0.0;
+// 先花后叶树种的展叶月控制；非该物候种保持 1.0。
+uniform float leaf_visible : hint_range(0.0, 1.0) = 1.0;
 uniform vec3 autumn_color : source_color = vec3(0.76, 0.52, 0.15);
 uniform vec3 autumn_color_dry : source_color = vec3(0.55, 0.32, 0.11);
 varying vec3 rest;
@@ -57,6 +59,7 @@ void fragment() {
 	// 每张叶片卡片一个稳定随机数（按局部位置 + 树种子），季节效果逐叶不同。
 	float card_rand = fract(grain_hash(rest.xz * 9.0 + vec2(rest.y * 5.3, tree_seed * 37.0)) + 0.37 * grain_hash(rest.xy * 4.1 + vec2(tree_seed * 19.0, rest.z * 2.7)));
 	if (deciduous) {
+		if (leaf_visible < 0.5) discard;
 		// 冬季：落叶树全部落光（常绿树不进此分支）。
 		if (season_winter > 0.001 && card_rand < season_winter) discard;
 		// 秋季：部分叶片枯黄，另有约四成随风脱落。

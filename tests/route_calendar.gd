@@ -115,13 +115,31 @@ func _test_strip() -> void:
 	field.build(track, 20261232)
 	var mask := Image.create(128, 128, false, Image.FORMAT_R8)
 	var grass := GrassField.new()
-	var strip := grass.horseweed
-	strip.scatter(field, track, mask, GrassField.MASK_RECT)
+	grass.field = field
+	grass.track = track
+	grass._herb_mask = mask
+	grass.set_calendar(7, Calendar.new("north_china"))
+	grass.register_herb("horseweed", preload("res://src/scenery/horseweed.gd"), {
+		"name": "小蓬草",
+		"latin": "Erigeron canadensis",
+		"regional_rates": {"central_china": 48, "north_china": 38},
+		"cluster_size": [32, 72],
+	})
+	grass.register_herb("crepidiastrum", preload("res://src/scenery/crepidiastrum.gd"), {
+		"name": "尖裂假还阳参",
+		"latin": "Crepidiastrum sonchifolium",
+		"regional_rates": {"central_china": 31, "north_china": 39},
+		"cluster_size": [14, 32],
+	})
+	var strip: TracksideHerbLayer = grass.herb_layers["horseweed"]
 	check(strip.plant_count == 0, "禁植遮罩")
 	mask.fill(Color.WHITE)
-	strip.scatter(field, track, mask, GrassField.MASK_RECT)
-	print("trackside plants=", strip.plant_count)
-	check(strip.plant_count > 100, "真实线形的肩地出苗")
+	grass._herb_mask = mask
+	grass._scatter_herbs()
+	var crepidiastrum: TracksideHerbLayer = grass.herb_layers["crepidiastrum"]
+	print("north china plants: horseweed=", strip.plant_count, " crepidiastrum=", crepidiastrum.plant_count)
+	check(strip.plant_count > 1000, "华北小蓬草高丰度成丛出苗")
+	check(crepidiastrum.plant_count > 500, "未排除时尖裂假还阳参也参与散布")
 	var eye := track.point_at(20.0, 0.0)
 	grass.set_calendar(7, Calendar.new())
 	strip.stream(eye)

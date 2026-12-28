@@ -2,7 +2,7 @@
   "schema_version": 1,
   "survey_date": "2026-12-16",
   "title": "中国四区铁路沿线代表植被参数化目录",
-  "methodology_note": "物种清单综合铁路路域植被/边坡恢复文献、GBIF 中国及目标区域省级出现记录、iNaturalist 分类与参考图核对。区域记录数用于适生分布佐证，不代表某条铁路逐公里实测；华北/华南/西南/东北各收录 16 种代表植被。木本由 Cosmo Tree Gen 参数化生成，草本由 OpenGrass 3 层群落参数呈现。 每种木本另附花期、花部尺寸、花色与先花后叶/风媒属性（据《中国植物志》/Flora of China 核对），并对引种、保护、安全性及分布存疑项加注。",
+  "methodology_note": "物种清单综合铁路路域植被/边坡恢复文献、GBIF 中国及目标区域省级出现记录、iNaturalist 分类与参考图核对。区域记录数用于适生分布佐证，不代表某条铁路逐公里实测；华北/华南/西南/东北分别收录 18/16/17/17 种代表植被。木本由 Cosmo Tree Gen 参数化生成，连翘使用枝条级季相模型，草本由 OpenGrass 3 层群落参数呈现。每种木本另附花期、花部尺寸、花色与先花后叶/风媒属性，并对引种、保护、安全性及分布存疑项加注。",
   "regions": [
     {
       "name": "华北铁路沿线",
@@ -77,6 +77,7 @@
             0.83
           ],
           "deciduous": true,
+          "leafout_month": 4,
           "weight": 2.8,
           "flower": {
             "period": "3–4月",
@@ -87,12 +88,66 @@
             "size": "柔荑花序长约10 cm；无花被",
             "diameter_cm": 0.0,
             "color": "黄绿/灰白",
-            "kind": "none",
+            "kind": "catkin",
+            "inflorescence_cm": 9.0,
             "showy": false,
             "spring_bloom": true,
             "phenology": "先花后叶",
             "fragrant": false,
-            "note": "风媒柔荑花序下垂，花不显眼"
+            "note": "柔荑花序下垂，树叶展开前显现；花不显眼"
+          }
+        },
+        {
+          "id": "yushu",
+          "name_cn": "榆树",
+          "latin": "Ulmus pumila L.",
+          "form": "tree",
+          "archetype": "broad_elm",
+          "height_m": [
+            8,
+            18
+          ],
+          "crown_ratio": 0.98,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.88,
+            0.97,
+            0.76
+          ],
+          "bark_tint": [
+            0.68,
+            0.65,
+            0.60
+          ],
+          "deciduous": true,
+          "leafout_month": 4,
+          "weight": 2.6,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "短梗簇生小花，花径约 5 mm",
+            "diameter_cm": 0.5,
+            "color": "黄绿/灰白",
+            "kind": "cluster",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "小花簇生于枝条，先花后叶；4–5月形成近圆形翅果"
+          },
+          "fruit": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "kind": "samaras",
+            "size_cm": 1.5,
+            "count": 90,
+            "color": "浅绿"
           }
         },
         {
@@ -635,6 +690,43 @@
           }
         },
         {
+          "id": "lianqiao",
+          "name_cn": "连翘",
+          "latin": "Forsythia suspensa (Thunb.) Vahl",
+          "form": "shrub",
+          "archetype": "arched_canes",
+          "height_m": [
+            1.5,
+            3.0
+          ],
+          "crown_ratio": 1.12,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.82,
+            0.98,
+            0.66
+          ],
+          "deciduous": true,
+          "leafout_month": 4,
+          "weight": 1.8,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "叶腋单生或数朵簇生，黄色四裂钟状花冠",
+            "diameter_cm": 2.0,
+            "color": "金黄",
+            "kind": "blossom",
+            "showy": true,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "枝条拱垂，早春先花后叶；花期按华北3–4月显示"
+          }
+        },
+        {
           "id": "baiyangcao",
           "name_cn": "白羊草",
           "latin": "Bothriochloa ischaemum",
@@ -964,11 +1056,11 @@
         }
       ],
       "counts": {
-        "tree": 5,
-        "shrub": 5,
+        "tree": 6,
+        "shrub": 6,
         "herb": 6
       },
-      "species_count": 16
+      "species_count": 18
     },
     {
       "name": "华南铁路沿线",
@@ -2130,6 +2222,7 @@
             0.83
           ],
           "deciduous": true,
+          "leafout_month": 4,
           "weight": 2.4,
           "flower": {
             "period": "4–5月",
@@ -2140,14 +2233,63 @@
             "size": "柔荑花序；无花被",
             "diameter_cm": 0.0,
             "color": "黄绿",
-            "kind": "none",
+            "kind": "catkin",
+            "inflorescence_cm": 8.0,
             "showy": false,
             "spring_bloom": true,
             "phenology": "先花后叶",
             "fragrant": false,
-            "note": "风媒柔荑花序，花不显眼"
+            "note": "柔荑花序下垂，树叶展开前显现；花不显眼"
           },
           "taxonomy_note": "藏川杨为川杨变种 Populus szechuanica var. tibetica；GBIF 记录按川杨复合群统计"
+        },
+        {
+          "id": "yushu_sw",
+          "name_cn": "榆树",
+          "latin": "Ulmus pumila L.",
+          "form": "tree",
+          "archetype": "broad_elm",
+          "height_m": [
+            8,
+            18
+          ],
+          "crown_ratio": 0.94,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.88,
+            0.97,
+            0.76
+          ],
+          "deciduous": true,
+          "leafout_month": 4,
+          "weight": 1.8,
+          "flower": {
+            "period": "3–4月",
+            "months": [
+              3,
+              4
+            ],
+            "size": "短梗簇生小花，花径约 5 mm",
+            "diameter_cm": 0.5,
+            "color": "黄绿/灰白",
+            "kind": "cluster",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "小花簇生于枝条，先花后叶；4–5月形成近圆形翅果"
+          },
+          "fruit": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "kind": "samaras",
+            "size_cm": 1.5,
+            "count": 90,
+            "color": "浅绿"
+          }
         },
         {
           "id": "nipoerqimu",
@@ -2983,11 +3125,11 @@
         }
       ],
       "counts": {
-        "tree": 5,
+        "tree": 6,
         "shrub": 5,
         "herb": 6
       },
-      "species_count": 16
+      "species_count": 17
     },
     {
       "name": "东北铁路沿线",
@@ -3353,6 +3495,7 @@
             0.81
           ],
           "deciduous": true,
+          "leafout_month": 5,
           "weight": 2.6,
           "flower": {
             "period": "4–5月",
@@ -3363,12 +3506,60 @@
             "size": "柔荑花序；无花被",
             "diameter_cm": 0.0,
             "color": "黄绿",
-            "kind": "none",
+            "kind": "catkin",
+            "inflorescence_cm": 8.0,
             "showy": false,
             "spring_bloom": true,
             "phenology": "先花后叶",
             "fragrant": false,
-            "note": "风媒柔荑花序，不显眼"
+            "note": "柔荑花序下垂，展叶前后显现；花不显眼"
+          }
+        },
+        {
+          "id": "yushu_ne",
+          "name_cn": "榆树",
+          "latin": "Ulmus pumila L.",
+          "form": "tree",
+          "archetype": "broad_elm",
+          "height_m": [
+            8,
+            18
+          ],
+          "crown_ratio": 0.90,
+          "leaf_tex": "broad",
+          "leaf_tint": [
+            0.88,
+            0.97,
+            0.76
+          ],
+          "deciduous": true,
+          "leafout_month": 5,
+          "weight": 2.0,
+          "flower": {
+            "period": "4–5月",
+            "months": [
+              4,
+              5
+            ],
+            "size": "短梗簇生小花，花径约 5 mm",
+            "diameter_cm": 0.5,
+            "color": "黄绿/灰白",
+            "kind": "cluster",
+            "showy": false,
+            "spring_bloom": true,
+            "phenology": "先花后叶",
+            "fragrant": false,
+            "note": "小花簇生于枝条，先花后叶；5月左右形成翅果"
+          },
+          "fruit": {
+            "period": "5月",
+            "months": [
+              5
+            ],
+            "kind": "samaras",
+            "size_cm": 1.5,
+            "count": 90,
+            "color": "浅绿"
           }
         },
         {
@@ -3952,18 +4143,18 @@
         }
       ],
       "counts": {
-        "tree": 6,
+        "tree": 7,
         "shrub": 5,
         "herb": 5
       },
-      "species_count": 16
+      "species_count": 17
     }
   ],
   "catalog_summary": {
     "region_count": 4,
-    "cards_total": 64,
-    "woody_cards": 41,
-    "woody_unique_species": 38,
+    "cards_total": 68,
+    "woody_cards": 45,
+    "woody_unique_species": 40,
     "woody_duplicates": [
       {
         "name_cn": "紫穗槐",
@@ -4000,13 +4191,27 @@
           "south_china",
           "southwest"
         ]
+      },
+      {
+        "name_cn": "榆树",
+        "latin": "Ulmus pumila L.",
+        "ids": [
+          "yushu",
+          "yushu_sw",
+          "yushu_ne"
+        ],
+        "regions": [
+          "north_china",
+          "southwest",
+          "northeast"
+        ]
       }
     ],
     "herb_cards": 23,
     "herb_unique_species": 22,
     "woody_forms": {
-      "tree": 22,
-      "shrub": 19
+      "tree": 25,
+      "shrub": 20
     }
   }
 }
