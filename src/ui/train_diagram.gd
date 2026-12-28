@@ -39,7 +39,8 @@ var _world_bounds := Rect2()
 var _line_length := 1.0
 var _last_geo_points := PackedVector2Array()
 var _last_active_progress := 0.0
-var _active_train_number: String = Consist.DEFAULT_TRAIN_NUMBER
+var _active_train_number := ""
+var _active_consist: Consist
 var _active_car_count := 0
 var _zoom := 1.0
 var _pan := Vector2.ZERO
@@ -233,12 +234,8 @@ func set_theme_ref(t: JHRailMillenniumTheme) -> void:
 	if t != null:
 		queue_redraw()
 
-func _clean_train_number(value: String) -> String:
-	var cleaned := value.strip_edges().trim_suffix("次")
-	return cleaned if cleaned != "" else Consist.DEFAULT_TRAIN_NUMBER
-
 func _active_train_label() -> String:
-	return "%s次" % _active_train_number
+	return "%s次" % _active_train_number if _active_train_number != "" else ""
 
 func set_route_info(info: Dictionary) -> void:
 	_route_id = String(info.get("route_id", ""))
@@ -266,6 +263,9 @@ func set_route_info(info: Dictionary) -> void:
 				_stations.append({"name": station.name, "progress": _progress(station.s)})
 	if previous != _world_points:
 		_other_trains.clear()
+		_active_consist = null
+		_active_car_count = 0
+		_active_train_number = ""
 		_zoom = 1.0
 		_pan = Vector2.ZERO
 	_last_active_progress = _progress(_train_s)
@@ -277,18 +277,37 @@ func _progress(s: float) -> float:
 func update_state(d: Dictionary) -> void:
 	_train_s = float(d.get("s", _train_s))
 	_clock_text = String(d.get("hour", _clock_text))
-	if d.has("train_number"):
-		_active_train_number = _clean_train_number(String(d.train_number))
-	_active_car_count = maxi(0, int(d.get("vehicle_count", _active_car_count)))
+	_active_consist = d.get("diagram_consist") as Consist
+	if _active_consist != null:
+		_active_train_number = _active_consist.train_number.strip_edges().trim_suffix("次")
+		_active_car_count = _active_consist.vehicles.size()
+	else:
+		_active_train_number = String(d.get("train_number", _active_train_number)).strip_edges().trim_suffix("次")
+		_active_car_count = maxi(0, int(d.get("vehicle_count", _active_car_count)))
 	_last_active_progress = _progress(_train_s)
 	_other_trains.clear()
 	for train in d.get("diagram_trains", []):
-		var number := String(train.get("train_number", "")).trim_suffix("次")
+		var consist := train.get("consist") as Consist
+		var number := consist.train_number if consist != null else String(train.get("train_number", "")).trim_suffix("次")
+		var count := consist.vehicles.size() if consist != null else int(train.get("car_count", 0))
+		if count <= 0 or _world_points.is_empty():
+			continue
 		_other_trains.append({
 			"train_number": number, "train_number_label": number + "次" if number != "" else "",
-			"progress": _progress(train.s), "car_count": int(train.car_count), "active": false,
+			"progress": _progress(train.s), "car_count": count, "active": false,
+			"cars": _car_positions(consist, train.s, train.get("reverse_line", false)),
 		})
 	_sync_viewport_state()
+
+func _car_positions(consist: Consist, head_s: float, reverse_line := false) -> Array:
+	var cars := []
+	if consist != null:
+		var offsets := consist.placement_offsets()
+		for i in offsets.size():
+			var offset := float(offsets[i])
+			var s := head_s + offset if reverse_line else head_s - offset
+			cars.append({"progress": _progress(s), "length": consist.vehicles[i].length_m})
+	return cars
 
 func _active_record() -> Dictionary:
 	if _active_car_count == 0 or _world_points.is_empty():
@@ -296,7 +315,8 @@ func _active_record() -> Dictionary:
 	return {
 		"train_number": _active_train_number,
 		"train_number_label": _active_train_label(),
-		"label": "%s · 当前驾驶" % _active_train_label(),
+		"label": _active_train_label(),
+		"cars": _car_positions(_active_consist, _train_s),
 		"car_count": _active_car_count,
 		"progress": _last_active_progress,
 		"active": true,
@@ -424,6 +444,7 @@ func _sync_viewport_state() -> void:
 		"world_points": _world_points,
 		"world_bounds": _world_bounds,
 		"map_center": metrics["center"],
+		"toolbar": _toolbar_rect().grow(6.0),
 		"scale": metrics["scale"],
 		"pan": _pan,
 		"zoom": _zoom,

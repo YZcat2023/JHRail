@@ -11,6 +11,8 @@ const TRAIN_GRAY := Color("858e99")
 const ACTIVE_GRAY := Color("b0bac6")
 
 var _state: Dictionary = {}
+var _last_label := ""
+var _last_label_rect := Rect2()
 var _train_style: StyleBoxFlat
 var _active_style: StyleBoxFlat
 var _tag_style: StyleBoxFlat
@@ -75,6 +77,8 @@ func last_draw_info() -> Dictionary:
 	return {
 		"drawn_cars": _drawn_cars,
 		"drawn_active_cars": _drawn_active_cars,
+		"active_label": _last_label,
+		"active_label_rect": _last_label_rect,
 		"rail_layers": 1,
 		"car_border_width": 0,
 		"car_shadow_size": 0,
@@ -82,6 +86,8 @@ func last_draw_info() -> Dictionary:
 	}
 
 func _draw() -> void:
+	_last_label = ""
+	_last_label_rect = Rect2()
 	_drawn_cars = 0
 	_drawn_active_cars = 0
 	if _state.is_empty():
@@ -110,7 +116,7 @@ func _draw() -> void:
 			float(_state.get("other_car_w", 20.0)),
 			float(_state.get("other_car_h", 9.0)),
 			float(_state.get("other_step", 0.01)),
-			false
+			false, rec.cars
 		)
 		_drawn_cars += int(p_info.get("drawn", 0))
 
@@ -123,7 +129,7 @@ func _draw() -> void:
 			float(_state.get("active_car_w", 26.0)),
 			float(_state.get("active_car_h", 12.0)),
 			float(_state.get("active_step", 0.01)),
-			true
+			true, active.cars
 		)
 		_drawn_cars += int(active_info.get("drawn", 0))
 		_drawn_active_cars = int(active_info.get("drawn", 0))
@@ -131,8 +137,7 @@ func _draw() -> void:
 			active_info,
 			float(_state.get("active_car_w", 26.0)),
 			float(_state.get("active_car_h", 12.0)),
-			center,
-			String(active.get("label", "559次 · 当前驾驶"))
+			String(active.label)
 		)
 
 func _map_points(world_points: PackedVector2Array) -> PackedVector2Array:
@@ -200,14 +205,14 @@ func _sync_car_styles(car_h: float, active: bool) -> void:
 	style.set_border_width_all(0)
 	style.shadow_size = 0
 
-func _draw_consist(points: PackedVector2Array, progress: float, car_count: int, car_w: float, car_h: float, step_progress: float, active: bool) -> Dictionary:
+func _draw_consist(points: PackedVector2Array, progress: float, car_count: int, car_w: float, car_h: float, step_progress: float, active: bool, cars: Array) -> Dictionary:
 	var n := car_count
 	_sync_car_styles(car_h, active)
 	var view := Rect2(-car_w, -car_h, size.x + car_w * 2.0, size.y + car_h * 2.0)
 	var drawn := 0
 	for i in n:
 		# 车头（i=0）朝线路前进方向，其余车厢依次挂在后方，每节独立取切线旋转。
-		var car_progress := progress - i * step_progress
+		var car_progress := float(cars[i].progress) if not cars.is_empty() else progress - i * step_progress
 		var sample := sample_track(points, car_progress, _state.closed)
 		var pos: Vector2 = sample["pos"]
 		if not view.has_point(pos):
@@ -215,7 +220,11 @@ func _draw_consist(points: PackedVector2Array, progress: float, car_count: int, 
 		var tangent: Vector2 = sample["tangent"]
 		var angle := atan2(tangent.y, tangent.x)
 		draw_set_transform(pos, angle, Vector2.ONE)
-		_draw_car(Rect2(-car_w * 0.5, -car_h * 0.5, car_w, car_h), active)
+		var width := car_w
+		if not cars.is_empty() and n > 1:
+			width = float(cars[i].length) * float(_state.scale)
+		var height := minf(car_h, width * 0.62)
+		_draw_car(Rect2(-width * 0.5, -height * 0.5, width, height), active)
 		drawn += 1
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var center_sample := sample_track(points, progress, _state.closed)
@@ -226,56 +235,31 @@ func _draw_car(rect: Rect2, active: bool) -> void:
 	draw_style_box(_active_style if active else _train_style, rect)
 
 
-func _draw_active_label(active_info: Dictionary, active_w: float, active_h: float, center: Vector2, label: String) -> void:
-	if active_info.is_empty():
+func _draw_active_label(active_info: Dictionary, active_w: float, active_h: float, label: String) -> void:
+	if label.is_empty():
 		return
-	var pos: Vector2 = active_info.get("center", Vector2(-9999.0, -9999.0))
-	if not Rect2(Vector2.ZERO, size).grow(26.0).has_point(pos):
-		return
-	var tangent: Vector2 = active_info.get("tangent", Vector2.RIGHT)
-	var normal := Vector2(-tangent.y, tangent.x)
-	if normal.length_squared() < 0.01:
-		normal = Vector2.DOWN
-	normal = normal.normalized()
-	var radial := pos - center
-	var f := _display()
-	var tw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	var bw := clampf(tw + 26.0, 126.0, 196.0)
-	var bh := 32.0
-	var bounds := Rect2(10.0, 34.0, maxf(size.x - 20.0, bw), maxf(size.y - 44.0, bh))
-	# 标签沿线路法线放到车体一侧，而不是按地图径向偏移，这样长编组在放大后也不会压到车厢。
-	var offset := active_h * 0.5 + bh * 0.5 + 28.0 + active_w * 0.45
-	var plus_center := pos + normal * offset
-	var minus_center := pos - normal * offset
-	var plus_rect := Rect2(plus_center - Vector2(bw * 0.5, bh * 0.5), Vector2(bw, bh))
-	var minus_rect := Rect2(minus_center - Vector2(bw * 0.5, bh * 0.5), Vector2(bw, bh))
-	var plus_ok := bounds.encloses(plus_rect)
-	var minus_ok := bounds.encloses(minus_rect)
-	var chosen := normal
-	if plus_ok and not minus_ok:
-		chosen = normal
-	elif minus_ok and not plus_ok:
-		chosen = -normal
-	elif plus_ok and minus_ok:
-		if radial.length_squared() < 1.0:
-			if normal.y < 0.0:
-				chosen = -normal
-		elif normal.dot(radial) < 0.0:
-			chosen = -normal
-	else:
-		chosen = normal if _bounds_overflow(plus_rect, bounds) <= _bounds_overflow(minus_rect, bounds) else -normal
-	var target := pos + chosen * offset
-	var box_pos := Vector2(
-		clampf(target.x - bw * 0.5, bounds.position.x, bounds.end.x - bw),
-		clampf(target.y - bh * 0.5, bounds.position.y, bounds.end.y - bh)
-	)
-	var box := Rect2(box_pos, Vector2(bw, bh))
-	var edge := Vector2(clampf(pos.x, box.position.x, box.end.x), clampf(pos.y, box.position.y, box.end.y))
-	draw_line(pos + chosen * (active_h * 0.55), edge, Color(0.45, 0.55, 0.68, 0.72), 1.2, true)
+	var pos: Vector2 = active_info.center
+	var face := _display()
+	var px := 18
+	var width := ceilf(face.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x) + 26.0
+	var extent := Vector2(width, 38)
+	var bounds := Rect2(Vector2(10, 10), size - extent - Vector2(20, 20))
+	var toolbar: Rect2 = _state.toolbar
+	var anchor := pos.clamp(Vector2(3, 3), size - Vector2(3, 3))
+	var margin := 12.0 + maxf(active_w, active_h) * 0.5
+	var box := Rect2(Vector2.ZERO, extent)
+	# 优先向上标注；靠近图框时换边，避开缩放工具栏和机车本身。
+	for axis in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		var target: Vector2 = anchor + axis * (extent * 0.5 + Vector2.ONE * margin) - extent * 0.5
+		box.position = target.clamp(bounds.position, bounds.end)
+		if not toolbar.intersects(box) and not box.grow(margin - 3).has_point(anchor):
+			break
+	if toolbar.intersects(box):
+		box.position.y = toolbar.end.y + 8.0
+	var edge := anchor.clamp(box.position, box.end)
+	draw_line(anchor, edge, Color("9acaf2"), 1.6, true)
 	draw_style_box(_tag_style, box)
-	draw_string(f, Vector2(box.position.x, box.position.y + 21.0), label, HORIZONTAL_ALIGNMENT_CENTER, bw, 13, TEXT_COLOR)
-
-func _bounds_overflow(r: Rect2, b: Rect2) -> float:
-	var dx := maxf(b.position.x - r.position.x, 0.0) + maxf(r.end.x - b.end.x, 0.0)
-	var dy := maxf(b.position.y - r.position.y, 0.0) + maxf(r.end.y - b.end.y, 0.0)
-	return dx + dy
+	var baseline := (extent.y - face.get_height(px)) * 0.5 + face.get_ascent(px)
+	draw_string(face, box.position + Vector2(0, baseline), label, HORIZONTAL_ALIGNMENT_CENTER, width, px, TEXT_COLOR)
+	_last_label = label
+	_last_label_rect = box

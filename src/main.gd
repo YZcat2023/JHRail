@@ -1490,12 +1490,12 @@ func _diagram_trains() -> Array:
 	for cut in train_node.detached_cuts:
 		var consist := cut.get("consist") as Consist
 		if consist != null and not consist.vehicles.is_empty():
-			trains.append({"s": cut.head_s, "car_count": consist.vehicles.size(), "train_number": consist.train_number})
+			trains.append({"s": cut.head_s, "consist": consist})
 	if track_nodes.has("stream"):
 		var stream = track_nodes.stream
 		if is_instance_valid(stream.other):
 			var opposing: Consist = stream.other.sim.consist
-			trains.append({"s": stream.ai_s, "car_count": opposing.vehicles.size(), "train_number": opposing.train_number})
+			trains.append({"s": stream.ai_s, "consist": opposing, "reverse_line": true})
 	return trains
 
 func _hud_data() -> Dictionary:
@@ -1518,6 +1518,7 @@ func _hud_data() -> Dictionary:
 		"plugins_on": plugins.enabled_count(), "plugins_valid": plugins.valid_count(), "plugins_total": plugins.plugins.size(),
 		"fps": _fps_measured, "camera": CameraRig.MODE_NAMES[cam_rig.mode], "track_len": track.length, "s": train_sim.s,
 		"diagram_trains": _diagram_trains(),
+		"diagram_consist": train_sim.consist,
 		"model_mode": String(train_node.model_info.get("mode", "-")),
 		"train_number": String(cls["train_number"]), "train_number_label": String(cls["train_number_label"]),
 		"vehicle_count": int(cls["vehicle_count"]), "motored_count": int(cls["motored_count"]), "trailer_count": int(cls["trailer_count"]),
