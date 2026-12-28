@@ -22,6 +22,9 @@ var clouds_driver: SunshineClouds3Driver
 var _clouds3_layer: CloudLayer
 var _clouds3_light: CloudDirectionalLightSettings
 var _clouds3_comp: Compositor
+const MotionBlur := preload("res://src/core/motion_blur.gd")
+var _motion_blur: MotionBlur
+var _motion_only: Compositor
 var rain_particles: GPUParticles3D
 var snow_particles: GPUParticles3D
 var impacts: RainImpacts
@@ -259,6 +262,26 @@ func _build() -> void:
 	_build_windshield()
 	_apply()
 
+## 镜头快门独立于天气。灰天摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
+func set_motion_shutter(hz: int) -> void:
+	if _clouds3_comp == null or RenderingServer.get_rendering_device() == null:
+		return
+	if hz > 0:
+		if _motion_blur == null:
+			_motion_blur = MotionBlur.new()
+			_motion_only = Compositor.new()
+			_motion_only.compositor_effects = [_motion_blur]
+			_clouds3_comp.compositor_effects = [clouds3, _motion_blur]
+			if world_env.compositor == null:
+				world_env.compositor = _motion_only
+		_motion_blur.shutter_hz = hz
+	elif _motion_blur != null:
+		if world_env.compositor == _motion_only:
+			world_env.compositor = null
+		_clouds3_comp.compositor_effects = [clouds3]
+		_motion_only = null
+		_motion_blur = null
+
 func _build_clouds3() -> void:
 	# Forward Mobile 的颜色附件不保证可写 storage image，不启动桌面 compute。
 	if mobile_clouds:
@@ -338,7 +361,7 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 		if world_env != null and world_env.compositor != _clouds3_comp:
 			world_env.compositor = _clouds3_comp
 	else:
-		var want_comp := null if use_gray_sky else _clouds3_comp
+		var want_comp := _motion_only if use_gray_sky else _clouds3_comp
 		if world_env != null and world_env.compositor != want_comp:
 			world_env.compositor = want_comp
 		if clouds3.atmosphere_enabled == twilight_clouds:
@@ -689,6 +712,8 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 	camera = cam
 	if cam == null:
 		return
+	if _motion_blur != null:
+		_motion_blur.advance(cam, _view_mode, get_process_delta_time())
 	var cp := cam.global_position
 	_update_sun_shadow_focus(cp)
 	if puddles != null:

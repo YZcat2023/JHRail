@@ -13,6 +13,7 @@ const PAGE_META := {
 }
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
 const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
+const MOTION_SHUTTERS := {0: "关", 240: "1/240 秒", 120: "1/120 秒", 60: "1/60 秒"}
 const ROUTE_NOTES := {
 	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
@@ -1344,7 +1345,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	header.add_child(summary)
 
 	# 预设
-	var fp := _quality_section(v, "画质预设", "一键设置下方全部项目；单项调整后记为自定义")
+	var fp := _quality_section(v, "画质预设", "一键调整画质；单项调整后记为自定义")
 	for pid in ["low", "medium", "high", "ultra"]:
 		var b := _quality_btn(String(preset_names[pid]), qp == pid, 92.0, _on_quality_preset.bind(pid))
 		b.name = "QualityPreset_" + pid
@@ -1387,6 +1388,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn("%s · %s" % [String(pb[1]), "开" if on else "关"], on, 112.0, _on_quality_post.bind(pk))
 		b.name = "QualityPost_" + pk
 		fpost.add_child(b)
+	if main_ref != null and main_ref.has_method("supports_motion_blur") and main_ref.supports_motion_blur():
+		var shutter := int(_quality_main_val("motion_shutter", 120))
+		var fm := _quality_section(v, "运动模糊", "快门越慢，拖影越长。默认 1/120 秒，不随预设改变")
+		for hz in MOTION_SHUTTERS:
+			var b := _quality_btn(MOTION_SHUTTERS[hz], shutter == hz, 112.0, _on_motion_shutter.bind(hz))
+			b.name = "MotionShutter_%d" % hz
+			fm.add_child(b)
 	# 全局 LOD：同时决定景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值
 	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
 	var fod := _quality_section(v, "全局 LOD", "景物分块、草地加载半径、农田近/中景 LOD 共用这一档（当前 %.0f m）" % cur_od)
@@ -1445,6 +1453,10 @@ func _on_quality_post(key: String) -> void:
 	if main_ref != null and main_ref.has_method("set_post_effect"):
 		main_ref.set_post_effect(key, not cur)
 	_quality_after_change("后处理 %s：%s" % [String(names.get(key, key)), "开" if not cur else "关"])
+
+func _on_motion_shutter(hz: int) -> void:
+	main_ref.set_motion_shutter(hz)
+	_quality_after_change("运动模糊：" + String(MOTION_SHUTTERS[hz]))
 
 func _on_quality_shadow(q: String) -> void:
 	if main_ref != null and main_ref.has_method("set_shadow_quality"):

@@ -53,6 +53,7 @@ var quality_post_ssao := true
 var quality_post_ssr := true
 var quality_post_glow := true
 var quality_post_volfog := true
+var motion_shutter := 120  # 镜头曝光秒数的倒数，0 关闭；不随画质预设改变。
 var shadow_quality := "medium"
 var texture_quality := "medium"
 var object_load_distance := 470.0
@@ -254,6 +255,9 @@ func _parse_args() -> void:
 	quality_post_ssr = bool(_prefs.get("post_ssr", false))
 	quality_post_glow = bool(_prefs.get("post_glow", true))
 	quality_post_volfog = bool(_prefs.get("post_volfog", false))
+	motion_shutter = int(_prefs.get("motion_shutter", 120))
+	if not JHRailHome.MOTION_SHUTTERS.has(motion_shutter):
+		motion_shutter = 120
 	shadow_quality = String(_prefs.get("shadow_quality", "low")).to_lower()
 	if not SHADOW_TIERS.has(shadow_quality):
 		shadow_quality = "low"
@@ -1193,6 +1197,8 @@ func _apply_quality_settings() -> void:
 		weather.quality_ssr = quality_post_ssr
 		weather.quality_glow = quality_post_glow
 		weather.quality_volumetric_fog = quality_post_volfog
+		if supports_motion_blur():
+			weather.set_motion_shutter(motion_shutter)
 		weather._apply()
 	_apply_lod_targets()
 	_apply_shadow_quality()
@@ -1257,6 +1263,18 @@ func set_post_effect(key: String, enabled: bool) -> void:
 		weather.quality_volumetric_fog = quality_post_volfog
 		weather._apply()
 	_save_quality_prefs()
+
+func supports_motion_blur() -> bool:
+	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
+			and RenderingServer.get_rendering_device() != null
+
+func set_motion_shutter(hz: int) -> void:
+	if not supports_motion_blur() or not JHRailHome.MOTION_SHUTTERS.has(hz) or hz == motion_shutter:
+		return
+	motion_shutter = hz
+	weather.set_motion_shutter(hz)
+	_prefs["motion_shutter"] = hz
+	JHRailPrefs.save_patch({"motion_shutter": hz})
 
 func set_shadow_quality(q: String) -> void:
 	if not SHADOW_TIERS.has(q) or q == shadow_quality:
