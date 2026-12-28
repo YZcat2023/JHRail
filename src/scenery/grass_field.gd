@@ -346,6 +346,7 @@ func _rebuild_painted_grass() -> void:
 			node.visible = quality != "off"
 			_painted_nodes.append(node)
 			_painted_bases.append({
+				"seed_heads": node.seed_heads,
 				"root_color": node.root_color, "tip_color": node.tip_color, "dry_color": node.dry_color,
 				"dryness": node.dryness, "head_color": node.head_color, "head_color_2": node.head_color_2,
 			})
@@ -523,6 +524,7 @@ func _capture_base_look() -> void:
 	_layer_bases.clear()
 	for node in _layer_nodes:
 		_layer_bases.append({
+			"seed_heads": node.seed_heads,
 			"root_color": node.root_color,
 			"tip_color": node.tip_color,
 			"dry_color": node.dry_color,
@@ -556,6 +558,8 @@ func _apply_layer_look(nodes: Array[OpenGrass3D], bases: Array, w: float, sn: fl
 		if node == null or i >= bases.size():
 			continue
 		var base: Dictionary = bases[i]
+		# 草穗仅秋季生成。花朵使用同一网格开关，仍按原预设开花。
+		node.seed_heads = float(base["seed_heads"]) if _season == 2 or node.head_shape == 3 else 0.0
 		var root_base: Color = base["root_color"]
 		var tip_base: Color = base["tip_color"]
 		var dry_base: Color = base["dry_color"]

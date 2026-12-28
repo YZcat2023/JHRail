@@ -189,7 +189,7 @@ void vertex() {
 	float curve = t * t;
 
 	// some blades are seed stalks: taller, stiffer, ending in a plume
-	head = step(hash(root.xz + 51.0), seed_heads);
+	head = 1.0 - step(seed_heads, hash(root.xz + 51.0));
 	h *= 1.0 + (head_shape == 3 ? 0.1 : 0.4) * head;
 	// JHRail: 每根草承载的积雪量 = 成片世界噪声 + 每根随机；草穗兜雪更多；雪把草略微压矮
 	snow = 0.0;
@@ -286,9 +286,9 @@ void fragment() {
 	vec3 c = mix(base, tip, smoothstep(0.0, 0.98, t));
 	float plume = head * smoothstep(head_shape == 3 ? 0.75 : 0.68, head_shape == 3 ? 0.8 : 0.76, UV.y);
 	vec3 ear = mix(head_color, head_color_2, step(0.6, hue));
-	// 普通草穗随植株成熟；花朵、谷穗、香蒲保留物种配色。
+	// 秋季普通草穗适当压暗，避免逆光发白。
 	if (head_shape == 0 || head_shape == 1) {
-		ear = mix(ear * 0.75, tip * vec3(1.08, 1.04, 0.98), fresh);
+		ear *= 0.75;
 	}
 	c = mix(c, ear, plume);
 	// feathery edge on the plumes, only where they are big enough on screen to show it
