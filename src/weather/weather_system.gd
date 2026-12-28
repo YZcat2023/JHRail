@@ -397,13 +397,18 @@ func _apply_clouds3(cloud: float, precip: float, overcast: float, flash: float, 
 	elif climate.dawn == Climate.Dawn.MACKEREL:
 		warm_energy = 2.8
 		clouds3.density *= 1.0 - 0.75 * tw
-	clouds3.ambient_energy = lerpf(daylight * sky_light, warm_energy, tw) + flash * 2.5
+	# 晨昏不许环境光钻进云体：消光保持白天量级，云底才会变暗、暖边只留在朝阳一侧。
+	# 旧写法把 tw 处的消光降到 0.036（白天的 1/5）并放宽 AO，云整团被均匀点亮，
+	# 远看像一排光滑椭球、近看像硬边团块，两套形态互不相干（用户 2026-12-29 圈图指出）。
+	clouds3.ambient_energy = lerpf(daylight * sky_light, warm_energy * 0.55, tw) + flash * 2.5
 	clouds3.ambient_ground_strength = 0.92
-	clouds3.ambient_occlusion = 0.99 - 0.36 * storm - 0.21 * tw
-	clouds3.ambient_extinction_scale = lerpf(0.1861, 0.036, maxf(precip, tw))
-	clouds3.directional_energy_multiplier = 4.3 if atmosphere else 5.74
+	clouds3.ambient_occlusion = 0.99 - 0.36 * storm - 0.34 * tw
+	clouds3.ambient_extinction_scale = lerpf(0.1861, 0.145, maxf(precip, tw))
+	clouds3.directional_energy_multiplier = lerpf(4.3 if atmosphere else 5.74, 6.9, tw)
 	var sun_eff := maxf(sun.light_energy * sun.light_volumetric_fog_energy, 0.02)
-	var target := day * lerpf(1.08, 0.75, overcast) * (1.0 - precip * 0.5)
+	# 晨昏按 tw 给方向光保底：白天量级的 day 已经接近 0，云就只剩环境光而没有受光面。
+	var warm_target := maxf(day, tw * 0.34)
+	var target := warm_target * lerpf(1.08, 0.75, overcast) * (1.0 - precip * 0.5)
 	_clouds3_light.color = Color.WHITE.lerp(lit, tw)
 	_clouds3_light.energy_multiplier = clampf((target + flash) / sun_eff, 0.0, 16.0)
 

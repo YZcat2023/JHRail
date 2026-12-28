@@ -39,11 +39,15 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 	float daylight = smoothstep(-0.16, 0.39, sun_direction.y);
 	vec3 cloud_lit = mix(vec3(0.004, 0.005, 0.012), vec3(0.95, 0.87, 0.78), daylight);
 	sky = mix(sky, mix(zenith_color, cloud_lit, light * 0.6), depth);
+	float broad_gain = 0.26;
 #else
 	vec2 uv = bank_origin + dir.xz * (0.21 * shell_slope(up, 5040.0));
 	float n = textureLod(bank_map, uv, 0.0).r + 2.0 * cloud_amount - 1.0;
-	float depth = smoothstep(0.045, 0.32, n) * smoothstep(0.012, 0.15, up);
-	float light = 1.0 - smoothstep(0.12, 0.39, n);
+	// 桌面这层只是体积云背后的霾幕：不描自己的云块轮廓，省得和 Sunshine 的体积云
+	// 变成两套形态（用户 2026-12-29 圈图指出：一排光滑椭球 vs 一圈硬边团块）。
+	float depth = smoothstep(0.045, 0.52, n) * smoothstep(0.012, 0.15, up) * 0.62;
+	float light = 1.0 - smoothstep(0.16, 0.62, n);
+	float broad_gain = 0.14;
 #endif
 	// 暖光仅绕太阳展开，背日天空不跟着一起变橙。
 	float facing_horizon = max(0.0, dot(normalize(dir.xz + vec2(1e-5)), normalize(sun_direction.xz + vec2(1e-5))));
@@ -89,7 +93,7 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 	backdrop = mix(mix(zenith_color, horizon_color, band), backdrop, sunward);
 	backdrop += vec3(1.35, 0.45, 0.041) * core + vec3(8.0, 5.7, 1.8) * disc;
 	float edge = light * (0.28 + 0.72 * light);
-	vec3 bank = mix(zenith_color * 0.72, base, sunward) + rim * (arc + 0.26 * broad) * edge;
+	vec3 bank = mix(zenith_color * 0.72, base, sunward) + rim * (arc + broad_gain * broad) * edge;
 	vec3 col = mix(sky, mix(backdrop, bank, depth), strength);
 	vec3 ground = mix(ground_horizon_color, ground_bottom_color, smoothstep(0.0, 0.16, -dir.y));
 	return mix(ground, col, smoothstep(-0.004, 0.006, dir.y));
