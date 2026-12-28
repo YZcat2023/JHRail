@@ -165,6 +165,29 @@ func _run() -> void:
 	_check("自由视角静止相机下车体自身模糊", trail.visible and _nonbinary(img, 180, 230, 305) > 3,
 			"mid=%d" % _nonbinary(img, 180, 230, 305))
 	_check("自由视角静止背景保持清晰", _nonbinary(img, 180, 350, 620) == 0)
+	# 竖直方向：相机上移时景物在屏幕上向下移动，残影必须朝消失点（上方旧位置）展开，不能上下颠倒。
+	_box(Vector3(-5, 3, -10), Vector3(0.6, 0.6, 0.1), Color.WHITE)
+	await _prepare(3.0, 22)
+	await _frame(0.0)
+	cam.position.y += 0.5
+	trail.advance(cam, DT)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	img = root.get_texture().get_image()
+	var up_soft := 0
+	for yy in range(92, 108):
+		for xx in range(100, 130):
+			var rr := img.get_pixel(xx, yy).r
+			if rr > 0.02 and rr < 0.9:
+				up_soft += 1
+	var down_soft := 0
+	for yy in range(126, 142):
+		for xx in range(100, 130):
+			var rr2 := img.get_pixel(xx, yy).r
+			if rr2 > 0.02:
+				down_soft += 1
+	_check("竖直运动残影朝消失点方向展开(向上)", up_soft >= 10, "up=%d" % up_soft)
+	_check("竖直运动不在运动前方(下方)拖尾", down_soft == 0, "down=%d" % down_soft)
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

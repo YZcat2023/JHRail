@@ -1666,8 +1666,9 @@ func _process(delta: float) -> void:
 		if train_node != null and train_node.vehicle_count() > 0:
 			trail_tf = train_node.global_transform
 			var head_half := train_node.vehicle_length(0) * 0.5
-			trail_min = Vector3(-1.75, 0.45, -head_half)
-			trail_max = Vector3(1.75, 4.8, train_node.get_tail_behind_m())
+			# 车体含车顶/受电弓：高度放宽到 8 m（实测车顶约 5.5 m），宽度 ±2.1 m 覆盖扶手与裙板。
+			trail_min = Vector3(-2.1, 0.35, -head_half)
+			trail_max = Vector3(2.1, 8.0, train_node.get_tail_behind_m())
 		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max)
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)

@@ -56,7 +56,8 @@ vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 		return vec2(0.0);
 	}
 	vec2 old_ndc = vec2(old_view.x * prev_focal / prev_aspect, old_view.y * prev_focal) / old_w;
-	vec2 old_uv = old_ndc * 0.5 + 0.5;
+	// SCREEN_UV 的 Y 向下，NDC 的 Y 向上：Y 必须翻转，否则竖向运动/消失点方向会上下颠倒。
+	vec2 old_uv = vec2(old_ndc.x * 0.5 + 0.5, 0.5 - old_ndc.y * 0.5);
 	return (uv - old_uv) * motion_gain * mask;
 }
 
