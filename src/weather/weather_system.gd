@@ -312,8 +312,9 @@ func _build_clouds3() -> void:
 	# 层高用插件默认 2000..7000 m（草甸在 0 m 上下，与上游 demo 一致）
 	_clouds3_layer.cloud_floor = 2000.0
 	_clouds3_layer.cloud_ceiling = 7000.0
-	# 层覆盖用插件默认 0.581：有效覆盖 = 全局 coverage × 层值（SunshineClouds3.gd:1940）
-	_clouds3_layer.cloud_coverage = 0.581
+	# 单层基准覆盖率置 1，让每层的有效覆盖完全等于全局 clouds3.coverage(0..1)；
+	# 否则 0.581 * 0.94 在最厚处也只有 ~0.55，阈值过高只会剩下薄薄一层碎云，撑不起阴雨雪满云盖。
+	_clouds3_layer.cloud_coverage = 1.0
 	var comp := Compositor.new()
 	comp.compositor_effects = [clouds3]
 	_clouds3_comp = comp
@@ -335,12 +336,20 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 	if clouds3 == null or clouds_driver == null:
 		return
 	# 云量：晴(cloud=0.04)→几乎无云；多云(0.34)→散云；阴(0.86)→接近满云盖；雨雪→满云盖
-	# 层 cloud_coverage 取插件默认 0.581，有效覆盖 = 这里的值 × 0.581（多云 ≈0.24，阴/雨雪 ≈0.56）
+	# （层 cloud_coverage=1，所以这里就是有效覆盖率：阴 0.86≈0.84，雨雪≈0.96~1.0）
 	# 低太阳时保留第三方云合成器来叠体积云，但关掉它自带的大气层：
 	# 晨昏区间那层大气会把场景天空整个覆盖成近纯黑，关掉后云下面露出的就是 JHRail 自己的晨昏天空。
 	var twilight_clouds := (day > 0.0 and day < 0.74) or (day <= 0.0 and low > 0.0)
 	var night_sky := day <= 0.0 and low <= 0.0
 	var use_gray_sky := precip_k > 0.05 or overcast_k > 0.65 or fog_k > 0.5 or night_sky
+	var tw_amb_k := 0.0
+	var fade_night_k := 1.0
+	if twilight_clouds:
+		tw_amb_k = 1.0 - smoothstep(0.55, 0.74, day)
+		if day <= 0.0:
+			# 日落后渐入夜：晨昏补光随太阳沉入地平线以下淡出，避免云比天空亮到入夜才突然变暗。
+			fade_night_k = smoothstep(0.0, 0.35, low)
+	var tw_light_k := tw_amb_k * fade_night_k
 	var cov := clampf(smoothstep(0.02, 0.72, cloud) * 0.96 + snow * 0.04, 0.0, 1.0)
 	# 关闭第三方大气时，天空里的薄云幕会失去大气散射托底，显露成一片压住霞光的灰幕；
 	# 晨昏期间压低云量系数，白天再随大气重新接回（在白天阈值两侧连续，不跳云量）。
@@ -367,8 +376,29 @@ func _apply_clouds3(cloud: float, precip_k: float, snow: float, overcast_k: floa
 			world_env.compositor = want_comp
 		if clouds3.atmosphere_enabled == twilight_clouds:
 			clouds3.atmosphere_enabled = not twilight_clouds
-	# 云色与环境光不再覆写，走插件默认值：cloud_tint 白、ambient_color / ground_color
-	# (1.0, 0.389, 0.261)、ambient_energy 1.0、ambient_ground_strength 0.92。
+	# 云色：直接决定云的受光色（不再乘昼夜，亮度交给下面的灯光归一化统一控制）
+	var warm_t := 0.0
+	if twilight_clouds:
+		warm_t = clampf(1.0 - smoothstep(0.15, 0.58, day), 0.0, 1.0) * fade_night_k
+	var tint := Color(1.0, 1.0, 1.0)
+	tint = tint.lerp(Color(0.86, 0.89, 0.93), overcast_k * 0.85)
+	tint = tint.lerp(Color(0.62, 0.66, 0.72), precip_k * 0.75)
+	tint = tint.lerp(Color(1.0, 0.72, 0.50), low * 0.55 * (1.0 - precip_k * 0.7))
+	if twilight_clouds:
+		# 晨昏云：太阳越低越偏三文鱼粉/金橙，避免只靠白灰云顶或黑云底撑画面。
+		tint = tint.lerp(Color(1.0, 0.60, 0.44), warm_t * 0.85)
+	tint = tint.lerp(Color(0.88, 0.93, 1.0), flash * 0.85)
+	clouds3.cloud_tint = tint
+	# 晨昏关闭第三方大气后，云的天空/地面环境光来自固定比例；按霞光颜色补足环境光，
+	# 否则体积云只剩低角度直射，背光云体近黑。白天/夜间回到插件默认环境光参数。
+	var after_k := (1.0 - smoothstep(0.0, 0.18, day)) * clampf(low, 0.0, 1.0)
+	var amb_sky := Color(0.50, 0.50, 0.85).lerp(Color(0.95, 0.52, 0.62), warm_t)
+	var amb_ground := Color(1.0, 0.38, 0.18).lerp(Color(1.0, 0.28, 0.08), warm_t)
+	var def_amb := Color(1.0, 0.3889, 0.2614)
+	clouds3.ambient_color = def_amb.lerp(amb_sky, tw_light_k)
+	clouds3.ground_color = def_amb.lerp(amb_ground, tw_light_k)
+	clouds3.ambient_energy = lerpf(1.0, 3.0 + 2.2 * after_k, tw_light_k)
+	clouds3.ambient_ground_strength = lerpf(0.92, 1.0 + 0.10 * after_k, tw_light_k)
 	# 阴雨雪时 JHRail 把太阳直射压得很低（sun 0.17~0.42），但体积云还需要足够光才能看出体积与层次：
 	# 按“目标云受光强度 / 当前太阳有效能量”反推 CloudDirectionalLightSettings.energy_multiplier。
 	if _clouds3_light != null:
