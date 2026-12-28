@@ -23,12 +23,12 @@ void surface_snow(mat4 view_xf, vec3 world, float up, out vec3 tint, out vec3 sn
 
     // 雪面法线：对雪包高度场做有限差分，得到可见的雪团凸起与沟壑明暗。
     float eps = 0.06;
-    float fine_gain = 1.0 - smoothstep(0.015, 0.05, footprint);
-    // 6 cm 差分共用同一个十米级分区权重。
-    float gain = snow_relief_gain(p);
-    float lump_c = snow_lumps(p, fine_gain, gain);
-    float lump_x = snow_lumps(p + vec2(eps, 0.0), fine_gain, gain);
-    float lump_z = snow_lumps(p + vec2(0.0, eps), fine_gain, gain);
+    vec2 wind = normalize(wind_dir + vec2(0.0001, 0.0));
+    vec2 detail = snow_detail(p);
+    vec2 gain = snow_relief_gain(p, wind);
+    float lump_c = snow_lumps(p, detail, gain, wind);
+    float lump_x = snow_lumps(p + vec2(eps, 0.0), detail, gain, wind);
+    float lump_z = snow_lumps(p + vec2(0.0, eps), detail, gain, wind);
     float h_scale = snow_thickness_m * (0.35 + 0.65 * depth) * (0.60 + 0.40 * cover);
     float dhx = (lump_x - lump_c) / eps * h_scale * 0.95;
     float dhz = (lump_z - lump_c) / eps * h_scale * 0.95;

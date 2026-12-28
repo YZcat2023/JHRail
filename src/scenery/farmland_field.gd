@@ -224,6 +224,8 @@ func set_wind(strength01: float, dir: Vector2) -> void:
 		return
 	_wind_strength = s
 	_wind_dir = d
+	if _ground_mat != null:
+		_ground_mat.set_shader_parameter("wind_dir", d)
 	for mat in _crop_mats.values():
 		var sm := mat as ShaderMaterial
 		if sm == null:
@@ -617,6 +619,7 @@ func _build_ground() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_ground_mat = ShaderMaterial.new()
 	_ground_mat.shader = GROUND_SHADER
+	_ground_mat.set_shader_parameter("wind_dir", _wind_dir)
 	_ground_mat.set_shader_parameter("farm_mask", _mask_tex)
 	_ground_mat.set_shader_parameter("soil_detail", preload("res://assets/textures/terrain/forrest_ground_01_Diffuse_2k.jpg"))
 	_ground_mat.set_shader_parameter("soil_normal", preload("res://assets/textures/terrain/forrest_ground_01_nor_gl_2k.jpg"))

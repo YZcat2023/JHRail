@@ -9,7 +9,6 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_thickness_m : hint_range(0.02, 0.35) = 0.13;
 uniform vec2 center_xz = vec2(0.0, 0.0);
 uniform float half_extent = 64.0;
-uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float drift_freq = 0.072;
 uniform vec3 snow_tint : source_color = vec3(0.90, 0.92, 0.95);
 // 地表高度图（R8 编码 ground_min..ground_max），由 SnowAccumulation 从 TerrainField 烘焙。
@@ -72,19 +71,12 @@ float snow_mask_at(vec2 wxz) {
 }
 
 // 几何位移与法线共用同一高度函数，避免厚雪时几何面与光照法线错位。
-float snow_relief(vec2 wxz, float cov_, float catch_, vec2 wdir) {
+float snow_height_m(vec2 wxz, float cov_, float catch_, vec2 wdir, vec2 gain, vec2 detail) {
 	float drift_ = drift_at(wxz, wdir);
 	float med_ = fbm(wxz * 0.31 + vec2(7.1, 3.3));
-	float gain = snow_relief_gain(wxz);
-	// 平整区维持平均雪厚，仍贴合原地形和接雪遮罩。
-	float base_ = cov_ * catch_ * mix(0.83, 0.36 + 1.02 * drift_ + (med_ - 0.5) * 0.24, gain);
-	// 米级雪包：随雪量与积雪坡度增强，构成可见的雪团、沟壑与堆雪起伏。
-	float lumps_ = snow_lumps(wxz, 0.0, gain);
-	return base_ + lumps_ * 0.78 * cov_ * catch_ * (0.30 + 0.70 * clamp(drift_, 0.0, 1.0));
-}
-
-float snow_height_m(vec2 wxz, float cov_, float catch_, vec2 wdir) {
-	return snow_relief(wxz, cov_, catch_, wdir) * snow_thickness_m * 1.15;
+	float base_ = 0.83 + (drift_ - 0.47) * (0.35 + 0.66 * gain.x) + (med_ - 0.47) * 0.15 * gain.y;
+	float lumps_ = snow_lumps(wxz, detail, gain, wdir);
+	return (base_ + lumps_ * 0.78) * cov_ * catch_ * snow_thickness_m * 1.15;
 }
 
 void vertex() {
@@ -95,14 +87,16 @@ void vertex() {
 	float catch_m = textureLod(snow_mask, uv, 0.0).r;
 	float cov = clamp(snow_cover, 0.0, 1.0);
 	vec2 wdir = normalize(wind_dir + vec2(0.0001, 0.0));
-	float height = snow_height_m(wp.xz, cov, catch_m, wdir);
+	vec2 gain = snow_relief_gain(wp.xz, wdir);
+	vec2 detail = vec2(0.0); // 网格只承载宽雪脊，细纹交给片元法线。
+	float height = snow_height_m(wp.xz, cov, catch_m, wdir, gain, detail);
 	// 物理厚度直接决定雪面起伏；叠在真实地形高度上（地面不再按 y=0 平面处理）。
 	float gh = ground_h_at(wp.xz);
 	VERTEX.y = gh + height * edge;
 	// 顶点位移不会由引擎自动重算法线；这里把地形坡度 + 雪层厚度斜率合并写入平滑顶点法线。
 	float eps = 0.22;
-	float snow_x = snow_height_m(wp.xz + vec2(eps, 0.0), cov, snow_mask_at(wp.xz + vec2(eps, 0.0)), wdir);
-	float snow_z = snow_height_m(wp.xz + vec2(0.0, eps), cov, snow_mask_at(wp.xz + vec2(0.0, eps)), wdir);
+	float snow_x = snow_height_m(wp.xz + vec2(eps, 0.0), cov, snow_mask_at(wp.xz + vec2(eps, 0.0)), wdir, gain, detail);
+	float snow_z = snow_height_m(wp.xz + vec2(0.0, eps), cov, snow_mask_at(wp.xz + vec2(0.0, eps)), wdir, gain, detail);
 	float dhx = (snow_x - height) * edge + (ground_h_at(wp.xz + vec2(eps, 0.0)) - gh);
 	float dhz = (snow_z - height) * edge + (ground_h_at(wp.xz + vec2(0.0, eps)) - gh);
 	vec3 nw = normalize(vec3(-dhx / eps, 1.0, -dhz / eps));
@@ -116,7 +110,7 @@ void fragment() {
 	float cov = clamp(snow_cover, 0.0, 1.0);
 	float edge = snow_edge(uv);
 	vec2 wdir = normalize(wind_dir + vec2(0.0001, 0.0));
-	float gain = snow_relief_gain(wxz);
+	vec2 gain = snow_relief_gain(wxz, wdir);
 	float drift = drift_at(wxz, wdir);
 	float med = fbm(wxz * 0.31 + vec2(7.1, 3.3));
 	float fine = fbm(wxz * 1.9);
@@ -129,13 +123,12 @@ void fragment() {
 	float amount_gate = smoothstep(0.015, 0.06, snow_thickness_m * cov);
 
 	// 雪包法线：细步长有限差分，米级雪团的亮面/暗沟能在天光下读出来。
-	float footprint = max(length(dFdx(wxz)), length(dFdy(wxz)));
-	float fine_gain = 1.0 - smoothstep(0.015, 0.05, footprint);
+	vec2 detail = snow_detail(wxz);
 	float eps = 0.16;
-	float lumps = snow_lumps(wxz, fine_gain, gain);
-	float h0 = snow_height_m(wxz, cov, catch_m, wdir);
-	float hx = snow_height_m(wxz + vec2(eps, 0.0), cov, snow_mask_at(wxz + vec2(eps, 0.0)), wdir);
-	float hz = snow_height_m(wxz + vec2(0.0, eps), cov, snow_mask_at(wxz + vec2(0.0, eps)), wdir);
+	float lumps = snow_lumps(wxz, detail, gain, wdir);
+	float h0 = snow_height_m(wxz, cov, catch_m, wdir, gain, detail);
+	float hx = snow_height_m(wxz + vec2(eps, 0.0), cov, snow_mask_at(wxz + vec2(eps, 0.0)), wdir, gain, detail);
+	float hz = snow_height_m(wxz + vec2(0.0, eps), cov, snow_mask_at(wxz + vec2(0.0, eps)), wdir, gain, detail);
 	float gh = ground_h_at(wxz);
 	float dhx = (hx - h0) * edge + (ground_h_at(wxz + vec2(eps, 0.0)) - gh);
 	float dhz = (hz - h0) * edge + (ground_h_at(wxz + vec2(0.0, eps)) - gh);
