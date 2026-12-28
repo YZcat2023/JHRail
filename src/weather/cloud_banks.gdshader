@@ -38,6 +38,13 @@ void fragment() {
 	mass = mix(mass, 0.16 + band * 0.102 + b * 0.044 + grain * 0.013, pattern.w);
 	mass += structure.x * (0.055 - 0.022 * c);
 	mass += structure.y * (a * 0.068 + b * 0.053 + c * 0.041);
+	// 在云块之上再分云群：几公里宽的干区渐次切开云带，湿区保留连片的云心。
+	// 周期全为整数；层云和降雨的连续云幕只保留轻微起伏。
+	float banks = 0.54 * sin(TAU * (2.0 * p.x - p.y) + b * 0.52)
+		+ 0.42 * cos(TAU * (p.x + 3.0 * p.y) + a * 0.68) + 0.31 * a + 0.24 * b;
+	float moisture = smoothstep(-0.65, 0.52, banks);
+	float grouped = mass * mix(0.24, 1.06, moisture) + mix(-0.066, 0.036, moisture);
+	mass = mix(mass, grouped, 1.0 - 0.84 * max(structure.x, structure.z));
 	// 雷暴前沿一侧密实，一侧破碎，透出远处亮天。
 	float front = sin(TAU * (p.x - p.y) + a * 0.65 + b * 0.24);
 	mass += structure.z * (0.173 * front + c * 0.062 - 0.095);

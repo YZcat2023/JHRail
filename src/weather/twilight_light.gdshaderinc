@@ -11,6 +11,14 @@ uniform int style;
 uniform float afterglow;
 uniform float strength;
 uniform float cloud_amount;
+uniform float dome_radius;
+
+// 从球顶切点向外看，交点距离 / 云高。使用有理化形式避免高仰角相减损失精度。
+float shell_slope(float up, float height) {
+	float ratio = height / dome_radius;
+	float k = 2.0 + ratio;
+	return k / (up + sqrt(up * up + ratio * k));
+}
 #ifndef JH_CLOUD_CACHE
 uniform vec2 bank_origin;
 #endif
@@ -32,7 +40,7 @@ vec3 twilight_light(vec3 dir, vec2 volume) {
 	vec3 cloud_lit = mix(vec3(0.004, 0.005, 0.012), vec3(0.95, 0.87, 0.78), daylight);
 	sky = mix(sky, mix(zenith_color, cloud_lit, light * 0.6), depth);
 #else
-	vec2 uv = bank_origin + dir.xz * (0.21 / (up + 0.052));
+	vec2 uv = bank_origin + dir.xz * (0.21 * shell_slope(up, 5040.0));
 	float n = textureLod(bank_map, uv, 0.0).r + 2.0 * cloud_amount - 1.0;
 	float depth = smoothstep(0.045, 0.32, n) * smoothstep(0.012, 0.15, up);
 	float light = 1.0 - smoothstep(0.12, 0.39, n);

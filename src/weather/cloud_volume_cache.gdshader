@@ -19,13 +19,14 @@ void fragment() {
 	float az = (UV.x - 0.5) * TAU;
 	float el = max(0.0, (UV.y * 288.0 - 0.5) / 287.0) * (0.5 * PI);
 	vec3 dir = vec3(cos(az) * cos(el), sin(el), sin(az) * cos(el));
-	float slope = inversesqrt(dir.y * dir.y + 0.009);
-	vec3 ray = vec3(dir.x * slope, 1.0, dir.z * slope);
 	// 高积雨云压缩取样跨度，避免只有 18 个样本时远端出现重复的切片。
 	float thickness = min(layer.y, mix(780.0, 3600.0, smoothstep(0.05, 0.72, dir.y)));
-	vec3 span = ray * (thickness / 14500.0);
-	vec3 origin = vec3(offset.x, 0.0, offset.y) + ray * (layer.x / 14500.0);
-	vec2 uv = bank_offset + ray.xz * ((layer.x + 0.24 * thickness) / 24000.0);
+	float entry = layer.x * shell_slope(dir.y, layer.x);
+	float ceiling = layer.x + thickness;
+	float path = ceiling * shell_slope(dir.y, ceiling) - entry;
+	vec3 span = dir * (path / 14500.0);
+	vec3 origin = vec3(offset.x, 0.0, offset.y) + dir * (entry / 14500.0);
+	vec2 uv = bank_offset + dir.xz * ((entry + 0.24 * path) / 24000.0);
 	vec2 field = textureLod(bank_map, uv, 0.0).rg;
 	float bank = field.r + 2.0 * cloud_amount - 1.0;
 	float threshold = 1.0 - clamp(bank, 0.0, 0.56);

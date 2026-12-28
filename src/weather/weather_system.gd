@@ -143,6 +143,7 @@ func _build_desktop_sky() -> void:
 	sky_dusk_mat.sun_curve = 0.18
 	sky_twilight_mat = ShaderMaterial.new()
 	sky_twilight_mat.shader = preload("res://src/weather/twilight_sky.gdshader")
+	sky_twilight_mat.set_shader_parameter("dome_radius", Climate.DOME_RADIUS_M)
 	sky_twilight_mat.set_shader_parameter("bank_map", _banks.get_texture())
 	env.sky.sky_material = sky_mat
 
@@ -295,6 +296,9 @@ func _build_clouds3() -> void:
 	# 第三方 SunshineClouds3（MIT，https://github.com/Bonkahe/SunshineClouds3，addons/SunshineClouds3）。
 	# 它在 Godot 4.8 Forward+ 里以 CompositorEffect（计算着色器）跑体积云与大气；默认参数取自上游客厅 demo。
 	clouds3 = SunshineClouds3.new()
+	clouds3.spherical_planet = true
+	clouds3.planet_radius = Climate.DOME_RADIUS_M / 1000.0
+	clouds3.planet_center = Vector3.DOWN * Climate.DOME_RADIUS_M
 	clouds3.layers = [CloudLayer.new()]
 	_clouds3_layer = clouds3.layers[0]
 	# 插件默认基准值（资源默认 0.611 / 0.611）；运行中由 _apply_clouds3() 按天气覆写。
@@ -337,6 +341,10 @@ func _build_clouds3() -> void:
 func _apply_clouds3(cloud: float, precip: float, overcast: float, flash: float, day: float, wv: Vector2, wind: float, fog: float, elevation: float) -> void:
 	if clouds3 == null:
 		return
+	# 相机所在处为球顶切点。覆盖图仍按世界 XZ 和风位移采样，不随转头或行车平移。
+	if is_instance_valid(camera):
+		var eye := camera.global_position
+		clouds3.planet_center = Vector3(eye.x, -Climate.DOME_RADIUS_M, eye.z)
 	# 阴雨只关插件的大气背景，保留体积云、云影和快门。浓雾里云渐隐。
 	var night := elevation <= -0.25
 	var atmosphere := _sky_mode == 0

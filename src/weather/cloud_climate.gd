@@ -41,6 +41,8 @@ const POOLS := [
 const DAWN_CLOUDS := [Genus.SC, Genus.AC, Genus.CU]
 const DUSK_CLOUDS := [Genus.AS, Genus.CU]
 const TILE_M := 24000.0
+# 局部天空的视觉半径，20 km 外云层下降约 143 m。只影响天空，不弯曲线路。
+const DOME_RADIUS_M := 1400000.0
 const BASE_M := 14500.0
 const DETAIL_M := 2030.0
 const TOWER_START := 10.0

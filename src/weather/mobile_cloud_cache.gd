@@ -21,6 +21,7 @@ func _init() -> void:
 	var quad := ColorRect.new()
 	quad.size = Vector2(size)
 	volume_material.shader = preload("res://src/weather/cloud_volume_cache.gdshader")
+	volume_material.set_shader_parameter("dome_radius", Climate.DOME_RADIUS_M)
 	volume_material.set_shader_parameter("shape_tex", preload("res://addons/SunshineClouds3/Compute/NoiseTextures/NoiseComposite.res"))
 	quad.material = volume_material
 	add_child(quad)

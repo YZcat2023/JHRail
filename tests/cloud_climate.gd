@@ -209,6 +209,18 @@ func _render_paths(mobile: bool) -> void:
 		var off := w._clouds3_layer.coverage_noise_offset
 		check(Vector2(off.x, off.z).is_equal_approx(w.climate.origin * Climate.TILE_M), "桌面覆盖图当下刷新")
 	panel.free()
+	var camera := Camera3D.new()
+	w.add_child(camera)
+	camera.position = Vector3(12500.0, 18.0, -7200.0)
+	w.camera = camera
+	w._apply()
+	check(is_equal_approx(w.sky_twilight_mat.get_shader_parameter("dome_radius"), Climate.DOME_RADIUS_M), "晨昏和手机半球使用同一弧度")
+	if not mobile:
+		var centre := Vector3(camera.position.x, 0.0, camera.position.z)
+		check(w.clouds3.spherical_planet and is_zero_approx(w.clouds3.get_cloud_height(centre)), "行车后球顶仍在相机正上方")
+		for axis in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+			var drop := w.clouds3.get_cloud_height(centre + axis * 20000.0)
+			check(absf(drop - 142.85) < 0.5, "云层四周等距下弯：%.2f m" % drop)
 	m.clear_manual()
 	m.set_time(12.0)
 	m.snap_to(5)
