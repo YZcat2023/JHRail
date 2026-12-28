@@ -45,8 +45,14 @@ func _transition(img: Image, x: int, y: int, green := false) -> int:
 	return count
 
 func _check(name: String, actual: int, expected: int) -> void:
-	print(name, ": ", actual, " px, expected ", expected)
+	print(name, ": ", actual, ", expected ", expected)
 	if actual != expected:
+		failures += 1
+		push_error(name)
+
+func _check_light(name: String, actual: float, expected: float, tolerance: float) -> void:
+	print("%s: %.3f, expected %.3f ± %.3f" % [name, actual, expected, tolerance])
+	if absf(actual - expected) > tolerance:
 		failures += 1
 		push_error(name)
 
@@ -107,5 +113,74 @@ func _run() -> void:
 		await _frame(-0.6)
 	await _frame(0.0)
 	_check("MSAA 4x", _transition(_image(), 260, 180), 12)
+	await _test_persistence()
 	print("motion blur failures: ", failures)
 	quit(1 if failures else 0)
+
+func _test_persistence() -> void:
+	blur.persistence_ms = 12
+	await _frame(-0.6)
+	await _frame(0.0)
+	_check("static pole with persistence", roundi(_image().get_pixel(320, 180).r * 255), 0)
+	await _frame(-0.6, true)
+	await _frame(0.0, true)
+	_check("tracked car with persistence", _transition(_image(), 260, 180), 0)
+	await _frame(0.0)
+	_check("stop clears persistence", _transition(_image(), 260, 180), 0)
+
+	# 同一深度的红色竖条向右匀速运动。左侧应逐渐淡去，右侧不得提前出现残像。
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var panel := QuadMesh.new()
+	panel.size = Vector2(640, 360) / 45.0
+	panel.material = mat
+	car = MeshInstance3D.new()
+	car.mesh = panel
+	car.position.z = -4.0
+	root.add_child(car)
+	var stripe := Image.create(640, 360, false, Image.FORMAT_RGB8)
+	stripe.fill(Color.BLACK)
+	stripe.fill_rect(Rect2i(300, 0, 40, 360), Color.RED)
+	mat.albedo_texture = ImageTexture.create_from_image(stripe)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	for fps in [30, 60, 120]:
+		var dt := 1.0 / float(fps)
+		for i in range(12, -1, -1):
+			await _frame(-i * 16.0 * dt, false, 0, dt)
+		var img := _image()
+		var tail := img.get_pixel(288, 180).srgb_to_linear().r
+		# 720 px/s × 12 ms = 8.64 px。离边界 11.5 px 的位置应保留约 26% 线性亮度。
+		_check_light("decay at %d fps" % fps, tail, 0.26, 0.035)
+		_check("no leading echo at %d fps" % fps, roundi(img.get_pixel(352, 180).r * 255), 0)
+		var monotonic := true
+		for x in range(270, 299):
+			if img.get_pixel(x, 180).r > img.get_pixel(x + 1, 180).r:
+				monotonic = false
+		_check("continuous trail at %d fps" % fps, int(monotonic), 1)
+
+	# 恒色板突然熄灭，单帧空间模糊无法通过此项；检验真的保留了上一帧。
+	mat.albedo_texture = null
+	for i in 5:
+		await _frame(i * 0.2)
+	mat.albedo_color = Color.BLACK
+	await _frame(1.0)
+	var first := _image().get_pixel(260, 180).srgb_to_linear().r
+	await _frame(1.2)
+	var second := _image().get_pixel(260, 180).srgb_to_linear().r
+	_check_light("retained light", first, 0.249, 0.015)
+	_check_light("decaying light", second, 0.062, 0.01)
+	await _frame(1.4, false, 1)
+	_check("cut clears temporal color", roundi(_image().get_pixel(260, 180).r * 255), 0)
+	await _frame(1.6, false, 1)
+	_check("no stale color after cut", roundi(_image().get_pixel(260, 180).r * 255), 0)
+	blur.persistence_ms = 22
+	mat.albedo_color = Color.WHITE
+	await _frame(1.8, false, 1)
+	_check_light("setting change resets history", _image().get_pixel(260, 180).r, 1.0, 0.001)
+	mat.albedo_color = Color.BLACK
+	await _frame(2.0, false, 1)
+	_check_light("strong persistence", _image().get_pixel(260, 180).srgb_to_linear().r, 0.469, 0.015)
+	blur.persistence_ms = 0
+	await _frame(2.2, false, 1)
+	_check("shutter only after switch", roundi(_image().get_pixel(260, 180).r * 255), 0)

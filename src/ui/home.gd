@@ -14,6 +14,7 @@ const PAGE_META := {
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
 const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
 const MOTION_SHUTTERS := {0: "关", 240: "1/240 秒", 120: "1/120 秒", 60: "1/60 秒"}
+const MOTION_PERSISTENCE := {0: "关", 12: "自然", 22: "明显"}
 const ROUTE_NOTES := {
 	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
@@ -1395,6 +1396,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 			var b := _quality_btn(MOTION_SHUTTERS[hz], shutter == hz, 112.0, _on_motion_shutter.bind(hz))
 			b.name = "MotionShutter_%d" % hz
 			fm.add_child(b)
+		if shutter != 0:
+			var persistence := int(_quality_main_val("motion_persistence", 12))
+			var fv := _quality_section(v, "视觉暂留", "掠过的景物逐渐淡去；关闭后只保留快门模糊")
+			for ms in MOTION_PERSISTENCE:
+				var b := _quality_btn(MOTION_PERSISTENCE[ms], persistence == ms, 112.0, _on_motion_persistence.bind(ms))
+				b.name = "MotionPersistence_%d" % ms
+				fv.add_child(b)
 	# 全局 LOD：同时决定景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值
 	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
 	var fod := _quality_section(v, "全局 LOD", "景物分块、草地加载半径、农田近/中景 LOD 共用这一档（当前 %.0f m）" % cur_od)
@@ -1457,6 +1465,10 @@ func _on_quality_post(key: String) -> void:
 func _on_motion_shutter(hz: int) -> void:
 	main_ref.set_motion_shutter(hz)
 	_quality_after_change("运动模糊：" + String(MOTION_SHUTTERS[hz]))
+
+func _on_motion_persistence(ms: int) -> void:
+	main_ref.set_motion_persistence(ms)
+	_quality_after_change("视觉暂留：" + String(MOTION_PERSISTENCE[ms]))
 
 func _on_quality_shadow(q: String) -> void:
 	if main_ref != null and main_ref.has_method("set_shadow_quality"):

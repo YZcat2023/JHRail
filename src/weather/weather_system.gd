@@ -263,7 +263,7 @@ func _build() -> void:
 	_apply()
 
 ## 镜头快门独立于天气。灰天摘下体积云时仍需保留曝光，关快门时不再请求速度缓冲。
-func set_motion_shutter(hz: int) -> void:
+func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 	if _clouds3_comp == null or RenderingServer.get_rendering_device() == null:
 		return
 	if hz > 0:
@@ -275,6 +275,7 @@ func set_motion_shutter(hz: int) -> void:
 			if world_env.compositor == null:
 				world_env.compositor = _motion_only
 		_motion_blur.shutter_hz = hz
+		_motion_blur.persistence_ms = persistence_ms
 	elif _motion_blur != null:
 		if world_env.compositor == _motion_only:
 			world_env.compositor = null

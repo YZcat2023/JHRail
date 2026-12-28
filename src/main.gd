@@ -54,6 +54,7 @@ var quality_post_ssr := true
 var quality_post_glow := true
 var quality_post_volfog := true
 var motion_shutter := 120  # 镜头曝光秒数的倒数，0 关闭；不随画质预设改变。
+var motion_persistence := 12  # 暂留的衰减时间常数（毫秒），快门关闭时不参与渲染。
 var shadow_quality := "medium"
 var texture_quality := "medium"
 var object_load_distance := 470.0
@@ -258,6 +259,9 @@ func _parse_args() -> void:
 	motion_shutter = int(_prefs.get("motion_shutter", 120))
 	if not JHRailHome.MOTION_SHUTTERS.has(motion_shutter):
 		motion_shutter = 120
+	motion_persistence = int(_prefs.get("motion_persistence", 12))
+	if not JHRailHome.MOTION_PERSISTENCE.has(motion_persistence):
+		motion_persistence = 12
 	shadow_quality = String(_prefs.get("shadow_quality", "low")).to_lower()
 	if not SHADOW_TIERS.has(shadow_quality):
 		shadow_quality = "low"
@@ -1198,7 +1202,7 @@ func _apply_quality_settings() -> void:
 		weather.quality_glow = quality_post_glow
 		weather.quality_volumetric_fog = quality_post_volfog
 		if supports_motion_blur():
-			weather.set_motion_shutter(motion_shutter)
+			weather.set_motion_shutter(motion_shutter, motion_persistence)
 		weather._apply()
 	_apply_lod_targets()
 	_apply_shadow_quality()
@@ -1272,9 +1276,17 @@ func set_motion_shutter(hz: int) -> void:
 	if not supports_motion_blur() or not JHRailHome.MOTION_SHUTTERS.has(hz) or hz == motion_shutter:
 		return
 	motion_shutter = hz
-	weather.set_motion_shutter(hz)
+	weather.set_motion_shutter(hz, motion_persistence)
 	_prefs["motion_shutter"] = hz
 	JHRailPrefs.save_patch({"motion_shutter": hz})
+
+func set_motion_persistence(ms: int) -> void:
+	if not supports_motion_blur() or not JHRailHome.MOTION_PERSISTENCE.has(ms) or ms == motion_persistence:
+		return
+	motion_persistence = ms
+	weather.set_motion_shutter(motion_shutter, ms)
+	_prefs["motion_persistence"] = ms
+	JHRailPrefs.save_patch({"motion_persistence": ms})
 
 func set_shadow_quality(q: String) -> void:
 	if not SHADOW_TIERS.has(q) or q == shadow_quality:
