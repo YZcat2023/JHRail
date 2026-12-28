@@ -21,6 +21,9 @@ const HEIGHT_RECT := Rect2(
 	-TerrainField.HALF - TerrainField.CELL_SIZE * 0.5,
 	TerrainField.WORLD_SIZE + TerrainField.CELL_SIZE,
 	TerrainField.WORLD_SIZE + TerrainField.CELL_SIZE)
+## 积雪覆盖度超过 30% 时整层草被雪埋住，直接不生成：
+## 草不可能被这么厚的雪压着还立着，留几根枯莖反而穿帮。
+const SNOW_BURY_COVER := 0.30
 ## 道砟坡脚在轨心 2.95 m（Ballast.build 的 toe）。路基肩就要长草：3.15 m 起有草，7 m 外满密度；
 ## 以前写成 5.6 m 起、15 m 才满密度，路基肩到 15 m 之间基本是秃的。
 const GRASS_START_M := 3.15
@@ -52,6 +55,8 @@ var _weather_key := ""
 var _base_look: Dictionary = {}
 var _last_tex_ms := 0.0
 var _snow_cover := 0.0
+## 地面实际积雪覆盖度（不含霜）：只有它过 SNOW_BURY_COVER 才把草埋掉。
+var _snow_ground := 0.0
 var _snow_thickness := 0.13
 var _snow_dirty := true
 var _season: int = 1  # 0 春 / 1 夏 / 2 秋 / 3 冬（与 WeatherModel.Season 对齐）
@@ -104,6 +109,7 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 	_rebuild_textures()
 	_apply_look()
 	_rebuild_painted_grass()
+	_refresh_grass_visibility()
 
 func refresh_terrain(p_field: TerrainField, p_pads: Array = []) -> void:
 	_baked_maps = false
@@ -167,6 +173,8 @@ func get_stats() -> Dictionary:
 		"pads": pads.size(),
 		"tex_ms": _last_tex_ms,
 		"snow_cover": _snow_cover,
+		"snow_ground": _snow_ground,
+		"snow_buried": snow_buried(),
 		"snow_thickness_m": _snow_thickness,
 		"season": _season,
 		"region": _grass_region,
@@ -195,6 +203,7 @@ func set_regional_mix(region_id: String, layers: Array) -> void:
 		_set_quality(quality)
 		_rebuild_textures()
 		_apply_look()
+		_refresh_grass_visibility()
 		return
 	var max_layers := mini(layers.size(), 3)
 	for i in max_layers:
@@ -223,6 +232,7 @@ func set_regional_mix(region_id: String, layers: Array) -> void:
 	_set_quality(quality)
 	_rebuild_textures()
 	_apply_look()
+	_refresh_grass_visibility()
 
 func _configure_grass_node(node: OpenGrass3D, p_preset: String, overrides: Dictionary, primary: bool) -> void:
 	node.apply_preset(p_preset)
@@ -344,6 +354,7 @@ func _rebuild_painted_grass() -> void:
 		if used > 0:
 			built_groups += 1
 	_apply_painted_look(_last_w(), _snow_cover)
+	_refresh_grass_visibility()
 
 func _last_w() -> float:
 	if _weather_key == "":
@@ -476,15 +487,34 @@ func set_weather(wet: float, snow: float, frost: float = 0.0, thickness_m: float
 		return
 	var w := clampf(wet, 0.0, 1.0)
 	var sn := clampf(maxf(snow, frost * 0.45), 0.0, 1.0)
+	var ground := clampf(snow, 0.0, 1.0)
 	var th := clampf(thickness_m, 0.02, 0.40)
-	var key := "%.2f:%.2f:%.3f" % [w, sn, th]
+	var key := "%.2f:%.2f:%.3f:%.2f" % [w, sn, th, ground]
 	if key == _weather_key:
 		return
 	_weather_key = key
 	_snow_cover = sn
+	_snow_ground = ground
 	_snow_thickness = th
 	_snow_dirty = true
 	_apply_look()
+	_refresh_grass_visibility()
+
+## 积雪覆盖度 >30% 时草不再生成（整层让位给雪面）。
+func snow_buried() -> bool:
+	return _snow_ground > SNOW_BURY_COVER
+
+## 统一决定草层是否可见：画质 off 或雪埋都整层关闭渲染与每帧更新。
+func _refresh_grass_visibility() -> void:
+	var show := quality != "off" and not snow_buried()
+	for node in _layer_nodes:
+		if node != null and is_instance_valid(node):
+			node.visible = show
+			node.set_process(show)
+	for node in _painted_nodes:
+		if node != null and is_instance_valid(node):
+			node.visible = show
+			node.set_process(show)
 
 func _capture_base_look() -> void:
 	if open_grass == null:
@@ -631,7 +661,7 @@ func _process(_delta: float) -> void:
 func _apply_node_quality(node: OpenGrass3D) -> void:
 	if node == null:
 		return
-	if quality == "off":
+	if quality == "off" or snow_buried():
 		node.visible = false
 		node.set_process(false)
 	else:
@@ -650,6 +680,7 @@ func _set_quality(p_quality: String) -> void:
 		_apply_node_quality(node)
 	for node in _painted_nodes:
 		_apply_node_quality(node)
+	_refresh_grass_visibility()
 
 func _rebuild_textures() -> void:
 	if field == null or open_grass == null:
