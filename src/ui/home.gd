@@ -178,6 +178,12 @@ func _open_garage() -> void:
 	garage_transition.name = "GarageLoadTransition"
 	add_child(garage_transition)
 	garage_transition.play("garage", catalog, "正在进入检修库", "")
+	# 先把过场真正画到屏幕上，再建车库：手机上车库要建几百毫秒，先建就会“先闪出车库再补过场”。
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if page != "vehicles" or vehicle_gallery != null or garage_transition == null \
+			or not is_instance_valid(garage_transition):
+		return
 	vehicle_gallery = VehicleGallery.new()
 	root.add_child(vehicle_gallery)
 	vehicle_gallery.setup(self, catalog)

@@ -1302,7 +1302,9 @@ func set_post_effect(key: String, enabled: bool) -> void:
 	_save_quality_prefs()
 
 func supports_motion_blur() -> bool:
-	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
+	# 手机渲染器（Forward Mobile）的颜色附件没有 STORAGE 位，CompositorEffect 写不回颜色，
+	# 实测开起来只会刷 "needs TEXTURE_USAGE_STORAGE_BIT"，所以只有 Forward+ 才真正可用。
+	return RenderingServer.get_current_rendering_method() == "forward_plus" \
 			and RenderingServer.get_rendering_device() != null
 
 func set_motion_shutter(hz: int) -> void:
