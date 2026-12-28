@@ -152,6 +152,9 @@ static func season_base_color_for(s: int, p_ground_type: String = "meadow") -> C
 		var arr: Array = TerrainField.surface_spec(p_ground_type)["color"]
 		return Color(float(arr[0]), float(arr[1]), float(arr[2]))
 	match s:
+		WeatherModel.Season.SUMMER:
+			# 夏季草叶在远端逐渐稀疏，露出的草甸底图需接近活叶中间色。
+			return Color(0.99, 1.19, 0.86)
 		2:
 			return Color(0.70, 0.63, 0.47)   # 秋：落叶/枯草地表压暖压暗，避免亮成荧光黄
 		3:
@@ -209,7 +212,8 @@ func set_ground_type(id: String) -> void:
 ## 季节驱动地表贴图与顶点色：秋换落叶/枯草地表并转暖黄，冬换枯枝干草偏冷灰，春夏回草甸绿。
 func set_season(s: int) -> void:
 	var ns := clampi(s, 0, 3)
-	if ns == season:
+	# 烘焙线路可能已是夏季，但仍保存着旧版草甸底色。
+	if ns == season and season_base_color == season_base_color_for(ns, ground_type):
 		return
 	season = ns
 	season_base_color = season_base_color_for(ns, ground_type)
