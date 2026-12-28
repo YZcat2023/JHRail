@@ -1,0 +1,137 @@
+extends SceneTree
+## 手机渲染器回归：godot_console.exe --rendering-method mobile --rendering-driver d3d12 --resolution 640x360 --script res://tests/mobile_persistence.gd
+## 不落图。检查真实深度重投影：近处模糊大于远处、屏幕中央同样参与、停下衰减、静止/切镜头零后处理。
+
+const Trail := preload("res://src/ui/screen_trail.gd")
+const DT := 1.0 / 30.0
+var trail: Node3D
+var cam := Camera3D.new()
+var failures := 0
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _box(pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = color
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = material
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	root.add_child(node)
+	return node
+
+func _frame(move_x := 0.0) -> Image:
+	cam.position.x += move_x
+	trail.advance(cam, DT)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
+
+func _check(name: String, ok: bool, detail: String = "") -> void:
+	print(name, ": ", "OK" if ok else "FAIL", (" " + detail) if detail != "" else "")
+	if not ok:
+		failures += 1
+		push_error(name)
+
+func _nonbinary(img: Image, y: int, x0: int, x1: int) -> int:
+	var n := 0
+	for x in range(x0, x1):
+		var r := img.get_pixel(x, y).r
+		if r > 0.005 and r < 0.995:
+			n += 1
+	return n
+
+func _left_extent(img: Image, y: int, right: int, left: int) -> int:
+	for x in range(left, right):
+		if img.get_pixel(x, y).r > 0.005:
+			return right - x
+	return 0
+
+func _prepare(x: float, ms: int) -> void:
+	cam.position = Vector3(x, 0, 0)
+	cam.rotation = Vector3.ZERO
+	trail.set_trail(ms)
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+func _run() -> void:
+	if RenderingServer.get_current_rendering_method() != "mobile":
+		push_error("请用 --rendering-method mobile 运行")
+		quit(1)
+		return
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	root.size = Vector2i(640, 360)
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	cam.fov = 70.0
+	root.add_child(cam)
+	cam.current = true
+	_box(Vector3(0, 0, -200), Vector3(2000, 1200, 0.1), Color.BLACK)
+	# 两杆初始视角宽度相同（约 7 px），但一近一远；相机横移 1 m 后近处模糊应明显更长。
+	_box(Vector3(2, 0, -10), Vector3(0.5, 30, 0.1), Color.WHITE)       # 当前画面正中央，10 m
+	_box(Vector3(-20, 0, -40), Vector3(2.0, 120, 0.1), Color.WHITE)     # 左侧，40 m
+	trail = Trail.new()
+	root.add_child(trail)
+	await _prepare(3.0, 22)
+	var img: Image = await _frame(0.0)
+	_check("静止时整层隐藏", not trail.visible and not trail.is_visible_in_tree() and trail.get_child_count() == 1)
+	_check("静止画面无模糊", _nonbinary(img, 180, 0, 640) == 0)
+
+	img = await _frame(-1.0)
+	var near_extent := _left_extent(img, 180, 326, 280)
+	var far_extent := _left_extent(img, 180, 186, 150)
+	_check("运动后深度后处理启用", trail.visible)
+	_check("屏幕中央按真实位移模糊", _nonbinary(img, 180, 290, 316) > 3,
+			"center_mid=%d" % _nonbinary(img, 180, 290, 316))
+	_check("近处模糊明显长于远处", near_extent >= far_extent + 5,
+			"near=%d far=%d" % [near_extent, far_extent])
+	_check("远处仍有少量视差模糊", far_extent >= 1, "far=%d" % far_extent)
+	_check("模糊只在当前景物后方展开", _nonbinary(img, 180, 336, 350) == 0)
+
+	# 停镜头第一帧仍保留最后一段，下一帧缩短，数帧后整层关闭。
+	img = await _frame(0.0)
+	var stop_extent := _left_extent(img, 180, 326, 280)
+	_check("停镜头第一帧仍有暂留", trail.visible and stop_extent >= 6, "extent=%d" % stop_extent)
+	img = await _frame(0.0)
+	var stop2_extent := _left_extent(img, 180, 326, 280)
+	_check("停镜头后逐帧缩短", stop2_extent < stop_extent or not trail.visible,
+			"first=%d later=%d visible=%s" % [stop_extent, stop2_extent, str(trail.visible)])
+	for i in 8:
+		img = await _frame(0.0)
+	_check("短暂留后自动关闭", not trail.visible)
+	_check("关层后恢复清晰", _nonbinary(img, 180, 280, 350) == 0)
+
+	# 22 ms 档在同一运动后的虚拟机位偏移应大于 12 ms 档。
+	await _prepare(3.0, 12)
+	await _frame(0.0)
+	await _frame(-1.0)
+	await _frame(0.0)
+	var hold12: float = trail._held_pose.origin.distance_to(cam.position)
+	await _prepare(3.0, 22)
+	await _frame(0.0)
+	await _frame(-1.0)
+	await _frame(0.0)
+	var hold22: float = trail._held_pose.origin.distance_to(cam.position)
+	_check("明显档暂留大于自然档", hold22 > hold12 * 1.5 and hold22 > 0.0,
+			"12ms=%.4f 22ms=%.4f" % [hold12, hold22])
+
+	# 切镜头不能把上一机位的世界点重新投影到新画面。
+	await _prepare(3.0, 22)
+	await _frame(-1.0)
+	img = await _frame(30.0)
+	_check("大位移切镜头立即清空", not trail.visible)
+	_check("切镜头后无旧尾迹", _nonbinary(img, 180, 0, 640) == 0)
+
+	await _prepare(3.0, 22)
+	await _frame(-1.0)
+	trail.set_trail(0)
+	img = await _frame(0.0)
+	_check("关闭档完全隐藏", not trail.visible and _nonbinary(img, 180, 0, 640) == 0)
+
+	print("mobile persistence failures: ", failures)
+	quit(1 if failures else 0)
+
+

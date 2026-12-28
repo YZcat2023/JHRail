@@ -1311,8 +1311,8 @@ func set_post_effect(key: String, enabled: bool) -> void:
 	_save_quality_prefs()
 
 func supports_persistence() -> bool:
-	# 手机端没有可写颜色附件，用画布层屏幕空间拖影近似；桌面端走真正的快门合成器。
-	return supports_motion_blur() or screen_trail != null
+	# 手机端没有可写颜色附件，用场景深度重投影的全屏近似；桌面端走真正的快门合成器。
+	return supports_motion_blur() or (mobile_render and RenderingServer.get_rendering_device() != null)
 
 func supports_motion_blur() -> bool:
 	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
@@ -1653,8 +1653,8 @@ func _process(delta: float) -> void:
 				_update_coupler_hover(_mouse_screen_pos)
 			hud.set_camera_focus(cam_rig.get_focus_info())
 	weather.update_view(cam_rig.cam, cam_rig.mode)
-	# 手机端视觉暂留：按需建画布层拖影，只在暂留打开时可见。
-	if screen_trail == null and false and mobile_render and motion_persistence > 0:
+	# 手机端动态模糊 / 视觉暂留：节点常驻但默认隐藏，只有相机真的在动时才按真实深度重投影采样。
+	if screen_trail == null and mobile_render and RenderingServer.get_rendering_device() != null:
 		screen_trail = ScreenTrail.new()
 		add_child(screen_trail)
 		screen_trail.set_trail(motion_persistence)

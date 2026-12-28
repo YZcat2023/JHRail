@@ -1636,11 +1636,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 			var b := _quality_btn(MOTION_SHUTTERS[hz], shutter == hz, 112.0, _on_motion_shutter.bind(hz))
 			b.name = "MotionShutter_%d" % hz
 			fm.add_child(b)
-	# 手机端没有快门（Forward Mobile 写不回颜色），但视觉暂留用画布层拖影实现，单独给开关。
+	# 手机端没有快门（Forward Mobile 写不回颜色），改用按场景深度重投影的动态模糊 / 暂留。
 	if has_trail and (not has_shutter or shutter != 0):
 		var persistence := int(_quality_main_val("motion_persistence", 12))
-		var hint_text := "掠过的景物逐渐淡去；关闭后只保留快门模糊" if has_shutter else "手机上以屏幕拖影近似：掠过的景物逐渐淡去"
-		var fv := _quality_section(v, "视觉暂留", hint_text)
+		var section_title := "视觉暂留" if has_shutter else "动态模糊 · 视觉暂留"
+		var hint_text := "掠过的景物逐渐淡去；关闭后只保留快门模糊" if has_shutter \
+				else "按场景真实深度与相机位移计算：近处拖影明显、远处和消失点减弱，停下后短暂淡去"
+		var fv := _quality_section(v, section_title, hint_text)
 		for ms in MOTION_PERSISTENCE:
 			var b := _quality_btn(MOTION_PERSISTENCE[ms], persistence == ms, 112.0, _on_motion_persistence.bind(ms))
 			b.name = "MotionPersistence_%d" % ms
