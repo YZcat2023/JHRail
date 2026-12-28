@@ -253,6 +253,10 @@ func embed_into(host: Node) -> void:
 		print("[插件] 手机端改为内嵌绘制（无子窗口）")
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.visible = true
+	for c in get_children():
+		if c is Window:
+			remove_child(c)
+			root.add_child(c)
 	if not _embedded_open:
 		_embedded_open = true
 		_restore_window_state()
@@ -2500,26 +2504,9 @@ func _on_import_dir_selected(path: String) -> void:
 	if not (parsed is Dictionary):
 		_set_status("导入失败：plugin.json 不是合法 JSON 对象。", 4.0)
 		return
-	var manifest: Dictionary = parsed
-	var raw_name := String(manifest.get("id", src_abs.get_file()))
-	var dest_name := _safe_dir_name(raw_name)
-	var root_user := "user://plugins" if _import_kind == TYPE_CONTENT else "user://gui_mods"
-	var dest_abs := ProjectSettings.globalize_path(root_user).path_join(dest_name)
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(root_user))
-	var suffix := 1
-	while DirAccess.dir_exists_absolute(dest_abs):
-		suffix += 1
-		dest_abs = ProjectSettings.globalize_path(root_user).path_join(dest_name + "_" + str(suffix))
-	if not _copy_dir_recursive(src_abs, dest_abs):
-		_set_status("导入失败：复制目录时出错。", 4.0)
-		return
-	_set_status("已导入到 %s，正在重新扫描……" % dest_abs, 4.0)
-	if _import_kind == TYPE_CONTENT and manager != null:
-		manager.reload()
-	else:
-		if gui_mods != null:
-			gui_mods.reload()
-	refresh_all(false)
+	_import_plan.clear()
+	_import_plan.append(_make_plan_item("dir", src_abs, "", parsed))
+	_review_import_plan()
 
 
 func _safe_dir_name(raw: String) -> String:
@@ -2564,7 +2551,7 @@ func _confirm_remove(key: String) -> void:
 		_set_status("只有用户安装的插件可以移除；内置插件只能启停。", 3.0)
 		return
 	_pending_remove_key = key
-	confirm_dialog.dialog_text = "确定把「%s」从用户插件目录移入暂存区吗？不会永久删除，也不会影响项目内置插件。" % String(e.get("name", key))
+	confirm_dialog.dialog_text = "确定永久删除「%s」吗？会直接删掉 user:// 下的插件目录，不可恢复；项目内置插件不受影响。" % String(e.get("name", key))
 	confirm_dialog.popup_centered(Vector2i(430, 180))
 
 
@@ -2585,12 +2572,9 @@ func _on_remove_confirmed() -> void:
 	elif String(e.get("type", "")) == TYPE_MOD and gui_mods != null:
 		gui_mods.set_enabled(String(e.get("id", "")), false)
 	var src_abs := ProjectSettings.globalize_path(dir)
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace(" ", "_")
-	var trash_abs := ProjectSettings.globalize_path(TRASH_DIR).path_join(stamp).path_join(src_abs.get_file())
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TRASH_DIR).path_join(stamp))
-	var err := DirAccess.rename_absolute(src_abs, trash_abs)
+	var err := JHRailJhrPackage.purge_dir(src_abs)
 	if err != OK:
-		_set_status("移入暂存失败：%s（文件未删除）" % error_string(err), 4.0)
+		_set_status("删除失败：%s（目录仍在：%s）" % [error_string(err), src_abs], 5.0)
 		return
 	selected_keys.erase(key)
 	active_key = ""
@@ -2599,7 +2583,7 @@ func _on_remove_confirmed() -> void:
 	else:
 		if gui_mods != null:
 			gui_mods.reload()
-	_set_status("已移入暂存区：" + trash_abs)
+	_set_status("已删除：" + src_abs)
 	refresh_all(false)
 
 
@@ -2799,7 +2783,7 @@ func _ensure_editor_dialog() -> void:
 		return
 	editor_dialog = JHRailPluginEditorDialog.new()
 	editor_dialog.name = "PluginEditorDialog"
-	add_child(editor_dialog)
+	_dialog_host().add_child(editor_dialog)
 	editor_dialog.submitted.connect(_on_editor_submitted)
 	editor_dialog.canceled.connect(func() -> void: _set_status("已取消，插件文件没有改动。", 2.0))
 
@@ -3058,27 +3042,136 @@ func _on_import_file_selected(path: String) -> void:
 	_set_status("无法识别这个文件：请选 .jhr、plugin.json 或 .glb。", 3.0)
 
 
-func _import_package(path: String) -> void:
-	var manifest := JHRailJhrPackage.read_manifest(path)
-	if manifest.is_empty():
-		_set_status("导入失败：包里没有可读的 plugin.json。", 4.0)
-		return
-	var raw_id := String(manifest.get("id", String(path).get_file().get_basename()))
-	var dest_name := _safe_dir_name(raw_id)
+var _import_plan: Array = []
+
+
+func _plugin_root_abs() -> String:
 	var root_user := "user://plugins" if _import_kind == TYPE_CONTENT else "user://gui_mods"
 	var root_abs := ProjectSettings.globalize_path(root_user)
 	DirAccess.make_dir_recursive_absolute(root_abs)
-	var dest_abs := root_abs.path_join(dest_name)
-	var suffix := 1
-	while DirAccess.dir_exists_absolute(dest_abs):
-		suffix += 1
-		dest_abs = root_abs.path_join(dest_name + "_" + str(suffix))
-	var res := JHRailJhrPackage.unpack(path, dest_abs)
-	if not bool(res.get("ok", false)):
-		_set_status("导入失败：" + String(res.get("error", "")), 4.0)
+	return root_abs
+
+
+## 手机端窗口本身不画，只有 root 被搬进主视口的 CanvasLayer；
+## 弹窗必须挂在当前真正可见的那层下面，否则 Android 上永远看不见。
+func _dialog_host() -> Node:
+	if _scene_layer != null and root != null:
+		return root
+	return self
+
+
+## 登记一条待安装项。dest 由 plugin.json 的 id 决定；目录已存在即视为同名冲突。
+func _make_plan_item(src_kind: String, src_path: String, prefix: String, manifest: Dictionary) -> Dictionary:
+	var root_abs := _plugin_root_abs()
+	var raw_id := String(manifest.get("id", "")).strip_edges()
+	if raw_id.is_empty():
+		raw_id = String(src_path.get_file()).get_basename() if src_kind == "zip" else String(src_path.get_file())
+	var dest := root_abs.path_join(_safe_dir_name(raw_id))
+	return {
+		"src_kind": src_kind, "src_path": src_path, "prefix": prefix,
+		"manifest": manifest, "id": raw_id, "dest": dest,
+		"exclude": PackedStringArray(), "conflict": DirAccess.dir_exists_absolute(dest),
+	}
+
+
+## 导入 .JHR：包内可以有多个 plugin.json，各自拆成独立插件安装（互不重复落地）。
+## 同名插件由用户拍板：覆盖安装 / 跳过冲突项 / 取消。
+func _import_package(path: String) -> void:
+	var manifests: Array = JHRailJhrPackage.list_manifests(path)
+	if manifests.is_empty():
+		_set_status("导入失败：包里没有可读的 plugin.json。", 4.0)
 		return
-	if not FileAccess.file_exists(dest_abs.path_join("plugin.json")):
-		_set_status("导入失败：解包后缺少 plugin.json。", 4.0)
+	var nested := PackedStringArray()
+	for item in manifests:
+		var pre := String(item["prefix"])
+		if not pre.is_empty():
+			nested.append(pre)
+	_import_plan.clear()
+	for item in manifests:
+		var prefix := String(item["prefix"])
+		var plan := _make_plan_item("zip", path, prefix, item["manifest"])
+		if prefix.is_empty() and not nested.is_empty():
+			# 根目录的插件顺手把子目录里别的插件也装进来 —— 那就不叫彼此独立了
+			plan["exclude"] = nested
+		_import_plan.append(plan)
+	_review_import_plan()
+
+
+## 有同名冲突就弹 UI 让用户选；没有冲突直接装。
+func _review_import_plan() -> void:
+	if _import_plan.is_empty():
+		_set_status("导入失败：没有可安装的插件。", 4.0)
+		return
+	var conflicts: Array = []
+	for item in _import_plan:
+		if bool(item["conflict"]):
+			conflicts.append("· %s（版本 %s）" % [String(item["id"]), String(item["manifest"].get("version", "?"))])
+	if conflicts.is_empty():
+		_run_import(true, false)
+		return
+	var host := _dialog_host()
+	var stale := host.get_node_or_null("ImportConflictDialog")
+	if stale != null:
+		host.remove_child(stale)
+		stale.queue_free()
+	var dlg := ConfirmationDialog.new()
+	dlg.name = "ImportConflictDialog"
+	dlg.title = "插件已存在"
+	dlg.dialog_text = "已经装过同名插件：\n\n%s\n\n覆盖安装 = 删掉旧目录重新解包；跳过冲突项 = 保留现在这一份。" % "\n".join(conflicts)
+	dlg.ok_button_text = "覆盖安装"
+	dlg.cancel_button_text = "取消"
+	dlg.add_button("跳过冲突项", true, "skip")
+	dlg.confirmed.connect(func() -> void:
+		dlg.hide()
+		_run_import(true, false)
+	)
+	dlg.canceled.connect(func() -> void:
+		_import_plan.clear()
+		_set_status("已取消导入，插件没有改动。", 3.0)
+	)
+	dlg.custom_action.connect(func(action: StringName) -> void:
+		if action == &"skip":
+			dlg.hide()
+			_run_import(false, true)
+		else:
+			_import_plan.clear()
+	)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible:
+			dlg.queue_free()
+	)
+	host.add_child(dlg)
+	dlg.popup_centered(Vector2i(520, 260))
+
+
+func _run_import(overwrite: bool, skip_conflicts: bool) -> void:
+	var imported: Array = []
+	var skipped := 0
+	var failed := ""
+	for item in _import_plan:
+		var dest := String(item["dest"])
+		var exists := DirAccess.dir_exists_absolute(dest)
+		if exists and (skip_conflicts or not overwrite):
+			skipped += 1
+			continue
+		if exists:
+			JHRailJhrPackage.purge_dir(dest)
+		var res: Dictionary
+		if String(item["src_kind"]) == "dir":
+			var copied := _copy_dir_recursive(String(item["src_path"]), dest)
+			res = {"ok": copied, "files": 0, "error": "" if copied else ("复制目录失败：" + String(item["src_path"]))}
+		else:
+			res = JHRailJhrPackage.unpack_subtree(String(item["src_path"]), String(item["prefix"]), dest, item["exclude"])
+		if not bool(res.get("ok", false)):
+			failed = String(res.get("error", "未知错误"))
+			break
+		if not FileAccess.file_exists(dest.path_join("plugin.json")):
+			failed = "解包后缺少 plugin.json：" + dest
+			break
+		imported.append(String(item["id"]))
+	_import_plan.clear()
+	if failed != "":
+		_set_status("导入失败：" + failed, 5.0)
 		return
 	_prop_textures.clear()
 	_prop_metrics.clear()
@@ -3087,7 +3180,16 @@ func _import_package(path: String) -> void:
 	elif gui_mods != null:
 		gui_mods.reload()
 	refresh_all(false)
-	_set_status("已导入 %d 个文件到 %s，并重新扫描。" % [int(res.get("files", 0)), dest_abs], 6.0)
+	var msg := ""
+	if imported.is_empty():
+		msg = "没有安装任何插件"
+	elif imported.size() == 1:
+		msg = "已安装：%s" % String(imported[0])
+	else:
+		msg = "已安装 %d 个插件：%s" % [imported.size(), ", ".join(PackedStringArray(imported))]
+	if skipped > 0:
+		msg += "；跳过 %d 个同名插件" % skipped
+	_set_status(msg + "。", 6.0)
 
 
 func _open_export(key: String) -> void:
