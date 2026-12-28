@@ -281,10 +281,10 @@ func _lighting() -> void:
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		# 只在库内做短距体积散射；按需重绘不能依赖上一帧的雾历史。
 		_env.volumetric_fog_enabled = true
-		_env.volumetric_fog_length = 64.0
+		_env.volumetric_fog_length = 92.0
 		_env.volumetric_fog_detail_spread = 1.1
 		_env.volumetric_fog_temporal_reprojection_enabled = false
-		_env.volumetric_fog_anisotropy = 0.32
+		_env.volumetric_fog_anisotropy = 0.55
 		_env.volumetric_fog_albedo = Color("c0d1d9")
 		_env.volumetric_fog_ambient_inject = 0.055
 		_env.ssao_enabled = true
@@ -309,8 +309,9 @@ func _lighting() -> void:
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_max_distance = 70.0
 	_sun.directional_shadow_pancake_size = 50.0
-	_sun.light_angular_distance = 0.22
-	_sun.light_volumetric_fog_energy = 2.0
+	# 采光天窗的光柱（丁达尔）：光角收小、体积雾能量加大（用户 2026-12-29 追问）。
+	_sun.light_angular_distance = 0.05
+	_sun.light_volumetric_fog_energy = 7.0
 	add_child(_sun)
 	_fill.rotation_degrees = Vector3(-38, -46, 0)
 	_fill.light_color = Color("c2e9ff")
@@ -333,7 +334,7 @@ func set_hour(hour: int) -> bool:
 	_sun.light_energy = 1.7 + noon * 1.4
 	_fill.light_energy = 0.27 if day else 0.17
 	_env.ambient_light_energy = 0.26 if day else 0.14
-	_env.volumetric_fog_density = 0.0038 if day else 0.0048
+	_env.volumetric_fog_density = 0.012 if day else 0.0048
 	_windows.set_shader_parameter("day", day)
 	_lamps.visible = not day
 	_bulbs.emission_enabled = not day
