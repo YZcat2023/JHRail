@@ -25,6 +25,7 @@ var free_view := false
 ## 调试：五连击固定在白天/夜里后，不再被系统时间覆盖。
 var _debug_hour := -1
 var free_pos := Vector3.ZERO
+var free_fov := 58.0
 var _clicks: Array[int] = []
 var _moved := false
 
@@ -134,34 +135,27 @@ func reset_view() -> void:
 	_frame()
 
 ## 空白处连点 4 下：在车库内切自由视角（再连点 4 下退出）；自由视角只在库房里活动。
-func _register_click() -> void:
+## 空白处连点 4 下：进出车库内的自由视角；自由视角只在库房里活动，控制方式与线路自由视角一致。
+func _register_click(screen_pos: Vector2) -> void:
 	var now := Time.get_ticks_msec()
-	if _clicks.is_empty() or now - _clicks[_clicks.size() - 1] > 800:
+	var burst := not _clicks.is_empty() and now - _clicks[_clicks.size() - 1] <= 800
+	if not burst:
 		_clicks.clear()
 	_clicks.append(now)
-	if _clicks.size() < 4:
-		return
 	if _clicks.size() == 4:
-		# 第 4 下：进出车库内的自由视角。
 		if free_view:
 			free_view = false
-			set_process(false)
 		else:
 			free_view = true
-			# 自由视角从一人高起步：站进库里用眼睛看，而不是从吊车高度俯看。
+			# 自由视角从一人高起步：站进库里用眼睛看。
 			free_pos = Vector3(camera.position.x, 1.8, camera.position.z).clamp(FREE_MIN, FREE_MAX)
-			set_process(true)
+			free_fov = clampf(camera.fov, 28.0, 75.0)
+		_clicks.clear()
 		_frame()
 		return
-	# 第 5 下：调试用，切车库白天 / 夜里（不再跟随系统时间）。
-	_clicks.clear()
-	_toggle_day()
-
-func _toggle_day() -> void:
-	var hour := 2 if hall._hour >= 6 and hall._hour < 18 else 12
-	_debug_hour = hour
-	hall.set_hour(hour)
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 自由视角里单独一下点击 = 走到那块地面（与线路自由视角点地面一致）。
+	if free_view and not burst:
+		_free_click_move(screen_pos)
 
 func _free_dir() -> Vector3:
 	return Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
@@ -170,30 +164,23 @@ func _free_frame() -> void:
 	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
 	camera.position = free_pos
 	camera.look_at(free_pos + _free_dir(), Vector3.UP)
-	camera.set_perspective(58.0, camera.near, camera.far)
+	camera.set_perspective(free_fov, camera.near, camera.far)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
-## 自由视角靠键盘走：WASD / 方向键平移，Shift 快走；鼠标滚轮前进一步。高度锁在人眼 1.8 m。
-func _process(delta: float) -> void:
+## 与线路自由视角一致：射线打到库房地坪就把机位移过去，高度回到 1.8 m。
+func _free_click_move(screen_pos: Vector2) -> void:
 	if not free_view:
 		return
-	var move := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		move.y += 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		move.y -= 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		move.x -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		move.x += 1.0
-	if move != Vector2.ZERO:
-		move = move.normalized()
-		var speed := 7.0 if Input.is_key_pressed(KEY_SHIFT) else 3.0
-		var forward := Vector3(sin(yaw), 0.0, -cos(yaw))
-		var right := Vector3(cos(yaw), 0.0, sin(yaw))
-		free_pos += (forward * move.y + right * move.x) * speed * delta
-		free_pos.y = 1.8
-		_frame()
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.001:
+		return
+	var t := (0.0 - origin.y) / dir.y
+	if t <= 0.0:
+		return
+	var hit := origin + dir * t
+	free_pos = Vector3(hit.x, 1.8, hit.z).clamp(FREE_MIN, FREE_MAX)
+	_frame()
 
 func _frame() -> void:
 	if size.x < 2.0 or size.y < 2.0:
@@ -236,6 +223,7 @@ func _frame() -> void:
 	camera.set_perspective(clampf(rad_to_deg(2.0 * atan(half_height)), 6.0, max_fov), camera.near, camera.far)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		if event.relative.length() > 3.0:
@@ -248,9 +236,8 @@ func _gui_input(event: InputEvent) -> void:
 			pitch = clampf(pitch + event.relative.y * 1.2 / size.y, -0.05, 0.37)
 	elif event is InputEventMouseButton:
 		if not event.pressed:
-			# 松开时位移很小才算一次“敲击”，拖拽不计数。
 			if event.button_index == MOUSE_BUTTON_LEFT and not _moved:
-				_register_click()
+				_register_click(event.position)
 			_moved = false
 			accept_event()
 			return
@@ -262,18 +249,16 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		var steps := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 		if free_view:
-			var flat := Vector3(sin(yaw), 0.0, -cos(yaw))
-			free_pos += flat * steps * event.factor * 2.5
-			free_pos.y = 1.8
+			# 与线路自由视角一致：滚轮改焦距，不是前后移动。
+			free_fov = clampf(free_fov * pow(0.90, steps * event.factor), 28.0, 75.0)
 		else:
 			zoom = clampf(zoom * pow(1.13, steps * event.factor), 0.80, 2.8)
 	elif event is InputEventMagnifyGesture:
 		if free_view:
-			free_pos += _free_dir() * (event.factor - 1.0) * 3.0
+			free_fov = clampf(free_fov / maxf(event.factor, 0.01), 28.0, 75.0)
 		else:
 			zoom = clampf(zoom * event.factor, 0.80, 2.8)
 	else:
 		return
 	_frame()
-	accept_event()
 	accept_event()
