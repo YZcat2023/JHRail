@@ -4,7 +4,7 @@ extends MeshInstance3D
 ## - 随机分布：洼地倾向来自真实地形高度场（当前格低于 24 m 邻域均值 = 易汇水），再叠加由轨道种子偏移的
 ##   程序化噪声洼地；轨旁排水沟/露土（R 通道）更易汇水，轨道走廊（G 通道）内不生成；
 ## - 水位由 WeatherModel.standing_water 驱动：水位上升则水洼扩大、合并，下降则收缩、分裂直至消失；
-## - 着色器不写 ALPHA、只用 discard 挖出水洼，保持在 opaque 通道，可用 Forward+ 的 SSR 与环境天空反射（D3D12 可用）。
+## - 透明湿边与浅水只读深度，通过 PBR 反射环境，不抬高网格。
 
 const Ballast := preload("res://src/core/ballast.gd")
 
@@ -66,13 +66,15 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 			var x := -TerrainField.HALF + float(ix) * step
 			var k := iz * cols + ix
 			verts[k] = Vector3(x, field.grid_height(ix, iz) + SURFACE_OFFSET, z)
-			norms[k] = Vector3.UP
+			norms[k] = field.grid_normal(ix, iz)
 			uvs[k] = Vector2(x, z) / 8.0
 	var idx := PackedInt32Array()
 	idx.resize((cols - 1) * (rows - 1) * 6)
 	var t := 0
 	for iz in rows - 1:
 		for ix in cols - 1:
+			if field.should_skip_terrain_cell(ix, iz):
+				continue
 			var a := iz * cols + ix
 			var b := a + 1
 			var c := a + cols
@@ -80,6 +82,7 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 			idx[t] = a; idx[t + 1] = b; idx[t + 2] = c
 			idx[t + 3] = b; idx[t + 4] = d; idx[t + 5] = c
 			t += 6
+	idx.resize(t)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -274,19 +277,19 @@ func set_camera(pos: Vector3) -> void:
 	if ballast_material != null:
 		ballast_material.set_shader_parameter("cam_pos", pos)
 
-func update_state(p_level: float, liquid: float, p_wetness: float, elapsed: float, cam: Camera3D, wind: Vector2, p_daylight: float) -> void:
+func update_state(p_level: float, liquid: float, p_wetness: float, elapsed: float, cam: Camera3D, _wind: Vector2, _daylight: float, snow := 0.0) -> void:
 	level = clampf(p_level, 0.0, 1.0)
 	if material == null:
 		return
 	if _field != null and _field.version != _terrain_version:
 		_ensure_terrain_mesh(_field)
+	material.set_shader_parameter("snow_cover", snow)
 	material.set_shader_parameter("standing_water", level)
 	material.set_shader_parameter("rain_amount", clampf(liquid, 0.0, 1.0))
 	material.set_shader_parameter("wetness", clampf(p_wetness, 0.0, 1.0))
 	material.set_shader_parameter("time_s", elapsed)
-	material.set_shader_parameter("wind_dir", wind)
-	material.set_shader_parameter("daylight", clampf(p_daylight, 0.0, 1.0))
 	if ballast_material != null:
+		ballast_material.set_shader_parameter("snow_cover", snow)
 		ballast_material.set_shader_parameter("standing_water", level)
 		ballast_material.set_shader_parameter("rain_amount", clampf(liquid, 0.0, 1.0))
 		ballast_material.set_shader_parameter("wetness", clampf(p_wetness, 0.0, 1.0))
@@ -295,6 +298,6 @@ func update_state(p_level: float, liquid: float, p_wetness: float, elapsed: floa
 		material.set_shader_parameter("cam_pos", cam.global_position)
 		if ballast_material != null:
 			ballast_material.set_shader_parameter("cam_pos", cam.global_position)
-	visible = has_mask and level > 0.003
+	visible = has_mask and (level > 0.003 or liquid > 0.35) and snow < 0.16
 	if _ballast_node != null:
 		_ballast_node.visible = visible and _ballast_node.mesh != null and ballast_material != null

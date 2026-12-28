@@ -1,6 +1,6 @@
 class_name RainImpacts
 extends Node3D
-## 雨滴撞击表现（CPU 粒子池 + MultiMesh，单批绘制）：
+## 雨滴撞击表现（CPU 粒子池 + MultiMesh + 近景水面波场）：
 ## - 地面/道砟/轨枕/轨顶的落地水花（冠状飞溅 + 次级反弹水滴）与扩散涟漪；
 ## - 可动车辆/拖车车顶的溅水与车顶檐口滴水（雨停后仍会滴一段时间）；
 ## - 滴水落地再触发小水花与涟漪（“嘀嗒”）。
@@ -9,6 +9,7 @@ extends Node3D
 const MAX_SPLASH := 1280
 const MAX_RING := 3072
 const MAX_DRIP := 200
+const MAX_SPRAY := 96
 # 近景雨滴：人眼/相机在 4 m 外拍不到雨滴，所以发射盒只需覆盖相机周围这一小圈，
 # 粒子数相应收窄，避免把 46 m 盒里的绝大多数粒子浪费在不可见处。
 const RAIN_VISIBLE_DIST := 4.0
@@ -56,11 +57,22 @@ var rng := RandomNumberGenerator.new()
 var spawned_splashes: int = 0
 var spawned_rings: int = 0
 var spawned_drips: int = 0
+var eave_hits := 0
 
 var _splash_mm: MultiMesh
 var _splash_mat: ShaderMaterial
-var _ring_mm: MultiMesh
+# 有符号波形在受雨面上合成，不再绘制逐圈透明面片。每格最多读 4 个邻近落点。
+const WAVE_CELLS := 32
+const WAVE_STEP := .4
+const WAVE_SLOTS := 4
+var _waves := Image.create(WAVE_CELLS*WAVE_SLOTS*2,WAVE_CELLS,false,Image.FORMAT_RGBAF)
+var _wave_tex: ImageTexture
+var _wave_counts := PackedByteArray()
+var _wave_active := false
+var _hidden := false
 var _drip_mm: MultiMesh
+var _spray_mm: MultiMesh
+var _spray_n := 0
 
 # --- 水花池（地面 + 车顶）---
 var _s_pos := PackedVector3Array()
@@ -89,6 +101,13 @@ var _d_age := PackedFloat32Array()
 var _d_life := PackedFloat32Array()
 var _d_size := PackedFloat32Array()
 var _d_seed := PackedFloat32Array()
+var _d_source: Array[Dictionary] = []
+var _d_anchor := PackedVector3Array()
+var _d_car_vel := PackedVector3Array()
+var _d_hang := PackedFloat32Array()
+var _receivers: Array[Dictionary] = []
+var _nearby_vehicles := {}
+var _d_eave := PackedByteArray()
 var _d_n: int = 0
 
 var _ground_station := PackedInt32Array()
@@ -195,6 +214,9 @@ func _resize_pools() -> void:
 	_r_size.resize(MAX_RING); _r_seed.resize(MAX_RING); _r_nrm.resize(MAX_RING)
 	_d_pos.resize(MAX_DRIP); _d_vel.resize(MAX_DRIP); _d_age.resize(MAX_DRIP)
 	_d_life.resize(MAX_DRIP); _d_size.resize(MAX_DRIP); _d_seed.resize(MAX_DRIP)
+	_d_source.resize(MAX_DRIP)
+	_d_anchor.resize(MAX_DRIP); _d_car_vel.resize(MAX_DRIP); _d_hang.resize(MAX_DRIP)
+	_d_eave.resize(MAX_DRIP)
 
 func _make_multimesh(cap: int, shader_path: String, node_name: String, plane: bool) -> MultiMesh:
 	var mm := MultiMesh.new()
@@ -217,20 +239,25 @@ func _make_multimesh(cap: int, shader_path: String, node_name: String, plane: bo
 	node.extra_cull_margin = 120.0
 	var mat := ShaderMaterial.new()
 	mat.shader = load(shader_path)
+	# 水花与水滴必须在透明湿膜之后合成，否则高水位会把水冠遮掉。
+	mat.render_priority = 3 if not plane else 2
 	node.material_override = mat
 	add_child(node)
 	return mm
 
 func set_view_hidden(hidden: bool) -> void:
-	for nm in ["SplashMultiMesh", "RippleMultiMesh", "DripMultiMesh"]:
+	_hidden = hidden
+	for nm in ["SplashMultiMesh", "DripMultiMesh", "SprayMultiMesh"]:
 		var node := get_node_or_null(nm) as MultiMeshInstance3D
 		if node != null:
 			node.visible = not hidden
 
 func _build_visuals() -> void:
 	_splash_mm = _make_multimesh(MAX_SPLASH, "res://src/weather/rain_splash.gdshader", "SplashMultiMesh", false)
-	_ring_mm = _make_multimesh(MAX_RING, "res://src/weather/rain_ripple.gdshader", "RippleMultiMesh", true)
+	_wave_counts.resize(WAVE_CELLS*WAVE_CELLS)
+	_wave_tex = ImageTexture.create_from_image(_waves)
 	_drip_mm = _make_multimesh(MAX_DRIP, "res://src/weather/rain_drip.gdshader", "DripMultiMesh", false)
+	_spray_mm = _make_multimesh(MAX_SPRAY, "res://src/weather/train_spray.gdshader", "SprayMultiMesh", false)
 	# 水花翻页图集（4×5 帧，取自参考 demo 的 Splash.png）
 	var sn := get_node_or_null("SplashMultiMesh") as MultiMeshInstance3D
 	if sn != null:
@@ -394,7 +421,7 @@ func _subtree_local_aabb(node: Node3D, vehicle: Node3D) -> AABB:
 			var mi := cur as MeshInstance3D
 			if mi.mesh != null and mi.visible:
 				var a := (inv * _world_xform(mi)) * mi.get_aabb()
-				if str(mi.name).begins_with("SS1 | 连续外蒙皮"):
+				if mi.has_meta("rain_hull"):
 					return a
 				if not has:
 					result = a
@@ -429,7 +456,7 @@ func _collect_roof_surfaces(node: Node3D, vehicle: Node3D) -> Array:
 				var xf := inv_vehicle * _world_xform(mi)
 				var pair := [mi, xf]
 				all_nodes.append(pair)
-				if str(mi.name).begins_with("SS1 | 连续外蒙皮"):
+				if mi.has_meta("rain_hull"):
 					hull_nodes.append(pair)
 		for ch in cur.get_children():
 			stack.append(ch)
@@ -438,7 +465,7 @@ func _collect_roof_surfaces(node: Node3D, vehicle: Node3D) -> Array:
 	for item in chosen:
 		var mi: MeshInstance3D = item[0]
 		var tri := mi.mesh.generate_triangle_mesh()
-		if tri == null or tri.get_faces().is_empty():
+		if tri == null:
 			continue
 		var xf: Transform3D = item[1]
 		out.append({"mesh": tri, "xform": xf, "inv": xf.affine_inverse()})
@@ -482,7 +509,7 @@ func _normal_world(xform: Transform3D, n: Vector3) -> Vector3:
 		return Vector3.UP
 	return wn.normalized()
 
-func _add_vehicle_record(node: Node3D, local: AABB, roof_src: Node3D = null) -> void:
+func _add_vehicle_record(node: Node3D, local: AABB, roof_src: Node3D = null, cut := {}, independent := false) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var ngt := _world_xform(node)
@@ -491,16 +518,79 @@ func _add_vehicle_record(node: Node3D, local: AABB, roof_src: Node3D = null) -> 
 	
 	if local.size.x < 0.2 or local.size.z < 0.2 or local.size.y < 0.2:
 		return
-	var roof_y := local.position.y + local.size.y
-	var half_x := maxf(local.size.x * 0.5 * 0.88, 0.4)
-	var half_z := maxf(local.size.z * 0.5 * 0.92, 1.0)
-	var eaves: Array = []
-	for side in [-1.0, 1.0]:
-		for k in 6:
-			var t := (float(k) + 0.5) / 6.0
-			eaves.append(Vector3(side * half_x, roof_y - 0.12, lerpf(-half_z, half_z, t)))
 	var src: Node3D = roof_src if roof_src != null else node
-	_vehicles.append({"node": node, "aabb": local, "eaves": eaves, "roof_surfaces": _collect_roof_surfaces(src, node), "roof_accum": rng.randf(), "drip_accum": rng.randf()})
+	var rec := {"node": node, "aabb": local, "anchors": {}, "cut": cut, "spray": 0.0,
+		"velocity": Vector3.ZERO, "roof_surfaces": _collect_roof_surfaces(src, node),
+		"roof_accum": rng.randf(), "drip_accum": rng.randf()}
+	if independent:
+		rec["last_pos"] = ngt.origin
+		_nearby_vehicles[node.get_instance_id()] = rec
+	else:
+		_vehicles.append(rec)
+
+## 其他列车、道路车、停放车同一入口。不遍历全场景，只给近处车辆懒建受雨面。
+func _nearby_motion(dt: float, rain: float) -> void:
+	if _cam == null or not is_inside_tree() or (rain < .01 and _nearby_vehicles.is_empty()):
+		return
+	for id in _nearby_vehicles.keys():
+		var item: Variant = _nearby_vehicles[id].node
+		if not is_instance_valid(item) or item == train_node or not item.is_visible_in_tree() or item.global_position.distance_to(_cam.global_position)>40.:
+			_nearby_vehicles.erase(id)
+	for node in get_tree().get_nodes_in_group("rain_vehicles"):
+		if node == train_node or not node.is_visible_in_tree() or node.global_position.distance_to(_cam.global_position)>36.:
+			continue
+		var id := node.get_instance_id()
+		if rain < .01 and not _nearby_vehicles.has(id):
+			continue
+		if not _nearby_vehicles.has(id):
+			var src: Node3D = node.model_root if node is TrainNode else node
+			if src == null:
+				continue
+			_add_vehicle_record(node,_subtree_local_aabb(src,node),src,{},true)
+		if not _nearby_vehicles.has(id):
+			continue
+		var rec: Dictionary = _nearby_vehicles[id]
+		var speed: float = (node.global_position-rec.last_pos).dot(-node.global_basis.z.normalized())/dt
+		rec.last_pos = node.global_position
+		if node is TrainNode and node.sim != null:
+			speed = node.sim.v*node.sim.travel_sign
+			node.update_window_rain(rain,speed,_runoff_time,false,0.,0.,0.,9.)
+		rec.cut.velocity = speed if absf(speed)<75. else 0.
+		if rain < .01 and rec.spray < .004:
+			_nearby_vehicles.erase(id)
+
+# 在真实外壳两侧横射，沿上肩与下缘建立少量固定汇水点；不从车内的包围盒角点发射。
+# 懒采样且按车厢/槽缓存，远处车厢不做这一步。
+func _side_anchor(v: Dictionary, slot: int) -> Vector3:
+	var anchors: Dictionary = v.anchors
+	if anchors.has(slot):
+		return anchors[slot]
+	var box: AABB = v.aabb
+	var side := 1.0 if slot % 2 == 0 else -1.0
+	var z := box.position.z + box.size.z * (.045 + .91 * (floori(slot / 4.0) + .5) / 22.)
+	var high := slot % 4 < 2
+	var best := Vector3.INF
+	var ray := Vector3.LEFT * side
+	var outer := box.get_center().x * side + box.size.x * .5
+	# 机车弧顶找肩线，货车优先取外伸的顶沿；下部从底向上找首个足够宽的截面。
+	for ratio in ([.978,.925,.86,.78] if high else [.012,.06,.18,.29,.36]):
+		var from := Vector3((outer+.15)*side, box.position.y + box.size.y * float(ratio), z)
+		for surface in v.roof_surfaces:
+			var inv: Transform3D = surface.inv
+			var hit: Dictionary = surface.mesh.intersect_ray(inv * from, inv.basis * ray)
+			if hit.is_empty():
+				continue
+			var p: Vector3 = surface.xform * hit.position
+			if p.x*side < outer - .16:
+				continue
+			if best == Vector3.INF or p.x*side > best.x*side:
+				best = p
+		if best != Vector3.INF and (not high or best.x*side >= outer-.02):
+			break
+	if best != Vector3.INF:
+		best.x += side*.004
+	anchors[slot] = best
+	return best
 
 func _rebuild_vehicles() -> void:
 	_vehicles.clear()
@@ -528,12 +618,18 @@ func _rebuild_vehicles() -> void:
 		for cut in detached_root.get_children():
 			if not (cut is Node3D) or not is_instance_valid(cut):
 				continue
+			var state := {"velocity": 0.0}
+			if train_node is TrainNode:
+				for entry in train_node.detached_cuts:
+					if entry.visual == cut:
+						state = entry
+						break
 			for n in cut.get_children():
 				if n is Node3D and is_instance_valid(n):
 					var dnode := n as Node3D
 					var dwa := _subtree_local_aabb(dnode, dnode)
 					if dwa.size != Vector3.ZERO:
-						_add_vehicle_record(dnode, dwa, dnode)
+						_add_vehicle_record(dnode, dwa, dnode, state)
 
 ## 用真实车顶网格采样整圈支撑点：任何一点落空、偏离中心处的切平面、法线突变（檐口/凸起/折角）都拒绝。
 ## 以中心命中点的局部切平面为基准，倾斜平顶（如 20° 屋面）可通过，边缘外悬会被拒绝。
@@ -614,8 +710,55 @@ func _drip_visibility(pos: Vector3) -> float:
 func _building_drips(dt: float, wet: float) -> void:
 	if _cam == null or wet < 0.025:
 		return
-	for edge in building_eaves:
-		var owner: Node3D = edge["owner"]
+	_drip_edges(building_eaves,dt,wet)
+	if is_inside_tree():
+		for host in get_tree().get_nodes_in_group("rain_eaves"):
+			if not host.has_meta("drain_spans"):
+				var edges: PackedVector3Array = host.mesh.get_meta("rain_eaves")
+				var spans := []
+				for j in range(0,edges.size()-1,2):
+					spans.append({"a":edges[j],"b":edges[j+1],"acc":0.})
+				host.set_meta("drain_spans",spans)
+			_drip_edges(host.get_meta("drain_spans"),dt,wet,host)
+
+# 流式场景中的承雨面用真实网格截住水滴，不依赖站名、世界高度或朝向。
+func _collect_receivers() -> void:
+	_receivers.clear()
+	if _cam == null or not is_inside_tree():
+		return
+	for item in get_tree().get_nodes_in_group("rain_receivers"):
+		if not item is MeshInstance3D or item.mesh == null or not item.is_visible_in_tree():
+			continue
+		var xf: Transform3D = item.global_transform
+		var box: AABB = xf * item.get_aabb()
+		if box.get_center().distance_to(_cam.global_position) > PropMeshFactory.RUNOFF_RANGE.y + box.size.length()*.5:
+			continue
+		var tri: TriangleMesh = item.mesh.generate_triangle_mesh()
+		if tri != null:
+			_receivers.append({"box":box,"xf":xf,"inv":xf.affine_inverse(),"tri":tri})
+
+func _intercept(from: Vector3, to: Vector3, surf: Dictionary) -> Dictionary:
+	for rec in _receivers:
+		var box: AABB = rec.box
+		if to.y > box.end.y or from.y < box.position.y or box.end.y < surf.y:
+			continue
+		if maxf(from.x,to.x)<box.position.x or minf(from.x,to.x)>box.end.x or maxf(from.z,to.z)<box.position.z or minf(from.z,to.z)>box.end.z:
+			continue
+		var hit: Dictionary = rec.tri.intersect_segment(rec.inv*from,rec.inv*to)
+		if hit.is_empty():
+			continue
+		var pos: Vector3 = rec.xf*hit.position
+		var n := _normal_world(rec.xf,hit.normal)
+		if n.y>.7 and pos.y > surf.y:
+			surf = {"y":pos.y,"normal":n,"kind":"receiver","position":pos}
+	return surf
+
+func _drip_edges(edges: Array, dt: float, wet: float, host: Node3D = null) -> void:
+	for edge in edges:
+		var ref: Variant = edge.get("owner",host)
+		if not is_instance_valid(ref):
+			continue
+		var owner: Node3D = ref
 		if not owner.is_visible_in_tree():
 			continue
 		var xf := owner.global_transform
@@ -626,20 +769,22 @@ func _building_drips(dt: float, wet: float) -> void:
 		if fade <= 0.0:
 			continue
 		var length_m := a.distance_to(b)
-		var lanes := maxi(1, roundi(length_m * 2.8))
+		var lanes := maxi(1, roundi(length_m * 3.4))
 		# 固定汇水点，不规则间距；重雨时一颗大滴后常跟一颗小滴。
-		var count := minf(8.0, float(edge["acc"]) + dt * length_m * wet * (7.0 + wet * 24.0) * fade)
+		var count := minf(6.0, float(edge["acc"]) + dt * minf(length_m,12.) * wet * (1.6 + wet * 4.8) * fade)
 		edge["acc"] = fmod(count, 1.0)
 		for i in int(count):
 			var lane := rng.randi_range(0, lanes - 1)
+			if rng.randf() < .45:
+				lane -= lane % 4
 			var t := (lane + 0.5 + 0.33 * sin(lane * 73.13 + a.x + a.z)) / lanes
-			var pos := a.lerp(b, t) - Vector3.UP * 0.006
-			var hang := rng.randf_range(0.06, 0.27)
-			_spawn_drip(pos, Vector3.DOWN * 0.09, rng.randf_range(0.72, 1.02), hang)
+			var pos := a.lerp(b, t)
+			var hang := rng.randf_range(0.17, 0.53)
+			_spawn_drip(pos, Vector3.DOWN * 0.09, rng.randf_range(0.87, 1.34), hang)
 			if rng.randf() < wet * 0.52:
-				_spawn_drip(pos, Vector3.DOWN * 0.14, 0.85, hang + 0.09)
+				_spawn_drip(pos, Vector3.DOWN * 0.14, 0.68, hang + 0.09)
 
-func _spawn_drip(pos: Vector3, vel: Vector3, size: float, hang := 0.0) -> void:
+func _spawn_drip(pos: Vector3, vel: Vector3, size: float, hang := 0.0, car := {}, anchor := Vector3.ZERO) -> void:
 	if _drip_visibility(pos) <= 0.0:
 		return
 	var i: int
@@ -647,11 +792,16 @@ func _spawn_drip(pos: Vector3, vel: Vector3, size: float, hang := 0.0) -> void:
 		i = _d_n
 		_d_n += 1
 	else:
-		i = rng.randi() % MAX_DRIP
+		return
+	_d_source[i] = car
+	_d_eave[i] = int(car.is_empty())
+	_d_anchor[i] = anchor
+	_d_car_vel[i] = Vector3.ZERO
+	_d_hang[i] = hang
 	_d_pos[i] = pos
 	_d_vel[i] = vel
 	_d_age[i] = -hang
-	_d_life[i] = 1.6
+	_d_life[i] = 2.0
 	_d_size[i] = size
 	_d_seed[i] = rng.randf()
 	spawned_drips += 1
@@ -666,7 +816,7 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 		_rebuild_vehicles()
 	_cam = cam
 	_update_view_vectors()
-	# 液态雨：雪很大时大部分变成固态降水，不产生水花
+	# 降雨、降雪可独立叠加；已积雪的表面不再产生自由流水。
 	var liquid := liquid_amount(rain, snow)
 	if liquid > 0.02:
 		_roof_wetness = move_toward(_roof_wetness, clampf(liquid * 1.3, 0.0, 1.0), dt / 2.5)
@@ -678,7 +828,10 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 	var gate := 1.0 - smoothstep(0.03, 0.16, cover)
 	var runoff := maxf(liquid, _roof_wetness) * gate
 	PropMeshFactory.update_runoff(runoff, _runoff_time)
+	if runoff>.001 or _d_n>0:
+		_collect_receivers()
 	_building_drips(dt, _roof_wetness * gate)
+	_nearby_motion(dt,runoff)
 
 	# 地面水花与涟漪
 	if liquid > 0.01:
@@ -690,6 +843,9 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 			var x := _focus.x + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
 			var z := _focus.z + rng.randf_range(-SPLASH_HALF, SPLASH_HALF)
 			var surf := _surface_at(x, z)
+			if not _receivers.is_empty():
+				var bottom := Vector3(x,surf.y,z)
+				surf = _intercept(bottom+Vector3.UP*12.,bottom,surf)
 			# 对照 3.1 m 宽的 SS1 车身：雨滴水花 3-8 cm、涟漪直径 7-16 cm，不再是几十厘米大的水柱。
 			var size := rng.randf_range(0.035, 0.080) * (0.78 + 0.42 * liquid)
 			var life := rng.randf_range(0.15, 0.25)
@@ -700,8 +856,12 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 		_spawn_accum = 0.0
 
 	# 车顶溅水 + 檐口滴水
-	for vi in _vehicles.size():
-		var v: Dictionary = _vehicles[vi]
+	_spray_n = 0
+	var signed_speed := 0.0
+	if is_instance_valid(train_node):
+		signed_speed = train_vel.dot(-_world_xform(train_node).basis.z.normalized())
+	var cars := _vehicles if _nearby_vehicles.is_empty() else _vehicles + _nearby_vehicles.values()
+	for v: Dictionary in cars:
 		var node_ref: Variant = v.get("node", null)
 		if node_ref == null or not is_instance_valid(node_ref):
 			continue
@@ -709,13 +869,22 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 		if node == null:
 			continue
 		var gx := _world_xform(node)
-		if _cam != null and is_instance_valid(_cam) and gx.origin.distance_to(_cam.global_position) > 85.0:
+		var distance_m := gx.origin.distance_to(_cam.global_position) if _cam != null else 0.0
+		if distance_m > 85.0:
+			v.spray = 0.
 			continue
 		var aabb: AABB = v["aabb"]
+		var speed := float(v.cut.get("velocity", signed_speed))
+		var velocity := -gx.basis.z.normalized() * speed
+		v.velocity = velocity
+		var sheltered := liquid>.01 and field != null and field.is_in_tunnel_sector(gx.origin.x,gx.origin.z)
+		_car_spray(v, gx, dt, speed, 0.0 if sheltered else liquid * gate, distance_m)
+		if distance_m > PropMeshFactory.RUNOFF_RANGE.y + aabb.size.length()*.5:
+			continue
+		var car_scale := minf(1.,aabb.size.z/12.)
 		var cx := aabb.position.x + aabb.size.x * 0.5
 		var cz := aabb.position.z + aabb.size.z * 0.5
-		var roof_y := aabb.position.y + aabb.size.y
-		if liquid > 0.01:
+		if liquid > 0.01 and not sheltered:
 			v["roof_accum"] = float(v["roof_accum"]) + liquid * FLUX * aabb.size.x * aabb.size.z * 0.84 * 0.90 * dt
 			var b2 := 0
 			while float(v["roof_accum"]) >= 1.0 and b2 < 80:
@@ -739,26 +908,57 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 				if not _roof_edge_safe(v, lx, lz, edge_r, lp, ln):
 					continue
 				var wp := gx * lp
-				_spawn_splash(wp, wn, train_vel * 0.95, size, life, KIND_ROOF)
-				_spawn_ring(wp, wn, ring_size, ring_life, train_vel)
+				_spawn_splash(wp, wn, velocity * 0.95, size, life, KIND_ROOF)
+				_spawn_ring(wp, wn, ring_size, ring_life, velocity)
 		# 檐口滴水（依赖车顶湿润度：雨停后还会持续约十几秒）
 		var wet := _roof_wetness * gate
-		if wet > 0.03 and (_cam == null or gx.origin.distance_to(_cam.global_position) < PropMeshFactory.RUNOFF_RANGE.y + aabb.size.length()):
-			v["drip_accum"] = float(v["drip_accum"]) + (7.0 + 26.0 * wet) * wet * dt
+		if wet > 0.03 and not sheltered:
+			var rush := smoothstep(0.,24.,absf(speed))
+			v["drip_accum"] = minf(8., float(v["drip_accum"]) + (8.0 + 32.0 * wet + rush*40.) * wet * dt * car_scale)
 			var b3 := 0
 			while float(v["drip_accum"]) >= 1.0 and b3 < 8:
 				v["drip_accum"] = float(v["drip_accum"]) - 1.0
 				b3 += 1
-				var eaves: Array = v["eaves"]
-				var ep: Vector3 = eaves[rng.randi() % eaves.size()]
-				var wpos := gx * ep
-				var dvel := train_vel * 0.72 + Vector3(rng.randf_range(-0.25, 0.25), -0.15, rng.randf_range(-0.25, 0.25))
-				_spawn_drip(wpos, dvel, rng.randf_range(0.58, 0.82))
+				var ep := _side_anchor(v, rng.randi_range(0,87))
+				if ep == Vector3.INF:
+					continue
+				var hang := rng.randf_range(.17,.54) * (1.-.86*rush)
+				_spawn_drip(gx*ep, Vector3.ZERO, rng.randf_range(.82,1.30), hang, v, ep)
 
 	_step_splashes(dt)
 	_step_rings(dt)
 	_step_drips(dt, _wind_vec * _wind)
 	_render_pools()
+
+func _car_spray(car: Dictionary, frame: Transform3D, dt: float, speed: float, rain: float, dist: float) -> void:
+	var target := smoothstep(.65,21.,absf(speed))*rain*(1.-smoothstep(54.,85.,dist))
+	car.spray = move_toward(car.spray, target, dt*1.45)
+	if car.spray < .004 or _cam == null:
+		return
+	if absf(speed) > .1:
+		car["direction"] = signf(speed)
+	var rear := frame.basis.z.normalized() * float(car.get("direction",1.))
+	var box: AABB = car.aabb
+	var amount: float = car.spray
+	var axis := rear.slide(_cam_right.cross(_cam_up))
+	var right := axis.normalized() if axis.length_squared()>.06 else _cam_right
+	var up := _cam_right.cross(_cam_up).cross(right).normalized()
+	if up.y < 0.: up = -up
+	var count := clampi(ceili(box.size.z/3.7),2,6)
+	var height := clampf(box.size.y*.3,.45,1.)
+	for side in [-1.,1.]:
+		for j in count:
+			if _spray_n >= MAX_SPRAY:
+				return
+			var phase := fmod(_runoff_time*(.64+.27*amount)+j*.381+(.5 if side>0 else 0.),1.)
+			var loc := Vector3(box.get_center().x+side*(box.size.x*.5+height*(.22+phase*.44)),height*(.44+phase*.38),
+				box.position.z + box.size.z*(.08+.84*j/(count-1.)))
+			var center := frame*loc + rear*(phase*(1.1+amount*2.85)*height)
+			var alpha := amount*sin(phase*PI)*smoothstep(1.2,3.8,center.distance_to(_cam.global_position))
+			var b := Basis(right*(2.1+phase*2.5+amount*1.8)*height,up*(.94+phase*1.28)*height,_cam_right.cross(_cam_up))
+			_spray_mm.set_instance_transform(_spray_n,Transform3D(b,center))
+			_spray_mm.set_instance_custom_data(_spray_n,Color(alpha,phase,j+side*7.,0.))
+			_spray_n += 1
 
 func _update_view_vectors() -> void:
 	if _cam != null and is_instance_valid(_cam):
@@ -815,34 +1015,86 @@ func _step_drips(dt: float, airflow: Vector2) -> void:
 	var i := _d_n - 1
 	while i >= 0:
 		_d_age[i] += dt
+		var source := _d_source[i]
+		if not source.is_empty():
+			if not is_instance_valid(source.node):
+				_remove_drip(i)
+				i -= 1
+				continue
+			var car := _world_xform(source.node)
+			var inherited: Vector3 = source.velocity
+			var anchor := _d_anchor[i]
+			_d_pos[i] = car*anchor
+			_d_car_vel[i] = inherited
+			if _d_age[i] >= 0.:
+				var rush := smoothstep(0.,25.,inherited.length())
+				var outward := car.basis.x.normalized()*signf(anchor.x-source.aabb.get_center().x)
+				_d_vel[i] = inherited*(.91-.14*rush) + outward*(.22+.96*rush) + Vector3.DOWN*(.19+.53*rush)
+				_d_pos[i] -= inherited*minf(_d_age[i],dt)
+				_d_source[i] = {}
 		var outside := _drip_visibility(_d_pos[i]) <= 0.0
-		if _d_age[i] < 0.0 and not outside:
+		if outside:
+			_remove_drip(i)
 			i -= 1
 			continue
+		if _d_age[i] < 0.0:
+			i -= 1
+			continue
+		var elapsed := minf(_d_age[i],dt)
 		var v := _d_vel[i]
-		v.y -= GRAVITY * dt
-		v += Vector3(airflow.x, 0.0, airflow.y) * 3.0 * dt
+		v.y -= GRAVITY * elapsed
+		var drag := 1.-exp(-.94*elapsed)
+		v.x = lerpf(v.x, airflow.x*3., drag)
+		v.z = lerpf(v.z, airflow.y*3., drag)
 		_d_vel[i] = v
-		var p := _d_pos[i] + v * dt
+		var start := _d_pos[i]
+		var p := start + v * elapsed
 		_d_pos[i] = p
 		var surf := _surface_at(p.x, p.z)
+		if not _receivers.is_empty():
+			surf = _intercept(start,p,surf)
+			p = surf.get("position",p)
 		var gy: float = surf["y"]
-		var gn: Vector3 = surf["normal"]
 		var hit := p.y <= gy + 0.03
 		var expired := _d_age[i] >= _d_life[i]
-		if outside or hit or expired:
-			if not outside and (hit or p.y <= gy + 0.5):
-				_emit_ground_impact(p.x, p.z, surf, rng.randf_range(0.050, 0.095), rng.randf_range(0.16, 0.26), rng.randf_range(0.11, 0.21), rng.randf_range(0.28, 0.42))
-			var last := _d_n - 1
-			if i != last:
-				_d_pos[i] = _d_pos[last]
-				_d_vel[i] = _d_vel[last]
-				_d_age[i] = _d_age[last]
-				_d_life[i] = _d_life[last]
-				_d_size[i] = _d_size[last]
-				_d_seed[i] = _d_seed[last]
-			_d_n -= 1
+		if hit or expired:
+			if hit:
+				if _d_eave[i]:
+					_eave_impact(p,surf,_d_size[i])
+				else:
+					_emit_ground_impact(p.x, p.z, surf, rng.randf_range(0.050, 0.095), rng.randf_range(0.16, 0.26), rng.randf_range(0.11, 0.21), rng.randf_range(0.28, 0.42))
+			_remove_drip(i)
 		i -= 1
+
+func _eave_impact(pos: Vector3, surf: Dictionary, size: float) -> void:
+	# 檐口汇成的大滴：更大、更长的水冠，随后有较小的溅回；沿用水花和涟漪池。
+	pos.y = surf.y
+	var crown := clampf(.125*size,.092,.158)
+	var ring := crown*2.12
+	if surf.kind != "receiver" and not _ground_edge_safe(pos.x,pos.z,ring*.5+.035):
+		return
+	eave_hits += 1
+	_spawn_splash(pos,surf.normal,Vector3.ZERO,crown,.31,KIND_GROUND)
+	_spawn_ring(pos,surf.normal,ring,.72)
+	if size > .95:
+		var offset := Vector3(rng.randf_range(-.043,.043),0.,rng.randf_range(-.043,.043))
+		_spawn_splash(pos+offset.slide(surf.normal),surf.normal,Vector3.ZERO,crown*.54,.22,KIND_GROUND)
+
+func _remove_drip(i: int) -> void:
+	_d_n -= 1
+	if i != _d_n:
+		_d_pos[i] = _d_pos[_d_n]
+		_d_vel[i] = _d_vel[_d_n]
+		_d_age[i] = _d_age[_d_n]
+		_d_life[i] = _d_life[_d_n]
+		_d_size[i] = _d_size[_d_n]
+		_d_seed[i] = _d_seed[_d_n]
+		_d_source[i] = _d_source[_d_n]
+		_d_car_vel[i] = _d_car_vel[_d_n]
+		_d_anchor[i] = _d_anchor[_d_n]
+		_d_hang[i] = _d_hang[_d_n]
+		_d_eave[i] = _d_eave[_d_n]
+	_d_source[_d_n] = {}
 
 func _splash_up(normal: Vector3, cam_up: Vector3, nz: Vector3) -> Vector3:
 	var up_dir := normal - nz * normal.dot(nz)
@@ -861,6 +1113,46 @@ func _ring_basis(normal: Vector3, s: float) -> Basis:
 	var tz := tx.cross(n).normalized()
 	return Basis(tx * s, n, tz * s)
 
+func _exit_tree() -> void:
+	if _wave_active:
+		RenderingServer.global_shader_parameter_set(&"rain_wave_grid", Vector4.ZERO)
+
+func _wave_field() -> void:
+	if _r_n == 0 or _hidden or _cam == null:
+		if _wave_active:
+			RenderingServer.global_shader_parameter_set(&"rain_wave_grid", Vector4.ZERO)
+			_wave_active = false
+		return
+	var eye := _cam.global_position
+	var origin := (Vector2(eye.x,eye.z)/WAVE_STEP).floor()*WAVE_STEP - Vector2.ONE*(WAVE_CELLS*WAVE_STEP*.5)
+	_wave_counts.fill(0)
+	_waves.fill(Color(0.,0.,0.,0.))
+	for i in _r_n:
+		var p := _r_pos[i]
+		if p.distance_squared_to(eye)>36.:
+			continue
+		var center := Vector2(p.x,p.z)-origin
+		var r := _r_size[i]*.5
+		var lo := Vector2i(((center-Vector2.ONE*r)/WAVE_STEP).floor())
+		var hi := Vector2i(((center+Vector2.ONE*r)/WAVE_STEP).floor())
+		var age := _r_age[i]/_r_life[i]
+		var n := _r_nrm[i]
+		for z in range(maxi(lo.y,0),mini(hi.y+1,WAVE_CELLS)):
+			for x in range(maxi(lo.x,0),mini(hi.x+1,WAVE_CELLS)):
+				var k := x+z*WAVE_CELLS
+				var slot := _wave_counts[k]
+				if slot>=WAVE_SLOTS:
+					continue
+				var u := (x*WAVE_SLOTS+slot)*2
+				_waves.set_pixel(u,z,Color(p.x,p.y,p.z,r))
+				_waves.set_pixel(u+1,z,Color(n.x,n.y,n.z,age))
+				_wave_counts[k] += 1
+	_wave_tex.update(_waves)
+	if not _wave_active:
+		RenderingServer.global_shader_parameter_set(&"rain_wave_data",_wave_tex)
+		_wave_active = true
+	RenderingServer.global_shader_parameter_set(&"rain_wave_grid",Vector4(origin.x,origin.y,1./WAVE_STEP,WAVE_SLOTS))
+
 func _render_pools() -> void:
 	if _splash_mm == null:
 		return
@@ -871,7 +1163,8 @@ func _render_pools() -> void:
 	for i in _s_n:
 		var age_k := clampf(_s_age[i] / maxf(_s_life[i], 0.001), 0.0, 1.0)
 		var pulse := smoothstep(0.0, 0.42, age_k) * (1.0 - smoothstep(0.42, 1.0, age_k))
-		var size := _s_size[i] * (0.22 + 0.78 * pulse)
+		var near_k := 0.0 if _cam == null else 1.0-smoothstep(1.6,4.2,_s_pos[i].distance_to(_cam.global_position))
+		var size := _s_size[i] * lerpf(0.22 + 0.78 * pulse,1.,near_k)
 		var nrm := _s_nrm[i]
 		# 水花仍然朝向相机，但“向上”方向取受雨面法线在相机平面内的投影。
 		var up_dir := _splash_up(nrm, up, nz)
@@ -880,30 +1173,23 @@ func _render_pools() -> void:
 		# 水花底边贴合受雨面：沿受雨面法线抬 2 mm 防穿插，而不是把整张面片浮在法线上。
 		var anchor := _s_pos[i] + up_dir * (size * 0.5) + nrm * 0.002
 		_splash_mm.set_instance_transform(i, Transform3D(b, anchor))
-		_splash_mm.set_instance_custom_data(i, Color(age_k, _s_seed[i], 0.0, 0.0))
+		_splash_mm.set_instance_custom_data(i, Color(age_k, _s_seed[i], near_k, 0.0))
 
-	_ring_mm.visible_instance_count = _r_n
-	for i in _r_n:
-		var age_k := clampf(_r_age[i] / maxf(_r_life[i], 0.001), 0.0, 1.0)
-		var s := _r_size[i]
-		var rn := _r_nrm[i]
-		var b := _ring_basis(rn, s)
-		_ring_mm.set_instance_transform(i, Transform3D(b, _r_pos[i] + rn * 0.003))
-		_ring_mm.set_instance_custom_data(i, Color(age_k, _r_seed[i], rn.x, rn.z))
+	_wave_field()
 
+	_spray_mm.visible_instance_count = _spray_n
 	_drip_mm.visible_instance_count = _d_n
 	
 	for i in _d_n:
 		var sz := _d_size[i]
-		var speed := _d_vel[i].length()
-		var growth := smoothstep(-0.27, 0.0, _d_age[i])
-		# 檐口滴水：真实大水滴约 4-6 mm 宽，下落拉长到 2-3 cm 细线。
-		var w := 0.0055 * sz * lerpf(0.35, 1.0, growth)
-		# 檐口滴水随车速被拉成更长的斜向水丝（静止时仍是 2-3 cm 小水滴）。
-		var speed_k := clampf(speed / 25.0, 0.0, 1.0)
-		var h := w * lerpf(1.30, 3.20, speed_k) + speed * 0.0062
-		var axis := -_d_vel[i].slide(nz)
+		var hanging := _d_age[i] < 0.
+		var growth := smoothstep(-maxf(.001,_d_hang[i]),0.,_d_age[i])
+		var w := .0072 * sz * lerpf(.27,1.,growth)
+		var relative := Vector3.DOWN if hanging else _d_vel[i]-_d_car_vel[i]
+		var h := w*(1.28+.78*growth) if hanging else w*1.45 + minf(.088,relative.length()*.006)
+		var axis := -relative.slide(nz)
 		var along := axis.normalized() if axis.length_squared() > 0.0001 else up
 		var b := Basis(along.cross(nz) * w, along * h, nz)
-		_drip_mm.set_instance_transform(i, Transform3D(b, _d_pos[i]))
-		_drip_mm.set_instance_custom_data(i, Color(_drip_visibility(_d_pos[i]), _d_seed[i], 0.0, 0.0))
+		var center := _d_pos[i] - along*h*.46 if hanging else _d_pos[i]
+		_drip_mm.set_instance_transform(i, Transform3D(b, center))
+		_drip_mm.set_instance_custom_data(i, Color(_drip_visibility(_d_pos[i]), _d_seed[i], float(hanging), growth))

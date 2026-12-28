@@ -578,7 +578,7 @@ func _update_puddles() -> void:
 	var liquid := RainImpacts.liquid_amount(rain_now, snow_now)
 	puddles.update_state(
 		model.standing_water, liquid, model.wetness, elapsed, camera,
-		model.wind_vector(), model.daylight(model.time_hours)
+		model.wind_vector(), model.daylight(model.time_hours), model.snow_cover
 	)
 
 func _update_train_velocity(dt: float) -> void:
@@ -591,7 +591,7 @@ func _update_train_velocity(dt: float) -> void:
 		var fwd := -_train.global_transform.basis.z
 		if fwd.length_squared() < 1e-6:
 			fwd = Vector3.FORWARD
-		var v := fwd.normalized() * float(sim_obj.get("v"))
+		var v := fwd.normalized() * float(sim_obj.get("v")) * float(sim_obj.get("travel_sign"))
 		if v.length() > 60.0:
 			v = v.normalized() * 60.0
 		_train_vel = v
@@ -653,7 +653,7 @@ func _update_windshield(dt: float) -> void:
 		windshield_mat.set_shader_parameter("wipe_strength", 0.96)
 	if _train != null and is_instance_valid(_train) and _train.has_method("update_window_rain"):
 		_train.update_window_rain(
-			clampf(_ws_wet, 0.0, 1.0), _train_vel.length(), elapsed,
+			clampf(_ws_wet, 0.0, 1.0), _train_vel.dot(-_train.global_basis.z.normalized()), elapsed,
 			_ws_wipe_active, _ws_wipe_lo, _ws_wipe_hi, _ws_wipe_edge, _ws_since
 		)
 	_refresh_windshield_visible()

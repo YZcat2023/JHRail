@@ -1,4 +1,5 @@
 shader_type spatial;
+global uniform float building_wet;
 uniform int finish;
 uniform int tile_style = 0;
 uniform vec3 tint : source_color;
@@ -97,6 +98,8 @@ void fragment(){
 	c*=vec3(1.0+.075*warm,1.0+.012*(tone.y*2.0-1.0),1.0-.085*warm)*mix(.88,1.12,tone.y);
 	ALBEDO=c;
 	// 白瓷砖保留釉面高反射；用云噪声让反射略有斑驳
-	ROUGHNESS=ceramic?mix(.14,.26,cloud):.89;
-	SPECULAR=ceramic?.68:.35;
+	float wet=building_wet*smoothstep(-.25,.06,wN.y)*(.74+.26*drip);
+	ALBEDO*=1.-wet*(ceramic?.045:.14);
+	ROUGHNESS=ceramic?mix(.14,.26,cloud)-.055*wet:.89-(wood?.31:.22)*wet;
+	SPECULAR=(ceramic?.68:.35)+.08*wet;
 }

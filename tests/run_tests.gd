@@ -213,7 +213,7 @@ func _test_weather_vehicle_rain() -> void:
 			trim_paths.append((tcur as ShaderMaterial).shader.resource_path)
 		tcur = tcur.next_pass
 		tguard += 1
-	ok(paths.find("res://src/weather/environment_grime.gdshader") == 0 and paths.count("res://src/weather/environment_grime.gdshader") == 1 and paths.find("res://src/weather/snow_coat.gdshader") == 1, "固定旧化仅一次，位于积雪前")
+	ok(paths.find("res://src/weather/environment_grime.gdshader") == 0 and paths.count("res://src/weather/environment_grime.gdshader") == 1 and paths.find("res://src/weather/train_snow_coat.gdshader") == 1, "固定旧化仅一次，位于车体积雪前")
 	var i_wet := paths.find("res://src/weather/surface_puddle.gdshader")
 	var i_bead := paths.find("res://src/weather/vehicle_rain_beads.gdshader")
 	var i_run := paths.find("res://src/weather/runoff.gdshader")
@@ -435,7 +435,12 @@ func _finish_with_runoff() -> void:
 		probe.prime_precipitation(1.0)
 		for i in 20:
 			probe.step(0.016, 0.75, 0.0, 0.0, Vector2.ZERO, cam, Vector3.ZERO)
-		ok(probe.active_drips() > 0 and is_equal_approx(probe._d_pos[0].x, ends[0].x), "近景滴水从实际檐口落下")
+		var on_edge := probe.active_drips() > 0
+		for i in probe.active_drips():
+			var p := probe._d_pos[i]
+			p.y = ends[0].y
+			on_edge = on_edge and p.distance_to(Geometry3D.get_closest_point_to_segment(p,ends[0],ends[1])) < .001
+		ok(on_edge, "近景各水滴均从实际檐线内落下，不假定屋檐沿 Z 轴")
 		ok(approx(probe._drip_visibility(cam.position + Vector3.RIGHT * 16.0), 0.5, 0.001), "16米滴水半透明")
 		cam.position += Vector3.LEFT * 22.0
 		var before := probe.spawned_drips

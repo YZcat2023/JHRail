@@ -95,6 +95,8 @@ static func _chain_has_shader(mat: Material, suffix: String) -> bool:
 static func attach_runoff(base: Material) -> void:
 	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
 		return
+	if receives_beads(base) and _chain_has_shader(base, "surface_puddle.gdshader"):
+		return
 	var tail := base
 	while tail.next_pass != null:
 		tail = tail.next_pass
@@ -151,6 +153,26 @@ static var _surface_wet_mats: Array[ShaderMaterial] = []
 static var _wet_surfaces: Dictionary = {}
 ## 雨天镜面高光强度（相对旧值）：1/3。
 const WET_HIGHLIGHT_SCALE := 1.0 / 3.0
+const RAIN_BEADS_META := &"jhrail_rain_beads"
+
+## 对已接入天气的外表面，按干态粗糙度判定，不随雨量改变资格。自定义 shader 可声明布尔值。
+static func receives_beads(mat: Material) -> bool:
+	if mat == null or mat.has_meta("flora_flower"):
+		return false
+	if mat is BaseMaterial3D and (mat.emission_enabled or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED):
+		return false
+	if mat.has_meta(RAIN_BEADS_META):
+		return bool(mat.get_meta(RAIN_BEADS_META))
+	if not mat is BaseMaterial3D or mat.transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA]:
+		return false
+	var rough: float = _wet_surfaces[mat][1] if _wet_surfaces.has(mat) else mat.roughness
+	return is_vehicle_paint_material(mat) or rough <= 0.41 or mat.clearcoat_enabled or (mat.metallic >= 0.5 and rough <= 0.54)
+
+static func register_building_surface(mat: Material) -> void:
+	if not mat is StandardMaterial3D or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		return
+	mat.set_meta("jhrail_building_wet", true)
+	_wet_surface(mat, mat.roughness >= 0.65 and mat.metallic < 0.35)
 
 static func _wet_surface(mat: Material, porous: bool = false) -> Material:
 	if mat is StandardMaterial3D and mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not mat.emission_enabled and not _wet_surfaces.has(mat):
@@ -162,6 +184,7 @@ static func wet_color(dry: Color, w: float, absorption: float) -> Color:
 	return c if w > 0.0 else dry
 
 static func update_wet_surfaces(w: float) -> void:
+	RenderingServer.global_shader_parameter_set(&"building_wet", w)
 	for mat in _wet_surfaces:
 		var dry: Array = _wet_surfaces[mat]
 		if dry[4] == w:
@@ -170,7 +193,7 @@ static func update_wet_surfaces(w: float) -> void:
 		mat.albedo_color = wet_color(dry[0], w, 0.24 if dry[3] else 0.095)
 		# 2026-12-27 用户要求：雨天高光压到原来的 1/3，只把「变亮变滑」的那部分按 1/3 权重混入，
 		# 表面变深（albedo）仍按原雨量走，避免雨天整体变灰。
-		var gloss_w := w * WET_HIGHLIGHT_SCALE
+		var gloss_w := w * (0.51 if mat.has_meta("jhrail_building_wet") else WET_HIGHLIGHT_SCALE)
 		mat.roughness = lerpf(dry[1], minf(dry[1], 0.49 if dry[3] else 0.18), gloss_w)
 		mat.metallic_specular = lerpf(dry[2], maxf(dry[2], 0.52), gloss_w)
 
@@ -289,7 +312,7 @@ static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2
 
 ## 全局自动覆雪入口：所有建筑、插件建筑与设施的任意不透明硬表面默认生效，
 ## 不需要各 builder/plugin 单独调用 _attach_snow_coat；树叶等在着色器内积雪的材质、
-## 透明/无光照材质以及显式豁免的材质保持原样。
+## 透明外窗只接收雨水；无光照材质和显式豁免材质不覆雪。
 static func attach_snow_coat_auto(mat: Material, vehicle_beads: bool = false) -> void:
 	if mat == null or mat.has_meta(SNOW_COAT_META) or mat.has_meta(SNOW_IN_SHADER_META) or mat.has_meta(NO_SNOW_COAT_META):
 		return
@@ -298,16 +321,22 @@ static func attach_snow_coat_auto(mat: Material, vehicle_beads: bool = false) ->
 	if mat is BaseMaterial3D:
 		var bm := mat as BaseMaterial3D
 		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or bm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+			_attach_clear_rain(bm)
 			return
 	if _chain_has_shader(mat, "snow_coat.gdshader"):
 		mat.set_meta(SNOW_COAT_META, true)
 		return
 	_insert_snow_coat(mat, vehicle_beads)
 
+static func _attach_clear_rain(mat: BaseMaterial3D) -> void:
+	if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and receives_beads(mat):
+		attach_surface_wet_after(mat, false, true, true)
+
 static func _attach_snow_coat(mat: Material, vehicle_beads: bool = false) -> void:
 	if mat == null or mat.has_meta(SNOW_COAT_META):
 		return
 	if mat is BaseMaterial3D and (mat as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		_attach_clear_rain(mat)
 		return
 	if mat.next_pass != null:
 		return
@@ -330,15 +359,15 @@ static func _insert_snow_coat(mat: Material, vehicle_beads: bool = false) -> voi
 	insert_after.next_pass = sm
 	mat.set_meta(SNOW_COAT_META, true)
 	_snow_coat_mats.append(sm)
-	attach_surface_wet_after(sm)
-	var paint_beads := vehicle_beads and is_vehicle_paint_material(mat)
+	var paint_beads := vehicle_beads and is_vehicle_paint_material(mat) and receives_beads(mat)
+	attach_surface_wet_after(sm, false, not paint_beads and receives_beads(mat), vehicle_beads or mat.has_meta("jhrail_mobile_shell"))
 	if paint_beads:
 		_attach_vehicle_beads_after(sm)
 	# 车漆由专用 vehicle_rain_beads 全权负责；全局 runoff 只挂非车漆，避免两层流水叠加截断。
 	if not paint_beads:
 		attach_runoff(mat)
 
-static func attach_surface_wet_after(sm: Material, road_surface := false) -> void:
+static func attach_surface_wet_after(sm: Material, road_surface := false, beads := false, mobile_shell := false) -> void:
 	if sm == null:
 		return
 	if _chain_has_shader(sm.next_pass, "surface_puddle.gdshader"):
@@ -356,6 +385,8 @@ static func attach_surface_wet_after(sm: Material, road_surface := false) -> voi
 	wm.set_shader_parameter("time_s", 0.0)
 	wm.set_shader_parameter("noise_seed", 3.17)
 	wm.set_shader_parameter("road_surface", road_surface)
+	wm.set_shader_parameter("smooth_beads", beads)
+	wm.set_shader_parameter("mobile_shell", mobile_shell)
 	wm.next_pass = sm.next_pass
 	sm.next_pass = wm
 	_surface_wet_mats.append(wm)
@@ -497,7 +528,7 @@ static func _claim_pass_for_mesh(mi: MeshInstance3D, surface: int, suffix: Strin
 
 ## 给任意节点子树里的不透明 MeshInstance3D 材质挂 snow_coat next_pass；
 ## vehicle_beads=true 时仅给车漆材质追加雨水层（不改 GLB / 程序化网格及其 UV）。
-static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, rest: Transform3D = Transform3D.IDENTITY, ledges: Texture2D = null) -> void:
+static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, rest: Transform3D = Transform3D.IDENTITY, ledges: Texture2D = null, mobile_shell := false) -> void:
 	if root == null:
 		return
 	if vehicle_beads and ledges == null and not root is TrailerVisual:
@@ -506,6 +537,11 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 		ledges = _ledge_map(boxes)
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
+		if mobile_shell and mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var shell := mi.get_active_material(s)
+				if shell != null:
+					shell.set_meta("jhrail_mobile_shell", true)
 		if mi.has_meta("solid_snow"):
 			for s in mi.mesh.get_surface_count():
 				var base := mi.get_active_material(s)
@@ -514,10 +550,12 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 					if own.has_meta("jhrail_snow_coat"):
 						own.next_pass = null
 					mi.set_surface_override_material(s, _wet_surface(own))
-					var solid_paint := vehicle_beads and is_vehicle_paint_material(own)
+					var solid_paint := vehicle_beads and is_vehicle_paint_material(own) and receives_beads(own)
 					if solid_paint:
 						_attach_vehicle_beads_after(own)
-					if not solid_paint:
+					elif receives_beads(own):
+						attach_surface_wet_after(own, false, true, true)
+					else:
 						attach_runoff(own)
 		elif mi.material_override != null:
 			_attach_snow_coat(_wet_surface(mi.material_override), vehicle_beads)
@@ -540,6 +578,7 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 					if bead_mat != null:
 						var flow_frame := rest * mi.transform
 						var flow_box := flow_frame * mesh_box
+						bead_mat.set_shader_parameter("part_to_car", flow_frame)
 						bead_mat.set_shader_parameter("flow_bounds", Vector4(flow_box.position.y, flow_box.end.y, 0.0, 0.0))
 			# Freeze the part-to-car transform once, including import scale and orientation.
 			var frame := (rest * mi.transform) if vehicle_beads else Transform3D.IDENTITY
@@ -553,7 +592,7 @@ static func attach_snow_coat_to_tree(root: Node, vehicle_beads: bool = false, re
 	if root is Node3D and not root is TrailerVisual and not root.get_parent() is TrailerVisual:
 		child_frame = rest * root.transform
 	for c in root.get_children():
-		attach_snow_coat_to_tree(c, vehicle_beads, child_frame, ledges)
+		attach_snow_coat_to_tree(c, vehicle_beads, child_frame, ledges, mobile_shell)
 
 static func set_snow_coat(snow_cover: float, thickness_m: float, wind_vec: Vector2) -> void:
 	var cov := clampf(snow_cover, 0.0, 1.0)

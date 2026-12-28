@@ -60,6 +60,7 @@ var smoke_particles: GPUParticles3D
 var _smoke_process: ParticleProcessMaterial
 
 func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
+	add_to_group("rain_vehicles")
 	sim = p_sim
 	track = p_track
 	_render_s = float(sim.s)
@@ -114,6 +115,8 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 				mi.set_surface_override_material(surface, paint)
 			if str(mi.name).begins_with(SS1_HULL_PREFIX) or "主灯直筒" in mi.name:
 				mi.set_meta("solid_snow", true)
+			if str(mi.name).begins_with(SS1_HULL_PREFIX):
+				mi.set_meta("rain_hull", true)
 	PropMeshFactory.attach_snow_coat_to_tree(model_root, true)
 	PropMeshFactory.attach_snow_coat_to_tree(trailer_visual, true)
 	if model_loaded:
@@ -668,6 +671,7 @@ func _add_window_pane(parent: Node3D, pane_name: String, center: Vector3, right_
 	mat.set_shader_parameter("since_wipe", 9.0)
 	mat.set_shader_parameter("pivot_uv", pivot_uv)
 	mat.set_shader_parameter("pane_size", Vector2(width_m, height_m))
+	mat.set_shader_parameter("along_z", r.z)
 	mi.material_override = mat
 	mi.visible = false
 	parent.add_child(mi)

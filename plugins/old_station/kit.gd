@@ -6,6 +6,11 @@ const DARK = "302f2c"
 const WOOD = "773d2c"
 var batches := {}
 var origin := Vector3.ZERO
+var rain_edges := PackedVector3Array()
+
+func rain_edge(x: float,y: float,z: float,width: float) -> void:
+	rain_edges.append(origin+Vector3(x-width*.5,y,z))
+	rain_edges.append(origin+Vector3(x+width*.5,y,z))
 
 # One surface per texture. Project in metres so masonry keeps its course height.
 func box(x, y, z, w, h, d, tint = STONE, tex = 0, pitch = 0.0, ridge = 0.0):
@@ -101,6 +106,7 @@ func hut():
 	box(0,3.11,0,3.76,.16,3.8,"b6a789")
 	box(0,3.31,0,4.02,.116,4.14,"92543c",0,.079)
 	box(0,3.117,2.04,4.04,.16,.054,"6e3827")
+	rain_edge(0,3.037,2.068,4.04)
 	for i in 47: box(i*.086-1.978,3.378,0,.019,.029,4.14,"643a2a",0,.079)
 	box(0,.06,1.97,1.96,.12,.42)
 
@@ -119,6 +125,7 @@ func hall():
 	# Deep concrete canopy with a continuous fascia and exposed transverse ribs.
 	box(0,3.48,4.14,24.6,.15,4.41,"98948b",0,-.031)
 	box(0,3.63,6.29,24.66,.42,.17,"877f72")
+	rain_edge(0,3.42,6.376,24.66)
 	box(0,3.85,6.29,24.72,.055,.23,"b8b1a5")
 	box(0,3.2,4.96,24.5,.32,.23,"726d63")
 	for i in 15:
@@ -171,6 +178,7 @@ func _lettering(mesh: ArrayMesh, info: Dictionary):
 
 ## board and yard accept {name, pinyin, left, right}. Empty strings hide individual lines.
 func build(key: String, info: Dictionary = {}) -> Mesh:
+	rain_edges.clear()
 	origin = Vector3.ZERO
 	batches.clear()
 	match key:
@@ -198,12 +206,15 @@ func build(key: String, info: Dictionary = {}) -> Mesh:
 
 func finish_mesh() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
+	if not rain_edges.is_empty():
+		mesh.set_meta("rain_eaves", rain_edges.duplicate())
 	for id in batches:
 		var st: SurfaceTool = batches[id]
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = TEXTURES[id]
 		mat.vertex_color_use_as_albedo = true
 		mat.vertex_color_is_srgb = true
+		PropMeshFactory.register_building_surface(mat)
 		st.set_material(mat)
 		st.index()
 		st.generate_tangents()

@@ -110,6 +110,8 @@ func commit_mesh(i:int,parts:Dictionary) -> ArrayMesh:
 		mat.metallic = [.23,0.,0.,.82,.12,0.,.94][k]
 		mat.metallic_specular = [.45,.78,.25,.55,.62,.85,.78][k]
 		mat.clearcoat_enabled = k==0
+		if k in [4,5,6]:
+			mat.set_meta(PropMeshFactory.RAIN_BEADS_META, false)
 		mat.clearcoat = .44-age*.35
 		if k==5:
 			mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -122,6 +124,7 @@ func commit_mesh(i:int,parts:Dictionary) -> ArrayMesh:
 		if k==0 and i<6:
 			var enamel := ShaderMaterial.new()
 			enamel.shader = preload("res://src/road/period_enamel.gdshader")
+			enamel.set_meta(PropMeshFactory.RAIN_BEADS_META, true)
 			enamel.set_shader_parameter("wear",age)
 			enamel.set_shader_parameter("axle",PROFILES[i][8])
 			enamel.set_shader_parameter("radius",PROFILES[i][9])

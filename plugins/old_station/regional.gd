@@ -53,9 +53,11 @@ func sign_text(mesh,line,pos,width,height,tint,custom_font: Font = null,rotation
 	st.commit(mesh)
 
 # Overlapping tile courses, tapering towards the ridge on hipped roofs.
-func roof(x,y,z,w,d,rise,hip):
+func roof(x,y,z,w,d,rise,hip,front_over_canopy := false):
 	var n := ceili(d/.48)
 	for s in [-1,1]:
+		if s < 0 or not front_over_canopy:
+			rain_edge(x,y-.05,z+s*(d*.5+.02),w-hip*.5/n)
 		for j in n:
 			var t := (j+.5)/n
 			box(x,y+rise*t,z+s*d*.5*(1-t),w-hip*t,.115,Vector2(d*.5,rise).length()/n+.045,TILE,0,s*atan2(rise,d*.5))
@@ -92,6 +94,7 @@ func block(x: float,w: float,bays: int,floors: int,tint,trim,front=3.0):
 func flat_station():
 	block(0,15,6,1,"e6e3d9",STEEL)
 	box(0,3.58,.56,15.6,.41,7.7,"bdbab0")
+	rain_edge(0,3.375,4.411,15.6)
 	for x in [-6,0,6]: box(x,1.73,4.22,.23,3.46,.22,STONE)
 	for x in [-5.7,-4.3]:
 		for z in [5,6.4]: box(x,1.15,z,.09,2.3,.09,"d7d7ce")
@@ -158,7 +161,7 @@ func heritage():
 
 func gallery():
 	block(0,24,10,2,"c69548",GREEN)
-	roof(0,6.92,.72,25,8.45,2,0)
+	roof(0,6.92,.72,25,8.45,2,0,true)
 	for x in [-9,9]:
 		box(x,7.37,3.52,4.5,1.44,2.36,"d2a667")
 		for s in [-1,1]:
@@ -172,6 +175,7 @@ func gallery():
 		drum(x,8.17,4.81,.38,.06,DARK,true)
 	box(0,3.36,4,24.4,.21,2.19,STONE)
 	box(0,3.13,4.98,24.6,.1,1.22,"af7840",0,.21)
+	rain_edge(0,2.954,5.567,24.6)
 	for i in 11: box(-12+i*2.4,3.43,4.82,.135,6.86,.135,STONE)
 	for y in [3.53,4.43]: box(0,y,4.88,24,.085,.09,GREEN)
 	for i in 120: box(-11.9+i*.2,3.98,4.88,.038,.9,.038,GREEN)
@@ -237,6 +241,7 @@ func crossing():
 
 ## flat/mountain use name; gallery uses banner. All three accept a font resource.
 func build(key: String, info: Dictionary = {}) -> Mesh:
+	rain_edges.clear()
 	batches.clear()
 	var station_name := str(info.get("name", "")).strip_edges()
 	var banner := str(info.get("banner", "")).strip_edges()

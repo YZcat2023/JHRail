@@ -42,6 +42,18 @@ environment/volumetric_fog/volume_size=64
 environment/volumetric_fog/volume_depth=48
 
 [shader_globals]
+rain_wave_data={
+"type": "sampler2D",
+"value": ""
+}
+rain_wave_grid={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+building_wet={
+"type": "float",
+"value": 0.0
+}
 foliage_weather={
 "type": "vec3",
 "value": Vector3(0, 0, 0)

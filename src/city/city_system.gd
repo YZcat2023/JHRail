@@ -419,6 +419,11 @@ func _create_materials() -> Dictionary:
 	wood.albedo_color = Color(0.32, 0.24, 0.17)
 	wood.roughness = 0.9
 	mats["wood"] = wood
+	for key in ["concrete", "plaster", "plain", "metal", "glass", "wood"]:
+		var facade: Material = mats[key]
+		PropMeshFactory.register_building_surface(facade)
+		PropMeshFactory.attach_surface_wet_after(facade, false, PropMeshFactory.receives_beads(facade))
+	PropMeshFactory.attach_surface_wet_after(mats["paving"], true)
 
 	var fol := ShaderMaterial.new()
 	fol.shader = preload("res://src/city/street_canopy.gdshader")

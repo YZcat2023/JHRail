@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, ambient_light_disabled;
 uniform bool snow;
 uniform float daylight = 1.0;
 uniform float visible_dist = 4.0;
@@ -9,6 +9,7 @@ varying float opacity;
 void vertex() {
 	seed = INSTANCE_CUSTOM.y;
 	vec3 center_view = MODELVIEW_MATRIX[3].xyz;
+	// 写 POSITION 时也要让 Forward+ 用真实滴心计算局部灯距离与光锥。
 	if (snow) {
 		vec3 travel = mat3(VIEW_MATRIX) * vec3(INSTANCE_CUSTOM.z, -1.0, INSTANCE_CUSTOM.w);
 		vec2 axis = -travel.xy / max(length(travel.xy), 0.001);
@@ -21,7 +22,6 @@ void vertex() {
 		POSITION = PROJECTION_MATRIX * vec4(center_view + vec3(offset, 0.0), 1.0);
 	} else {
 		// 雨滴：相机空间 billboard，长轴沿相对相机的速度方向（风 + 车速产生的迎面/侧甩）。
-		vec3 center_view = MODELVIEW_MATRIX[3].xyz;
 		float dist = length(center_view);
 		if (dist > visible_dist || center_view.z > -0.45) {
 			opacity = 0.0;
@@ -35,8 +35,8 @@ void vertex() {
 			vec2 side = vec2(-axis.y, axis.x);
 			float slope = length(INSTANCE_CUSTOM.zw);
 			float w = 0.0035 + 0.003 * seed;
-			float exposure_limit = 0.028 * (2.6 + 3.4 * slope);
-			float h = w + min(exposure_limit, proj_len * (0.042 + 0.030 * seed));
+			float exposure_limit = min(.052, 0.009 * (2.6 + 3.4 * slope));
+			float h = w + min(exposure_limit, proj_len * (0.010 + 0.019 * seed));
 			vec2 offset = side * (VERTEX.x * w) + axis * (VERTEX.y * h);
 			POSITION = PROJECTION_MATRIX * vec4(center_view + vec3(offset, 0.0), 1.0);
 			float near_fade = smoothstep(0.45, 1.15, dist);
@@ -44,6 +44,7 @@ void vertex() {
 			opacity = near_fade * far_fade * pow(clamp(1.0 - dist / visible_dist, 0.0, 1.0), 0.7);
 		}
 	}
+	VERTEX = vec3(0.);
 }
 
 void fragment() {
@@ -66,6 +67,17 @@ void fragment() {
 		a = core * ends * (0.12 + 0.10 * seed);
 	}
 	float light = smoothstep(0.0, 0.60, daylight);
-	ALBEDO *= mix(snow ? 0.19 : 0.14, 1.0, light);
+	EMISSION = ALBEDO * mix(snow ? 0.19 : 0.14, 1.0, light);
+	ALBEDO = vec3(0.);
+	SPECULAR = 0.;
 	ALPHA = a * opacity * mix(snow ? 0.50 : 0.34, 1.0, light);
+}
+
+void light() {
+	// 只让真实局部光源散射；太阳已经计入昼光基色。背光与大滴最显眼。
+	if (!snow && !LIGHT_IS_DIRECTIONAL) {
+		float phase = .34+.66*pow(max(0.,-dot(LIGHT,VIEW)),4.);
+		float gain = mix(4.4,.65,smoothstep(0.,.7,daylight));
+		SPECULAR_LIGHT += LIGHT_COLOR*ATTENUATION*phase*gain*(.38+.62*seed);
+	}
 }

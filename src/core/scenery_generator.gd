@@ -209,6 +209,8 @@ func _ensure_meshes() -> void:
 			var t_m := Time.get_ticks_msec()
 			for surface in mesh.get_surface_count():
 				var surface_mat: Material = mesh.surface_get_material(surface)
+				if e["category"] == "building":
+					PropMeshFactory.register_building_surface(surface_mat)
 				# 全局天气层：所有建筑/景物默认自动覆雪，无需各 builder/plugin 额外接入。
 				PropMeshFactory.attach_snow_coat_auto(surface_mat)
 				PropMeshFactory.attach_grime(surface_mat)
@@ -226,6 +228,9 @@ func _ensure_meshes() -> void:
 				e["_mesh_far"] = far_mesh
 				var t_pf := Time.get_ticks_msec()
 				SurfaceNormalManager.apply_to_mesh(far_mesh, e, String(e.get("plugin_id", "builtin")))
+				if e["category"] == "building":
+					for surface in far_mesh.get_surface_count():
+						PropMeshFactory.register_building_surface(far_mesh.surface_get_material(surface))
 				ms_post += Time.get_ticks_msec() - t_pf
 
 	var t_l := Time.get_ticks_msec()

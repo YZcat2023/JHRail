@@ -192,6 +192,19 @@ func _station(root: Node3D, end: bool) -> void:
 	_prop(st,Regional.new().build("radio" if end else "flat"),Vector3(-29,0,-16))
 	_prop(st,Kit.new().build("hut"),Vector3(31,0,-12))
 	_box(st,Vector3(0,0.04,-23),Vector3(83,0.08,10),"ada89c")
+	# 流式站房绕过 SceneryGenerator；只登记本区块，随站房出树自动移除。
+	for part in st.get_children():
+		if not part is MeshInstance3D:
+			continue
+		for surface in part.mesh.get_surface_count():
+			var mat: Material = part.get_active_material(surface)
+			if mat is StandardMaterial3D and not mat.emission_enabled and mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				PropMeshFactory.register_building_surface(mat)
+				PropMeshFactory.attach_surface_wet_after(mat, part.mesh == deck)
+		if part.mesh.has_meta("rain_eaves"):
+			part.add_to_group("rain_eaves")
+		if part.mesh == deck:
+			part.add_to_group("rain_receivers")
 	for x in [-24,24]:
 		var post := Label3D.new()
 		post.text = st.name

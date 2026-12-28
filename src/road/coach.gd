@@ -533,6 +533,7 @@ func build(e: Dictionary,rng: RandomNumberGenerator) -> Node3D:
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://src/road/coach_glass.gdshader") if i==1 else preload("res://src/road/coach.gdshader")
 		mat.set_shader_parameter("finish",i)
+		mat.set_meta(PropMeshFactory.RAIN_BEADS_META, i == 0 or i == 1)
 		mat.set_shader_parameter("axles",Vector2(axles[0],axles[1]))
 		mat.set_shader_parameter("wear",rng.randf_range(0.45,1.0))
 		if i==0:

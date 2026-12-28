@@ -1,4 +1,5 @@
 shader_type spatial;
+global uniform float building_wet;
 uniform bool whitewash;
 varying vec3 p;
 varying vec3 n;
@@ -28,5 +29,6 @@ void fragment(){
 	if(whitewash && !flat_face){ c=.78-.025*joint-.15*noise2(uv*2.); }
 	if(!flat_face){ c*=.62+.38*smoothstep(.0,.42,p.y+.14*noise2(uv*4.)); }
 	ALBEDO=vec3(1.,.98,.93)*(c+grain);
-	ROUGHNESS=.89;
+	ROUGHNESS=.89-.22*building_wet;
+	SPECULAR=.5+.055*building_wet;
 }

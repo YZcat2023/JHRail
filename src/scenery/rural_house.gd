@@ -22,6 +22,7 @@ func texture(mode: int, color: String, tile_style := 0) -> Material:
 	m.set_shader_parameter("finish", mode)
 	m.set_shader_parameter("tint", Color(color))
 	m.set_shader_parameter("tile_style", tile_style)
+	m.set_meta(PropMeshFactory.RAIN_BEADS_META, mode == 2)
 	return m
 
 func batch(m: Material) -> SurfaceTool:

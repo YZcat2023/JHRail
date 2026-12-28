@@ -291,7 +291,8 @@ func build_fallback(rng: RandomNumberGenerator, kind: String = "") -> Node3D:
 func _attach_vehicle_snow(root: Node3D) -> void:
 	if root == null:
 		return
-	PropMeshFactory.attach_snow_coat_to_tree(root)
+	root.add_to_group("rain_vehicles")
+	PropMeshFactory.attach_snow_coat_to_tree(root, false, Transform3D.IDENTITY, null, true)
 
 static func _add_box(parent: Node3D, name: String, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
 	var bm := BoxMesh.new()
