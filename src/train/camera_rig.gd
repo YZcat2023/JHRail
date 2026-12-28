@@ -4,8 +4,8 @@ extends Node3D
 ## - 环绕视角（默认）：点击任意一节车即以其为轴心，左键拖动自由旋转、滚轮缩放；在车上长按 1.2 秒，或不断拉近到相机贴近/切入车体时，自动进入该车车内。
 ## - 自由视角：在空白处连续点击 4 下进入；相机脱离列车停在原地，左键拖动环顾、滚轮缩放视野，点击任意车体即可重新追随该车回到环绕视角。
 ## - 车内视角：极简程序化内饰（见 VehicleInterior），拖动环顾、滚轮缩放视野，右键 / Esc 返回环绕视角。
-## - 防穿地（2026-12-28）：任何视角算出来的机位都不许落到地表以下；隧道洞身里的地表其实是洞顶，
-##   下方是空腔，这种位置不做抬升（由主场景注入 ground_open 判定）。
+## - 环绕只在手动取景、换车或切机位时防穿地；松手后保持相对车体的取景，允许切入地形。
+##   隧道洞身里的地表其实是洞顶，下方是空腔，这种位置不做抬升（由主场景注入 ground_open 判定）。
 
 enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE }
 const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角", "自由视角"]
@@ -33,9 +33,7 @@ const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
 const GROUND_CLEARANCE := 0.35     # 只管不穿地：贴到地面上（像趴在地上）也允许，只留一点避免近裁剪面切到地表
-## 用户没在操作镜头时，机位被地形顶起来/放开时按这个速度（米/秒）平滑过渡；
-## 过渡期间机位允许暂时低于地表（用户 2026-12-28：不干预时切入地面算用户自己的责任），
-## 换来的是骑过路堤、边坡时视角不再一帧猛抬猛落。
+## 非环绕机位的地形跟随速度（米/秒），平滑过渡期间允许短暂低于地表。
 const GROUND_FOLLOW_MPS := 10.0
 const FREE_MIN_AGL := 0.35         # 自由视角同样不设最低高度，只保证机位不落到地表以下
 
@@ -56,6 +54,8 @@ var orbit_target := 0
 var orbit_yaw := ORBIT_DEFAULT_YAW
 var orbit_pitch := ORBIT_DEFAULT_PITCH
 var orbit_dist := 30.0
+# 只记录取景时地面对相机的抬升量，不锁世界高度。NAN 表示下一次摆位需重新取景。
+var _orbit_lift := NAN
 # 自由视角状态（相机脱离列车，固定在进入时的世界位置）
 var free_pos := Vector3.ZERO
 var free_yaw := 0.0
@@ -366,6 +366,7 @@ func _orbit_anchor() -> Vector3:
 	return _vehicle_transform(orbit_target) * _vehicle_anchor_local(orbit_target)
 
 func _default_orbit_view(idx: int) -> void:
+	_orbit_lift = NAN
 	orbit_yaw = ORBIT_DEFAULT_YAW
 	orbit_pitch = ORBIT_DEFAULT_PITCH
 	orbit_dist = clampf(_vehicle_length(idx) * 1.15 + 8.0, 18.0, ORBIT_DIST_MAX)
@@ -395,26 +396,29 @@ func focus_vehicle(idx: int, reset_view: bool = true) -> bool:
 	orbit_target = idx
 	if reset_view:
 		_default_orbit_view(idx)
+	elif changed:
+		_orbit_lift = NAN
 	return changed
 
 # ---------------- 环绕 / 车内输入 ----------------
 
 func orbit_drag(delta: Vector2) -> void:
-	_user_touch = 0.35
 	if mode != Mode.ORBIT:
 		return
+	_orbit_lift = NAN
 	orbit_yaw = wrapf(orbit_yaw - delta.x * 0.0052, -PI, PI)
 	orbit_pitch = clampf(orbit_pitch + delta.y * 0.0045, ORBIT_PITCH_MIN, ORBIT_PITCH_MAX)
 
 ## steps > 0 拉近，< 0 拉远：环绕模式下改变焦距，车内模式下缩放视野。
 ## 环绕模式下持续拉近直到相机进入目标车辆包围盒（近裁剪面开始切割车体）时，自动切到该车车内视角。
 func orbit_zoom(steps: float) -> void:
-	_user_touch = 0.35
 	if mode == Mode.ORBIT:
+		_orbit_lift = NAN
 		orbit_dist = clampf(orbit_dist * pow(0.88, steps), ORBIT_DIST_MIN, ORBIT_DIST_MAX)
 		if steps > 0.0 and _orbit_camera_inside_vehicle():
 			enter_interior(orbit_target)
 	elif mode == Mode.INTERIOR:
+		_user_touch = 0.35
 		interior_fov = clampf(interior_fov * pow(0.90, steps), INTERIOR_FOV_MIN, INTERIOR_FOV_MAX)
 	elif mode == Mode.FREE:
 		free_zoom(steps)
@@ -433,10 +437,14 @@ func _orbit_local_offset() -> Vector3:
 	var cp := cos(orbit_pitch)
 	return Vector3(sin(orbit_yaw) * cp, sin(orbit_pitch), cos(orbit_yaw) * cp) * orbit_dist
 
-## 环绕机位：方位角/俯仰/距离照旧，最后只做一道「不许低于地表」的抬升，允许一路压到贴着地面。
-func _orbit_camera_position() -> Vector3:
-	var anchor := _orbit_anchor()
-	return _ground_clamped_pos(anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset())
+## 滚轮的入车检测只预览取景位置，不推进平滑状态或提前锁定下一帧的高度。
+func _orbit_camera_position(anchor: Vector3) -> Vector3:
+	var pos := anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset()
+	if is_nan(_orbit_lift):
+		pos.y = maxf(pos.y, _ground_floor(pos.x, pos.z))
+	else:
+		pos.y += _orbit_lift
+	return pos
 
 ## 环绕相机是否已进入目标车辆的包围盒（车体本地球坐标）。
 func _orbit_camera_inside_vehicle() -> bool:
@@ -445,7 +453,7 @@ func _orbit_camera_inside_vehicle() -> bool:
 		return false
 	var idx := clampi(orbit_target, 0, n - 1)
 	var tf := _vehicle_transform(idx)
-	var local := tf.affine_inverse() * _orbit_camera_position()
+	var local := tf.affine_inverse() * _orbit_camera_position(_orbit_anchor())
 	return train_node.vehicle_pick_bounds(idx).has_point(local)
 
 func interior_look(delta: Vector2) -> void:
@@ -686,7 +694,11 @@ func _lineside_look_back() -> float:
 
 func _apply_orbit_pose() -> void:
 	var anchor := _orbit_anchor()
-	_apply_look(_orbit_camera_position(), anchor)
+	var pos := _orbit_camera_position(anchor)
+	if is_nan(_orbit_lift):
+		_orbit_lift = pos.y - anchor.y - _orbit_local_offset().y
+	# 地面只参与取景，不能再让通用的贴地逻辑改动镜头到车头的距离。
+	_look_from(pos, anchor)
 
 func _apply_interior_pose() -> void:
 	var tf := _vehicle_transform(interior_target)
@@ -703,6 +715,7 @@ func _snap() -> void:
 	# 切机位、恢复存档、传送：不做平滑，直接贴合。
 	_ground_dt = 0.0
 	_user_touch = 0.5
+	_orbit_lift = NAN
 	if mode == Mode.FREE:
 		_apply_free_pose()
 		return
@@ -730,7 +743,7 @@ func _snap() -> void:
 		_look = track.point_at(train_node.sim.s - _lineside_look_back(), 0.0, 2.4)
 	_apply_look(_pos, _look)
 
-## 最后一道防穿地：所有视角（追尾/司机室/线路旁/环绕/自由/车内）的机位都不许落到地表以下。
+## 非环绕机位：用户操作时直接抬到地面以上，自动跟随时平滑过渡。
 func _ground_clamped_pos(pos: Vector3) -> Vector3:
 	var floor_y := _ground_floor(pos.x, pos.z)
 	var target := pos.y
@@ -745,7 +758,9 @@ func _ground_clamped_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _apply_look(pos: Vector3, look: Vector3) -> void:
-	pos = _ground_clamped_pos(pos)
+	_look_from(_ground_clamped_pos(pos), look)
+
+func _look_from(pos: Vector3, look: Vector3) -> void:
 	var dir := look - pos
 	if dir.length_squared() < 0.0001:
 		return

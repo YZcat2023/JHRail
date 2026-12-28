@@ -115,7 +115,7 @@ func _build_samples() -> void:
 	# 让采样步长近似均匀
 	var ds := length / float(_n)
 	for i in _n:
-		_samples[i] = curve.sample_baked(length * float(i) / float(_n), true)
+		_samples[i] = _sample_position(length * float(i) / float(_n))
 	# 数值曲率（水平面内航向角对弧长的变化率），并据此求真实曲线半径与平衡超高
 	for i in _n:
 		var p0 := _samples[(i - 1 + _n) % _n]
@@ -172,7 +172,7 @@ func _map_control_points() -> void:
 		var refine_s := base_s
 		for step_i in range(-16, 17):
 			var s := at_distance(base_s + float(step_i) * 0.25)
-			var p := curve.sample_baked(s, true)
+			var p := _sample_position(s)
 			var d2 := (p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz)
 			if d2 < best_d:
 				best_d = d2
@@ -189,11 +189,24 @@ func line_offset(s: float) -> float:
 	# 洞口渐变为两座单线洞，明线中心距 6.4 m。
 	return 6.4 + 11.6 * (1.0 - smoothstep(112.0, 270.0, absf(s - (length*0.5 + 498.5))))
 
+## u 已规整到 [0, length]。闭环烘焙数组首尾重合，但 sample_baked 的三次插值
+## 在两端重复端点作邻点，导致匀速过缝时先快后慢。只给首末段补上环另一侧的邻点。
+func _sample_position(u: float) -> Vector3:
+	if curve.closed and minf(u, length - u) <= curve.bake_interval:
+		var pts := curve.get_baked_points()
+		var first := pts[0].distance_to(pts[1])
+		if u < first:
+			return pts[0].cubic_interpolate(pts[1], pts[-2], pts[2], u / first)
+		var last := pts[-2].distance_to(pts[-1])
+		if length - u < last:
+			return pts[-2].cubic_interpolate(pts[-1], pts[-3], pts[1], 1.0 - (length - u) / last)
+	return curve.sample_baked(u, true)
+
 func sample_transform(s: float) -> Transform3D:
 	var u := at_distance(s)
-	var p := curve.sample_baked(u, true)
-	var p_prev := curve.sample_baked(at_distance(u - 2.0), true)
-	var p_next := curve.sample_baked(at_distance(u + 2.0), true)
+	var p := _sample_position(u)
+	var p_prev := _sample_position(at_distance(u - 2.0))
+	var p_next := _sample_position(at_distance(u + 2.0))
 	var fwd := (p_next - p_prev).normalized()
 	if fwd.length() < 0.5:
 		fwd = Vector3.FORWARD
@@ -234,7 +247,7 @@ func closest_s(p: Vector3) -> float:
 		var center := best_s
 		for k in range(-8, 9):
 			var s := _wrap_s(center + float(k) * span)
-			var q := curve.sample_baked(s, true)
+			var q := _sample_position(s)
 			var d := (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
 			if d < best_d:
 				best_d = d
