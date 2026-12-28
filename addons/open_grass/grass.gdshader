@@ -5,7 +5,7 @@ uniform vec3 root_color : source_color;
 uniform vec3 tip_color : source_color;
 uniform vec3 dry_color : source_color;
 uniform float dryness = 0.3;
-// --- JHRail 追加：积雪/霜（snow_cover=0 时以下逻辑全部跳过，与原版 OpenGrass 等价） ---
+// --- JHRail 追加：积雪/霜 ---
 uniform float snow_cover = 0.0;
 uniform float snow_thickness_m = 0.13;
 uniform float blade_height = 0.55;
@@ -65,8 +65,8 @@ varying float hue;
 // JHRail 追加：每根草的积雪量 0..1 与其根部世界 xz（采样雪粒噪声）
 varying float snow;
 varying vec2 snow_xz;
-// JHRail 追加：所在片区的肥力 0..1（整片高矮与叶色随地块变化）
-varying float vigour;
+// 叶色和枯草概率共用根部的干湿分区，不跟风摆或相机移动。
+varying float stress;
 
 float hash(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -152,7 +152,6 @@ void vertex() {
 	// 贫瘠处矮、肥沃处高，整片草才不会像一块齐平的毯子。
 	float fertile = noise(root.xz * 0.032 + 5.3) * 0.58 + noise(root.xz * 0.095 + 41.7) * 0.42;
 	fertile = smoothstep(0.16, 0.84, fertile);
-	vigour = fertile;
 	float patch_h = mix(0.52, 1.48, fertile) * mix(0.86, 1.14, hash(cell + 27.0));
 	float h = blade_height * (0.55 + 0.7 * hash(root.xz + 3.1)) * (0.6 + 0.8 * tuft) * patch_h * (1.0 + clumping * (hash(cell + 9.0) - 0.5)) * alive * slope_scale;
 	float yaw = hash(root.xz + 7.9) * TAU;
@@ -262,17 +261,26 @@ void vertex() {
 	NORMAL = normalize(vec3(0.0, 1.0, 0.0) + side * (UV.x - 0.5) * 0.8 + front * 0.35);
 	// light and shade in patches that travel with the wind: what makes a field read as one moving surface
 	float roll = noise(root.xz * 0.16 - wind_dir * TIME * 0.7);
-	shade = mix(0.55, 1.25, smoothstep(0.25, 0.75, roll * 0.65 + noise(root.xz * 0.045 + 13.0) * 0.35));
+	shade = mix(0.65, 1.06, smoothstep(0.25, 0.75, roll * 0.65 + noise(root.xz * 0.045 + 13.0) * 0.35));
 	shade *= 1.0 + 0.2 * pressed; // laid grass shows its paler side
-	dry = smoothstep(1.0 - dryness - 0.15, 1.0 - dryness + 0.15, noise(root.xz * 0.12) * 0.75 + hash(root.xz + 23.0) * 0.25);
+	// 十几至几十米的肥力区内再有约 8 m 的干斑；丛间的小起伏打散边缘。
+	stress = smoothstep(0.24, 0.76, 0.42 * (1.0 - fertile) + 0.48 * noise(root.xz * 0.12 + warp * 0.16) + 0.10 * tuft);
+	// 季节给基准比例，局部概率在其两侧变化。0/1 仍是全绿/全枯。
+	float spread = 0.94 * min(dryness, 1.0 - dryness);
+	float chance = dryness + spread * (2.0 * stress - 1.0);
+	dry = 1.0 - step(chance, hash(root.xz + 23.0));
 }
 
 void fragment() {
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL; // light both faces as the same soft surface
 	}
-	vec3 tip = mix(tip_color, dry_color, dry);
-	vec3 c = mix(root_color, tip, smoothstep(0.0, 0.85, t));
+	// 活叶从深青绿过渡到浅橄榄绿，枯叶仍使用物种自己的干草色。
+	vec3 green_tint = mix(vec3(0.55, 0.79, 1.18), vec3(0.97, 1.02, 0.86), stress);
+	vec3 tint = mix(green_tint, vec3(1.0), dry) * mix(0.91, 1.09, hue);
+	vec3 tip = mix(tip_color, dry_color, dry) * tint;
+	vec3 base = root_color * tint;
+	vec3 c = mix(base, tip, smoothstep(0.0, 0.85, t));
 	float plume = head * smoothstep(head_shape == 3 ? 0.75 : 0.68, head_shape == 3 ? 0.8 : 0.76, UV.y);
 	c = mix(c, mix(head_color, head_color_2, step(0.6, hue)), plume);
 	// feathery edge on the plumes, only where they are big enough on screen to show it
@@ -289,11 +297,11 @@ void fragment() {
 		float grain = 0.80 + 0.20 * noise(snow_xz * 11.0 + vec2(t * 5.0, 0.0));
 		snow_mask = clamp(max(band, plume * (0.45 + 0.55 * snow)) * snow * grain, 0.0, 1.0);
 	}
-	vec3 col = mix(mix(root_color, tip, 0.45), c, clamp(cover * 1.5, 0.0, 1.0));
-	// JHRail: 肥地草色更浓绿，贫瘠处偏浅黄，让高矮差读得出是土的关系
-	col *= mix(vec3(1.05, 1.02, 0.93), vec3(0.94, 1.00, 1.00), vigour);
+	vec3 col = mix(mix(base, tip, 0.45), c, clamp(cover * 1.5, 0.0, 1.0));
 	col = mix(col, vec3(0.80, 0.85, 0.93), snow_mask);
 	ALBEDO = col * shade * dim;
+	ROUGHNESS = 0.94;
+	SPECULAR = 0.12;
 	AO = mix(mix(0.35, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
 	AO_LIGHT_AFFECT = 0.8;
 }
@@ -301,6 +309,10 @@ void fragment() {
 void light() {
 	float wrap = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.5, 0.0, 1.0);
 	// the sun behind a thin blade shines through it, mostly near the tip
-	float through = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 3.0) * backlight * UV.y * UV.y * (1.0 + head);
-	DIFFUSE_LIGHT += (wrap * 0.65 + through * 1.1) * ATTENUATION * LIGHT_COLOR / PI;
+	float through = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 3.0) * backlight * UV.y * UV.y * (1.0 + 0.25 * head);
+	// 晴天暖色直射光容易把叶尖推入色调映射的高亮区；仅压强光，保留阴天层次。
+	vec3 beam = LIGHT_COLOR / PI;
+	float peak = max(beam.r, max(beam.g, beam.b));
+	float gain = 1.0 / (1.0 + 0.18 * max(peak - 2.0, 0.0));
+	DIFFUSE_LIGHT += (wrap * 0.65 + through * 0.36) * ATTENUATION * beam * gain;
 }

@@ -353,7 +353,7 @@ func _rebuild_painted_grass() -> void:
 			used += 1
 		if used > 0:
 			built_groups += 1
-	_apply_painted_look(_last_w(), _snow_cover)
+	_apply_layer_look(_painted_nodes, _painted_bases, _last_w(), _snow_cover)
 	_refresh_grass_visibility()
 
 func _last_w() -> float:
@@ -545,64 +545,29 @@ func _apply_look() -> void:
 		if parts.size() >= 2:
 			w = clampf(float(parts[0]), 0.0, 1.0)
 			sn = clampf(float(parts[1]), 0.0, 1.0)
-	var snow_col := Color(0.80, 0.85, 0.93)
-	for i in _layer_nodes.size():
-		var node := _layer_nodes[i]
-		if node == null:
-			continue
-		var base: Dictionary = _layer_bases[i]
-		var root_base: Color = base["root_color"]
-		var tip_base: Color = base["tip_color"]
-		var dry_base: Color = base["dry_color"]
-		var head_base: Color = base["head_color"]
-		var head2_base: Color = base["head_color_2"]
-		var dry_val := float(base["dryness"])
-		if _season == 2:
-			# 秋：草叶尖转金黄、枯黄比例大幅提高，草穗转枯褐
-			root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
-			tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
-			dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)
-			head_base = head_base.lerp(Color(0.88, 0.70, 0.34), 0.85)
-			head2_base = head2_base.lerp(Color(0.66, 0.47, 0.22), 0.85)
-			dry_val = lerpf(dry_val, 0.92, 0.85)
-		elif _season == 3:
-			# 冬：草色褪成枯灰褐（积雪由 snow_cover 叠加覆盖）
-			root_base = root_base.lerp(Color(0.17, 0.14, 0.09), 0.70)
-			tip_base = tip_base.lerp(Color(0.58, 0.50, 0.35), 0.85)
-			dry_base = dry_base.lerp(Color(0.60, 0.54, 0.40), 0.80)
-			head_base = head_base.lerp(Color(0.70, 0.62, 0.47), 0.85)
-			head2_base = head2_base.lerp(Color(0.56, 0.49, 0.36), 0.85)
-			dry_val = lerpf(dry_val, 0.95, 0.85)
-		if w > 0.0 or sn > 0.0:
-			# 有雨/雪/霜时在季节色上再叠加：淋湿变深，积雪/结霜转冷变淡（挂雪细节由 grass.gdshader 按 snow_cover 叠加）
-			root_base = root_base.darkened(0.18 * w).lerp(snow_col.darkened(0.42), sn * 0.42)
-			tip_base = tip_base.darkened(0.06 * w).lerp(snow_col.darkened(0.12), sn * 0.50)
-			dry_base = dry_base.darkened(0.05 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
-			head_base = head_base.darkened(0.08 * w).lerp(snow_col.darkened(0.10), sn * 0.45)
-			head2_base = head2_base.darkened(0.08 * w).lerp(snow_col.darkened(0.18), sn * 0.45)
-		node.root_color = root_base
-		node.tip_color = tip_base
-		node.dry_color = dry_base
-		node.head_color = head_base
-		node.head_color_2 = head2_base
-		node.dryness = dry_val
-	_apply_painted_look(w, sn)
+	_apply_layer_look(_layer_nodes, _layer_bases, w, sn)
+	_apply_layer_look(_painted_nodes, _painted_bases, w, sn)
 	_push_snow_uniforms()
 
-func _apply_painted_look(w: float, sn: float) -> void:
+func _apply_layer_look(nodes: Array[OpenGrass3D], bases: Array, w: float, sn: float) -> void:
 	var snow_col := Color(0.80, 0.85, 0.93)
-	for i in _painted_nodes.size():
-		var node := _painted_nodes[i]
-		if node == null or i >= _painted_bases.size():
+	for i in nodes.size():
+		var node := nodes[i]
+		if node == null or i >= bases.size():
 			continue
-		var base: Dictionary = _painted_bases[i]
+		var base: Dictionary = bases[i]
 		var root_base: Color = base["root_color"]
 		var tip_base: Color = base["tip_color"]
 		var dry_base: Color = base["dry_color"]
 		var head_base: Color = base["head_color"]
 		var head2_base: Color = base["head_color_2"]
-		var dry_val := float(base["dryness"])
-		if _season == 2:
+		var dry_val := clampf(float(base["dryness"]), 0.0, 1.0)
+		# 春夏按品种折算枯草比例；草甸约 6% / 10%，高干度草原和留茬保留本色。
+		if _season <= 1:
+			var green_season := 0.34 if _season == 0 else 0.56
+			dry_val *= lerpf(green_season, 1.0, smoothstep(0.40, 1.0, dry_val))
+		elif _season == 2:
+			# 秋：叶尖和草穗转金褐，枯草比例大幅提高。
 			root_base = root_base.lerp(Color(0.16, 0.11, 0.045), 0.65)
 			tip_base = tip_base.lerp(Color(0.72, 0.56, 0.20), 0.82)
 			dry_base = dry_base.lerp(Color(0.66, 0.47, 0.17), 0.72)

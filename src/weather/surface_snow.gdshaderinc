@@ -1,17 +1,4 @@
-#include "res://src/weather/snow_grain.gdshaderinc"
-#include "res://src/weather/drift.gdshaderinc"
-
-// 雪面起伏（无量纲，约 -0.6..0.6）：宽雪包 + 米级雪团 + 近景细粒。
-// 只用于法线/明暗/透底，不参与积雪阈值，避免把初雪打成像素噪点。
-float snow_lumps(vec2 p, float fine_gain) {
-    mat2 turn = mat2(vec2(0.799, 0.601), vec2(-0.601, 0.799));
-    mat2 turn2 = turn * turn;
-    float broad = 0.42 * drift_noise(turn2 * p * 0.55 + vec2(1.3, 4.2));
-    float clump = 0.46 * drift_noise(p * 1.35 + vec2(3.1, 8.4))
-                + 0.24 * drift_noise(turn2 * p * 2.6 + vec2(11.7, 2.9));
-    float fine = 0.12 * drift_noise(turn * p * 6.4 + vec2(5.3, 12.1));
-    return broad + clump + fine * fine_gain;
-}
+#include "res://src/weather/snow_relief.gdshaderinc"
 
 void surface_snow(mat4 view_xf, vec3 world, float up, out vec3 tint, out vec3 snow_normal, out float rough, out float opacity) {
     vec2 p = world.xz;
@@ -37,9 +24,11 @@ void surface_snow(mat4 view_xf, vec3 world, float up, out vec3 tint, out vec3 sn
     // 雪面法线：对雪包高度场做有限差分，得到可见的雪团凸起与沟壑明暗。
     float eps = 0.06;
     float fine_gain = 1.0 - smoothstep(0.015, 0.05, footprint);
-    float lump_c = snow_lumps(p, fine_gain);
-    float lump_x = snow_lumps(p + vec2(eps, 0.0), fine_gain);
-    float lump_z = snow_lumps(p + vec2(0.0, eps), fine_gain);
+    // 6 cm 差分共用同一个十米级分区权重。
+    float gain = snow_relief_gain(p);
+    float lump_c = snow_lumps(p, fine_gain, gain);
+    float lump_x = snow_lumps(p + vec2(eps, 0.0), fine_gain, gain);
+    float lump_z = snow_lumps(p + vec2(0.0, eps), fine_gain, gain);
     float h_scale = snow_thickness_m * (0.35 + 0.65 * depth) * (0.60 + 0.40 * cover);
     float dhx = (lump_x - lump_c) / eps * h_scale * 0.95;
     float dhz = (lump_z - lump_c) / eps * h_scale * 0.95;

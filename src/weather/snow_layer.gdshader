@@ -19,8 +19,7 @@ uniform float ground_max = 0.0;
 uniform float ground_half = 500.0;
 
 varying vec2 v_world_xz;
-#include "res://src/weather/snow_grain.gdshaderinc"
-#include "res://src/weather/drift.gdshaderinc"
+#include "res://src/weather/snow_relief.gdshaderinc"
 
 float ground_h_at(vec2 wxz) {
 	vec2 guv = clamp((wxz + vec2(ground_half)) / (2.0 * ground_half), vec2(0.0), vec2(1.0));
@@ -62,17 +61,6 @@ float drift_at(vec2 wxz, vec2 wdir) {
 	return fbm(wind_space(wxz, wdir) * drift_freq);
 }
 
-// 雪面雪包/雪团起伏（约 -0.6..0.6）：与 patch_snow.gdshader 同式同参数，保证两层雪面起伏对齐。
-float snow_lumps(vec2 p, float fine_gain) {
-	mat2 turn = mat2(vec2(0.799, 0.601), vec2(-0.601, 0.799));
-	mat2 turn2 = turn * turn;
-	float broad = 0.42 * drift_noise(turn2 * p * 0.55 + vec2(1.3, 4.2));
-	float clump = 0.46 * drift_noise(p * 1.35 + vec2(3.1, 8.4))
-		+ 0.24 * drift_noise(turn2 * p * 2.6 + vec2(11.7, 2.9));
-	float fine = 0.12 * drift_noise(turn * p * 6.4 + vec2(5.3, 12.1));
-	return broad + clump + fine * fine_gain;
-}
-
 float snow_edge(vec2 uv) {
 	vec2 d = abs(uv - vec2(0.5)) * 2.0;
 	return 1.0 - smoothstep(0.76, 0.99, max(d.x, d.y));
@@ -87,9 +75,11 @@ float snow_mask_at(vec2 wxz) {
 float snow_relief(vec2 wxz, float cov_, float catch_, vec2 wdir) {
 	float drift_ = drift_at(wxz, wdir);
 	float med_ = fbm(wxz * 0.31 + vec2(7.1, 3.3));
-	float base_ = cov_ * catch_ * (0.36 + 1.02 * drift_) + (med_ - 0.5) * 0.24 * cov_ * catch_;
+	float gain = snow_relief_gain(wxz);
+	// 平整区维持平均雪厚，仍贴合原地形和接雪遮罩。
+	float base_ = cov_ * catch_ * mix(0.83, 0.36 + 1.02 * drift_ + (med_ - 0.5) * 0.24, gain);
 	// 米级雪包：随雪量与积雪坡度增强，构成可见的雪团、沟壑与堆雪起伏。
-	float lumps_ = snow_lumps(wxz, 0.0);
+	float lumps_ = snow_lumps(wxz, 0.0, gain);
 	return base_ + lumps_ * 0.78 * cov_ * catch_ * (0.30 + 0.70 * clamp(drift_, 0.0, 1.0));
 }
 
@@ -126,11 +116,10 @@ void fragment() {
 	float cov = clamp(snow_cover, 0.0, 1.0);
 	float edge = snow_edge(uv);
 	vec2 wdir = normalize(wind_dir + vec2(0.0001, 0.0));
-	vec2 q = wind_space(wxz, wdir);
-	float drift = fbm(q * drift_freq);
+	float gain = snow_relief_gain(wxz);
+	float drift = drift_at(wxz, wdir);
 	float med = fbm(wxz * 0.31 + vec2(7.1, 3.3));
 	float fine = fbm(wxz * 1.9);
-	float clump = drift_noise(mat2(vec2(0.799, 0.601), vec2(-0.601, 0.799)) * mat2(vec2(0.799, 0.601), vec2(-0.601, 0.799)) * wxz * 0.9 + 3.7);
 	float depth = cov * catch_m * (0.40 + 1.00 * drift) + (med - 0.5) * 0.24 * cov;
 	// 薄雪只在低洼/漂移带连片；厚雪把浅沟也填满。
 	float t_norm = clamp(snow_thickness_m / 0.26, 0.0, 1.25);
@@ -143,7 +132,8 @@ void fragment() {
 	float footprint = max(length(dFdx(wxz)), length(dFdy(wxz)));
 	float fine_gain = 1.0 - smoothstep(0.015, 0.05, footprint);
 	float eps = 0.16;
-	float h0 = snow_relief(wxz, cov, catch_m, wdir) * snow_thickness_m * 1.15;
+	float lumps = snow_lumps(wxz, fine_gain, gain);
+	float h0 = snow_height_m(wxz, cov, catch_m, wdir);
 	float hx = snow_height_m(wxz + vec2(eps, 0.0), cov, snow_mask_at(wxz + vec2(eps, 0.0)), wdir);
 	float hz = snow_height_m(wxz + vec2(0.0, eps), cov, snow_mask_at(wxz + vec2(0.0, eps)), wdir);
 	float gh = ground_h_at(wxz);
@@ -153,7 +143,6 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 
 	// 雪面明暗：凸起雪包偏亮，沟槽偏冷灰；沟槽处略透底，避免整片白茫茫一块。
-	float lumps = snow_lumps(wxz, fine_gain);
 	float crest = smoothstep(-0.42, 0.36, lumps);
 	float gap = smoothstep(-0.48, -0.20, lumps);
 	float fill = mix(0.60, 1.0, gap);
