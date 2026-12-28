@@ -59,9 +59,9 @@ var object_load_distance := 470.0
 var quality_preset := "medium"
 ## 手机端渲染：关体积雾、云合成器常驻，省显存也避免切天气时重建管线。
 var mobile_render := false
-## 双指捏合缩放：记录活动触点和上一帧指距。
+## 双指捏合缩放：记录活动触点和上一帧位置。
 var _touch_points := {}
-var _pinch_dist := 0.0
+var _touch_previous := {}
 var traffic_count := 34
 var pedestrians_enabled := true
 ## 开屏速览：只建当前线路骨架 + 极少景物，天气随机、沿途景物固定；首页几秒即可用，
@@ -1498,6 +1498,7 @@ func _hud_data() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	_apply_two_finger_motion()
 	var dt := minf(delta, 0.1)
 	_fps_accum += dt
 	_fps_frames += 1
@@ -1674,24 +1675,24 @@ func _input(event: InputEvent) -> void:
 	# 触屏：双指捏合缩放（手机没有滚轮，靠指距变化换算成与滚轮同样的缩放步长）。
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
-		if st.pressed:
+		_apply_two_finger_motion()
+		if st.pressed and not st.canceled:
 			_touch_points[st.index] = st.position
 		else:
 			_touch_points.erase(st.index)
-		_pinch_dist = _touch_span()
+		_touch_previous = _touch_points.duplicate()
 		if _touch_points.size() >= 2:
+			_reset_camera_pointer()
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
+		if not _touch_points.has(sd.index):
+			return
 		_touch_points[sd.index] = sd.position
-		var span := _touch_span()
-		if _touch_points.size() >= 2 and _pinch_dist > 1.0 and span > 1.0:
-			cam_rig.orbit_zoom(log(span / _pinch_dist) / 0.2556)
-			_pinch_dist = span
+		if _touch_points.size() >= 2:
 			get_viewport().set_input_as_handled()
 			return
-		_pinch_dist = span
 	if event is InputEventKey and event.pressed and not event.echo and key_bindings != null and key_bindings.matches_event(event as InputEventKey, "emergency"):
 		if not _driving_blocked():
 			_on_emergency_pressed()
@@ -1723,15 +1724,36 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_camera_pointer()
 		_clear_coupler_hover()
+		_touch_points.clear()
+		_touch_previous.clear()
 
-## 两指当前间距（不足两指返回 0）。
-func _touch_span() -> float:
-	if _touch_points.size() < 2:
-		return 0.0
-	var keys := _touch_points.keys()
-	var a: Vector2 = _touch_points[keys[0]]
-	var b: Vector2 = _touch_points[keys[1]]
-	return a.distance_to(b)
+## 同帧合并两指事件，避免先到的一指把平移误判为捏合。
+func _apply_two_finger_motion() -> void:
+	if _touch_points.size() != 2 or _touch_points == _touch_previous:
+		return
+	var ids := _touch_points.keys()
+	var a: Vector2 = _touch_points[ids[0]]
+	var b: Vector2 = _touch_points[ids[1]]
+	var prev_a: Vector2 = _touch_previous[ids[0]]
+	var prev_b: Vector2 = _touch_previous[ids[1]]
+	_touch_previous = _touch_points.duplicate()
+	if cam_rig == null or _driving_blocked():
+		return
+	var dy_a := a.y - prev_a.y
+	var dy_b := b.y - prev_b.y
+	var span := a.distance_to(b)
+	var old_span := prev_a.distance_to(prev_b)
+	if dy_a * dy_b > 0.0 and absf(dy_a + dy_b) > absf(span - old_span):
+		# 屏幕 Y 向下为正：双指上拖下降，下拖上升。
+		var travel := (dy_a + dy_b) * 0.5 / maxf(get_viewport().get_visible_rect().size.y, 1.0)
+		if cam_rig.mode == CameraRig.Mode.FREE:
+			cam_rig.free_move_height(travel * 20.0)
+			return
+		if cam_rig.mode == CameraRig.Mode.ORBIT:
+			cam_rig.orbit_drag(Vector2(0.0, travel * 360.0))
+			return
+	if old_span > 1.0 and span > 1.0 and not is_equal_approx(span, old_span):
+		cam_rig.orbit_zoom(log(span / old_span) / 0.2556)
 
 func _reset_camera_pointer() -> void:
 	_cam_pointer_down = false
