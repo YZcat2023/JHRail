@@ -751,6 +751,7 @@ func _push_snow_uniforms() -> void:
 			continue
 		mat.set_shader_parameter(&"snow_cover", _snow_cover)
 		mat.set_shader_parameter(&"lodge", _lodge_value())
+		mat.set_shader_parameter(&"summer_leaf", _season == WeatherModel.Season.SUMMER)
 		mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
 		mat.set_shader_parameter(&"slope_mask", _slope_tex)
 		mat.set_shader_parameter(&"slope_mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))

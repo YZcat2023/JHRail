@@ -9,6 +9,7 @@ uniform float dryness = 0.3;
 uniform float snow_cover = 0.0;
 // 冬/秋倒伏：只加横向弯曲，不缩短草叶本身（用户 2026-12-29）。
 uniform float lodge = 0.0;
+uniform bool summer_leaf = false;
 uniform float snow_thickness_m = 0.13;
 uniform float blade_height = 0.55;
 uniform float blade_width = 0.035;
@@ -296,7 +297,14 @@ void fragment() {
 	// 青叶尖随叶身过渡，避免最上段整片顶到明亮的预设尖色。
 	float fresh = (1.0 - dry) * (1.0 - smoothstep(0.48, 0.78, dryness));
 	tip = mix(tip, vec3(min(tip.r, tip.g * 0.40), tip.g * 0.82, tip.b), fresh);
-	vec3 c = mix(base, tip, smoothstep(0.0, 0.98, t));
+	// 夏季活叶：叶身延续到根部，只有上段逐渐转浅绿。
+	bool live_summer = summer_leaf && dry < 0.5;
+	if (live_summer) {
+		tip += vec3(-1.0, 0.22, 0.77) * max(tip.r - tip.b, 0.0) * 0.38;
+		base = tip;
+		tip = mix(tip, vec3(0.20, 0.51, 0.135), mix(0.18, 0.42, hue));
+	}
+	vec3 c = mix(base, tip, smoothstep(live_summer ? 0.42 : 0.0, 0.98, t));
 	float plume = head * smoothstep(head_shape == 3 ? 0.75 : 0.68, head_shape == 3 ? 0.8 : 0.76, UV.y);
 	vec3 ear = mix(head_color, head_color_2, step(0.6, hue));
 	// 秋季普通草穗适当压暗，避免逆光发白。
@@ -323,7 +331,7 @@ void fragment() {
 	ALBEDO = col * shade * dim;
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
-	AO = mix(mix(0.72, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
+	AO = live_summer ? 1.0 : mix(mix(0.72, 1.0, smoothstep(0.0, 0.75, t)), 1.0, snow_mask);
 	AO_LIGHT_AFFECT = 0.8;
 }
 
