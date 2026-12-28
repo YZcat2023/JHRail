@@ -11,10 +11,10 @@ extends Node3D
 const SHADER := preload("res://src/ui/screen_trail.gdshader")
 const MIN_LINEAR_SPEED := 0.15
 const MIN_ANGULAR_SPEED := 0.005
-const GAIN_SOFT := 1.0
-const GAIN_STRONG := 1.45
+const GAIN_SOFT := 2.0
+const GAIN_STRONG := 2.9
 const MAX_SHIFT_FRAC := 0.055
-const MIN_SHIFT_PX := 0.35
+const MIN_SHIFT_PX := 0.2
 const RANGE_INNER_M := 12.0
 const RANGE_OUTER_M := 46.0
 
@@ -117,7 +117,7 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	var held_distance := _held_pose.origin.distance_to(pose.origin)
 	var held_turn := _basis_angle(_held_pose.basis, pose.basis)
 	var held_train_dist := _held_train.origin.distance_to(train_tf.origin) if has_train else 0.0
-	var active := moving or held_distance > 0.006 or held_turn > 0.0008 or held_train_dist > 0.006
+	var active := moving or held_distance > 0.0008 or held_turn > 0.0001 or held_train_dist > 0.0008
 	_last_pose = pose
 	_last_camera = cam.get_instance_id()
 	_last_fov = cam.fov
@@ -132,7 +132,9 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 		_held_train = train_tf
 		return
 
-	var gain := GAIN_STRONG if trail_ms >= 22 else GAIN_SOFT
+	# 拖影长度按 60fps 归一，帧率越高不会越短；档位越高拖得越长。
+	var fps_scale := clampf((1.0 / 60.0) / dt, 0.5, 2.0)
+	var gain := (GAIN_STRONG if trail_ms >= 22 else GAIN_SOFT) * fps_scale
 	material.set_shader_parameter(&"prev_view", prev_pose.affine_inverse())
 	material.set_shader_parameter(&"prev_focal", 1.0 / tan(deg_to_rad(prev_fov * 0.5)))
 	material.set_shader_parameter(&"prev_aspect", tex_f.x / tex_f.y)
@@ -153,10 +155,15 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 
 	if not moving:
 		# 原地停住后让虚拟上一机位/上一车体位姿按配置时间常数追近，残影逐帧变短。
-		var decay := exp(-dt / maxf(float(trail_ms) * 0.001, 0.004))
+		# 暂留时间常数按档位放大到人眼可见的 ~0.12 s / ~0.19 s，不再一两帧就消失。
+		var tau := _decay_tau()
+		var decay := exp(-dt / tau)
 		_held_pose = _held_pose.interpolate_with(pose, 1.0 - decay)
 		if has_train:
 			_held_train = _held_train.interpolate_with(train_tf, 1.0 - decay)
+
+func _decay_tau() -> float:
+	return 0.035 + float(trail_ms) * 0.007
 
 func _reset() -> void:
 	visible = false

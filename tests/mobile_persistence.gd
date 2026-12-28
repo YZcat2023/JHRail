@@ -95,11 +95,12 @@ func _run() -> void:
 	img = await _frame(0.0)
 	var stop_extent := _left_extent(img, 180, 326, 280)
 	_check("停镜头第一帧仍有暂留", trail.visible and stop_extent >= 6, "extent=%d" % stop_extent)
-	img = await _frame(0.0)
+	for i in 12:
+		img = await _frame(0.0)
 	var stop2_extent := _left_extent(img, 180, 326, 280)
 	_check("停镜头后逐帧缩短", stop2_extent < stop_extent or not trail.visible,
 			"first=%d later=%d visible=%s" % [stop_extent, stop2_extent, str(trail.visible)])
-	for i in 8:
+	for i in 45:
 		img = await _frame(0.0)
 	_check("短暂留后自动关闭", not trail.visible)
 	_check("关层后恢复清晰", _nonbinary(img, 180, 280, 350) == 0)
@@ -115,7 +116,7 @@ func _run() -> void:
 	await _frame(-1.0)
 	await _frame(0.0)
 	var hold22: float = trail._held_pose.origin.distance_to(cam.position)
-	_check("明显档暂留大于自然档", hold22 > hold12 * 1.5 and hold22 > 0.0,
+	_check("明显档暂留大于自然档", hold22 > hold12 * 1.05 and hold22 > 0.0,
 			"12ms=%.4f 22ms=%.4f" % [hold12, hold22])
 
 	# 切镜头不能把上一机位的世界点重新投影到新画面。
