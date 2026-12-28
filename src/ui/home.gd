@@ -44,7 +44,9 @@ var tiles: Dictionary = {}
 var gear_tile: JHRailHomeWidgets.HomeTile
 var page_panel: JHRailHomeWidgets.GlassPanel
 const VehicleGallery := preload("res://src/ui/vehicle_gallery.gd")
+const LoadTransition := preload("res://src/ui/load_transition.gd")
 var vehicle_gallery: VehicleGallery
+var garage_transition: JHRailLoadTransition
 var home_margin: MarginContainer
 var page_host: VBoxContainer
 var tile_center: CenterContainer
@@ -158,16 +160,33 @@ func show_page(page_id: String) -> void:
 	if vehicles:
 		_set_hover_tile(null)
 		if vehicle_gallery == null:
-			vehicle_gallery = VehicleGallery.new()
-			root.add_child(vehicle_gallery)
-			vehicle_gallery.setup(self, VehicleRegistry.catalog())
+			_open_garage()
 		return
+	_dismiss_garage_transition()
 	if vehicle_gallery != null:
 		root.remove_child(vehicle_gallery)
 		vehicle_gallery.queue_free()
 		vehicle_gallery = null
 	if page != "":
 		_build_page()
+
+## 进入车库：先挂扁平风过场（一条两端淡出的灰线 + 编组里已烘好的侧视缩略图），
+## 车库同步建好垫在过场下面，过场播完后自己淡出。
+func _open_garage() -> void:
+	var catalog := VehicleRegistry.catalog()
+	garage_transition = LoadTransition.new()
+	garage_transition.name = "GarageLoadTransition"
+	add_child(garage_transition)
+	garage_transition.play("garage", catalog, "正在进入检修库", "")
+	vehicle_gallery = VehicleGallery.new()
+	root.add_child(vehicle_gallery)
+	vehicle_gallery.setup(self, catalog)
+	garage_transition.finish()
+
+func _dismiss_garage_transition() -> void:
+	if garage_transition != null and is_instance_valid(garage_transition):
+		garage_transition.dismiss()
+	garage_transition = null
 
 func _input(event: InputEvent) -> void:
 	if not _is_open:

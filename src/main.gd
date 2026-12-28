@@ -74,6 +74,7 @@ var _emergency_latched := false
 var _emergency_moved := false
 var quick_world := false
 const MobileRoute = preload("res://src/core/mobile_route.gd")
+const LoadTransition = preload("res://src/ui/load_transition.gd")
 var _mobile_route: MobileRoute
 var quick_season := -1
 var _plugins_activated := false
@@ -3222,7 +3223,7 @@ func _promote_with_overlay(route_id: String, seed_value: int, close_home_after: 
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	_promote_full_world(route_id, seed_value)
-	_world_overlay_hide()
+	await _world_overlay_hide()
 	if close_home_after and home != null and home.is_open():
 		home.close_home()
 		set_hud_visible(true)
@@ -3237,7 +3238,7 @@ func _rebuild_route_with_overlay(route_id: String, seed_value: int) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_apply_route_choice(route_id, seed_value)
-	_world_overlay_hide()
+	await _world_overlay_hide()
 	if home != null and home.is_open() and home.has_method("refresh_state"):
 		home.refresh_state()
 
@@ -3269,47 +3270,44 @@ func _ensure_pedestrians() -> void:
 		add_child(pedestrians)
 	pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
 
+## 线路加载遮罩：与车库共用扁平风过场（两端淡出的灰线 + 编组里已烘好的侧视缩略图），
+## 车厢清单取当前编组；没有编组时退回车辆图鉴。
 func _world_overlay_show(route_id: String) -> void:
-	_world_overlay_hide()
+	_world_overlay_clear()
 	var preset := JHCatalog.route_by_id(route_id)
 	var route_name := String(preset.get("name", route_id))
 	var layer := CanvasLayer.new()
 	layer.name = "WorldBuildOverlay"
 	layer.layer = 240
-	var bg := ColorRect.new()
-	bg.name = "OverlayBackdrop"
-	bg.color = Color(0.05, 0.056, 0.066, 0.9)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_STOP
-	layer.add_child(bg)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(center)
-	var box := VBoxContainer.new()
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 10)
-	center.add_child(box)
-	box.add_child(_overlay_label("正在生成完整世界…", 28, Color(0.93, 0.94, 0.95)))
-	box.add_child(_overlay_label("《%s》· 首次约 40 秒，再次加载该线路会快一些" % route_name, 14, Color(0.62, 0.66, 0.72)))
+	var transition := LoadTransition.new()
+	transition.name = "RouteLoadTransition"
+	layer.add_child(transition)
 	_world_overlay = layer
 	add_child(layer)
+	# 线路重建在主线程同步跑，重建期间一帧都画不出来：过场首帧就要把线、槽位和标题画全，
+	# 建完再补完落位并淡出。
+	transition.play("route", _overlay_vehicles(), "正在载入线路", "《%s》· 首次约 40 秒，再次加载该线路会快一些" % route_name)
 
-func _overlay_label(text_value: String, size_px: int, tint: Color) -> Label:
-	var f := SystemFont.new()
-	f.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Noto Sans SC", "sans-serif"])
-	var l := Label.new()
-	l.text = text_value
-	l.add_theme_font_override("font", f)
-	l.add_theme_font_size_override("font_size", size_px)
-	l.add_theme_color_override("font_color", tint)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	return l
+func _overlay_vehicles() -> Array[VehicleSpec]:
+	if train_sim != null and train_sim.consist != null and not train_sim.consist.vehicles.is_empty():
+		return train_sim.consist.vehicles
+	return VehicleRegistry.catalog()
 
-func _world_overlay_hide() -> void:
+func _world_overlay_clear() -> void:
 	if _world_overlay != null and is_instance_valid(_world_overlay):
 		_world_overlay.queue_free()
 	_world_overlay = null
+
+func _world_overlay_hide() -> void:
+	var layer := _world_overlay
+	_world_overlay = null
+	if layer == null or not is_instance_valid(layer):
+		return
+	var transition := layer.get_node_or_null("RouteLoadTransition") as JHRailLoadTransition
+	if transition != null:
+		await transition.finish()
+	if is_instance_valid(layer):
+		layer.queue_free()
 
 func _reserved_line(x: float, z: float, margin: float) -> bool:
 	return (x > -318-margin and x < -42+margin and absf(z)>230-margin) or (absf(x)<55+margin and absf(z+117)<110+margin) or field.distance_to_track(x,z)<5.5+margin

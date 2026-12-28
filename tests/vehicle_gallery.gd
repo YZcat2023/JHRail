@@ -46,6 +46,25 @@ func _run() -> void:
 	var page := home.vehicle_gallery
 	var view := page.view
 	check(home.current_page() == "vehicles" and not home.home_margin.visible, "车辆卡片独占首页")
+	var overlay = home.garage_transition
+	check(overlay != null and overlay.mode == "garage" and overlay.car_count() > 0, "进入车库先播扁平过场，并按图鉴车辆铺轨")
+	check(overlay == null or overlay.mouse_filter == Control.MOUSE_FILTER_IGNORE, "车库过场不拦截车库交互")
+	check(is_equal_approx(JHRailLoadTransition.edge_alpha(0.0), 0.0) and is_equal_approx(JHRailLoadTransition.edge_alpha(0.5), 1.0) and is_equal_approx(JHRailLoadTransition.edge_alpha(1.0), 0.0), "轨道线两端淡出、中段实线")
+	overlay.simulate(1.2)
+	check(overlay.landed_count() == overlay.car_count(), "过场车辆按车长比例全部落位")
+	check(overlay.is_closed() and overlay.total_time() < 1.0, "过场播完自动收尾，总时长 %.2f 秒" % overlay.total_time())
+	await process_frame
+	var sample: Array[VehicleSpec] = []
+	for i in mini(3, page._catalog.size()):
+		sample.append(page._catalog[i])
+	var route_preview := JHRailLoadTransition.new()
+	home.add_child(route_preview)
+	route_preview.play("route", sample, "正在载入线路", "测试线路")
+	check(route_preview.mouse_filter == Control.MOUSE_FILTER_STOP and route_preview.car_count() == sample.size(), "线路加载过场挡住输入并列出当前编组车辆")
+	route_preview.finish()
+	route_preview.simulate(1.2)
+	check(route_preview.is_closed(), "线路过场同样能自己收尾")
+	await process_frame
 	check(page.selected is PoweredVehicle and view.display_car != null, "默认展示机车")
 	check(view.viewport.own_world_3d and view.viewport.find_world_3d() != root.find_world_3d(), "车库独立世界")
 	check(view.viewport.find_children("*", "AudioStreamPlayer3D", true, false).is_empty(), "预览不挂声源")
@@ -90,29 +109,28 @@ func _run() -> void:
 	mouse(pos, MOUSE_BUTTON_LEFT, true, true)
 	mouse(pos, MOUSE_BUTTON_LEFT, false)
 	check(view.zoom == 1 and view.yaw == view.START_YAW, "双击复位")
-	click(page._filters["货车"])
+	click(page._filters["机车"])
 	await process_frame
-	check(page.selected is TrailerVehicle and "货车" in page._category, "点击货车筛选")
+	check(page.selected is PoweredVehicle and page._category == "机车", "点击机车筛选")
 	click(page.search)
-	type_query("p64")
+	type_query("ss1")
 	await process_frame
-	check(page.selected != null and page.selected.id == "boxcar", "搜索和分类取交集，大小写不敏感")
+	check(page.selected != null and page.selected.id == "ss1_0809", "搜索和分类取交集，大小写不敏感")
 	type_query("xxx")
 	await process_frame
 	check(page._empty.visible and page.selected == null and not page.details.visible and view.display_car == null, "空结果不残留上一辆车")
 	click(page.find_child("ClearFilters", true, false))
 	await process_frame
 	check(page.search.text == "" and page._category == "全部", "清除搜索及筛选")
-	click(page._filters["客车"])
-	await process_frame
-	check(page.selected != null and page.selected.id == "coach_25g", "切换客车")
+	check(page._filters.has("机车") and not page._filters.has("客车") and not page._filters.has("货车"), "图鉴里只剩机车时不再显示客车/货车页签")
+	check(page._rows[page.selected].row.get_child(-1).text == "CN", "列表行尾显示国家代码而不是车长")
 	view.yaw = -1.48
 	view._frame()
 	var chosen := view.display_car
 	click(page._toggle)
 	check(not page.sidebar.visible and not page.details.visible, "收起列表和参数")
 	click(page._toggle)
-	check(page.sidebar.visible and page.details.visible and page._category == "客车" and view.yaw == -1.48 and view.display_car == chosen, "展开保留选择、筛选和视角")
+	check(page.sidebar.visible and page.details.visible and page._category == "全部" and view.yaw == -1.48 and view.display_car == chosen, "展开保留选择、筛选和视角")
 	check(sides[0] == view.hall.get_node("BayLeft").get_children() and sides[1] == view.hall.get_node("BayRight").get_children(), "换车和收起不刷新邻位")
 	for pitch in [-0.05, 0.0, 0.37]:
 		var fits := true
