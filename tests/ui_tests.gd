@@ -481,9 +481,15 @@ func _test_hud_and_mods() -> void:
 	var touch_events: Array = []
 	hud.touch_drive_toggled.connect(func(v: bool) -> void: touch_events.append(v))
 	hud.touch_toggle_button.pressed.emit()
-	ok(touch_events.size() == 1 and bool(touch_events[0]) == false and not hud.drive_touch_panel.visible, "车辆页按钮可关闭触屏驾驶面板")
+	var panels := [hud.env_display, hud.speed_panel, hud.light_bank.get_parent(), hud.drive_touch_panel, hud.left_fold, hud.center_fold, hud.right_fold]
+	ok(touch_events == [false] and panels.all(func(p): return not p.visible) and hud.menu_button.visible, "关闭全部触屏面板和折叠入口，保留菜单")
 	hud.touch_toggle_button.pressed.emit()
-	ok(touch_events.size() == 2 and bool(touch_events[1]) == true and hud.drive_touch_panel.visible, "再次点按恢复触屏驾驶面板")
+	ok(touch_events == [false, true] and panels.all(func(p): return p.visible), "再次点按恢复全部触屏面板")
+	hud.left_fold.button_pressed = true
+	hud.set_touch_drive_enabled(false, false)
+	hud.set_touch_drive_enabled(true, false)
+	ok(not hud.speed_panel.visible and not hud.env_display.visible and hud.left_fold.visible and hud.drive_touch_panel.visible, "重新开启时保留分区折叠状态")
+	hud.left_fold.button_pressed = false
 
 	var sim := TrainSim.new()
 	sim.throttle = 0.0
@@ -1005,7 +1011,7 @@ func _test_main_integration() -> void:
 	main._on_camera_mode_requested(CameraRig.Mode.ORBIT)
 	main.hud.set_overlay_visible(false)
 	main.hud.touch_toggle_button.pressed.emit()
-	ok(not main.hud.drive_touch_panel.visible, "车辆页触屏开关联动 HUD 面板")
+	ok(not main.hud.drive_touch_panel.visible, "控制中心触屏开关联动 HUD 面板")
 	main.hud.touch_toggle_button.pressed.emit()
 	ok(main.hud.drive_touch_panel.visible, "触屏开关可再次恢复")
 

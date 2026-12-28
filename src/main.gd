@@ -1411,9 +1411,9 @@ func _on_train_reset_requested() -> void:
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	cam_rig.set_mode(cam_rig.mode)
 	if hud != null:
-		hud.show_toast("已回段重置：0 m · 0 km/h", "success")
+		hud.show_toast("已重新开始：0 m · 0 km/h", "success")
 		hud.update_hud(_hud_data())
-	print("[ui] 回段重置: s=0 m, v=0 km/h")
+	print("[ui] 重新开始: s=0 m, v=0 km/h")
 
 func _on_signal_manual_occupancy_toggled(block_index: int, occupied: bool) -> void:
 	if signal_system == null or train_sim == null:

@@ -52,7 +52,8 @@ var current_page: String = "routes"
 var env_display: EnvironmentReadout
 var instrument_weather: WeatherModel
 var last_night := false
-var right_folded := false
+var left_fold: FoldButton
+var right_fold: FoldButton
 var menu_button: JHRailHomeWidgets.GlassButton
 var menu_panel: JHRailHomeWidgets.GlassPanel
 var menu_catcher: Control
@@ -602,7 +603,7 @@ func _make_fold_button(id: String, direction: Vector2, caption: String) -> FoldB
 	hud_layer_root.add_child(b)
 	return b
 
-func _add_fold_button(right_side: bool) -> void:
+func _add_fold_button(right_side: bool) -> FoldButton:
 	var b := _make_fold_button("FoldRight" if right_side else "FoldLeft",
 		Vector2.RIGHT if right_side else Vector2.LEFT, "右侧" if right_side else "左侧")
 	b.set_anchors_preset(Control.PRESET_CENTER_RIGHT if right_side else Control.PRESET_CENTER_LEFT)
@@ -610,18 +611,8 @@ func _add_fold_button(right_side: bool) -> void:
 	b.offset_right = -4 if right_side else 42
 	b.offset_top = -30
 	b.offset_bottom = 30
-	b.toggled.connect(func(folded: bool):
-		if right_side:
-			right_folded = folded
-			signal_widget.visible = false
-			drive_touch_panel.visible = _touch_drive_enabled and not folded
-			if folded:
-				_release_touch_actions()
-				levers.drag = -1
-		else:
-			env_display.visible = not folded
-			speed_panel.visible = not folded
-	)
+	b.toggled.connect(_sync_touch_panels.unbind(1))
+	return b
 
 func _build_hud() -> void:
 	hud_layer_root = Control.new()
@@ -746,8 +737,8 @@ func _build_hud() -> void:
 	hud_layer_root.add_child(bank)
 	light_bank = _desk(bank,false,true)
 	light_bank.mouse_filter = Control.MOUSE_FILTER_STOP
-	_add_fold_button(false)
-	_add_fold_button(true)
+	left_fold = _add_fold_button(false)
+	right_fold = _add_fold_button(true)
 	# Keep the tab outside the bank so it is still reachable when folded.
 	center_fold = _make_fold_button("FoldCenter", Vector2.DOWN, "中间开关面板")
 	center_fold.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -755,9 +746,7 @@ func _build_hud() -> void:
 	center_fold.offset_right = 42
 	center_fold.offset_top = -64
 	center_fold.offset_bottom = -12
-	center_fold.toggled.connect(func(folded: bool):
-		bank.visible = _touch_drive_enabled and not folded
-	)
+	center_fold.toggled.connect(_sync_touch_panels.unbind(1))
 
 	# HUD 装饰槽：修改器可在此绘制自建节点
 	hud_decor_slot = Control.new()
@@ -922,6 +911,8 @@ func _on_touch_tap(action: String) -> void:
 		emergency_pressed.emit()
 
 func _release_touch_actions() -> void:
+	if levers != null:
+		levers.drag = -1
 	for key in touch_actions.keys():
 		touch_actions[key] = false
 
@@ -937,17 +928,23 @@ func apply_touch_driving(dt: float, sim: TrainSim) -> void:
 	if bool(touch_actions.get("brake_down", false)):
 		sim.brake = clampf(sim.brake - dt * 1.0, 0.0, 1.0)
 
+func _sync_touch_panels() -> void:
+	for tab in [left_fold, center_fold, right_fold]:
+		tab.visible = _touch_drive_enabled
+	speed_panel.visible = _touch_drive_enabled and not left_fold.button_pressed
+	env_display.visible = speed_panel.visible
+	light_bank.get_parent().visible = _touch_drive_enabled and not center_fold.button_pressed
+	drive_touch_panel.visible = _touch_drive_enabled and not right_fold.button_pressed
+	if not drive_touch_panel.visible:
+		_release_touch_actions()
+
 func set_touch_drive_enabled(enabled: bool, emit_signal: bool = true) -> void:
 	_touch_drive_enabled = enabled
 	if drive_touch_panel != null:
-		drive_touch_panel.visible = enabled and not right_folded
-		center_fold.visible = enabled
-		light_bank.get_parent().visible = enabled and not center_fold.button_pressed
+		_sync_touch_panels()
 	if touch_toggle_button != null:
-		touch_toggle_button.set_pressed_no_signal(enabled)
-		touch_toggle_button.set_label_text("触屏驾驶面板：已开启" if enabled else "触屏驾驶面板：已关闭")
-	if not enabled:
-		_release_touch_actions()
+		touch_toggle_button.set_active(enabled)
+		touch_toggle_button.set_label_text("关闭面板" if enabled else "开启面板")
 	if emit_signal:
 		JHRailPrefs.save_patch({"touch_drive": enabled})
 		touch_drive_toggled.emit(enabled)
@@ -1153,6 +1150,18 @@ func _build_overlay() -> void:
 		nav.add_child(b)
 		nav_buttons[id] = b
 	nav.add_spacer(false)
+	var touch_label := _make_glass_label("触屏", 17, Color("a7eaff"), true)
+	touch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nav.add_child(touch_label)
+	touch_toggle_button = _glass_button("", 196)
+	touch_toggle_button.name = "TouchDriveToggle"
+	touch_toggle_button.tooltip_text = "显示或隐藏全部触屏驾驶面板和折叠按钮"
+	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)
+	nav.add_child(touch_toggle_button)
+	var reset := _glass_button("重新开始", 196)
+	reset.name = "ResetTrain"
+	reset.pressed.connect(train_reset_requested.emit)
+	nav.add_child(reset)
 	var close_btn := _glass_button("返回驾驶", 196)
 	close_btn.pressed.connect(set_overlay_visible.bind(false))
 	nav.add_child(close_btn)
@@ -1375,15 +1384,6 @@ func _build_vehicle_page() -> ScrollContainer:
 	views.rendered.connect(strip.on_rendered)
 	consist_summary_label = _line(hero, "", 19, false, SUBTLE)
 	vehicle_rows = _section(body)
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 14)
-	body.add_child(actions)
-	touch_toggle_button = _glass_button("", 245)
-	touch_toggle_button.pressed.connect(_on_touch_toggle_pressed)
-	actions.add_child(touch_toggle_button)
-	var reset := _glass_button("回段重置机车", 180)
-	reset.pressed.connect(train_reset_requested.emit)
-	actions.add_child(reset)
 	vehicle_extra_slot = VBoxContainer.new()
 	body.add_child(vehicle_extra_slot)
 	_register_slot("vehicle_extra", vehicle_extra_slot)

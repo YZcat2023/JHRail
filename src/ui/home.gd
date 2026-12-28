@@ -904,18 +904,9 @@ func _build_vehicles_page(body: VBoxContainer) -> void:
 	var task := _make_glass_button("打开任务编辑", "mission", 150.0, 46.0, LOOK_BTN, 13, 17, 10.0)
 	task.pressed.connect(_on_open_task_editor)
 	controls.add_child(task)
-	var touch_on := bool(main_ref.hud._touch_drive_enabled) if main_ref != null and main_ref.hud != null else true
-	var touch_btn := _make_glass_button("触屏驾驶面板：开" if touch_on else "触屏驾驶面板：关", "", 178.0, 46.0, LOOK_BTN, 13)
-	touch_btn.set_active(touch_on)
-	touch_btn.name = "TouchDriveButton"
-	touch_btn.pressed.connect(_on_touch_toggle_pressed)
-	controls.add_child(touch_btn)
 	var horn := _make_glass_button("鸣笛", "", 90.0, 46.0, LOOK_BTN, 13)
 	horn.pressed.connect(_on_horn_pressed)
 	controls.add_child(horn)
-	var reset := _make_glass_button("回段重置", "", 112.0, 46.0, LOOK_BTN, 13)
-	reset.pressed.connect(_on_train_reset_pressed)
-	controls.add_child(reset)
 
 func _add_vehicle_row(parent: VBoxContainer, id: String, title: String, status: String, fill: Callable) -> void:
 	var row := _make_glass_button(title, "train", 0.0, 64.0, LOOK_BTN, 16, 23, 18.0)
@@ -980,16 +971,6 @@ func _on_horn_pressed() -> void:
 		main_ref._on_horn_requested()
 	notice = "已鸣笛。"
 	_build_page()
-
-func _on_train_reset_pressed() -> void:
-	if main_ref != null and main_ref.has_method("_on_train_reset_requested"):
-		main_ref._on_train_reset_requested()
-		if main_ref.train_node != null:
-			main_ref.train_node.sync_to_track()
-		_apply_showcase_camera()
-	notice = "列车已回段重置：0 m · 0 km/h。"
-	_build_page()
-
 
 # ---------------- 插件管理页 ----------------
 
@@ -1211,9 +1192,9 @@ func _build_settings_page(body: VBoxContainer) -> void:
 	tv.add_theme_constant_override("separation", 2)
 	tr.add_child(tv)
 	tv.add_child(_make_label("触屏驾驶面板", 16, COL_TEXT, true))
-	tv.add_child(_make_label("进入驾驶后是否显示纵向触屏操纵面板；状态会保存。", 13, COL_MUTED))
+	tv.add_child(_make_label("统一控制环境栏、驾驶仪表、开关、操纵杆和折叠按钮。", 13, COL_MUTED))
 	var touch_on := bool(main_ref.hud._touch_drive_enabled) if main_ref != null and main_ref.hud != null else true
-	var tb := _make_glass_button("已开启" if touch_on else "已关闭", "", 112.0, 42.0, LOOK_BTN, 13, 16, 10.0)
+	var tb := _make_glass_button("关闭面板" if touch_on else "开启面板", "", 112.0, 42.0, LOOK_BTN, 13, 16, 10.0)
 	tb.name = "TouchDriveToggle"
 	tb.set_active(touch_on)
 	tb.pressed.connect(_on_touch_toggle_pressed)
