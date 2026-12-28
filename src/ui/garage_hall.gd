@@ -15,6 +15,10 @@ const RAIL := "858b8e"
 const FLOOR := "floor"
 const CRANE := "crane"
 const MASK := "shadow_mask"
+# 桁架单独成键：只让这些细杆件投影，屋面和墙体照旧不挡光（用户 2026-12-29 要影子不要变暗）。
+const TRUSS_CHORD := "truss_chord"
+const TRUSS_WEB := "truss_web"
+const TRUSS_PAINT := {"truss_chord": "344d55", "truss_web": "536e76"}
 
 var _windows := ShaderMaterial.new()
 var _bulbs := StandardMaterial3D.new()
@@ -133,9 +137,9 @@ func _wall(side: int) -> void:
 
 func _truss(z: float) -> void:
 	for y in [12.15, 13.8]:
-		_box(STEEL, 0, y, z, 44.4, 0.21, 0.24)
+		_box(TRUSS_CHORD, 0, y, z, 44.4, 0.21, 0.24)
 	for i in 22:
-		_box(GIRDER, -21 + i * 2, 13.0, z, 2.57, 0.13, 0.14, 0.69 if i % 2 else -0.69)
+		_box(TRUSS_WEB, -21 + i * 2, 13.0, z, 2.57, 0.13, 0.14, 0.69 if i % 2 else -0.69)
 
 func _hanging_lamps() -> void:
 	# 吊杆竖直，灯头和光轴绕吊点同向偏转。最低处仍高过桥吊护栏。
@@ -227,6 +231,10 @@ func _flush() -> void:
 			mesh.set_instance_transform(i, batch[i])
 		node.multimesh = mesh
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if key in [TRUSS_CHORD, TRUSS_WEB]:
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if key == CRANE:
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if key == MASK:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		elif key == FLOOR:
@@ -248,11 +256,10 @@ func _flush() -> void:
 			steel.uv1_triplanar = true
 			node.material_override = steel
 		else:
-			if key == CRANE:
-				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			var mat := ShaderMaterial.new()
 			mat.shader = preload("res://src/ui/garage_steel.gdshader")
-			mat.set_shader_parameter("paint", Color(YELLOW if key == CRANE else key))
+			var paint_key: String = TRUSS_PAINT.get(key, key)
+			mat.set_shader_parameter("paint", Color(YELLOW if key == CRANE else paint_key))
 			mat.set_shader_parameter("crane", key == CRANE)
 			mat.set_shader_parameter("masonry", key in [PALE, TEAL])
 			mat.set_shader_parameter("relief", preload("res://assets/textures/normals/concrete_rough_nor_gl.png") if key in [PALE, TEAL] else preload("res://assets/textures/normals/concrete_nor_gl.png"))
