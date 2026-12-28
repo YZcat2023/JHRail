@@ -20,51 +20,27 @@ const ACTIVE_GRAY := Color("b0bac6")
 const CAR_GAP_RATIO := 0.10
 const CAR_RADIUS_RATIO := 0.16
 const SAMPLE_COUNT := 192
-const PLANNED_TRAIN_COUNT := 8
-const PERIOD_MINUTES := 80.0
 const ZOOM_BUTTON_STEP := 0.5
 const ZOOM_WHEEL_FACTOR := 1.16
 const MIN_ZOOM := 1.0
 const MAX_ZOOM := 5.0
 const TOOLBAR_W := 258.0
 const TOOLBAR_H := 64.0
-const STATION_PROGRESS := [0.005, 0.255, 0.505, 0.755]
-const PLANNED_CONSIST_SPECS := [
-	{"number": "601", "cars": 4},
-	{"number": "602", "cars": 5},
-	{"number": "603", "cars": 4},
-	{"number": "604", "cars": 5},
-	{"number": "605", "cars": 4},
-	{"number": "606", "cars": 5},
-	{"number": "607", "cars": 4},
-	{"number": "608", "cars": 5},
-]
-const STATION_SETS := {
-	"jinghu_2000": ["千禧站", "春晓站", "长河站", "望江站"],
-	"chengyu_1999": ["渝州站", "山城站", "嘉陵站", "朝天站"],
-	"guangnan_2001": ["晨光站", "海风站", "银湾站", "南国站"],
-}
-
-var _route_id := "jinghu_2000"
-var _route_code := "JH-2000"
-var _route_name := "京沪·千禧试验线"
-var _seed_value := 20261215
+var _route_id := ""
+var _seed_value := 0
+var _closed := false
+var _stations := []
+var _other_trains := []
 var _track_length := 1.0
 var _train_s := 0.0
-var _speed_kmh := 0.0
-var _clock_minutes := 630.0
 var _clock_text := "10:30"
 var _world_points := PackedVector2Array()
 var _world_bounds := Rect2()
-var _world_loop_length := 1.0
+var _line_length := 1.0
 var _last_geo_points := PackedVector2Array()
-var _last_train_count := 0
-var _last_planned_count := 0
-var _opposing_s := 0.0
 var _last_active_progress := 0.0
 var _active_train_number: String = Consist.DEFAULT_TRAIN_NUMBER
-var _active_car_count := 4
-var _planned_consists: Array = []
+var _active_car_count := 0
 var _zoom := 1.0
 var _pan := Vector2.ZERO
 var _dragging := false
@@ -94,8 +70,6 @@ func _init() -> void:
 	set_process(false)
 	_ensure_fonts()
 	_make_styles()
-	_build_planned_consists()
-	_rebuild_track()
 	_build_controls()
 
 func _make_styles() -> void:
@@ -165,18 +139,6 @@ func _display() -> Font:
 func _mono() -> Font:
 	_ensure_fonts()
 	return _mono_font
-
-func _build_planned_consists() -> void:
-	_planned_consists.clear()
-	for item in PLANNED_CONSIST_SPECS:
-		var spec: Dictionary = item
-		var consist := Consist.ss1_passenger(int(spec["cars"]) - 1, String(spec["number"]))
-		_planned_consists.append({
-			"consist": consist,
-			"train_number": consist.train_number,
-			"train_number_label": consist.train_number_label(),
-			"car_count": consist.vehicles.size(),
-		})
 
 func _make_toolbar_button(text: String, tip: String, font_size: int, width: float, font: Font) -> Button:
 	var b := Button.new()
@@ -279,78 +241,74 @@ func _active_train_label() -> String:
 	return "%s次" % _active_train_number
 
 func set_route_info(info: Dictionary) -> void:
-	var route_id := String(info.get("route_id", _route_id))
-	var code := String(info.get("code", _route_code))
-	var route_name := String(info.get("name", _route_name))
-	var seed_value := int(info.get("seed", _seed_value))
-	var changed := route_id != _route_id or seed_value != _seed_value
-	_route_code = code
-	_route_name = route_name
-	_track_length = maxf(float(info.get("length", info.get("track_len", _track_length))), 1.0)
-	if changed:
-		_route_id = route_id
-		_seed_value = seed_value
-		_rebuild_track()
-	else:
-		_route_id = route_id
-	_last_active_progress = float(fposmod(_train_s / _track_length, 1.0))
-	_refresh_train_counts()
-	if _viewport != null:
-		_sync_viewport_state()
-		_sync_view_chrome()
-	queue_redraw()
+	_route_id = String(info.get("route_id", ""))
+	_seed_value = int(info.get("seed", 0))
+	var track := info.get("diagram_track") as TrackPath
+	var previous := _world_points
+	_world_points = PackedVector2Array()
+	_stations.clear()
+	_closed = false
+	_world_bounds = Rect2()
+	_line_length = 1.0
+	if track != null and track.length > 0.0:
+		_closed = track.curve.closed
+		_track_length = track.length
+		# 等里程采样；开线包含终点，环线的接缝只绘一次。
+		var intervals := SAMPLE_COUNT if _closed else SAMPLE_COUNT - 1
+		for i in SAMPLE_COUNT:
+			var pos := track.curve.sample_baked(track.length * i / intervals, true)
+			var point := Vector2(pos.x, pos.z)
+			_world_points.append(point)
+			_world_bounds = Rect2(point, Vector2.ZERO) if i == 0 else _world_bounds.expand(point)
+		_line_length = track.length
+		for station in info.get("stations", []):
+			if station is Dictionary and station.has("s") and not String(station.get("name", "")).is_empty():
+				_stations.append({"name": station.name, "progress": _progress(station.s)})
+	if previous != _world_points:
+		_other_trains.clear()
+		_zoom = 1.0
+		_pan = Vector2.ZERO
+	_last_active_progress = _progress(_train_s)
+	_after_view_changed()
+
+func _progress(s: float) -> float:
+	return fposmod(s / _track_length, 1.0) if _closed else clampf(s / _track_length, 0.0, 1.0)
 
 func update_state(d: Dictionary) -> void:
-	_opposing_s = float(d.get("opposing_s",0.0))
-	_track_length = maxf(float(d.get("track_len", _track_length)), 1.0)
 	_train_s = float(d.get("s", _train_s))
-	_speed_kmh = float(d.get("speed_kmh", _speed_kmh))
+	_clock_text = String(d.get("hour", _clock_text))
 	if d.has("train_number"):
-		_active_train_number = _clean_train_number(String(d.get("train_number", _active_train_number)))
-	if d.has("vehicle_count"):
-		_active_car_count = clampi(int(d.get("vehicle_count", _active_car_count)), 1, 16)
-	var hour_text := String(d.get("hour", _clock_text))
-	if hour_text != "":
-		_clock_text = hour_text
-		var parts := hour_text.split(":")
-		if parts.size() >= 2:
-			_clock_minutes = float(int(parts[0])) * 60.0 + float(int(parts[1]))
-	_last_active_progress = float(fposmod(_train_s / _track_length, 1.0))
-	_refresh_train_counts()
-	if _viewport != null:
-		_sync_viewport_state()
-	if visible:
-		queue_redraw()
+		_active_train_number = _clean_train_number(String(d.train_number))
+	_active_car_count = maxi(0, int(d.get("vehicle_count", _active_car_count)))
+	_last_active_progress = _progress(_train_s)
+	_other_trains.clear()
+	for train in d.get("diagram_trains", []):
+		var number := String(train.get("train_number", "")).trim_suffix("次")
+		_other_trains.append({
+			"train_number": number, "train_number_label": number + "次" if number != "" else "",
+			"progress": _progress(train.s), "car_count": int(train.car_count), "active": false,
+		})
+	_sync_viewport_state()
 
-func _refresh_train_counts() -> void:
-	_last_planned_count = 1 if _route_id == "qingling" else PLANNED_TRAIN_COUNT
-	_last_train_count = _last_planned_count + 1
+func _active_record() -> Dictionary:
+	if _active_car_count == 0 or _world_points.is_empty():
+		return {}
+	return {
+		"train_number": _active_train_number,
+		"train_number_label": _active_train_label(),
+		"label": "%s · 当前驾驶" % _active_train_label(),
+		"car_count": _active_car_count,
+		"progress": _last_active_progress,
+		"active": true,
+	}
 
 func get_render_info() -> Dictionary:
 	var plot := _plot_rect()
 	var metrics := _map_metrics(plot)
-	var planned_records := _planned_records()
-	var trains: Array = []
-	var planned_car_counts: Array = []
-	for rec in planned_records:
-		var item: Dictionary = rec
-		trains.append({
-			"train_number": String(item["train_number"]),
-			"train_number_label": String(item["label"]),
-			"car_count": int(item["car_count"]),
-			"progress": float(item["progress"]),
-			"active": false,
-		})
-		planned_car_counts.append(int(item["car_count"]))
-	trains.append({
-		"train_number": _active_train_number,
-		"train_number_label": _active_train_label(),
-		"car_count": _active_car_count,
-		"progress": _last_active_progress,
-		"active": true,
-	})
-	_last_planned_count = planned_records.size()
-	_last_train_count = trains.size()
+	var trains := _other_trains.duplicate(true)
+	var active := _active_record()
+	if not active.is_empty():
+		trains.append(active)
 	return {
 		"background": BG_COLOR,
 		"rail_color": RAIL_BLUE,
@@ -366,12 +324,13 @@ func get_render_info() -> Dictionary:
 		"car_inner_details": 0,
 		"car_gap_ratio": CAR_GAP_RATIO,
 		"car_radius_ratio": CAR_RADIUS_RATIO,
-		"train_corner_radius": int(metrics["planned_radius"]),
+		"train_corner_radius": int(metrics["other_radius"]),
 		"active_corner_radius": int(metrics["active_radius"]),
 		"track_points": _last_geo_points.size(),
 		"world_points": _world_points.size(),
-		"train_count": _last_train_count,
-		"planned_count": _last_planned_count,
+		"train_count": trains.size(),
+		"station_count": _stations.size(),
+		"closed": _closed,
 		"active_progress": _last_active_progress,
 		"route_id": _route_id,
 		"seed": _seed_value,
@@ -379,7 +338,6 @@ func get_render_info() -> Dictionary:
 		"train_number": _active_train_number,
 		"train_number_label": _active_train_label(),
 		"active_car_count": _active_car_count,
-		"planned_car_counts": planned_car_counts,
 		"trains": trains,
 		"zoom": _zoom,
 		"zoom_percent": int(round(_zoom * 100.0)),
@@ -391,88 +349,13 @@ func get_render_info() -> Dictionary:
 		"active_car_length_px": float(metrics["active_car_w"]),
 		"active_car_height_px": float(metrics["active_car_h"]),
 		"active_car_gap_px": float(metrics["active_gap"]),
-		"planned_car_length_px": float(metrics["planned_car_w"]),
-		"planned_car_height_px": float(metrics["planned_car_h"]),
-		"planned_car_gap_px": float(metrics["planned_gap"]),
+		"other_car_length_px": float(metrics["other_car_w"]),
+		"other_car_height_px": float(metrics["other_car_h"]),
+		"other_car_gap_px": float(metrics["other_gap"]),
 		"plot_rect": plot,
 		"viewport_clipped": _viewport.clip_contents if _viewport != null else false,
 		"viewport_draw": _viewport.last_draw_info() if _viewport != null else {},
 	}
-
-func _rebuild_track() -> void:
-	var path := TrackPath.new()
-	path.generate(_seed_value)
-	_world_points = PackedVector2Array()
-	_world_points.resize(SAMPLE_COUNT)
-	for i in SAMPLE_COUNT:
-		var p := path.curve.sample_baked(path.length * float(i) / float(SAMPLE_COUNT), true)
-		_world_points[i] = Vector2(p.x, p.z)
-	var min_p := _world_points[0]
-	var max_p := _world_points[0]
-	for p in _world_points:
-		min_p.x = minf(min_p.x, p.x)
-		min_p.y = minf(min_p.y, p.y)
-		max_p.x = maxf(max_p.x, p.x)
-		max_p.y = maxf(max_p.y, p.y)
-	_world_bounds = Rect2(min_p, max_p - min_p)
-	_world_loop_length = 0.0
-	for i in _world_points.size():
-		_world_loop_length += _world_points[i].distance_to(_world_points[(i + 1) % _world_points.size()])
-	_world_loop_length = maxf(_world_loop_length, 1.0)
-	if _track_length <= 1.0:
-		_track_length = maxf(path.length, 1.0)
-	_zoom = 1.0
-	_pan = Vector2.ZERO
-	_refresh_train_counts()
-	_last_active_progress = float(fposmod(_train_s / _track_length, 1.0))
-
-func _station_names() -> Array:
-	return JHCatalog.station_names(_route_id)
-
-func _planned_progresses() -> PackedFloat32Array:
-	var result := PackedFloat32Array()
-	var route_phase := float(absi(hash(_route_id)) % 997) / 997.0
-	var base: float = float(fposmod(_clock_minutes / PERIOD_MINUTES + route_phase, 1.0))
-	# 当前驾驶列车前后留出安全间隔，再把 8 列图定编组等距铺在其余环线上。
-	var guard := 0.085
-	var span := 1.0 - guard * 2.0
-	for i in PLANNED_TRAIN_COUNT:
-		var slot_phase: float = float(fposmod(base + (float(i) + 0.5) / float(PLANNED_TRAIN_COUNT), 1.0))
-		var p: float = float(fposmod(_last_active_progress + guard + slot_phase * span, 1.0))
-		result.append(p)
-	return result
-
-func _planned_records() -> Array:
-	if _route_id == "qingling":
-		return [{"train_number":"单5701","label":"单5701次","car_count":1,"progress":_opposing_s/_track_length,"active":false}]
-	var progresses := _planned_progresses()
-	var out: Array = []
-	for i in mini(progresses.size(), _planned_consists.size()):
-		var rec: Dictionary = _planned_consists[i]
-		out.append({
-			"train_number": String(rec["train_number"]),
-			"label": String(rec["train_number_label"]),
-			"car_count": int(rec["car_count"]),
-			"progress": float(progresses[i]),
-			"active": false,
-		})
-	return out
-
-func _sample_track(points: PackedVector2Array, progress: float) -> Dictionary:
-	var n := points.size()
-	if n < 3:
-		return {"pos": Vector2.ZERO, "tangent": Vector2.RIGHT}
-	var f: float = float(fposmod(progress, 1.0)) * float(n)
-	var i0 := int(floor(f)) % n
-	var i1 := (i0 + 1) % n
-	var a: float = f - floorf(f)
-	var p := points[i0].lerp(points[i1], a)
-	var prev := points[posmod(i0 - 1, n)]
-	var nxt := points[(i1 + 1) % n]
-	var tangent := (nxt - prev).normalized()
-	if tangent.length_squared() < 0.01:
-		tangent = Vector2.RIGHT
-	return {"pos": p, "tangent": tangent}
 
 func _map_metrics(plot: Rect2) -> Dictionary:
 	var map_rect := plot.grow(-1.0)
@@ -486,12 +369,12 @@ func _map_metrics(plot: Rect2) -> Dictionary:
 	var active_base_w := clampf(plot.size.x * 0.034, 22.0, 30.0)
 	var active_w := active_base_w * _zoom
 	var active_h := active_w * 0.46
-	var planned_w := active_base_w * 0.78 * _zoom
-	var planned_h := planned_w * 0.46
+	var other_w := active_base_w * 0.78 * _zoom
+	var other_h := other_w * 0.46
 	var gap_ratio := CAR_GAP_RATIO
-	var base_loop := maxf(_world_loop_length * base_scale, 1.0)
+	var base_loop := maxf(_line_length * base_scale, 1.0)
 	var active_step := (active_base_w * (1.0 + gap_ratio)) / base_loop
-	var planned_step := (active_base_w * 0.78 * (1.0 + gap_ratio)) / base_loop
+	var other_step := (active_base_w * 0.78 * (1.0 + gap_ratio)) / base_loop
 	return {
 		"plot": plot,
 		"map_rect": map_rect,
@@ -503,12 +386,12 @@ func _map_metrics(plot: Rect2) -> Dictionary:
 		"active_car_h": active_h,
 		"active_gap": active_w * gap_ratio,
 		"active_step": active_step,
-		"planned_car_w": planned_w,
-		"planned_car_h": planned_h,
-		"planned_gap": planned_w * gap_ratio,
-		"planned_step": planned_step,
+		"other_car_w": other_w,
+		"other_car_h": other_h,
+		"other_gap": other_w * gap_ratio,
+		"other_step": other_step,
 		"active_radius": clampi(roundi(active_h * CAR_RADIUS_RATIO), 2, 10),
-		"planned_radius": clampi(roundi(planned_h * CAR_RADIUS_RATIO), 2, 10),
+		"other_radius": clampi(roundi(other_h * CAR_RADIUS_RATIO), 2, 10),
 	}
 
 func _map_points(metrics: Dictionary) -> PackedVector2Array:
@@ -544,22 +427,17 @@ func _sync_viewport_state() -> void:
 		"scale": metrics["scale"],
 		"pan": _pan,
 		"zoom": _zoom,
-		"station_names": _station_names(),
-		"stops": JHCatalog.station_progress(_route_id),
+		"stations": _stations,
+		"closed": _closed,
 		"track_length": _track_length,
-		"active_train": {
-			"progress": _last_active_progress,
-			"car_count": _active_car_count,
-			"label": "%s · 当前驾驶" % _active_train_label(),
-			"train_number": _active_train_number,
-		},
-		"planned_trains": _planned_records(),
+		"active_train": _active_record(),
+		"other_trains": _other_trains,
 		"active_car_w": metrics["active_car_w"],
 		"active_car_h": metrics["active_car_h"],
 		"active_step": metrics["active_step"],
-		"planned_car_w": metrics["planned_car_w"],
-		"planned_car_h": metrics["planned_car_h"],
-		"planned_step": metrics["planned_step"],
+		"other_car_w": metrics["other_car_w"],
+		"other_car_h": metrics["other_car_h"],
+		"other_step": metrics["other_step"],
 	})
 
 func _sync_view_chrome() -> void:
@@ -622,7 +500,7 @@ func focus_active(target_zoom: float) -> void:
 	var next := clampf(target_zoom, MIN_ZOOM, MAX_ZOOM)
 	var metrics := _map_metrics(_plot_rect())
 	var base_scale := float(metrics["base_scale"])
-	var sample := _sample_track(_world_points, _last_active_progress)
+	var sample := JHRailTrainDiagramViewport.sample_track(_world_points, _last_active_progress, _closed)
 	var world_pos: Vector2 = sample["pos"]
 	var offset := (world_pos - _world_bounds.get_center()) * base_scale
 	_zoom = next
@@ -691,9 +569,3 @@ func _draw_plot_base(plot: Rect2) -> void:
 		draw_line(Vector2(inner.position.x, y), Vector2(inner.end.x, y), GRID_MAJOR if major_y else GRID_MINOR, 1.0)
 		y += grid_step
 		row += 1
-	for corner in [inner.position, Vector2(inner.end.x, inner.position.y), Vector2(inner.position.x, inner.end.y), inner.end]:
-		var c: Vector2 = corner
-		var sx := 1.0 if c.x <= inner.get_center().x else -1.0
-		var sy := 1.0 if c.y <= inner.get_center().y else -1.0
-		draw_line(c + Vector2(8.0 * sx, 8.0 * sy), c + Vector2(22.0 * sx, 8.0 * sy), Color(RAIL_BLUE, 0.50), 1.2, true)
-		draw_line(c + Vector2(8.0 * sx, 8.0 * sy), c + Vector2(8.0 * sx, 22.0 * sy), Color(RAIL_BLUE, 0.50), 1.2, true)

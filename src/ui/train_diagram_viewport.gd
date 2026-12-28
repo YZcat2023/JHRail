@@ -9,7 +9,6 @@ const TEXT_COLOR := Color("eef4fb")
 const TEXT_MUTED := Color("93a6bc")
 const TRAIN_GRAY := Color("858e99")
 const ACTIVE_GRAY := Color("b0bac6")
-const STATION_PROGRESS := [0.005, 0.255, 0.505, 0.755]
 
 var _state: Dictionary = {}
 var _train_style: StyleBoxFlat
@@ -95,25 +94,22 @@ func _draw() -> void:
 	var line_scale := clampf(sqrt(zoom), 1.0, 2.2)
 	var points := _map_points(world_points)
 	var center: Vector2 = _state.get("map_center", size * 0.5)
-	var closed := PackedVector2Array(points)
-	if _state.get("stops", STATION_PROGRESS).size() != 2: closed.append(points[0])
-
-	for sp in _state.get("stops", STATION_PROGRESS):
-		_draw_station_siding(points, center, float(sp), line_scale)
+	var polyline := PackedVector2Array(points)
+	if _state.closed:
+		polyline.append(points[0])
 	# 线路只画一层纯蓝色，不加发光、亮芯或描边。
-	draw_polyline(closed, RAIL_BLUE, 5.2 * line_scale, true)
+	draw_polyline(polyline, RAIL_BLUE, 5.2 * line_scale, true)
 	_draw_stations(points, center, zoom)
 
-	var planned: Array = _state.get("planned_trains", [])
-	for item in planned:
+	for item in _state.other_trains:
 		var rec: Dictionary = item
 		var p_info := _draw_consist(
 			points,
 			float(rec.get("progress", 0.0)),
 			int(rec.get("car_count", 1)),
-			float(_state.get("planned_car_w", 20.0)),
-			float(_state.get("planned_car_h", 9.0)),
-			float(_state.get("planned_step", 0.01)),
+			float(_state.get("other_car_w", 20.0)),
+			float(_state.get("other_car_h", 9.0)),
+			float(_state.get("other_step", 0.01)),
 			false
 		)
 		_drawn_cars += int(p_info.get("drawn", 0))
@@ -151,47 +147,22 @@ func _map_points(world_points: PackedVector2Array) -> PackedVector2Array:
 		pts[i] = center + (world_points[i] - world_center) * scale + pan
 	return pts
 
-func _sample_track(points: PackedVector2Array, progress: float) -> Dictionary:
+static func sample_track(points: PackedVector2Array, progress: float, closed: bool) -> Dictionary:
 	var n := points.size()
-	if n < 3:
+	if n < 2:
 		return {"pos": Vector2.ZERO, "tangent": Vector2.RIGHT}
-	var f: float = float(fposmod(progress, 1.0)) * float(n)
-	var i0 := int(floor(f)) % n
-	var i1 := (i0 + 1) % n
-	var a: float = f - floorf(f)
-	var p := points[i0].lerp(points[i1], a)
-	var prev := points[posmod(i0 - 1, n)]
-	var nxt := points[(i1 + 1) % n]
-	var tangent := (nxt - prev).normalized()
-	if tangent.length_squared() < 0.01:
-		tangent = Vector2.RIGHT
-	return {"pos": p, "tangent": tangent}
-
-func _draw_station_siding(points: PackedVector2Array, center: Vector2, progress: float, line_scale: float) -> void:
-	var n := points.size()
-	var base_i := posmod(roundi(progress * float(n)), n)
-	var half := 6
-	var side := PackedVector2Array()
-	for k in range(-half, half + 1):
-		var idx := posmod(base_i + k, n)
-		var pnt := points[idx]
-		var inward := center - pnt
-		if inward.length_squared() < 0.01:
-			inward = Vector2.ZERO
-		else:
-			inward = inward.normalized()
-		var depth := 14.0 * minf(line_scale, 1.8) * sin(PI * float(k + half) / float(half * 2))
-		side.append(pnt + inward * depth)
-	draw_polyline(side, RAIL_BLUE, 3.2 * line_scale, true)
+	var f := fposmod(progress, 1.0) * n if closed else clampf(progress, 0, 1) * (n - 1)
+	var i := mini(floori(f), n - 1 if closed else n - 2)
+	var a := points[i]
+	var b := points[(i + 1) % n]
+	return {"pos": a.lerp(b, f - i), "tangent": (b - a).normalized()}
 
 func _draw_stations(points: PackedVector2Array, center: Vector2, zoom: float) -> void:
-	var names: Array = _state.get("station_names", [])
 	var track_length := float(_state.get("track_length", 1.0))
 	var marker_scale := clampf(sqrt(zoom), 1.0, 2.1)
-	var stops: Array = _state.get("stops", STATION_PROGRESS)
-	for i in stops.size():
-		var p: float = float(stops[i])
-		var s := _sample_track(points, p)
+	for station in _state.stations:
+		var p := float(station.progress)
+		var s := sample_track(points, p, _state.closed)
 		var pos: Vector2 = s["pos"]
 		if not Rect2(Vector2.ZERO, size).grow(10.0).has_point(pos):
 			continue
@@ -205,7 +176,7 @@ func _draw_stations(points: PackedVector2Array, center: Vector2, zoom: float) ->
 			label_radial = -radial
 		draw_circle(pos, 9.5 * marker_scale, Color(PLOT_BG, 0.98))
 		draw_circle(pos, 4.8 * minf(marker_scale, 1.8), RAIL_BLUE)
-		var station_name := String(names[i % names.size()]) if not names.is_empty() else "车站"
+		var station_name := String(station.name)
 		var distance_txt := "K%.2f" % (p * track_length / 1000.0)
 		var name_w := _display().get_string_size(station_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		var dist_w := _mono().get_string_size(distance_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
@@ -230,15 +201,14 @@ func _sync_car_styles(car_h: float, active: bool) -> void:
 	style.shadow_size = 0
 
 func _draw_consist(points: PackedVector2Array, progress: float, car_count: int, car_w: float, car_h: float, step_progress: float, active: bool) -> Dictionary:
-	var n := clampi(car_count, 1, 16)
+	var n := car_count
 	_sync_car_styles(car_h, active)
 	var view := Rect2(-car_w, -car_h, size.x + car_w * 2.0, size.y + car_h * 2.0)
 	var drawn := 0
-	var half := float(n - 1) * 0.5
 	for i in n:
 		# 车头（i=0）朝线路前进方向，其余车厢依次挂在后方，每节独立取切线旋转。
-		var car_progress: float = float(fposmod(progress + (half - float(i)) * step_progress, 1.0))
-		var sample := _sample_track(points, car_progress)
+		var car_progress := progress - i * step_progress
+		var sample := sample_track(points, car_progress, _state.closed)
 		var pos: Vector2 = sample["pos"]
 		if not view.has_point(pos):
 			continue
@@ -248,7 +218,7 @@ func _draw_consist(points: PackedVector2Array, progress: float, car_count: int, 
 		_draw_car(Rect2(-car_w * 0.5, -car_h * 0.5, car_w, car_h), active)
 		drawn += 1
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var center_sample := _sample_track(points, progress)
+	var center_sample := sample_track(points, progress, _state.closed)
 	return {"center": center_sample["pos"], "tangent": center_sample["tangent"], "car_count": n, "drawn": drawn}
 
 func _draw_car(rect: Rect2, active: bool) -> void:

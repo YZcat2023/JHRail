@@ -273,6 +273,10 @@ func _test_hud_and_mods() -> void:
 	print("\n[train_diagram] 黑底蓝图、多节编组、559次车次与缩放")
 	ok(hud.pages.has("diagram") and hud.nav_buttons.has("diagram") and hud.train_diagram is JHRailTrainDiagram, "设置中心包含运行图页、侧栏入口与自绘控件")
 	var diagram := hud.train_diagram
+	var path := TrackPath.new()
+	path.generate(19991220)
+	diagram.set_route_info({"route_id":"custom", "diagram_track":path})
+	diagram.update_state({"s":0, "vehicle_count":4, "train_number":"559"})
 	var di := diagram.get_render_info()
 	var bg_col: Color = di["background"]
 	var rail_col: Color = di["rail_color"]
@@ -285,25 +289,13 @@ func _test_hud_and_mods() -> void:
 	ok(absf(fill_col.r - fill_col.g) < 0.08 and absf(fill_col.g - fill_col.b) < 0.08 and absf(active_fill_col.r - active_fill_col.g) < 0.08 and absf(active_fill_col.g - active_fill_col.b) < 0.08, "列车填充与当前编组填充均为中性纯灰")
 	ok(int(di["train_border_width"]) == 0 and int(di["active_border_width"]) == 0 and int(di["train_shadow_size"]) == 0 and int(di["active_shadow_size"]) == 0 and int(di["car_inner_details"]) == 0 and int(viewport_draw.get("car_border_width", -1)) == 0 and int(viewport_draw.get("car_shadow_size", -1)) == 0 and int(viewport_draw.get("car_inner_details", -1)) == 0, "每节车厢只使用纯灰填充，无描边、阴影或内部装饰")
 	ok(int(di["train_corner_radius"]) >= 2 and int(di["train_corner_radius"]) <= 10 and int(di["active_corner_radius"]) >= 2 and int(di["active_corner_radius"]) <= 10 and bool(di["viewport_clipped"]), "每节车厢是独立小圆角矩形，地图子层按图框裁剪")
-	ok(float(di["active_car_gap_px"]) > 0.0 and float(di["active_car_gap_px"]) <= float(di["active_car_length_px"]) * JHRailTrainDiagram.CAR_GAP_RATIO + 0.01 and float(di["planned_car_gap_px"]) > 0.0 and float(di["planned_car_gap_px"]) <= float(di["planned_car_length_px"]) * JHRailTrainDiagram.CAR_GAP_RATIO + 0.01, "编组内车间隙收紧至车长的 %.0f%%，相靠但不重叠" % (JHRailTrainDiagram.CAR_GAP_RATIO * 100.0))
-	ok(int(di["world_points"]) == JHRailTrainDiagram.SAMPLE_COUNT and int(di["train_count"]) == JHRailTrainDiagram.PLANNED_TRAIN_COUNT + 1, "图定编组 + 当前驾驶编组均已生成（共 %d 列）" % int(di["train_count"]))
-	ok(String(di["train_number"]) == "559" and String(di["train_number_label"]) == "559次", "当前驾驶编组暴露正式车次属性 559次")
-	var train_rows: Array = di["trains"]
-	var planned_rows := 0
-	var unique_numbers := {}
-	var all_planned_multi_car := true
-	var active_row: Dictionary = {}
-	for item in train_rows:
-		var row: Dictionary = item
-		if bool(row.get("active", false)):
-			active_row = row
-		else:
-			planned_rows += 1
-			unique_numbers[String(row.get("train_number", ""))] = true
-			if String(row.get("train_number_label", "")) == "" or int(row.get("car_count", 0)) <= 1:
-				all_planned_multi_car = false
-	ok(planned_rows == JHRailTrainDiagram.PLANNED_TRAIN_COUNT and unique_numbers.size() == JHRailTrainDiagram.PLANNED_TRAIN_COUNT and all_planned_multi_car, "图定 %d 列均为带独立车次的多节真实编组" % planned_rows)
-	ok(not active_row.is_empty() and String(active_row.get("train_number", "")) == "559" and int(active_row.get("car_count", 0)) == 4, "当前驾驶编组为 559次，由 4 节独立车厢组成")
+	ok(int(di.world_points) == JHRailTrainDiagram.SAMPLE_COUNT and di.closed and di.station_count == 0, "环线几何来自当前轨道，无站房数据时无站名")
+	ok(di.train_count == 1 and di.trains[0].train_number_label == "559次" and di.trains[0].car_count == 4, "单一实车编组不生成额外图定列车")
+	diagram.update_state({"diagram_trains":[{"s":path.length * 0.4, "car_count":2, "train_number":"559"}]})
+	var cuts := diagram.get_render_info()
+	ok(cuts.train_count == 2 and cuts.trains[0].car_count == 2 and approx(cuts.trains[0].progress, 0.4), "解挂车列使用自身里程和节数")
+	diagram.update_state({"diagram_trains":[]})
+	ok(diagram.get_render_info().train_count == 1, "重新连挂后移除独立车列")
 	ok(approx(float(di["zoom"]), 1.0, 0.001) and int(di["zoom_percent"]) == 100 and diagram.zoom_label.text == "100%" and diagram.mouse_filter == Control.MOUSE_FILTER_STOP, "运行图默认 100% 适应全图，并可接收缩放输入")
 	ok(diagram.zoom_out_button.custom_minimum_size.y >= 52.0 and diagram.zoom_in_button.custom_minimum_size.y >= 52.0 and diagram.zoom_reset_button.custom_minimum_size.y >= 52.0, "缩小 / 放大 / 适应三个缩放按钮达到 52px 触控高度")
 	diagram.zoom_in_button.pressed.emit()
@@ -345,8 +337,14 @@ func _test_hud_and_mods() -> void:
 	var panned: Vector2 = z_pan["pan"]
 	ok(panned.distance_to(Vector2(32.0, -24.0)) < 0.01 and not diagram._dragging, "按住画布拖拽可平移查看局部并正确结束拖动 (pan=%s)" % str(panned))
 	diagram.reset_view()
-	diagram.set_route_info({"route_id": "chengyu_1999", "code": "CY-1999", "name": "成渝·山城探索线", "seed": 19991220, "length": 1200.0})
-	diagram.update_state({"s": 300.0, "track_len": 1200.0, "speed_kmh": 42.0, "hour": "15:40"})
+	path.from_control_points([Vector2(0,0), Vector2(300,0), Vector2(600,80), Vector2(1200,100)], TrackPath.BASE_Y, true)
+	diagram.set_route_info({"route_id":"custom", "diagram_track":path})
+	diagram.update_state({"s":path.length})
+	var endpoint := JHRailTrainDiagramViewport.sample_track(diagram._world_points, 1.0, false)
+	ok(not diagram.get_render_info().closed and endpoint.pos.is_equal_approx(Vector2(1200,100)) and approx(diagram.get_render_info().active_progress, 1.0), "同一 ID 改为开放线后，终点不绕回起点")
+	diagram.set_route_info({"route_id":"chengyu_1999","seed":19991220,"diagram_track":path,"stations":[{"name":"测试站","s":100.0}]})
+	diagram.update_state({"s":path.length * 0.25, "speed_kmh":42.0, "hour":"15:40"})
+	ok(diagram.get_render_info().station_count == 1, "只显示已声明的车站")
 	await process_frame
 	var di2 := diagram.get_render_info()
 	ok(int(di2["seed"]) == 19991220 and String(di2["route_id"]) == "chengyu_1999" and String(di2["clock"]) == "15:40" and approx(float(di2["active_progress"]), 0.25, 0.002), "运行图同步线路种子、时钟与当前列车 25%% 进度")
@@ -998,7 +996,7 @@ func _test_main_integration() -> void:
 	ok(main.hud._route_info.name == "成渝·山城探索线" and main.hud._route_info.seed == 19991220, "控制中心同步线路元数据")
 	ok(int(main.hud.train_diagram.get_render_info()["seed"]) == 19991220 and String(main.hud.train_diagram.get_render_info()["route_id"]) == "chengyu_1999", "线路切换后运行图蓝色线路按新种子重算")
 	var main_diag: Dictionary = main.hud.train_diagram.get_render_info()
-	ok(main.train_sim.consist.train_number == "559" and String(main_diag["train_number_label"]) == "559次" and int(main_diag["active_car_count"]) == main.train_sim.consist.vehicles.size() and (main_diag["trains"] as Array).size() == JHRailTrainDiagram.PLANNED_TRAIN_COUNT + 1, "主场景编组的 559次车次与 4 节车厢同步进入运行图")
+	ok(main.train_sim.consist.train_number == "559" and String(main_diag["train_number_label"]) == "559次" and int(main_diag["active_car_count"]) == main.train_sim.consist.vehicles.size() and (main_diag["trains"] as Array).size() == 1, "主场景只显示实际的 559 次编组")
 
 	main._apply_route_choice("guangnan_2001", 20010101)
 	await process_frame

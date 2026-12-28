@@ -936,6 +936,8 @@ func _route_info() -> Dictionary:
 	var stats: Dictionary = track_nodes.get("stats", {}) if track_nodes != null else {}
 	return {
 		"route_id": current_route_id,
+		"diagram_track": track,
+		"stations": track_nodes.get("stations", []),
 		"code": String(doc.code) if doc != null else String(preset.get("code", "USER")),
 		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义环线")),
 		"year": String(doc.year) if doc != null else String(preset.get("year", "——")),
@@ -1472,6 +1474,19 @@ func _ack_signal_trip() -> bool:
 		hud.show_toast("需先将列车停稳至 0.5 km/h 以下，再按 R 解锁", "warning")
 	return unlocked
 
+func _diagram_trains() -> Array:
+	var trains := []
+	for cut in train_node.detached_cuts:
+		var consist := cut.get("consist") as Consist
+		if consist != null and not consist.vehicles.is_empty():
+			trains.append({"s": cut.head_s, "car_count": consist.vehicles.size(), "train_number": consist.train_number})
+	if track_nodes.has("stream"):
+		var stream = track_nodes.stream
+		if is_instance_valid(stream.other):
+			var opposing: Consist = stream.other.sim.consist
+			trains.append({"s": stream.ai_s, "car_count": opposing.vehicles.size(), "train_number": opposing.train_number})
+	return trains
+
 func _hud_data() -> Dictionary:
 	var snap := weather_model.snapshot()
 	var st := scenery.get_stats()
@@ -1491,7 +1506,7 @@ func _hud_data() -> Dictionary:
 		"active_chunks": int(st["active_chunks"]), "chunks": int(st["chunks"]),
 		"plugins_on": plugins.enabled_count(), "plugins_valid": plugins.valid_count(), "plugins_total": plugins.plugins.size(),
 		"fps": _fps_measured, "camera": CameraRig.MODE_NAMES[cam_rig.mode], "track_len": track.length, "s": train_sim.s,
-		"opposing_s":track_nodes.stream.ai_s if track_nodes.has("stream") else 0.0,
+		"diagram_trains": _diagram_trains(),
 		"model_mode": String(train_node.model_info.get("mode", "-")),
 		"train_number": String(cls["train_number"]), "train_number_label": String(cls["train_number_label"]),
 		"vehicle_count": int(cls["vehicle_count"]), "motored_count": int(cls["motored_count"]), "trailer_count": int(cls["trailer_count"]),

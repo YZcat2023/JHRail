@@ -49,7 +49,10 @@ func init_line(t: TrackPath, options: Dictionary) -> void:
 	reverse_line = Section.new(t,0,t.length,true)
 	add_child(down_signals)
 	down_signals.setup(reverse_line)
-	result = {"root":self,"stream":self,"stats":stats}
+	result = {"root":self,"stream":self,"stats":stats, "stations":[
+		{"name":"禾川站", "s":line.length * 0.03},
+		{"name":"青岭站", "s":line.length * 0.97},
+	]}
 	restart()
 
 func restart() -> void:
@@ -171,8 +174,9 @@ func _box(parent: Node3D,at: Vector3,extent: Vector3,color: String) -> MeshInsta
 
 func _station(root: Node3D, end: bool) -> void:
 	var st := Node3D.new()
-	st.name = "青岭站" if end else "禾川站"
-	var frame := line.sample_transform(line.length*(0.97 if end else 0.03))
+	var station: Dictionary = result.stations[1 if end else 0]
+	st.name = station.name
+	var frame := line.sample_transform(station.s)
 	st.position = frame.origin - Vector3.UP*TrackPath.BASE_Y
 	st.rotation.y = 0 if end else PI
 	root.add_child(st)
