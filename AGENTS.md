@@ -26,3 +26,7 @@
 - **保住桌面端不被搞得粉碎是第一要务。** 为移动端/低端设备做的兼容、降级、性能妥协（体积雾、光照、阴影、天空、材质、雾密度、分辨率等）只能写在移动端专属分支里，用平台或渲染后端判定（如 `OS.has_feature("mobile")`、`RenderingServer.get_current_rendering_method()` 的兼容分支）；桌面端（Windows exe，forward_plus）的渲染路径原样保留，零影响。
 - 禁止以「移动端也要能用/要减弱」为由改动桌面端的光照、阴影、雾、天空、材质参数。任何画面参数改动都要分别核对桌面端与移动端结果；桌面端不许因兼容代码变暗、变亮、丢影、过曝或变形。
 - 出包前核对：桌面端实际执行的代码路径不经过移动端开关，桌面画面由桌面端自己的分支决定。
+
+## 安装包命名与 Android 打包
+- 桌面交付目录：`JHRail-<版本号>-<MMdd>-<改动简述>`。安装包用小写平台名，示例：`JHRail-windows-0.3.0.exe`、`JHRail-android-0.3.0.apk`。版本随发布更新；Windows 外置 PCK 与 EXE 同名同目录。
+- Android 统一从项目根运行 `./tools/build_android.ps1 -DeliverToDesktop -DeliverDir "<桌面交付目录>"`。脚本会选用项目内 `.toolchain/appdata` 的模板与 SDK 配置；不要直接调用 Godot 导出 APK。交付前核对签名、包信息、桌面副本 SHA-256 和文件名。
