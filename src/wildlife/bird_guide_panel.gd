@@ -40,10 +40,7 @@ func setup(p_system) -> void:
 	set_process(true)
 
 func _apply_fonts() -> void:
-	var names := PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "sans-serif"])
-	var f := SystemFont.new()
-	f.font_names = names
-	f.font_weight = 500
+	var f := preload("res://src/ui/noto_sc.gd").at_weight(500)
 	var th := Theme.new()
 	th.default_font = f
 	th.default_font_size = 14

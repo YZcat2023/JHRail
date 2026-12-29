@@ -6,7 +6,7 @@ extends Node3D
 ##   tree_single —— 单击种下所选树种的单株；
 ##   grass_brush —— 按所选草种或「草组」画出草区（OpenGrass 按组生成独立草层）；
 ##   erase       —— 删掉圆内手植树木与草区，并把坐标记成永久禁植区（自动散布也不再进这里）。
-## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；作画时相机仍可右键转动、滚轮缩放。
+## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；右键作画，左键与滚轮保留驾驶视角操作。
 
 signal changed(reason: String)
 signal status(text: String)
@@ -31,7 +31,7 @@ var hover_valid := false
 var hover_pos := Vector3.ZERO
 var stroke_active := false
 var _last_screen := Vector2(-1.0, -1.0)
-var _last_stamp_pos := Vector2(1e20, 1e20)
+var _last_stamp_pos := Vector2.ZERO
 var _rng := RandomNumberGenerator.new()
 var ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
@@ -125,12 +125,12 @@ func _refresh_ring_color() -> void:
 func pick(screen_pos: Vector2) -> bool:
 	_last_screen = screen_pos
 	if cam == null or field == null:
-		hover_valid = false
+		clear_hover()
 		return false
 	var origin := cam.project_ray_origin(screen_pos)
 	var dir := cam.project_ray_normal(screen_pos)
 	if dir.y > -0.0005:
-		hover_valid = false
+		clear_hover()
 		return false
 	var t := 1.0
 	var prev_t := 0.0
@@ -156,7 +156,7 @@ func pick(screen_pos: Vector2) -> bool:
 		prev_t = t
 		t += 1.5
 	if is_nan(hit.x):
-		hover_valid = false
+		clear_hover()
 		return false
 	hover_pos = hit
 	hover_valid = true
@@ -183,7 +183,7 @@ func press(screen_pos: Vector2) -> bool:
 	if not pick(screen_pos):
 		return false
 	stroke_active = true
-	_last_stamp_pos = Vector2(1e20, 1e20)
+	_last_stamp_pos = Vector2(hover_pos.x, hover_pos.z)
 	_stamps = 0
 	_apply_at(hover_pos)
 	return true
@@ -202,7 +202,7 @@ func drag(screen_pos: Vector2) -> bool:
 		step = maxf(1.2, radius() * 0.45)
 	elif mode == "tree_single":
 		return true
-	if _last_stamp_pos.x > 1e19 or p2.distance_to(_last_stamp_pos) >= step:
+	if p2.distance_to(_last_stamp_pos) >= step:
 		_last_stamp_pos = p2
 		_apply_at(hover_pos)
 	return true
@@ -210,8 +210,8 @@ func drag(screen_pos: Vector2) -> bool:
 func release() -> void:
 	if not stroke_active:
 		return
+	# 松键不等于改动；具体改动已经在成功落笔时通知。
 	stroke_active = false
-	changed.emit("stroke")
 
 func clear_hover() -> void:
 	hover_valid = false
@@ -304,10 +304,13 @@ func _paint_trees(at: Vector3, single: bool) -> void:
 		count = int(round(area * (0.0035 + 0.055 * dens)))
 		if count < 1:
 			count = 1
-	var placed := 0
+	if gid == "" and (sid == "" or not catalog.has(sid) or catalog[sid].get("_mesh") == null):
+		status.emit("树刷：请选择可用树种或树组")
+		return
+	var batch: Array[Dictionary] = []
 	var attempts := 0
 	var max_attempts := count * 6 + 8
-	while placed < count and attempts < max_attempts:
+	while batch.size() < count and attempts < max_attempts:
 		attempts += 1
 		var ang := _rng.randf() * TAU
 		var rad := sqrt(_rng.randf()) * r
@@ -321,10 +324,11 @@ func _paint_trees(at: Vector3, single: bool) -> void:
 			continue
 		var rec := {"species": id, "x": x, "z": z, "scale": _rand_scale(id), "rot": _rng.randf() * TAU}
 		doc.add_painted_tree(rec)
-		if layer != null:
-			layer.add_tree(rec)
-		placed += 1
+		batch.append(rec)
+	var placed := batch.size()
 	if placed > 0:
+		if layer != null:
+			layer.add_trees(batch)
 		status.emit("树刷：%s 撒下 %d 株（组/种 %s）" % ["单株" if single else "笔画", placed, gid if gid != "" else sid])
 		changed.emit("trees")
 

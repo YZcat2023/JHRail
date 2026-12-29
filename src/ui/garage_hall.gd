@@ -36,6 +36,7 @@ const BEAM_OFFSET := 1.05
 const BANNER_Y := 9.34
 const LAMP_ENERGY := 6.0
 var _banners := {}
+var _ink := Color("c4bcaa")
 
 var floor_paint := ShaderMaterial.new()
 var _batches := {}
@@ -298,7 +299,7 @@ func set_banner(index: int, message: String, font: Font) -> void:
 		lettering.font = font
 		lettering.font_size = SIZE
 		lettering.pixel_size = scale_m
-		lettering.modulate = Color("fff5db")
+		lettering.modulate = _ink
 		lettering.outline_size = 0
 		lettering.double_sided = false
 		lettering.position.z = 0.012
@@ -442,6 +443,13 @@ func set_hour(hour: float) -> bool:
 	_windows.set_shader_parameter("sunlight", Color.WHITE.lerp(warmth, twilight))
 	_skyglass.set_shader_parameter("glow", Color("80add1").lerp(warmth, twilight))
 	_skyglass.set_shader_parameter("glow_energy", lerpf(0.02, 0.5, day))
+	# 白字是印在布上的油墨，夜间不应比白天更抢眼；不影响灯光和曝光。
+	var ink := Color("969183").lerp(Color("c4bcaa"), day)
+	if ink != _ink:
+		_ink = ink
+		for group: Node3D in _banners.values():
+			for face: MeshInstance3D in group.get_children():
+				(face.get_child(0) as Label3D).modulate = _ink
 	var electric := 1.0 - day
 	for lamp: SpotLight3D in _lamps.get_children():
 		lamp.light_energy = LAMP_ENERGY * electric

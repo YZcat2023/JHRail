@@ -34,6 +34,8 @@ var chunks: Array = []
 var manual_placements: Array = []
 ## 擦除留下的永久禁植区（世界坐标圆）：自动散布的树/灌木不再落进这些圆。
 var keep_clear: Array = []
+# 手绘橡皮独立于生成参数；每个实例保留未擦除的原始批次，解除禁植时直接复原。
+var _painted_clear: Array = []
 var building_pads: Array = []
 var rain_eaves: Array = []
 var layout_signature: String = ""
@@ -113,6 +115,7 @@ func _prop_allowed_in_region(e: Dictionary) -> bool:
 	return true
 
 func _clear_chunks() -> void:
+	_painted_clear = []
 	for c in chunks:
 		var lm: ShaderMaterial = c.get("litter_mat", null)
 		if lm != null:
@@ -348,6 +351,9 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			_add_litter_around(litter_xf, litter_custom, rng, xf, field, t)
 		if String(catalog[t]["category"]) == "building":
 			houses.append(Vector2(pos.x, pos.z))
+	var manual_counts := {}
+	for id in item_map:
+		manual_counts[id] = item_map[id].size()
 	# 2) 建筑（低概率，随机位置，避开既有建筑）
 	var building_ids := _ids_in_category("building") if track.curve.closed else []
 	if not building_ids.is_empty() and house_density_scale > 0.01 and rng.randf() < clampf(0.56 * density * house_density_scale, 0.0, 0.95):
@@ -651,7 +657,93 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var o: Vector3 = (xf as Transform3D).origin
 			var sc = (xf as Transform3D).basis.get_scale().x
 			sig_parts.append("%s:%.2f,%.2f,%.2f,%.2f" % [String(t), o.x, o.y, o.z, sc])
-	return {"index": ci, "start_s": s0, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true, "litter_count": litter_xf.size(), "litter_mat": litter_mat}
+	if not _painted_clear.is_empty():
+		_mask_chunk(root, manual_counts, _clear_grid(_painted_clear), layout, ci)
+	return {"index": ci, "start_s": s0, "manual_counts": manual_counts, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true, "litter_count": litter_xf.size(), "litter_mat": litter_mat}
+
+## 对既有分块（含预制线路）做非破坏性筛选，不重新抽样整条线路、地基、电网或道路。
+const CLEAR_CELL := 32.0
+
+func set_painted_clear(areas: Array) -> void:
+	if _painted_clear == areas:
+		return
+	_painted_clear = areas.duplicate(true)
+	var grid := _clear_grid(_painted_clear)
+	for c in chunks:
+		_mask_chunk(c.root, c.get("manual_counts", {}), grid, c.layout, c.index)
+
+func _clear_grid(areas: Array) -> Dictionary:
+	var grid := {}
+	for area: Dictionary in areas:
+		var p := Vector2(area.x, area.z)
+		var r := float(area.r)
+		var lo := Vector2i(((p - Vector2.ONE * r) / CLEAR_CELL).floor())
+		var hi := Vector2i(((p + Vector2.ONE * r) / CLEAR_CELL).floor())
+		for z in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				grid.get_or_add(Vector2i(x, z), []).append(Vector3(p.x, p.y, r * r))
+	return grid
+
+# 直接使用烘焙时保存的 CPU 变换，避免在首笔擦除时同步回读整批 GPU 缓冲。
+func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Array, ci: int) -> void:
+	var batches := {}
+	if not grid.is_empty():
+		for rec in layout:
+			batches.get_or_add(rec.type, []).append(rec.transform)
+	for node in root.get_children():
+		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1"):
+			continue
+		var id := String(node.name).trim_prefix("MM_")
+		if id == "rock" or catalog.get(id, {}).get("category", "") != "tree":
+			continue
+		var transforms: Array = batches.get(id, [])
+		var hidden := clear_indices(transforms, int(manual.get(id, 0)), grid)
+		_mask_batch(node, hidden, transforms, id, ci)
+		var far := root.get_node_or_null(NodePath(String(node.name) + "_LOD1")) as MultiMeshInstance3D
+		if far != null:
+			_mask_batch(far, hidden, transforms, id, ci)
+
+static func clear_indices(transforms: Array, manual_count: int, grid: Dictionary) -> PackedInt32Array:
+	var hidden := PackedInt32Array()
+	for i in range(manual_count, transforms.size()):
+		var pos: Vector3 = transforms[i].origin
+		var cell := Vector2i(floori(pos.x / CLEAR_CELL), floori(pos.z / CLEAR_CELL))
+		if not grid.has(cell):
+			continue
+		for disc: Vector3 in grid[cell]:
+			if Vector2(pos.x - disc.x, pos.z - disc.y).length_squared() <= disc.z:
+				hidden.append(i)
+				break
+	return hidden
+
+func _mask_batch(node: MultiMeshInstance3D, hidden: PackedInt32Array, transforms: Array, id: String, ci: int) -> void:
+	if hidden.is_empty():
+		if node.has_meta(&"unpainted"):
+			node.multimesh = node.get_meta(&"unpainted")
+			node.remove_meta(&"unpainted")
+			node.remove_meta(&"erased")
+		return
+	if node.has_meta(&"erased") and node.get_meta(&"erased") == hidden:
+		return
+	var src: MultiMesh = node.get_meta(&"unpainted", node.multimesh)
+	node.set_meta(&"unpainted", src)
+	node.set_meta(&"erased", hidden)
+	# 不能复制/改写成品共享缓冲；先定格式和容量，再同序写入保留的实例。
+	var edited := MultiMesh.new()
+	edited.mesh = src.mesh
+	edited.transform_format = src.transform_format
+	edited.use_custom_data = src.use_custom_data
+	edited.instance_count = transforms.size() - hidden.size()
+	var removed := 0
+	for i in transforms.size():
+		if removed < hidden.size() and hidden[removed] == i:
+			removed += 1
+			continue
+		var dst := i - removed
+		edited.set_instance_transform(dst, transforms[i])
+		if src.use_custom_data:
+			edited.set_instance_custom_data(dst, _trackside_scrub_tint(id, ci, transforms[i]))
+	node.multimesh = edited
 
 func _in_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
 	if keep_clear.is_empty():

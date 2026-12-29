@@ -8,17 +8,13 @@ const HomeGlyph := preload("res://src/ui/home_glyph.gd")
 const CONTENT_SHADER_PATH := "res://src/ui/home_content.gdshader"
 
 class Fonts extends RefCounted:
-	var ui: SystemFont
-	var bold: SystemFont
+	var ui: FontVariation
+	var bold: FontVariation
 	var mono: SystemFont
 
 	func _init() -> void:
-		ui = SystemFont.new()
-		ui.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "sans-serif"])
-		ui.font_weight = 500
-		bold = SystemFont.new()
-		bold.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "sans-serif"])
-		bold.font_weight = 700
+		ui = preload("res://src/ui/noto_sc.gd").at_weight(500)
+		bold = preload("res://src/ui/noto_sc.gd").at_weight(700)
 		mono = SystemFont.new()
 		mono.font_names = PackedStringArray(["Bahnschrift", "DIN Alternate", "Consolas", "monospace"])
 		mono.font_weight = 600

@@ -52,6 +52,7 @@ var panel_subtitle: Label
 var panel_scroll: ScrollContainer
 var panel_content: VBoxContainer
 var panel_glass: JHRailHomeWidgets.GlassPanel
+var column: MarginContainer
 var status_label: Label
 var year_edit: LineEdit
 var _coordinate_error := false
@@ -185,6 +186,7 @@ func _build_shell() -> void:
 	root.add_child(backdrop)
 
 	var margin := MarginContainer.new()
+	column = margin
 	margin.name = "RouteEditorColumn"
 	margin.anchor_left = 0.0
 	margin.anchor_right = 0.25
@@ -860,7 +862,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 	var tool := doc.vegetation_tool()
 	var mode := String(tool.get("mode", "tree_brush"))
 
-	var tip := _make_section(parent, "画刷工具", "在右侧主视角里对地表作画：左键拖动刷、单击单株；右键转视角、滚轮缩放、中键移机位。改动实时进世界并随线路文档保存。")
+	var tip := _make_section(parent, "画刷工具", "右键作画。左键拖动环顾，点地面移动，滚轮缩放，↑ ↓ 升降。点车或 Esc 回到环绕，空白处连点四下进入自由视角。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
@@ -971,13 +973,13 @@ func _veg_tree_entries() -> Array:
 func _veg_tool_hint(mode: String) -> String:
 	match mode:
 		"tree_single":
-			return "单株：左键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
+			return "单株：右键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
 		"grass_brush":
-			return "草刷：左键拖动画草区；草种/草组决定草型，丰度换算成该组草层密度。"
+			return "草刷：右键拖动画草区；草种/草组决定草型，丰度换算成该组草层密度。"
 		"erase":
-			return "橡皮：左键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。"
+			return "橡皮：右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。"
 		_:
-			return "树刷：左键拖动按树种/组随机撒树与灌木；组内丰度是加权概率。"
+			return "树刷：右键拖动按树种/组随机撒树与灌木；组内丰度是加权概率。"
 
 func _veg_stats_text() -> String:
 	var n_trees := doc.painted_trees().size()
@@ -1171,6 +1173,7 @@ func _on_veg_clear_keep_clear() -> void:
 	doc.vegetation["keep_clear"] = []
 	if main_ref != null and main_ref.has_method("_schedule_vegetation_refresh"):
 		main_ref._veg_clear_dirty = true
+		main_ref._schedule_vegetation_refresh()
 	_set_status("已解除全部禁植区：自动散布随之恢复")
 	_rebuild_panel()
 

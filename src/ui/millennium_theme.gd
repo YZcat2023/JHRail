@@ -69,8 +69,8 @@ const PRESETS := {
 }
 
 var colors: Dictionary = {}
-var body_font: SystemFont
-var display_font: SystemFont
+var body_font: FontVariation
+var display_font: FontVariation
 var mono_font: SystemFont
 var preset_id: String = "vermilion"
 var _textures: Dictionary = {}
@@ -80,12 +80,8 @@ func _init(p_preset: String = "vermilion") -> void:
 	set_preset(p_preset)
 
 func _make_fonts() -> void:
-	body_font = SystemFont.new()
-	body_font.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "DengXian", "sans-serif"])
-	body_font.font_weight = 500
-	display_font = SystemFont.new()
-	display_font.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "sans-serif"])
-	display_font.font_weight = 900
+	body_font = preload("res://src/ui/noto_sc.gd").at_weight(500)
+	display_font = preload("res://src/ui/noto_sc.gd").at_weight(900)
 	mono_font = SystemFont.new()
 	mono_font.font_names = PackedStringArray(["Bahnschrift", "DIN Alternate", "Consolas", "monospace"])
 	mono_font.font_weight = 600

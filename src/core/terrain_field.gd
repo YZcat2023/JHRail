@@ -82,7 +82,16 @@ var _track_dist: PackedFloat32Array = PackedFloat32Array()
 var _track_s: PackedFloat32Array = PackedFloat32Array()
 var _corr_w: PackedFloat32Array = PackedFloat32Array()
 var _tunnel_cover: PackedFloat32Array = PackedFloat32Array()
-var _pads: Array = []
+var _pads: Array = []:
+	set(value):
+		# 已烘焙线路直接写入 _pads，不经过 set_pads。
+		_pads = value
+		_pad_grid.clear()
+		for pad in _pads:
+			_index_pad(pad)
+# 每个地基登记到覆盖的格，保留原登记顺序及重叠区域的混合顺序。
+const PAD_GRID := 32.0
+var _pad_grid: Dictionary = {}
 var _road_carves: Array = []
 var _road_beds: Dictionary = {}
 const BED_CELL := 8.0
@@ -107,6 +116,7 @@ func build(p_track: TrackPath, p_seed: int) -> void:
 	_detect_tunnel_spans()
 	_build_track_grid()
 	_pads.clear()
+	_pad_grid.clear()
 	_road_carves.clear()
 	_road_beds.clear()
 	version += 1
@@ -402,7 +412,7 @@ func _corridor_height(hn: float, x: float, z: float) -> float:
 ## 轨道走廊 + 建筑地基约束后的最终地表高度。
 func height_at(x: float, z: float) -> float:
 	var h := _corridor_height(natural_height_at(x, z), x, z)
-	for pad in _pads:
+	for pad in _pad_grid.get(Vector2i(floori(x / PAD_GRID), floori(z / PAD_GRID)), []):
 		var dx := x - float(pad["x"])
 		var dz := z - float(pad["z"])
 		var r := float(pad["radius"])
@@ -602,22 +612,37 @@ func distance_to_track(x: float, z: float) -> float:
 	return d
 
 # ---------------------------------------------------------------- 建筑地基约束
+func _register_pad(pad: Dictionary) -> void:
+	_pads.append(pad)
+	_index_pad(pad)
+
+func _index_pad(pad: Dictionary) -> void:
+	var r := float(pad.radius) + float(pad.blend)
+	var center := Vector2(pad.x, pad.z)
+	var lo := Vector2i(((center - Vector2.ONE * r) / PAD_GRID).floor())
+	var hi := Vector2i(((center + Vector2.ONE * r) / PAD_GRID).floor())
+	for z in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			_pad_grid.get_or_add(Vector2i(x, z), []).append(pad)
+
 func add_pad(x: float, z: float, y: float, radius: float, blend: float = 7.0) -> void:
-	_pads.append({"x": x, "z": z, "y": y, "radius": maxf(radius, 0.5), "blend": maxf(blend, 0.1)})
+	_register_pad({"x": x, "z": z, "y": y, "radius": maxf(radius, 0.5), "blend": maxf(blend, 0.1)})
 	version += 1
 
 func clear_pads() -> void:
 	if _pads.is_empty():
 		return
 	_pads.clear()
+	_pad_grid.clear()
 	version += 1
 
 func set_pads(pads: Array) -> void:
 	_pads.clear()
+	_pad_grid.clear()
 	for pad in pads:
 		if pad is Dictionary:
 			var d: Dictionary = pad
-			_pads.append({
+			_register_pad({
 				"x": float(d.get("x", 0.0)), "z": float(d.get("z", 0.0)),
 				"y": float(d.get("y", 0.0)),
 				"radius": maxf(float(d.get("radius", 3.0)), 0.5),

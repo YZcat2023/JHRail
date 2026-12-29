@@ -53,8 +53,8 @@ var _active_style: StyleBoxFlat
 var _toolbar_style: StyleBoxFlat
 var _tag_style: StyleBoxFlat
 var _station_tag_style: StyleBoxFlat
-var _body_font: SystemFont
-var _display_font: SystemFont
+var _body_font: FontVariation
+var _display_font: FontVariation
 var _mono_font: SystemFont
 
 var _viewport: JHRailTrainDiagramViewport
@@ -119,12 +119,8 @@ func _ready() -> void:
 func _ensure_fonts() -> void:
 	if _body_font != null:
 		return
-	_body_font = SystemFont.new()
-	_body_font.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "DengXian", "sans-serif"])
-	_body_font.font_weight = 500
-	_display_font = SystemFont.new()
-	_display_font.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "sans-serif"])
-	_display_font.font_weight = 800
+	_body_font = preload("res://src/ui/noto_sc.gd").at_weight(500)
+	_display_font = preload("res://src/ui/noto_sc.gd").at_weight(800)
 	_mono_font = SystemFont.new()
 	_mono_font.font_names = PackedStringArray(["Bahnschrift", "DIN Alternate", "Consolas", "monospace"])
 	_mono_font.font_weight = 600

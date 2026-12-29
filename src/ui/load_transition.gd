@@ -41,19 +41,15 @@ var _outro := -1.0
 var _finish_requested := false
 var _closed := false
 var _views: Node
-var _font: SystemFont
-var _bold: SystemFont
+var _font: FontVariation
+var _bold: FontVariation
 
 func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	set_process(false)
-	_font = SystemFont.new()
-	_font.font_names = PackedStringArray(["Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "PingFang SC", "sans-serif"])
-	_font.font_weight = 500
-	_bold = SystemFont.new()
-	_bold.font_names = _font.font_names
-	_bold.font_weight = 800
+	_font = preload("res://src/ui/noto_sc.gd").at_weight(500)
+	_bold = preload("res://src/ui/noto_sc.gd").at_weight(800)
 
 ## 轨道线在 u（0..1）处的可见度：两端平方淡出，中段实线。
 static func edge_alpha(u: float) -> float:

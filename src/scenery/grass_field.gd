@@ -397,6 +397,27 @@ func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
 		layer.set_clear(painted_clear)
 	_rebuild_painted_grass()
 
+## 画刷只改分布，不改组的参数。保留已配置的 OpenGrass 节点和材质；
+## 新增/移除组（含画满 900 圈淘汰旧组）才需要重建层。
+func refresh_painted_masks(zones: Array, groups: Array, clear: Array, dirty: Dictionary) -> void:
+	var live := {}
+	for zone in zones:
+		live[zone.group] = true
+	var masks := {}
+	for i in _painted_nodes.size():
+		masks[_painted_role[i].group] = _painted_nodes[i].mask
+	if live.size() != masks.size() or not live.has_all(masks.keys()) or groups != painted_groups:
+		set_painted_grass(zones, groups, clear)
+		return
+	painted_zones = zones
+	painted_clear = clear
+	if dirty.has("*"):
+		for layer in herb_layers.values():
+			layer.set_clear(clear)
+	for gid in masks:
+		if dirty.has("*") or dirty.has(gid):
+			(masks[gid] as ImageTexture).update(_painted_mask_image(gid))
+
 func _clear_painted_nodes() -> void:
 	for node in _painted_nodes:
 		if node != null and is_instance_valid(node):
@@ -484,6 +505,9 @@ func _last_w() -> float:
 
 ## 单组草区的密度遮罩：圆内按密度、边缘 22% 平滑收边；轨道道砟走廊、公路、建筑地基与禁植区都让开。
 func _build_painted_mask(group_id: String) -> ImageTexture:
+	return ImageTexture.create_from_image(_painted_mask_image(group_id))
+
+func _painted_mask_image(group_id: String) -> Image:
 	var n := PAINTED_MASK_SIZE
 	var buf := PackedFloat32Array()
 	buf.resize(n * n)
@@ -492,6 +516,8 @@ func _build_painted_mask(group_id: String) -> ImageTexture:
 	var sz := MASK_RECT.size.y / float(n)
 	var ox := MASK_RECT.position.x
 	var oz := MASK_RECT.position.y
+	# 密度图只需检查笔触实际覆盖的像素，而非逐个查询整幅 512² 遮罩。
+	var touched := PackedInt32Array()
 	for z in painted_zones:
 		if not (z is Dictionary):
 			continue
@@ -522,6 +548,8 @@ func _build_painted_mask(group_id: String) -> ImageTexture:
 				var v := dens * k
 				var idx := iz * n + ix
 				if v > buf[idx]:
+					if buf[idx] == 0.0:
+						touched.append(idx)
 					buf[idx] = v
 	for c in painted_clear:
 		if not (c is Dictionary):
@@ -542,31 +570,30 @@ func _build_painted_mask(group_id: String) -> ImageTexture:
 					buf[iz2 * n + ix2] = 0.0
 	var bytes := PackedByteArray()
 	bytes.resize(n * n)
-	for iz3 in n:
+	for idx3 in touched:
+		var iz3 := idx3 / n
+		var ix3 := idx3 % n
 		var wz3 := oz + (float(iz3) + 0.5) * sz
-		for ix3 in n:
-			var idx3 := iz3 * n + ix3
-			var v := buf[idx3]
-			if v <= 0.0:
-				continue
-			var wx3 := ox + (float(ix3) + 0.5) * sx
-			var d := field.distance_to_track(wx3, wz3)
-			v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, d)
-			if v > 0.0 and road_mask_query.is_valid():
-				v *= clampf(float(road_mask_query.call(wx3, wz3)), 0.0, 1.0)
-			if v > 0.0 and not pads.is_empty():
-				for pad in pads:
-					var pd: Dictionary = pad
-					var pdx := wx3 - float(pd.get("x", 0.0))
-					var pdz := wz3 - float(pd.get("z", 0.0))
-					var pr := float(pd.get("radius", 3.0))
-					var prr := pr + float(pd.get("blend", 7.0)) * 0.8
-					var pdist := sqrt(pdx * pdx + pdz * pdz)
-					if pdist < prr:
-						v *= smoothstep(pr * 0.92, prr, pdist)
-			bytes[idx3] = int(round(clampf(v, 0.0, 1.0) * 255.0))
-	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
-	return ImageTexture.create_from_image(img)
+		var v := buf[idx3]
+		if v <= 0.0:
+			continue
+		var wx3 := ox + (float(ix3) + 0.5) * sx
+		var d := field.distance_to_track(wx3, wz3)
+		v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, d)
+		if v > 0.0 and road_mask_query.is_valid():
+			v *= clampf(float(road_mask_query.call(wx3, wz3)), 0.0, 1.0)
+		if v > 0.0 and not pads.is_empty():
+			for pad in pads:
+				var pd: Dictionary = pad
+				var pdx := wx3 - float(pd.get("x", 0.0))
+				var pdz := wz3 - float(pd.get("z", 0.0))
+				var pr := float(pd.get("radius", 3.0))
+				var prr := pr + float(pd.get("blend", 7.0)) * 0.8
+				var pdist := sqrt(pdx * pdx + pdz * pdz)
+				if pdist < prr:
+					v *= smoothstep(pr * 0.92, prr, pdist)
+		bytes[idx3] = int(round(clampf(v, 0.0, 1.0) * 255.0))
+	return Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
 
 ## 真实天气风：strength01 为 0..1 的风力，dir 为世界 (x, z) 方向。
 ## 只在数值有变化时写入，避免每帧把 OpenGrass 的 look 置脏。

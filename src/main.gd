@@ -111,8 +111,13 @@ var vegetation_brush: VegetationBrush
 var _veg_mode_active := false
 var _veg_grass_dirty := false
 var _veg_grass_last_ms := 0
+var _veg_stats_last_ms := 0
 var _veg_clear_dirty := false
 var _veg_clear_last_ms := 0
+var _veg_groups_dirty := {}
+var _veg_pending := false
+var _veg_position := Vector2.ZERO
+var _veg_camera := Transform3D.IDENTITY
 var train_sim: TrainSim
 var train_node: TrainNode
 var signal_system: SignalSystem
@@ -623,6 +628,8 @@ func _setup_plugins() -> void:
 	_apply_flora_region(_resolve_flora_region())
 	if _mobile_route != null:
 		_mobile_route.bind_scenery(self)
+		if not mobile_render:
+			_apply_vegetation_doc(current_route_doc)
 		return
 	_generate_scenery(_choose_scenery_seed())
 	_apply_vegetation_doc(current_route_doc, false)
@@ -781,6 +788,8 @@ func _generate_scenery(seed: int, lightweight_preview: bool = false, overrides: 
 	var ov: Dictionary = overrides if not overrides.is_empty() else scenery_overrides
 	var t_gen := Time.get_ticks_msec()
 	scenery.generate(track, field, seed, ov)
+	if current_route_doc != null and not quick_world:
+		scenery.set_painted_clear(current_route_doc.keep_clear_areas())
 	var ms_gen := Time.get_ticks_msec() - t_gen
 	if birds != null and is_instance_valid(birds):
 		birds.bind_scenery(scenery)
@@ -1095,6 +1104,8 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 		_mobile_route.bind_scenery(self)
 	else:
 		_generate_scenery(_choose_scenery_seed())
+	if not mobile_render:
+		_apply_vegetation_doc(current_route_doc)
 	JHRailPrefs.save_patch({"route_id": current_route_id})
 	if hud != null:
 		hud.set_route_info(_route_info())
@@ -1576,7 +1587,10 @@ func _process(delta: float) -> void:
 	if not _capture_running and not _paused:
 		_update_emergency_latch(dt)
 		_handle_continuous_input(dt)
+	if not _capture_running:
 		_sync_vegetation_paint_mode()
+		if _route_camera_active() and cam_rig.mode == CameraRig.Mode.FREE and not _text_input_focused():
+			cam_rig.free_height_input(dt)
 		_flush_vegetation_grass(false)
 		_flush_vegetation_keep_clear(false)
 	if not _paused:
@@ -1627,6 +1641,8 @@ func _process(delta: float) -> void:
 	_update_voice(dt, 2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
+	if _veg_mode_active and vegetation_brush != null:
+		_update_brush_pointer()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
 	var wind_dir := weather_model.wind_vector()
 	if grass != null:
@@ -1640,7 +1656,7 @@ func _process(delta: float) -> void:
 		if cam_rig.mode != _last_cam_mode:
 			_after_camera_mode_change(_last_cam_mode)
 		if hud != null:
-			if (home != null and home.is_open()) or hud.is_overlay_open() or _editor_open():
+			if (home != null and home.is_open()) or hud.is_overlay_open() or (_editor_open() and not _route_camera_active()):
 				_cam_pointer_down = false
 				if _last_hover_target != -2:
 					_last_hover_target = -2
@@ -1792,8 +1808,28 @@ func _input(event: InputEvent) -> void:
 			_on_emergency_pressed()
 			get_viewport().set_input_as_handled()
 			return
-	if _veg_mode_active and event is InputEventMouse:
-		if _handle_vegetation_input(event):
+	# 线路编辑器的右侧是三维画布。左栏控件仍走 GUI，松到栏内也要收尾。
+	if not capture_mode and _route_camera_active() and cam_rig != null and event is InputEventMouse:
+		_mouse_screen_pos = event.position
+		var inside := _route_view_contains(event.position)
+		if _veg_mode_active and vegetation_brush != null:
+			if not inside:
+				_veg_pending = false
+				vegetation_brush.clear_hover()
+			if vegetation_brush.stroke_active and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+				_finish_brush_stroke()
+				get_viewport().set_input_as_handled()
+				return
+		if inside:
+			if event is InputEventMouseButton and event.pressed:
+				var focus := get_viewport().gui_get_focus_owner()
+				if focus != null:
+					focus.release_focus()
+			if not _handle_vegetation_input(event):
+				if event is InputEventMouseButton:
+					_handle_camera_mouse_button(event)
+				elif event is InputEventMouseMotion:
+					_handle_camera_mouse_motion(event)
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseButton:
@@ -1817,6 +1853,7 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_camera_pointer()
+		_finish_brush_stroke()
 		_clear_coupler_hover()
 		_touch_points.clear()
 		_touch_previous.clear()
@@ -1860,14 +1897,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if capture_mode:
 		return
 	if _editor_open():
-		if event is InputEventKey:
-			var editor_key := event as InputEventKey
-			if editor_key.pressed and not editor_key.echo and editor_key.keycode == KEY_ESCAPE:
-				if task_editor != null and task_editor.is_open():
-					task_editor.close_editor()
-				elif route_editor != null and route_editor.is_open():
-					route_editor.close_editor()
-				get_viewport().set_input_as_handled()
+		if _route_camera_active() and cam_rig != null:
+			if event is InputEventKey and event.pressed and not event.echo and not _text_input_focused():
+				if key_bindings != null and key_bindings.matches_event(event, "camera_cycle"):
+					_on_camera_cycle_requested()
+					get_viewport().set_input_as_handled()
+					return
+				if event.keycode == KEY_ESCAPE and _camera_escape():
+					get_viewport().set_input_as_handled()
+					return
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if task_editor != null and task_editor.is_open():
+				task_editor.close_editor()
+			elif route_editor != null and route_editor.is_open():
+				route_editor.close_editor()
+			get_viewport().set_input_as_handled()
 		return
 	if home != null and event is InputEventKey:
 		var home_key := event as InputEventKey
@@ -1907,14 +1951,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5:
 				_set_grass_preset(GrassField.QUALITIES[ke.keycode - KEY_F1])
 			KEY_ESCAPE:
-				if cam_rig.mode == CameraRig.Mode.INTERIOR:
-					_exit_interior_to_orbit()
-					get_viewport().set_input_as_handled()
-				elif cam_rig.mode == CameraRig.Mode.FREE:
-					_exit_free_to_orbit()
-					get_viewport().set_input_as_handled()
-				elif cam_rig.mode == CameraRig.Mode.ORBIT:
-					_on_camera_mode_requested(CameraRig.Mode.CHASE)
+				if _camera_escape():
 					get_viewport().set_input_as_handled()
 			KEY_T:
 				if not _paused and _time_fast_prev < 0.0:
@@ -1947,6 +1984,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_6: weather_model.force(WeatherModel.Type.THUNDERSTORM, false, true)
 			KEY_7: weather_model.force(WeatherModel.Type.SNOW, false, true)
 			KEY_8: weather_model.force(WeatherModel.Type.FOG, false, true)
+
+func _camera_escape() -> bool:
+	match cam_rig.mode:
+		CameraRig.Mode.INTERIOR:
+			_exit_interior_to_orbit()
+		CameraRig.Mode.FREE:
+			_exit_free_to_orbit()
+		CameraRig.Mode.ORBIT:
+			_on_camera_mode_requested(CameraRig.Mode.CHASE)
+		_:
+			return false
+	return true
 
 func _step_season(step: int) -> void:
 	var s := posmod(int(weather_model.season) + step, 4)
@@ -2027,7 +2076,7 @@ func _refresh_cursor_shape(orbit_hit: int = -999) -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if pointing else Input.CURSOR_ARROW)
 
 func _update_coupler_hover(screen_pos: Vector2) -> int:
-	if capture_mode or cam_rig == null or hud == null or cam_rig.mode == CameraRig.Mode.INTERIOR or cam_rig.mode == CameraRig.Mode.FREE or (home != null and home.is_open()) or hud.is_overlay_open():
+	if capture_mode or _editor_open() or cam_rig == null or hud == null or cam_rig.mode == CameraRig.Mode.INTERIOR or cam_rig.mode == CameraRig.Mode.FREE or (home != null and home.is_open()) or hud.is_overlay_open():
 		_clear_coupler_hover()
 		return -1
 	var gap := cam_rig.pick_coupler_gap(screen_pos)
@@ -2569,6 +2618,7 @@ func _enter_editor_mode() -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 
 func _on_editor_closed() -> void:
+	_sync_vegetation_paint_mode()
 	if _editor_open():
 		return
 	_reset_camera_pointer()
@@ -2636,7 +2686,6 @@ func _apply_editor_scenery_overrides(doc: JHRailRouteDoc) -> void:
 	scenery_overrides["weights"] = w_out
 	if grass != null and grass.has_method("set_herb_weights"):
 		grass.set_herb_weights(w_out)
-	scenery_overrides["keep_clear"] = doc.keep_clear_areas().duplicate(true) if doc != null else []
 
 ## 植被系统（画刷 + 手植层 + 手绘草区）的懒创建；目录与地形切线后会重挂。
 func _ensure_vegetation_systems() -> bool:
@@ -2670,13 +2719,16 @@ func _apply_vegetation_doc(doc: JHRailRouteDoc, regen_scenery: bool = false) -> 
 	if doc == null:
 		doc = JHRailRouteDoc.load_saved(current_route_id)
 		if doc == null:
+			if is_instance_valid(vegetation_layer):
+				vegetation_layer.clear()
+			if is_instance_valid(grass):
+				grass.set_painted_grass([], [], [])
 			return
 	if not _ensure_vegetation_systems():
 		return
 	current_route_doc = doc
 	if vegetation_brush != null:
 		vegetation_brush.doc = doc
-	scenery_overrides["keep_clear"] = doc.keep_clear_areas().duplicate(true)
 	if vegetation_layer != null:
 		vegetation_layer.catalog = scenery.catalog if scenery != null else {}
 		vegetation_layer.apply(doc.painted_trees())
@@ -2684,31 +2736,38 @@ func _apply_vegetation_doc(doc: JHRailRouteDoc, regen_scenery: bool = false) -> 
 		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
 	if regen_scenery and scenery != null:
 		_generate_scenery(current_scenery_seed, true)
+	scenery.set_painted_clear(doc.keep_clear_areas())
+	_veg_groups_dirty.clear()
 	_veg_grass_dirty = false
 	_veg_clear_dirty = false
 
 func _on_vegetation_brush_changed(reason: String) -> void:
 	var now := Time.get_ticks_msec()
-	if reason == "trees":
-		if route_editor != null and route_editor.is_open():
-			route_editor._refresh_vegetation_stats()
-		return
-	if reason == "grass" or reason == "erase" or reason == "stroke":
-		_veg_grass_dirty = true
-		_veg_grass_last_ms = now if reason == "stroke" else _veg_grass_last_ms
-	if reason == "erase" or reason == "stroke":
-		_veg_clear_dirty = true
+	if route_editor != null and route_editor.is_open() and now - _veg_stats_last_ms >= 200:
+		_veg_stats_last_ms = now
+		route_editor._refresh_vegetation_stats()
+	match reason:
+		"grass":
+			_veg_grass_dirty = true
+			var zones: Array = vegetation_brush.doc.grass_zones()
+			if zones.size() >= 900:
+				_veg_groups_dirty["*"] = true
+			else:
+				_veg_groups_dirty[zones.back().group] = true
+		"erase":
+			_veg_grass_dirty = true
+			_veg_clear_dirty = true
+			_veg_groups_dirty["*"] = true
 
 func _schedule_vegetation_refresh() -> void:
-	if current_route_doc == null:
-		return
+	_veg_groups_dirty.clear()
 	_veg_grass_dirty = true
 
 func _on_vegetation_brush_status(text: String) -> void:
 	if route_editor != null and route_editor.is_open():
 		route_editor._set_status(text)
 
-## 草区遮罩重建（512² 一张，按 4 秒一次节流；橡皮/笔画结束时立刻补一次）。
+## 连续拖动时合并遮罩更新；松键补齐最后一笔，不重建未改动的层。
 func _flush_vegetation_grass(force: bool = false) -> void:
 	if not _veg_grass_dirty or current_route_doc == null or grass == null:
 		return
@@ -2717,109 +2776,93 @@ func _flush_vegetation_grass(force: bool = false) -> void:
 		return
 	_veg_grass_dirty = false
 	_veg_grass_last_ms = now
-	grass.set_painted_grass(current_route_doc.grass_zones(), current_route_doc.vegetation_groups("grass"), current_route_doc.keep_clear_areas())
+	var doc := current_route_doc
+	if _veg_groups_dirty.is_empty():
+		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
+	else:
+		grass.refresh_painted_masks(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas(), _veg_groups_dirty)
+	_veg_groups_dirty.clear()
 
 func _flush_vegetation_keep_clear(force: bool = false) -> void:
 	if not _veg_clear_dirty or current_route_doc == null or scenery == null:
 		return
 	var now := Time.get_ticks_msec()
-	if not force and now - _veg_clear_last_ms < 620:
+	if not force and now - _veg_clear_last_ms < 160:
 		return
 	_veg_clear_dirty = false
 	_veg_clear_last_ms = now
-	scenery_overrides["keep_clear"] = current_route_doc.keep_clear_areas().duplicate(true)
-	_generate_scenery(current_scenery_seed, true)
+	scenery.set_painted_clear(current_route_doc.keep_clear_areas())
 
-## 绿植页打开时进入主视角作画：自由视角可右键转、滚轮缩放、中键移机位；离开页面恢复原状。
+func _route_camera_active() -> bool:
+	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
+
 func _sync_vegetation_paint_mode() -> void:
-	var want := false
-	if route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open()):
-		want = String(route_editor.active_tab) == "vegetation"
+	var want := _route_camera_active() and route_editor.active_tab == "vegetation"
 	if want == _veg_mode_active:
 		return
 	_veg_mode_active = want
 	if want:
-		_ensure_vegetation_systems()
-		var doc = route_editor.doc if route_editor != null else current_route_doc
-		if doc != null and vegetation_brush != null:
-			vegetation_brush.doc = doc
-		if vegetation_brush != null:
-			vegetation_brush.set_active_on(true)
-		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE and cam_rig.cam != null:
-			cam_rig.enter_free()
+		if not _ensure_vegetation_systems():
+			_veg_mode_active = false
+			return
+		current_route_doc = route_editor.doc
+		vegetation_brush.doc = current_route_doc
+		vegetation_brush.set_active_on(true)
+		if cam_rig != null and cam_rig.cam != null:
+			_enter_free_view()
 	else:
+		_finish_brush_stroke()
 		if vegetation_brush != null:
 			vegetation_brush.set_active_on(false)
-		if cam_rig != null and cam_rig.mode == CameraRig.Mode.FREE:
-			cam_rig.exit_free()
-		if current_route_doc != null:
-			_flush_vegetation_grass(true)
-			_flush_vegetation_keep_clear(true)
+		_flush_vegetation_grass(true)
+		_flush_vegetation_keep_clear(true)
 
-## 可作画区域 = 视口去掉左侧编辑面板与顶部书签栏；面板收回左侧 1/4 后右侧全是画布。
-func _vegetation_paint_rect() -> Rect2:
-	var vp := get_viewport().get_visible_rect()
-	var top_h := 86.0
-	var out := Rect2(vp.position.x, vp.position.y + top_h, vp.size.x, maxf(vp.size.y - top_h, 0.0))
-	if route_editor != null and route_editor.is_open() and route_editor.panel_glass != null and is_instance_valid(route_editor.panel_glass):
-		var pr: Rect2 = route_editor.panel_glass.get_global_rect()
-		if pr.has_area():
-			var x0 := pr.end.x + 6.0
-			var w := vp.end.x - x0
-			out = Rect2(x0, vp.position.y + top_h, maxf(w, 0.0), maxf(vp.size.y - top_h, 0.0))
-	if out.size.x < 12.0 or out.size.y < 12.0:
-		return Rect2()
-	return out
-
-func _handle_vegetation_input(event: InputEvent) -> bool:
-	if vegetation_brush == null or not route_editor.is_open():
+func _route_view_contains(pos: Vector2) -> bool:
+	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
-	var rect := _vegetation_paint_rect()
-	var pos := Vector2.ZERO
+	return not route_editor.column.get_global_rect().has_point(pos)
+
+## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。
+func _handle_vegetation_input(event: InputEventMouse) -> bool:
+	if not _veg_mode_active or vegetation_brush == null or cam_rig.mode == CameraRig.Mode.INTERIOR:
+		return false
+	_veg_position = event.position
 	if event is InputEventMouseMotion:
-		pos = (event as InputEventMouseMotion).position
-	elif event is InputEventMouseButton:
-		pos = (event as InputEventMouseButton).position
+		_veg_pending = true
+		return vegetation_brush.stroke_active
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed and not _cam_pointer_down:
+			_veg_pending = false
+			vegetation_brush.press(event.position)
+		return true
+	if event is InputEventMouseButton and event.pressed:
+		_veg_pending = true
+	return vegetation_brush.stroke_active
+
+func _update_brush_pointer() -> void:
+	if _cam_pointer_down or cam_rig.mode == CameraRig.Mode.INTERIOR or not _route_view_contains(_mouse_screen_pos):
+		vegetation_brush.clear_hover()
+		return
+	if not _veg_pending and _veg_camera == cam_rig.cam.global_transform:
+		return
+	_veg_camera = cam_rig.cam.global_transform
+	_veg_pending = false
+	if vegetation_brush.stroke_active:
+		vegetation_brush.drag(_veg_position)
 	else:
-		return false
-	_mouse_screen_pos = pos
-	var inside := rect.has_area() and rect.has_point(pos)
-	if event is InputEventMouseMotion:
-		var mm := event as InputEventMouseMotion
-		if (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
-			if cam_rig != null:
-				cam_rig.free_drag(mm.relative)
-			return true
-		if vegetation_brush.stroke_active:
-			if inside:
-				vegetation_brush.drag(pos)
-			return true
-		if inside:
-			vegetation_brush.pick(pos)
-		else:
-			vegetation_brush.clear_hover()
-		return true
-	var mb := event as InputEventMouseButton
-	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		if inside and mb.pressed and cam_rig != null:
-			cam_rig.free_zoom(1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
-		return true
-	if mb.button_index == MOUSE_BUTTON_RIGHT:
-		return true
-	if mb.button_index == MOUSE_BUTTON_MIDDLE:
-		if mb.pressed and cam_rig != null:
-			cam_rig.free_click_move(pos)
-		return true
-	if mb.button_index == MOUSE_BUTTON_LEFT:
-		if mb.pressed:
-			if inside:
-				vegetation_brush.press(pos)
-		else:
-			vegetation_brush.release()
-			_flush_vegetation_grass(true)
-			_flush_vegetation_keep_clear(false)
-		return true
-	return false
+		vegetation_brush.pick(_mouse_screen_pos)
+
+func _finish_brush_stroke() -> void:
+	if vegetation_brush == null or not vegetation_brush.stroke_active:
+		return
+	if _veg_pending and _route_view_contains(_veg_position):
+		vegetation_brush.drag(_veg_position)
+	_veg_pending = false
+	vegetation_brush.release()
+	if _route_camera_active():
+		route_editor._refresh_vegetation_stats()
+	_flush_vegetation_grass(true)
+	_flush_vegetation_keep_clear(true)
 
 func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 	if doc == null:

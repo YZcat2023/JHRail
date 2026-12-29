@@ -62,7 +62,16 @@ func apply(trees: Array) -> void:
 			_append(rec)
 	_rebuild_all_cells()
 
-## 画刷新种下一棵：增量只重建它所在的格。
+## 一次落笔只更新被触及的格，近远两级一起更新。
+func add_trees(records: Array) -> void:
+	var dirty := {}
+	for rec: Dictionary in records:
+		if _append(rec):
+			dirty[cell_key(rec.x, rec.z)] = true
+	for key: Vector2i in dirty:
+		_rebuild_cell(key)
+
+## 单株种植。
 func add_tree(rec: Dictionary) -> bool:
 	if not _append(rec):
 		return false
@@ -97,7 +106,11 @@ func _append(rec: Dictionary) -> bool:
 func remove_in_disc(x: float, z: float, r: float) -> int:
 	var removed := 0
 	var rr := r * r
-	for ck in cells.keys():
+	var lo := cell_key(x - r, z - r)
+	var hi := cell_key(x + r, z + r)
+	for ck: Vector2i in cells.keys():
+		if ck.x < lo.x or ck.x > hi.x or ck.y < lo.y or ck.y > hi.y:
+			continue
 		var d: Dictionary = cells[ck]
 		var changed := false
 		for id in d.keys():
@@ -143,6 +156,7 @@ func _rebuild_cell(ck: Vector2i) -> void:
 	if cell_roots.has(ck):
 		var old = cell_roots[ck]
 		if old != null and is_instance_valid(old):
+			remove_child(old)
 			old.queue_free()
 		cell_roots.erase(ck)
 	var d: Dictionary = cells.get(ck, {})
