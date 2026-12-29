@@ -16,7 +16,7 @@ const RAIL := "858b8e"
 const FLOOR := "floor"
 const CRANE := "crane"
 const MASK := "shadow_mask"
-# 桁架单独成键：只让这些细杆件投影，屋面和墙体照旧不挡光（用户 2026-12-29 要影子不要变暗）。
+# 不透明屋面、桁架和墙体遮光；采光带的玻璃不投影。
 const TRUSS_CHORD := "truss_chord"
 const TRUSS_WEB := "truss_web"
 const TRUSS_PAINT := {"truss_chord": "344d55", "truss_web": "536e76"}
@@ -28,7 +28,14 @@ var _sun := DirectionalLight3D.new()
 var _fill := DirectionalLight3D.new()
 var _lamps := Node3D.new()
 var _env := Environment.new()
-var _hour := -1
+var _hour := -1.0
+
+const CRANE_Z := [-24.0, 9.0, 30.0]
+const BEAM_Y := 9.16
+const BEAM_OFFSET := 1.05
+const BANNER_Y := 9.34
+const LAMP_ENERGY := 6.0
+var _banners := {}
 
 var floor_paint := ShaderMaterial.new()
 var _batches := {}
@@ -76,7 +83,7 @@ func build() -> void:
 		_box(STEEL, (deck_from + deck_to) * 0.5, 14.30, 0, deck_to - deck_from, 0.26, 84)
 		deck_from = hole + 1.6
 	_box(STEEL, (deck_from + 23.0) * 0.5, 14.30, 0, 23.0 - deck_from, 0.26, 84)
-	for z in [-24, 9, 30]:
+	for z in CRANE_Z:
 		_crane(z)
 	_flush()
 	_hanging_lamps()
@@ -188,7 +195,7 @@ func _hanging_lamps() -> void:
 				light.spot_angle_attenuation = 1.3
 				light.spot_attenuation = 0.70
 				light.light_color = Color("fff0d6")
-				light.light_energy = 6.0
+				light.light_energy = LAMP_ENERGY
 				light.light_volumetric_fog_energy = 7.0
 				# 车体要有落地阴影：中间工位整排灯 + 两侧工位各一盏都投影（2048 图集够用）。
 				light.shadow_enabled = (abs(x) == 5 and z % 12 == 0) or (abs(x) == 15 and z == 0)
@@ -217,8 +224,8 @@ func _hanging_lamps() -> void:
 		add_child(fixture)
 
 func _crane(z: float) -> void:
-	for dz in [-1.05, 1.05]:
-		_box(CRANE, 0, 9.16, z + dz, 43, 0.93, 0.48)
+	for dz in [-BEAM_OFFSET, BEAM_OFFSET]:
+		_box(CRANE, 0, BEAM_Y, z + dz, 43, 0.93, 0.48)
 		for y in [8.65, 9.66, 10.4]:
 			_box(YELLOW, 0, y, z + dz, 43, 0.085, 0.62 if y < 10.0 else 0.07)
 		for x in range(-21, 22, 2):
@@ -229,6 +236,73 @@ func _crane(z: float) -> void:
 	for dx in [-0.36, 0.36]:
 		_box(BLACK, tx + dx, 8.44, z, 0.052, 3.05, 0.052)
 	_box(YELLOW, tx, 6.95, z, 1.04, 0.6, 0.55)
+
+## 用真实横梁的局部包围盒，不用固定屏幕热区。被车辆挡住的梁不能点穿。
+func pick_crane(camera: Camera3D, pixel: Vector2, cars: Array[AABB]) -> int:
+	var origin := camera.project_ray_origin(pixel)
+	var ray := camera.project_ray_normal(pixel)
+	if ray.y <= 0.0:
+		return -1
+	var nearest := INF
+	var hit := -1
+	for i in CRANE_Z.size():
+		for side in [-1.0, 1.0]:
+			var z: float = CRANE_Z[i] + side * BEAM_OFFSET
+			var beam := AABB(Vector3(-21.5, BEAM_Y - 0.56, z - 0.32), Vector3(43, 1.12, 0.64))
+			var t := CameraRig.ray_aabb(origin, ray, beam)
+			if t >= 0.0 and t < nearest:
+				nearest = t
+				hit = i
+		if _banners.has(i):
+			for face: MeshInstance3D in _banners[i].get_children():
+				var t := CameraRig.ray_aabb(origin, ray, face.global_transform * face.get_aabb())
+				if t >= 0.0 and t < nearest:
+					nearest = t
+					hit = i
+	if hit >= 0:
+		for box in cars:
+			var t := CameraRig.ray_aabb(origin, ray, box)
+			if t >= 0.0 and t < nearest:
+				return -1
+	return hit
+
+## 一台行车一条横幅，两侧向外排字；中文和西文按实际字宽缩放，不拉伸字形。
+func set_banner(index: int, message: String, font: Font) -> void:
+	if _banners.has(index):
+		_banners[index].free()
+		_banners.erase(index)
+	if message.is_empty():
+		return
+	var group := Node3D.new()
+	group.name = "CraneBanner%d" % index
+	group.position = Vector3(0, BANNER_Y, CRANE_Z[index])
+	add_child(group)
+	_banners[index] = group
+	const SIZE := 96
+	var ink := font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE)
+	var scale_m := minf(1.15 / maxf(ink.y, 1.0), 38.5 / maxf(ink.x, 1.0))
+	var cloth := QuadMesh.new()
+	cloth.size = Vector2(maxf(5.0, ink.x * scale_m + 1.8), 1.36)
+	var fabric := ShaderMaterial.new()
+	fabric.shader = preload("res://src/ui/garage_banner.gdshader")
+	fabric.set_shader_parameter("dimensions", cloth.size)
+	cloth.material = fabric
+	for side in [-1.0, 1.0]:
+		var face := MeshInstance3D.new()
+		face.mesh = cloth
+		face.position.z = side * (BEAM_OFFSET + 0.35)
+		face.rotation.y = PI if side < 0.0 else 0.0
+		group.add_child(face)
+		var lettering := Label3D.new()
+		lettering.text = message
+		lettering.font = font
+		lettering.font_size = SIZE
+		lettering.pixel_size = scale_m
+		lettering.modulate = Color("fff5db")
+		lettering.outline_size = 0
+		lettering.double_sided = false
+		lettering.position.z = 0.012
+		face.add_child(lettering)
 
 func _box(key: String, x: float, y: float, z: float, w: float, h: float, d: float, tilt := 0.0) -> void:
 	if not _batches.has(key):
@@ -259,9 +333,7 @@ func _flush() -> void:
 		elif key == WINDOW:
 			node.material_override = _windows
 		elif key == SKYGLASS:
-			var glass := ShaderMaterial.new()
-			glass.shader = preload("res://src/ui/garage_sky_glass.gdshader")
-			node.material_override = glass
+			node.material_override = _skyglass
 		elif key == LAMP:
 			node.material_override = _bulbs
 		elif key == RAIL:
@@ -343,25 +415,37 @@ func _lighting() -> void:
 	_bulbs.albedo_color = Color("cbcebf")
 	_bulbs.emission = Color(LAMP)
 
-# 使用电脑本地时间，避免模拟时钟或天气预设改变检修库。
-func set_hour(hour: int) -> bool:
-	if _hour == hour:
-		return false
+## 当地钟点（含分秒）。黎明 05–07、黄昏 17–19：所有发光面、光源与雾共享同一连续相位。
+func set_hour(hour: float) -> bool:
+	hour = fposmod(hour, 24.0)
+	var night := hour <= 5.0 or hour >= 19.0
+	var unchanged := hour == _hour or (night and _hour >= 0.0 and (_hour <= 5.0 or _hour >= 19.0))
 	_hour = hour
-	var day := hour >= 6 and hour < 18
-	var noon := sin((hour - 6) * PI / 12.0)
-	_sun.visible = day
-	_env.background_color = Color("b6d2da") if day else Color("0b141a")
-	# 太阳别压得太低：贴近水平时车体阴影会甩到画面外，库内看着像没有影子。
-	_sun.rotation_degrees = Vector3(-34.0 - noon * 14.0, -90.0 + (hour - 12) * 4.5, 0.0)
-	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), clampf(noon, 0, 1))
-	_sun.light_energy = 1.7 + noon * 1.4
-	_fill.light_energy = 0.27 if day else 0.17
-	_env.ambient_light_energy = 0.26 if day else 0.14
-	_env.volumetric_fog_density = 0.006 if day else 0.0048
-	_windows.set_shader_parameter("day", day)
-	_skyglass.set_shader_parameter("glow_energy", 0.5 if day else 0.02)
-	_lamps.visible = not day
-	_bulbs.emission_enabled = not day
-	_bulbs.emission_energy_multiplier = 5.6 if not day else 0.0
+	if unchanged:
+		return false
+	var day := smoothstep(5.0, 7.0, hour) * (1.0 - smoothstep(17.0, 19.0, hour))
+	var twilight := 4.0 * day * (1.0 - day)
+	var warmth := Color("ffbe91") if hour < 12.0 else Color("ff895b")
+	var noon := maxf(0.0, sin((hour - 5.0) * PI / 14.0))
+	_env.background_color = Color("0b141a").lerp(Color("b6d2da"), day).lerp(warmth, twilight * 0.76)
+	_env.ambient_light_color = Color("b7cbec").lerp(Color("dbeaf5"), day).lerp(warmth, twilight * 0.30)
+	_env.ambient_light_energy = lerpf(0.14, 0.26, day)
+	_fill.light_energy = lerpf(0.17, 0.27, day)
+	# 天窗的太阳和体积光共用带投影的平行光，随太阳高度穿过屋面开口与桁架。
+	_sun.rotation_degrees = Vector3(-28.0 - noon * 20.0, -90.0 + (hour - 12.0) * 4.5, 0.0)
+	_sun.light_color = Color("ffc285").lerp(Color("fff4dc"), noon).lerp(warmth, twilight)
+	_sun.light_energy = day * (1.7 + noon * 1.4)
+	_sun.visible = day > 0.0
+	if _env.volumetric_fog_enabled:
+		_env.volumetric_fog_density = lerpf(0.0048, 0.006, day)
+	_windows.set_shader_parameter("daylight", day)
+	_windows.set_shader_parameter("sunlight", Color.WHITE.lerp(warmth, twilight))
+	_skyglass.set_shader_parameter("glow", Color("80add1").lerp(warmth, twilight))
+	_skyglass.set_shader_parameter("glow_energy", lerpf(0.02, 0.5, day))
+	var electric := 1.0 - day
+	for lamp: SpotLight3D in _lamps.get_children():
+		lamp.light_energy = LAMP_ENERGY * electric
+	_lamps.visible = electric > 0.0
+	_bulbs.emission_enabled = electric > 0.0
+	_bulbs.emission_energy_multiplier = 5.6 * electric
 	return true

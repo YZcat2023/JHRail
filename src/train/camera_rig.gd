@@ -25,6 +25,9 @@ const INTERIOR_FOV_MIN := 28.0
 const INTERIOR_FOV_MAX := 75.0
 const INTERIOR_LOOK_YAW_LIMIT := 2.6
 const INTERIOR_LOOK_PITCH_LIMIT := 1.15
+const BLANK_CLICKS_FOR_FREE := 4
+const BLANK_CLICK_INTERVAL_MS := 800
+const FREE_DRAG_THRESHOLD := 2.0
 const FREE_LOOK_PITCH_LIMIT := 1.45
 const FREE_FOV_MIN := 28.0
 const FREE_FOV_MAX := 75.0
@@ -239,29 +242,36 @@ func _push_out_of_train(p: Vector3) -> Vector3:
 		var inv := tf.affine_inverse()
 		var local := inv * out_pos
 		var base := train_node.vehicle_pick_bounds(i)
-		var pad := AABB(base.position - Vector3.ONE * FREE_BODY_CLEARANCE,
-				base.size + Vector3.ONE * (FREE_BODY_CLEARANCE * 2.0))
-		if not pad.has_point(local):
-			continue
-		var best_depth := INF
-		var best_axis := 0
-		var best_low := true
-		for a in 3:
-			var lo := pad.position[a]
-			var hi := lo + pad.size[a]
-			if local[a] - lo < best_depth:
-				best_depth = local[a] - lo
-				best_axis = a
-				best_low = true
-			if hi - local[a] < best_depth:
-				best_depth = hi - local[a]
-				best_axis = a
-				best_low = false
-		var pushed := local
-		var lo_face := pad.position[best_axis]
-		pushed[best_axis] = lo_face - 0.05 if best_low else lo_face + pad.size[best_axis] + 0.05
-		out_pos = tf * pushed
+		var pushed := push_out_of_body(local, base)
+		if pushed != local:
+			out_pos = tf * pushed
 	return out_pos
+
+## 展车和线路车辆使用相同的安全距离和最近面判定。
+static func push_out_of_body(point: Vector3, base: AABB) -> Vector3:
+	var pad := AABB(base.position - Vector3.ONE * FREE_BODY_CLEARANCE,
+			base.size + Vector3.ONE * (FREE_BODY_CLEARANCE * 2.0))
+	if not pad.has_point(point):
+		return point
+	var best_depth := INF
+	var best_axis := 0
+	var best_low := true
+	for a in 3:
+		var lo := pad.position[a]
+		var hi := lo + pad.size[a]
+		if point[a] - lo < best_depth:
+			best_depth = point[a] - lo
+			best_axis = a
+			best_low = true
+		if hi - point[a] < best_depth:
+			best_depth = hi - point[a]
+			best_axis = a
+			best_low = false
+	var pushed := point
+	var lo_face := pad.position[best_axis]
+	pushed[best_axis] = lo_face - 0.05 if best_low else lo_face + pad.size[best_axis] + 0.05
+	return pushed
+
 ## 相机在 (x, z) 处允许的最低高度：地表以上 GROUND_CLEARANCE；没有地形或下方是空腔时返回 -INF（不限制）。
 func _ground_floor(x: float, z: float) -> float:
 	if not ground_height.is_valid():
@@ -270,7 +280,12 @@ func _ground_floor(x: float, z: float) -> float:
 		return -INF
 	return _free_ground_y(x, z) + GROUND_CLEARANCE
 
-## 自由视角升降（上下键）：只改高度（z/高度），水平位置不动；保持不等式离地 1.2~160 m。
+func free_height_input(dt: float) -> void:
+	var axis := int(Input.is_key_pressed(KEY_UP)) - int(Input.is_key_pressed(KEY_DOWN))
+	if axis != 0:
+		free_move_height(axis * 10.0 * dt)
+
+## 自由视角升降（上下键）：只改高度，水平位置不动。
 func free_move_height(amount: float) -> void:
 	if mode != Mode.FREE:
 		return
@@ -327,6 +342,14 @@ func free_click_move(screen_pos: Vector2) -> Vector3:
 	free_shake_clock = 0.0
 	return hit
 
+static func strict_pick_box(base: AABB) -> AABB:
+	var len_z := base.size.z
+	var shrink_z := minf(2.4, len_z * 0.16)
+	var shrink_x := minf(0.38, base.size.x * 0.12)
+	return AABB(
+		base.position + Vector3(shrink_x, 0.55, shrink_z),
+		Vector3(base.size.x - shrink_x * 2.0, base.size.y - 1.05, len_z - shrink_z * 2.0))
+
 ## 自由视角车体拾取（收紧版）：只认车体实心中段，车顶上方、车底下方、两端收窄、两侧收窄，
 ## 避免点空白草地/天空时被大包围盒误判成“点中车体”而被迫回到原车。
 func pick_vehicle_strict(screen_pos: Vector2) -> int:
@@ -342,12 +365,7 @@ func pick_vehicle_strict(screen_pos: Vector2) -> int:
 		var local_origin := inv * origin
 		var local_dir := inv.basis * dir
 		var base := train_node.vehicle_pick_bounds(i)
-		var len_z := base.size.z
-		var shrink_z := minf(2.4, len_z * 0.16)
-		var shrink_x := minf(0.38, base.size.x * 0.12)
-		var box := AABB(
-			base.position + Vector3(shrink_x, 0.55, shrink_z),
-			Vector3(base.size.x - shrink_x * 2.0, base.size.y - 1.05, len_z - shrink_z * 2.0))
+		var box := strict_pick_box(base)
 		if box.size.x <= 0.2 or box.size.y <= 0.2 or box.size.z <= 0.2:
 			continue
 		var t := ray_aabb(local_origin, local_dir, box)
@@ -804,7 +822,8 @@ func _look_from(pos: Vector3, look: Vector3) -> void:
 	cam.global_transform = Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), pos)
 
 func update(dt: float) -> void:
-	if cam == null or train_node == null or track == null:
+	# 独立展厅只挂相机，复用自由视角，不启动列车模拟和线路跟拍。
+	if cam == null or (mode != Mode.FREE and (train_node == null or track == null)):
 		return
 	_ground_dt = dt
 	_user_touch = maxf(_user_touch - dt, 0.0)

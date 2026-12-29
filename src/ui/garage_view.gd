@@ -17,20 +17,61 @@ var zoom := 1.0
 var _lengths := Vector3.ZERO
 var _inset := Vector2.ZERO
 var _parked := {}
-## 库内可碰撞的车体包围盒（世界坐标）：自由行走时不许穿进车壳。
-var _solids: Array[AABB] = []
-const FREE_BODY_RADIUS := 0.55
-## 车库内的自由视角（空白处连点 4 下）：可以到处看，但不出库房。
-const FREE_MIN := Vector3(-21.2, 0.35, -41.0)
-const FREE_MAX := Vector3(21.2, 7.3, 41.0)
-const FREE_STEP := 1.6
-var free_view := false
-## 调试：五连击固定在白天/夜里后，不再被系统时间覆盖。
-var _debug_hour := -1
-var free_pos := Vector3.ZERO
-var free_fov := 58.0
-var _clicks: Array[int] = []
+
+signal mode_changed
+signal clock_changed(text: String)
+signal crane_clicked(index: int)
+signal parked_selected(spec: VehicleSpec)
+
+const FAST_SPEED := 1200.0
+const DAY_SECONDS := 86400.0
+var _seconds := 0.0
+var fast_time := false
+var input_blocked := false
+var _last_minute := -1
+var _last_draw_second := -1
+var _rendered_pose := Transform3D.IDENTITY
+var _rendered_fov := 0.0
+var _pressed := false
+var _press_pos := Vector2.ZERO
 var _moved := false
+var _blank_press := false
+var _click_count := 0
+var _last_click := 0
+var _orbit_box := EMPTY_BOUNDS
+var _cars: Array[VehicleSpec] = []
+var rig := GarageRig.new()
+var free_view: bool:
+	get: return rig.mode == CameraRig.Mode.FREE
+
+## 只替换场地约束。姿态、焦距、升降、射线落地和带缓动的飞行全部由线路相机执行。
+class GarageRig extends CameraRig:
+	const MIN_POS := Vector3(-21.2, FREE_MIN_AGL, -40.65)
+	const MAX_POS := Vector3(21.2, 7.65, 40.65)
+	var solids: Array[AABB] = []
+
+	func _push_out_of_train(p: Vector3) -> Vector3:
+		p = p.clamp(MIN_POS, MAX_POS)
+		for box in solids:
+			# 地坪以下不可通行，不把贴地机位推出车底再夹回车内。
+			p = push_out_of_body(p, box.expand(box.position + Vector3.DOWN * 5.0))
+		return p.clamp(MIN_POS, MAX_POS)
+
+	func _clamp_free_height() -> void:
+		free_agl = free_pos.y
+
+	func pick_car(pixel: Vector2, strict: bool) -> int:
+		var origin := cam.project_ray_origin(pixel)
+		var direction := cam.project_ray_normal(pixel)
+		var nearest := INF
+		var index := -1
+		for i in solids.size():
+			var box := strict_pick_box(solids[i]) if strict else solids[i].grow(0.12)
+			var t := ray_aabb(origin, direction, box)
+			if t >= 0.0 and t < nearest:
+				nearest = t
+				index = i
+		return index
 
 func setup(catalog: Array[VehicleSpec]) -> void:
 	name = "GarageView"
@@ -51,11 +92,8 @@ func setup(catalog: Array[VehicleSpec]) -> void:
 	camera.near = 0.25
 	camera.far = 115.0
 	_park_neighbours(catalog)
-	var clock := Timer.new()
-	clock.wait_time = 10.0
-	clock.timeout.connect(_sync_lighting)
-	add_child(clock)
-	clock.start()
+	viewport.add_child(rig)
+	rig.cam = camera
 	_sync_lighting()
 	resized.connect(_resize)
 	get_viewport().size_changed.connect(_resize)
@@ -63,8 +101,50 @@ func setup(catalog: Array[VehicleSpec]) -> void:
 
 func _sync_lighting() -> void:
 	var local := Time.get_time_dict_from_system()
-	if hall.set_hour(local.hour):
-		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_last_draw_second = -1
+	_seconds = local.hour * 3600.0 + local.minute * 60.0 + local.second
+	_refresh_clock()
+
+func toggle_time() -> void:
+	fast_time = not fast_time
+	_last_minute = -1
+	_refresh_clock()
+
+func _refresh_clock() -> void:
+	var minute := int(_seconds / 60.0)
+	if minute != _last_minute:
+		_last_minute = minute
+		clock_changed.emit("%02d:%02d  ·  %s" % [minute / 60, minute % 60, "1200×" if fast_time else "1×"])
+	# 平时按秒更新；快进时逐帧插值，夜里光照恒定则不重绘。
+	if fast_time or int(_seconds) != _last_draw_second:
+		_last_draw_second = int(_seconds)
+		if hall.set_hour(_seconds / 3600.0):
+			_redraw()
+
+func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	_seconds = fposmod(_seconds + delta * (FAST_SPEED if fast_time else 1.0), DAY_SECONDS)
+	_refresh_clock()
+	if free_view:
+		if not input_blocked and not (get_viewport().gui_get_focus_owner() is LineEdit):
+			rig.free_height_input(delta)
+		rig.update(delta)
+		_redraw_if_moved()
+
+func _redraw() -> void:
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_pressed = false
+		_click_count = 0
+
+func _redraw_if_moved() -> void:
+	if camera.transform != _rendered_pose or camera.fov != _rendered_fov:
+		_rendered_fov = camera.fov
+		_rendered_pose = camera.transform
+		_redraw()
 
 func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 	# 每次入库只抽一次，左右各有 40% 空位；局部随机源不影响运行世界。
@@ -88,7 +168,6 @@ func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 		bay.add_child(car)
 		_parked[spec] = {"car": car, "bounds": box}
 		_lengths[side + 1] = box.size.z * 0.5
-	_rebuild_solids()
 
 func present(spec: VehicleSpec) -> bool:
 	if display_car != null:
@@ -115,7 +194,16 @@ func present(spec: VehicleSpec) -> bool:
 			car.free()
 	_lengths.y = bounds.size.z * 0.5 if display_car != null else 0.0
 	hall.floor_paint.set_shader_parameter("lengths", _lengths)
-	_rebuild_solids()
+	_orbit_box = bounds
+	rig.solids.clear()
+	_cars.clear()
+	if display_car != null:
+		rig.solids.append(bounds)
+		_cars.append(spec)
+	for parked_spec in _parked:
+		var entry: Dictionary = _parked[parked_spec]
+		rig.solids.append(entry.car.global_transform * entry.bounds)
+		_cars.append(parked_spec)
 	_frame()
 	return display_car != null
 
@@ -132,117 +220,70 @@ func set_inset(left: float, bottom: float) -> void:
 	_frame()
 
 func reset_view() -> void:
-	free_view = false
-	_clicks.clear()
+	_orbit_box = bounds
 	yaw = START_YAW
 	pitch = START_PITCH
 	zoom = 1.0
-	_frame()
+	exit_free()
 
-## 空白处连点 4 下：在车库内切自由视角（再连点 4 下退出）；自由视角只在库房里活动。
-## 空白处连点 4 下：进出车库内的自由视角；自由视角只在库房里活动，控制方式与线路自由视角一致。
-func _register_click(screen_pos: Vector2) -> void:
+func exit_free() -> void:
+	_click_count = 0
+	_pressed = false
+	rig.exit_free()
+	_frame()
+	mode_changed.emit()
+
+func _focus_car(index: int) -> void:
+	# 点中邻位时以该处实车为中心，而不是跳到中间轨道的复制品。
+	var box := rig.solids[index]
+	parked_selected.emit(_cars[index])
+	_orbit_box = box
+	yaw = START_YAW if box.get_center().x > -Hall.SPACING * 0.5 else -START_YAW
+	pitch = START_PITCH
+	zoom = 1.0
+	exit_free()
+
+func _register_click(pixel: Vector2) -> void:
+	var crane := hall.pick_crane(camera, pixel, rig.solids)
+	if crane >= 0:
+		_click_count = 0
+		crane_clicked.emit(crane)
+		return
+	if free_view:
+		rig.free_click_move(pixel)
+		return
+	if not _blank_press or rig.pick_car(pixel, false) >= 0:
+		_click_count = 0
+		return
 	var now := Time.get_ticks_msec()
-	var burst := not _clicks.is_empty() and now - _clicks[_clicks.size() - 1] <= 800
-	if not burst:
-		_clicks.clear()
-	_clicks.append(now)
-	if _clicks.size() == 4:
-		if free_view:
-			free_view = false
-		else:
-			free_view = true
-			# 自由视角从一人高起步：站进库里用眼睛看。
-			free_pos = Vector3(camera.position.x, 1.8, camera.position.z).clamp(FREE_MIN, FREE_MAX)
-			free_fov = clampf(camera.fov, 28.0, 75.0)
-		_clicks.clear()
-		_frame()
-		return
-	# 自由视角里单独一下点击 = 走到那块地面（与线路自由视角点地面一致）。
-	if free_view and not burst:
-		_free_click_move(screen_pos)
-
-func _free_dir() -> Vector3:
-	return Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
-
-## 把库内车体换算成世界包围盒：主展车在库房原点，旁边车位按 SPACING 偏移。
-func _rebuild_solids() -> void:
-	_solids.clear()
-	if display_car != null and bounds.has_surface():
-		_solids.append(bounds)
-	for spec in _parked:
-		var entry: Dictionary = _parked[spec]
-		var car: Node3D = entry.car
-		if not is_instance_valid(car):
-			continue
-		var box: AABB = entry.bounds
-		_solids.append(AABB(box.position + car.global_position, box.size))
-
-## 自由行走避开所有车体：按穿入最浅的一侧推到车壳外。
-func _push_out_of_cars(p: Vector3) -> Vector3:
-	var out := p
-	for box in _solids:
-		var pad := AABB(box.position - Vector3.ONE * FREE_BODY_RADIUS,
-				box.size + Vector3.ONE * (FREE_BODY_RADIUS * 2.0))
-		if not pad.has_point(out):
-			continue
-		var best := INF
-		var axis := 0
-		var low := true
-		for a in 3:
-			var lo := pad.position[a]
-			var hi := lo + pad.size[a]
-			if out[a] - lo < best:
-				best = out[a] - lo
-				axis = a
-				low = true
-			if hi - out[a] < best:
-				best = hi - out[a]
-				axis = a
-				low = false
-		var q := out
-		q[axis] = pad.position[axis] - 0.02 if low else pad.position[axis] + pad.size[axis] + 0.02
-		out = q
-	return out
-
-func _free_frame() -> void:
-	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
-	free_pos = _push_out_of_cars(free_pos)
-	free_pos = free_pos.clamp(FREE_MIN, FREE_MAX)
-	camera.position = free_pos
-	camera.look_at(free_pos + _free_dir(), Vector3.UP)
-	camera.set_perspective(free_fov, camera.near, camera.far)
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-
-## 与线路自由视角一致：射线打到库房地坪就把机位移过去，高度回到 1.8 m。
-func _free_click_move(screen_pos: Vector2) -> void:
-	if not free_view:
-		return
-	var origin := camera.project_ray_origin(screen_pos)
-	var dir := camera.project_ray_normal(screen_pos)
-	if absf(dir.y) < 0.001:
-		return
-	var t := (0.0 - origin.y) / dir.y
-	if t <= 0.0:
-		return
-	var hit := origin + dir * t
-	free_pos = Vector3(hit.x, 1.8, hit.z).clamp(FREE_MIN, FREE_MAX)
-	_frame()
+	if now - _last_click > CameraRig.BLANK_CLICK_INTERVAL_MS:
+		_click_count = 0
+	_last_click = now
+	_click_count += 1
+	if _click_count >= CameraRig.BLANK_CLICKS_FOR_FREE:
+		_click_count = 0
+		rig.set_mode(CameraRig.Mode.FREE)
+		_redraw()
+		mode_changed.emit()
 
 func _frame() -> void:
 	if size.x < 2.0 or size.y < 2.0:
 		return
 	if free_view:
-		_free_frame()
+		rig.update(0.0)
+		_redraw()
 		return
-	var aim := bounds.get_center()
+	var aim := _orbit_box.get_center()
+	# 邻位外侧紧靠库墙，只允许从有足够净空的一侧环绕。
+	if absf(aim.x) > Hall.SPACING * 0.5:
+		yaw = clampf(yaw, -PI, 0.0) if aim.x > 0.0 else clampf(yaw, 0.0, PI)
 	var direction := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	# 轨道之间与桥吊下方留净空。用焦距变倍，近看也不会穿车，侧视不会撞邻车。
-	var dist := maxf(bounds.size.z * 0.92, 13.0)
+	var dist := maxf(_orbit_box.size.z * 0.92, 13.0)
 	dist = minf(dist, 14.7 / maxf(absf(direction.x), 0.01))
-	dist = minf(dist, (7.65 - aim.y) / maxf(direction.y, 0.01))
-	dist = minf(dist, (aim.y - 0.32) / maxf(-direction.y, 0.01))
+	# 高俯角下只限制高度；沿视线缩短距离会把镜头推进车头，切入自由视角时还会被车体推出。
 	camera.position = aim + direction * dist
+	camera.position.y = clampf(camera.position.y, CameraRig.FREE_MIN_AGL, GarageRig.MAX_POS.y)
 	camera.look_at(aim, Vector3.UP)
 	# 前向体积散射需要对称透视；用转动光轴而非离轴视锥给面板让位。
 	# 迭代投影包围盒，兼顾长车斜视下前后端透视缩短的差异。
@@ -250,59 +291,89 @@ func _frame() -> void:
 	var left := _inset.x / size.x
 	var bottom := _inset.y / size.y
 	var half_height := 0.0
+	var fit_height := 0.0
 	for step in 5:
 		var inv := camera.transform.affine_inverse()
 		var projected := Rect2()
 		for i in 8:
-			var point := inv * bounds.get_endpoint(i)
+			var point := inv * _orbit_box.get_endpoint(i)
 			var uv := Vector2(point.x, point.y) / maxf(-point.z, 0.1)
 			projected = Rect2(uv, Vector2.ZERO) if i == 0 else projected.expand(uv)
 		# 取景留白别留太多：宽屏下竖直项会把焦距推到 80° 以上，广角一大，车就显得又矮又偏。
 		half_height = maxf(projected.size.x / (aspect * (1.0 - left) * 0.81),
 				projected.size.y / ((1.0 - bottom) * 0.63)) * 0.5 / zoom
-		if step < 4:
+		if step == 4:
+			# 侧视受相邻工位限距时，66° 有时会切掉车头。计算刚好容纳整车的最小视锥。
+			var min_x := maxf(1.0 - 2.0 * (left + 0.012), 0.1)
+			var min_y := maxf(1.0 - 2.0 * bottom - 0.15, 0.1)
+			fit_height = maxf(maxf(-projected.position.x / min_x, projected.end.x / 0.976) / aspect,
+					maxf(-projected.position.y / min_y, projected.end.y / 0.976))
+		else:
 			var error := projected.get_center() - Vector2(left * aspect, bottom - 0.057) * half_height
 			var max_x := maxf(absf(projected.position.x), absf(projected.end.x))
 			camera.rotate_y(-error.x / (1.0 + max_x * max_x * 0.65))
 			camera.rotate_object_local(Vector3.RIGHT, atan(error.y) * 0.84)
-	# 宽屏下焦距别超过 66°：再宽就是鱼眼，车会看成斜躺的；方屏（1:1 视口）塞不下长车，按比例放宽。
-	var max_fov := clampf(66.0 + (1.78 - aspect) * 120.0, 66.0, 146.0)
-	camera.set_perspective(clampf(rad_to_deg(2.0 * atan(half_height)), 6.0, max_fov), camera.near, camera.far)
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 保留原来的宽屏焦距；只有车体会被裁掉才放宽，滚轮拉近时按相同比例缩放。
+	var normal_fov := clampf(66.0 + (1.78 - aspect) * 120.0, 66.0, 146.0)
+	var height := maxf(minf(half_height, tan(deg_to_rad(normal_fov * 0.5))), fit_height / zoom)
+	camera.set_perspective(clampf(rad_to_deg(2.0 * atan(height)), 6.0, 146.0), camera.near, camera.far)
+	_redraw()
 
+
+## TextureRect 用逻辑坐标，SubViewport 射线用实际像素（含 DPI 缩放）。
+func _pixel(pos: Vector2) -> Vector2:
+	return pos * Vector2(viewport.size) / size
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-		if event.relative.length() > 3.0:
-			_moved = true
+	if event is InputEventMouseMotion:
+		if not _pressed:
+			var pixel := _pixel(event.position)
+			var hit := hall.pick_crane(camera, pixel, rig.solids) >= 0 or (free_view and rig.pick_car(pixel, true) >= 0)
+			mouse_default_cursor_shape = CURSOR_POINTING_HAND if hit else CURSOR_DRAG
+			return
+		var threshold := CameraRig.FREE_DRAG_THRESHOLD if free_view else CameraRig.HOLD_MOVE_CANCEL_PX
+		_moved = _moved or event.position.distance_to(_press_pos) > threshold
+		if not _moved:
+			return
 		if free_view:
-			yaw = wrapf(yaw + event.relative.x * 0.0065, -PI, PI)
-			pitch = clampf(pitch - event.relative.y * 0.0065, -0.85, 0.85)
+			rig.free_drag(event.relative)
 		else:
-			yaw = wrapf(yaw + event.relative.x * TAU / size.x, -PI, PI)
+			yaw += event.relative.x * TAU / size.x
+			if absf(_orbit_box.get_center().x) < Hall.SPACING * 0.5:
+				yaw = wrapf(yaw, -PI, PI)
 			pitch = clampf(pitch + event.relative.y * 1.2 / size.y, -0.05, 0.37)
 	elif event is InputEventMouseButton:
-		if not event.pressed:
-			if event.button_index == MOUSE_BUTTON_LEFT and not _moved:
-				_register_click(event.position)
-			_moved = false
-			accept_event()
-			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_moved = false
+			var pixel := _pixel(event.position)
+			if event.pressed:
+				var focus := get_viewport().gui_get_focus_owner()
+				if focus != null:
+					focus.release_focus()
+				_pressed = true
+				_press_pos = event.position
+				_moved = false
+				var hit := rig.pick_car(pixel, free_view)
+				_blank_press = hit < 0
+				if hit >= 0:
+					_click_count = 0
+					if free_view and hall.pick_crane(camera, pixel, rig.solids) < 0:
+						_focus_car(hit)
+			else:
+				if _pressed and not _moved and not event.canceled:
+					_register_click(pixel)
+				_pressed = false
 			accept_event()
 			return
-		if event.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if not event.pressed or event.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			return
 		var steps := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 		if free_view:
-			# 与线路自由视角一致：滚轮改焦距，不是前后移动。
-			free_fov = clampf(free_fov * pow(0.90, steps * event.factor), 28.0, 75.0)
+			rig.free_zoom(steps)
 		else:
 			zoom = clampf(zoom * pow(1.13, steps * event.factor), 0.80, 2.8)
 	elif event is InputEventMagnifyGesture:
 		if free_view:
-			free_fov = clampf(free_fov / maxf(event.factor, 0.01), 28.0, 75.0)
+			rig.free_zoom(log(maxf(event.factor, 0.01)) / 0.2556)
 		else:
 			zoom = clampf(zoom * event.factor, 0.80, 2.8)
 	else:

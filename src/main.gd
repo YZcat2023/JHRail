@@ -164,8 +164,6 @@ var _cam_press_on_blank := false
 var _blank_release_pending := false
 var _blank_click_count := 0
 var _blank_click_last_ms := 0
-const BLANK_CLICKS_FOR_FREE := 4
-const BLANK_CLICK_INTERVAL_MS := 800
 
 func _ready() -> void:
 	_parse_args()
@@ -1411,12 +1409,12 @@ func _exit_free_to_orbit() -> void:
 ## 环绕视角下空白处有效敲击计数：连续 4 下（间隔不超过 0.8s）进入自由视角。
 func _register_blank_click() -> void:
 	var now := Time.get_ticks_msec()
-	if _blank_click_count <= 0 or now - _blank_click_last_ms > BLANK_CLICK_INTERVAL_MS:
+	if _blank_click_count <= 0 or now - _blank_click_last_ms > CameraRig.BLANK_CLICK_INTERVAL_MS:
 		_blank_click_count = 1
 	else:
 		_blank_click_count += 1
 	_blank_click_last_ms = now
-	if _blank_click_count >= BLANK_CLICKS_FOR_FREE:
+	if _blank_click_count >= CameraRig.BLANK_CLICKS_FOR_FREE:
 		_blank_click_count = 0
 		_enter_free_view()
 
@@ -1714,13 +1712,7 @@ func _handle_continuous_input(dt: float) -> void:
 	if hud != null:
 		hud.apply_touch_driving(dt, train_sim)
 	if cam_rig != null and cam_rig.mode == CameraRig.Mode.FREE and not _capture_running:
-		var move_axis := 0.0
-		if Input.is_key_pressed(KEY_UP):
-			move_axis += 1.0
-		if Input.is_key_pressed(KEY_DOWN):
-			move_axis -= 1.0
-		if absf(move_axis) > 0.001:
-			cam_rig.free_move_height(move_axis * 10.0 * dt)
+		cam_rig.free_height_input(dt)
 	if key_bindings.is_pressed("throttle_up"):
 		train_sim.throttle = clampf(train_sim.throttle + dt * 0.55, 0.0, 1.0)
 	if key_bindings.is_pressed("throttle_down"):
@@ -2264,7 +2256,7 @@ func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
 		_clear_coupler_hover()
 	elif cam_rig.mode == CameraRig.Mode.FREE:
 		if _cam_pointer_down:
-			if not _cam_drag_moved and mm.position.distance_to(_cam_press_pos) > 2.0:
+			if not _cam_drag_moved and mm.position.distance_to(_cam_press_pos) > CameraRig.FREE_DRAG_THRESHOLD:
 				_cam_drag_moved = true
 			if _cam_drag_moved:
 				cam_rig.free_drag(mm.relative)

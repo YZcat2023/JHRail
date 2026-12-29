@@ -26,6 +26,15 @@ var _specs := HBoxContainer.new()
 var _caption: Label
 var _notice: Label
 var _hint: Label
+var _clock: JHRailHomeWidgets.GlassButton
+var banner_path := "user://garage_banners.cfg"
+const BANNER_EXAMPLE := "人民至上  生命至上  安全第一    敬畏规章  执行标准  夯实基础"
+var _banners := ConfigFile.new()
+var _editor := ColorRect.new()
+var _banner_input := LineEdit.new()
+var _banner_status: Label
+var _editing := -1
+var _read_error := OK
 
 func setup(home, catalog: Array[VehicleSpec]) -> void:
 	_home = home
@@ -38,10 +47,16 @@ func setup(home, catalog: Array[VehicleSpec]) -> void:
 	name = "VehicleGallery"
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(view)
-	view.setup(catalog)
 	_build_sidebar()
 	_build_controls()
 	_build_details()
+	_build_banner_editor()
+	view.mode_changed.connect(_update_hint)
+	view.clock_changed.connect(func(value: String): _clock.set_label_text(value))
+	view.crane_clicked.connect(_edit_banner)
+	view.parked_selected.connect(_select)
+	view.setup(catalog)
+	_read_banners()
 	resized.connect(_layout)
 	_layout()
 	_filter()
@@ -148,6 +163,10 @@ func _build_controls() -> void:
 	bar.offset_top = GAP
 	bar.add_theme_constant_override("separation", 10)
 	add_child(bar)
+	_clock = _button("", 170, 48, view.toggle_time)
+	_clock.name = "GarageClock"
+	_clock.tooltip_text = "G  切换正常时间 / 1200 倍快进"
+	bar.add_child(_clock)
 	_toggle = _button("收起面板", 116, 48, _toggle_panel)
 	_toggle.name = "TogglePanel"
 	bar.add_child(_toggle)
@@ -160,9 +179,132 @@ func _build_controls() -> void:
 	_notice = _text("", 18, INK, true)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_notice)
-	_hint = _text("拖动环绕  /  滚轮缩放  /  连点 4 下自由视角", 13)
+	_hint = _text("", 13)
+	_update_hint()
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_hint)
+
+func _update_hint() -> void:
+	var movement := "拖动环绕  /  滚轮缩放  /  空白处连点 4 下进入自由视角"
+	if view.free_view:
+		movement = "拖动环顾  /  滚轮缩放  /  ↑ ↓ 升降  /  点地面移动  /  点车或 Esc 返回环绕"
+	_hint.text = movement + "  /  G 快进  /  点黄色横梁编辑横幅"
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_ESCAPE:
+		if _editor.visible:
+			_close_editor()
+		elif view.free_view:
+			view.exit_free()
+		else:
+			return
+	elif event.keycode == KEY_G and not _editor.visible and not search.has_focus() and not event.is_command_or_control_pressed():
+		view.toggle_time()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+func _read_banners() -> void:
+	_banners.clear()
+	_read_error = OK
+	if not FileAccess.file_exists(banner_path):
+		return
+	_read_error = _banners.load(banner_path)
+	if _read_error != OK:
+		return
+	for i in Garage.Hall.CRANE_Z.size():
+		view.hall.set_banner(i, _saved_banner(i), _home.fonts.bold)
+
+func _saved_banner(index: int) -> String:
+	return str(_banners.get_value("cranes", str(index), ""))
+
+func _build_banner_editor() -> void:
+	_editor.name = "BannerEditor"
+	_editor.color = Color("07111fa8")
+	_editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_editor.hide()
+	add_child(_editor)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_editor.add_child(center)
+	var panel = _home._make_card(_home.LOOK_PANEL, 30, 26)
+	center.add_child(panel)
+	var column := VBoxContainer.new()
+	column.custom_minimum_size.x = 660
+	column.add_theme_constant_override("separation", 18)
+	panel.add_child(column)
+	column.add_child(_text("横幅", 23, INK, true))
+	_banner_input.name = "BannerText"
+	_banner_input.max_length = 48
+	_banner_input.clear_button_enabled = true
+	_banner_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_input.custom_minimum_size.y = 68
+	_banner_input.add_theme_font_override("font", _home.fonts.bold)
+	_banner_input.add_theme_font_size_override("font_size", 20)
+	_banner_input.add_theme_color_override("font_color", Color("fff5db"))
+	_banner_input.add_theme_color_override("caret_color", Color.WHITE)
+	_banner_input.placeholder_text = "输入横幅文字"
+	var fabric := StyleBoxFlat.new()
+	fabric.bg_color = Color("ad1627")
+	fabric.set_corner_radius_all(6)
+	fabric.content_margin_left = 14
+	fabric.content_margin_right = 14
+	_banner_input.add_theme_stylebox_override("normal", fabric)
+	_banner_input.text_submitted.connect(func(_value: String): _save_banner())
+	column.add_child(_banner_input)
+	_banner_status = _text("", 14, SOFT)
+	_banner_status.hide()
+	column.add_child(_banner_status)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 12)
+	column.add_child(actions)
+	actions.add_child(_button("清空文字", 122, 46, _banner_input.clear))
+	actions.add_spacer(false)
+	actions.add_child(_button("取消", 104, 46, _close_editor))
+	var save := _button("保存横幅", 132, 46, _save_banner)
+	save.name = "SaveBanner"
+	_highlight(save, true)
+	actions.add_child(save)
+
+func _edit_banner(index: int) -> void:
+	_editing = index
+	view.input_blocked = true
+	view.rig.free_glide_active = false
+	_banner_status.hide()
+	_banner_input.text = _saved_banner(index)
+	if _banner_input.text.is_empty():
+		_banner_input.text = BANNER_EXAMPLE
+	_editor.show()
+	_banner_input.grab_focus()
+	_banner_input.select_all()
+
+func _close_editor() -> void:
+	_banner_input.release_focus()
+	_editor.hide()
+	view.input_blocked = false
+	_editing = -1
+
+func _save_banner() -> void:
+	if _editing < 0:
+		return
+	if _read_error != OK:
+		_banner_status.show()
+		_banner_status.text = "无法读取横幅配置，未覆盖原文件。"
+		return
+	var message := _banner_input.text.strip_edges()
+	var old := _saved_banner(_editing)
+	_banners.set_value("cranes", str(_editing), message)
+	var error := _banners.save(banner_path)
+	if error != OK:
+		_banners.set_value("cranes", str(_editing), old)
+		_banner_status.show()
+		_banner_status.text = "横幅未保存：" + error_string(error)
+		return
+	view.hall.set_banner(_editing, message, _home.fonts.bold)
+	view._redraw()
+	_close_editor()
 
 func _build_details() -> void:
 	details = _home._make_card(_home.LOOK_PANEL, 24, 16)

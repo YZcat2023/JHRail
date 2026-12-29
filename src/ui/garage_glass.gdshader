@@ -1,7 +1,8 @@
 shader_type spatial;
 #include "res://src/ui/garage_noise.gdshaderinc"
 
-uniform bool day = true;
+uniform float daylight = 1.0;
+uniform vec3 sunlight : source_color = vec3(1.0);
 varying vec3 pos;
 varying vec2 coord;
 
@@ -19,5 +20,6 @@ void fragment() {
 	NORMAL_MAP = vec3(0.5 + 0.20 * rib, 0.5 + (dust - 0.5) * 0.10, 1.0);
 	ROUGHNESS = 0.22 + dust * 0.21;
 	ALBEDO = vec3(0.036, 0.064, 0.079) * frosted;
-	EMISSION = (day ? vec3(1.02, 1.27, 1.36) * (0.64 + pos.y * 0.055) : vec3(0.005, 0.015, 0.035)) * frosted;
+	vec3 lit = sunlight * vec3(1.02, 1.27, 1.36) * (0.64 + pos.y * 0.055);
+	EMISSION = mix(vec3(0.005, 0.015, 0.035), lit, daylight) * frosted;
 }

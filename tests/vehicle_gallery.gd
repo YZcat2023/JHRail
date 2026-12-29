@@ -34,7 +34,168 @@ func type_query(text: String) -> void:
 		event.unicode = c.unicode_at(0)
 		root.push_input(event, true)
 
+func tap(pos: Vector2) -> void:
+	mouse(pos, MOUSE_BUTTON_LEFT, true)
+	mouse(pos, MOUSE_BUTTON_LEFT, false)
+
+func key(code: Key, echo := false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	event.echo = echo
+	root.push_input(event, true)
+	event.pressed = false
+	root.push_input(event, true)
+
+func _test_time(page) -> void:
+	var v = page.view
+	var hall = v.hall
+	var lamp: SpotLight3D = hall._lamps.get_child(0)
+	for hour in [0, 5, 7, 12, 17, 19, 23]:
+		hall.set_hour(hour)
+		var day: bool = hour >= 7 and hour <= 17
+		check(hall._sun.visible == day and hall._lamps.visible != day and hall._bulbs.emission_enabled != day, "稳定昼夜光源 %02d" % hour)
+	var glass_found := false
+	for batch in hall.get_children():
+		if batch is MultiMeshInstance3D and batch.material_override == hall._skyglass:
+			glass_found = batch.multimesh.instance_count == 4 and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	check(glass_found, "四条天窗使用受控透光材质且不投影")
+	for h in [6.0, 18.0]:
+		hall.set_hour(h)
+		check(hall._sun.visible and hall._lamps.visible and is_equal_approx(lamp.light_energy, 3.0), "晨昏灯光渐变 %s" % h)
+		check(is_equal_approx(hall._skyglass.get_shader_parameter("glow_energy"), 0.26) and is_equal_approx(hall._windows.get_shader_parameter("daylight"), 0.5), "侧窗与天窗同步 %s" % h)
+		var color: Color = hall._env.background_color
+		hall.set_hour(h + 0.001)
+		check(absf(lamp.light_energy - 3.0) < 0.005 and absf(color.r - hall._env.background_color.r) < 0.005, "跨整点无跳变 %s" % h)
+	hall.set_hour(6.0)
+	var dawn: Color = hall._sun.light_color
+	hall.set_hour(18.0)
+	check(dawn.g > hall._sun.light_color.g, "黎明与黄昏的光色有区别")
+	v._sync_lighting()
+	var local := Time.get_time_dict_from_system()
+	check(absf(wrapf(hall._hour * 3600.0 - local.hour * 3600 - local.minute * 60 - local.second, -43200.0, 43200.0)) <= 1, "入库使用系统本地时分秒")
+	key(KEY_G)
+	key(KEY_G, true)
+	var before: float = v._seconds
+	v._process(1.0)
+	check(v.fast_time and is_equal_approx(v._seconds, fposmod(before + 1200, 86400)), "G 切换 1200 倍，忽略按键连发")
+	v._process(71.0)
+	check(is_equal_approx(v._seconds, before), "72 秒完成整昼夜，平滑跨日")
+	key(KEY_G)
+	v._process(1.0)
+	check(not v.fast_time and is_equal_approx(v._seconds, fposmod(before + 1, 86400)), "再按 G 在当前时刻恢复 1 倍")
+	page.search.grab_focus()
+	key(KEY_G)
+	check(not v.fast_time, "搜索输入不触发 G")
+	page.search.release_focus()
+
+func _test_motion(page) -> void:
+	var v = page.view
+	var rig: CameraRig = v.rig
+	var cam: Camera3D = v.camera
+	var logical: Vector2 = v.size / Vector2(v.viewport.size)
+	var body := cam.unproject_position(v.bounds.get_center()) * logical
+	for i in 4:
+		tap(body)
+	check(not v.free_view, "点车体不累计空白敲击")
+	var blank := Vector2(1480, v.size.y * 0.70)
+	var pose := cam.global_transform
+	for i in 4:
+		tap(blank)
+	check(v.free_view and pose.is_equal_approx(cam.global_transform), "空白四击进入并保留原始姿态和高度")
+	if not v.free_view:
+		return
+	var old_fov := cam.fov
+	mouse(blank, MOUSE_BUTTON_WHEEL_UP, true)
+	mouse(blank, MOUSE_BUTTON_WHEEL_UP, false)
+	check(is_equal_approx(cam.fov, clampf(old_fov * 0.9, 28, 75)), "与线路相同的滚轮步长")
+	var up := InputEventKey.new()
+	up.keycode = KEY_UP
+	up.pressed = true
+	Input.parse_input_event(up)
+	Input.flush_buffered_events()
+	v._process(0.2)
+	var release := up.duplicate() as InputEventKey
+	release.pressed = false
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	check(rig.free_pos.distance_to(pose.origin + Vector3.UP * 2.0) < 0.001, "上键按线路速度升高 2 米，水平位置不变")
+	var from := rig.free_pos
+	var ground := Vector2(1540, 688)
+	var ray := cam.project_ray_normal(ground / logical)
+	var floor_pos := from - ray * (from.y / ray.y)
+	tap(ground)
+	check(rig.free_glide_active and rig.free_pos == from, "点击地面并非瞬移，落点 %s" % ground)
+	rig.update(rig.free_glide_dur * 0.5)
+	check(rig.free_pos.distance_to(from.lerp(floor_pos + Vector3.UP * from.y, 0.5)) < 0.02, "按实际像素反投影，飞行中点正确")
+	rig.update(rig.free_glide_dur)
+	check(not rig.free_glide_active and rig.free_pos.distance_to(floor_pos + Vector3.UP * from.y) < 0.02, "落地后保持原高度")
+	var turn := InputEventMouseMotion.new()
+	turn.position = blank + Vector2(16, -15)
+	turn.relative = Vector2(16, -15)
+	turn.button_mask = MOUSE_BUTTON_MASK_LEFT
+	var heading := rig.free_yaw
+	mouse(blank, MOUSE_BUTTON_LEFT, true)
+	root.push_input(turn, true)
+	mouse(turn.position, MOUSE_BUTTON_LEFT, false)
+	check(is_equal_approx(rig.free_yaw, heading - 16 * 0.0045) and not rig.free_glide_active, "自由视角拖动不误触飞行")
+	key(KEY_ESCAPE)
+	check(not v.free_view and page.is_inside_tree(), "Esc 只退出自由视角，不退出车库")
+	for i in 4:
+		tap(blank)
+	tap(body)
+	check(not v.free_view and page.is_inside_tree(), "点准实心车体回到环绕")
+
+func _test_banners(page) -> void:
+	var view = page.view
+	# 测试只写临时文件，不碰实际用户的横幅。
+	var scratch := FileAccess.create_temp(FileAccess.READ_WRITE, "garage-banner", "cfg")
+	check(scratch != null, "独立的横幅测试文件")
+	if scratch == null:
+		return
+	page.banner_path = scratch.get_path_absolute()
+	page._read_banners()
+	view.reset_view()
+	var beam := Vector3(0.0, 9.16, 7.95)
+	var pixel: Vector2 = view.camera.unproject_position(beam)
+	var pos: Vector2 = pixel * view.size / Vector2(view.viewport.size)
+	tap(pos)
+	await process_frame
+	check(page._editing == 1 and page._editor.visible, "点击行车横梁打开文字编辑器 %s" % pos)
+	if not page._editor.visible:
+		return
+	key(KEY_G)
+	check(not view.fast_time, "横幅输入不触发快进")
+	check(not page._banner_status.visible, "编辑器不显示额外的说明行")
+	page._banner_input.text = "不应保存"
+	key(KEY_ESCAPE)
+	check(not page._editor.visible and page._saved_banner(1).is_empty(), "Esc 只取消横幅编辑")
+	tap(pos)
+	await process_frame
+	var message := "安全第一   Test G  2026"
+	page._banner_input.text = message
+	click(page.find_child("SaveBanner", true, false))
+	check(not page._editor.visible and view.hall._banners.has(1), "确认保存后生成实体横幅")
+	view.hall.set_banner(1, "", page._home.fonts.bold)
+	page._read_banners()
+	check(page._saved_banner(1) == message and view.hall._banners.has(1), "重新读取配置恢复原文字及横幅")
+	if view.hall._banners.has(1):
+		var group: Node3D = view.hall._banners[1]
+		check(group.get_child_count() == 2 and group.get_child(1).get_child(0).text == message, "双面横幅内容一致")
+	page._edit_banner(0)
+	page._banner_input.text = "另一条"
+	page._save_banner()
+	page._read_banners()
+	check(page._saved_banner(0) == "另一条" and page._saved_banner(1) == message, "不同横梁独立保存")
+	tap(pos)
+	check(page._banner_input.text == message, "点已有横幅读回保存字段")
+	page._banner_input.clear()
+	page._save_banner()
+	page._read_banners()
+	check(not view.hall._banners.has(1) and page._saved_banner(1).is_empty(), "清空并保存后移除横幅")
+
 func _run() -> void:
+	root.size = Vector2i(640, 360)
 	var home := JHRailHome.new()
 	root.add_child(home)
 	home.setup()
@@ -74,12 +235,10 @@ func _run() -> void:
 		var cars := view.hall.get_node(bay).get_children()
 		check(cars.size() <= 1, "每个邻位最多一辆")
 		sides.append(cars)
-	for hour in [5, 6, 12, 17, 18, 23]:
-		view.hall.set_hour(hour)
-		var day: bool = hour >= 6 and hour < 18
-		check(view.hall._sun.visible == day and view.hall._lamps.visible != day and view.hall._bulbs.emission_enabled != day, "昼夜切换 %02d" % hour)
-	view._sync_lighting()
-	check(view.hall._hour == Time.get_time_dict_from_system().hour, "使用系统本地时间")
+	_test_time(page)
+	_test_motion(page)
+	await _test_banners(page)
+	view.reset_view()
 	var broad := true
 	var aimed := true
 	for lamp: SpotLight3D in view.hall._lamps.get_children():
