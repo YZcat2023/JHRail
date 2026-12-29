@@ -1645,6 +1645,11 @@ func _process(delta: float) -> void:
 		_update_brush_pointer()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
 	var wind_dir := weather_model.wind_vector()
+	if field != _water_field_ref or current_route_doc != _water_doc_ref:
+		refresh_route_water()
+	for surface in _water_surfaces.values():
+		var mat: ShaderMaterial = surface.material_override
+		mat.set_shader_parameter("wind",wind_dir*wind01)
 	if grass != null:
 		grass.set_wind(wind01, wind_dir)
 	if farmland != null:
@@ -2871,7 +2876,10 @@ func _route_camera_active() -> bool:
 	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
 
 func _sync_vegetation_paint_mode() -> void:
-	var want: bool = _route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter"
+	var water := _route_camera_active() and route_editor.active_tab == "water"
+	var want: bool = water or (_route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter")
+	if vegetation_brush != null:
+		vegetation_brush.water_editor = route_editor if water else null
 	if want == _veg_mode_active:
 		return
 	_veg_mode_active = want
@@ -2880,6 +2888,7 @@ func _sync_vegetation_paint_mode() -> void:
 			_veg_mode_active = false
 			return
 		current_route_doc = route_editor.doc
+		vegetation_brush.water_editor = route_editor if water else null
 		vegetation_brush.doc = current_route_doc
 		vegetation_brush.set_active_on(true)
 		if cam_rig != null and cam_rig.cam != null:
@@ -3327,20 +3336,8 @@ func _run_editor_capture(kind: String) -> void:
 			route_editor._on_scenery_clear_search()
 		elif String(tab) == "water":
 			await _wait_frames(12)
-			route_editor.water_tool = "dig"
-			route_editor._handle_water_click(Vector2(-14.0, 8.0))
-			await _wait_frames(4)
-			route_editor.water_tool = "lake"
-			route_editor._handle_water_click(Vector2(-14.0, 8.0))
-			await _wait_frames(6)
-			route_editor._on_water_tool("river")
-			route_editor._handle_water_click(Vector2(-46.0, 32.0))
-			route_editor._handle_water_click(Vector2(42.0, -28.0))
-			await _wait_frames(4)
-			route_editor._on_water_flow_changed(route_editor.water_active_river_id, 4.6)
-			route_editor.water_wind = 0.68
-			route_editor._rebuild_panel()
-			await _wait_frames(60)
+			route_editor.water_tool = "river"
+			route_editor.finish_water_path([[-14,8,field.height_at(-14,8)],[0,8,field.height_at(0,8)]])
 			await _save_capture_png("editor_route_water")
 			continue
 		elif String(tab) == "ground":
@@ -3726,3 +3723,87 @@ func voice_snapshot() -> Dictionary:
 		"transmitting": _ptt_held,
 		"online": voice_link.is_online(),
 	}
+
+var _water_field_ref: TerrainField
+var _water_doc_ref: JHRailRouteDoc
+var _water_surfaces := {}
+const ROUTE_WATER_SHADER := preload("res://src/water/route_surface.gdshader")
+
+func update_water_params(index: int, body: Dictionary) -> void:
+	if not _water_surfaces.has(index):
+		return
+	var surface: MeshInstance3D = _water_surfaces[index]
+	surface.position.y = float(body.level)
+	var mat: ShaderMaterial = surface.material_override
+	mat.set_shader_parameter("mud",float(body.mud))
+	mat.set_shader_parameter("speed",float(body.speed))
+
+func refresh_route_water() -> void:
+	_water_field_ref = field
+	_water_doc_ref = current_route_doc
+	for surface in _water_surfaces.values():
+		surface.queue_free()
+	_water_surfaces.clear()
+	if field == null:
+		return
+	var offsets := {}
+	var strokes: Array = current_route_doc.water.get("strokes",[]) if current_route_doc != null else []
+	if strokes.is_empty() and field.water_offsets.is_empty():
+		return
+	for i in strokes.size():
+		var body: Dictionary = strokes[i]
+		var radius := float(body.radius)
+		var weights := {}
+		var directions := {}
+		var path: Array = body.path
+		for j in path.size():
+			var p := Vector2(path[j][0],path[j][1])
+			var q: Array = path[maxi(0,j-1)]
+			var u: Array = path[mini(path.size()-1,j+1)]
+			var direction := Vector2(u[0]-q[0],u[1]-q[1]).normalized()
+			var extent := ceili(radius / TerrainField.CELL_SIZE)+1
+			var mid := Vector2i((p/TerrainField.CELL_SIZE).round())
+			for x in range(mid.x-extent,mid.x+extent+1):
+				for z in range(mid.y-extent,mid.y+extent+1):
+					var cell := Vector2i(x,z)
+					var pos := Vector2(cell)*TerrainField.CELL_SIZE
+					if maxf(absf(pos.x),absf(pos.y)) > TerrainField.HALF:
+						continue
+					var weight := 1.0-smoothstep(0.4,1.0,p.distance_to(pos)/radius)
+					if weight > float(weights.get(cell,0.0)):
+						weights[cell] = weight
+						directions[cell] = direction
+		var verts := PackedVector3Array()
+		var flow := PackedVector2Array()
+		for cell in weights:
+			var delta := float(body.depth)*float(weights[cell])
+			offsets[cell] = float(offsets.get(cell,0.0)) + (delta if body.kind=="raise" else -delta)
+			if body.kind not in ["lake","river"]:
+				continue
+			if not (weights.has(cell+Vector2i.ONE) and weights.has(cell+Vector2i.RIGHT) and weights.has(cell+Vector2i.DOWN)):
+				continue
+			for corner in [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.ONE,Vector2i.ZERO,Vector2i.ONE,Vector2i.DOWN]:
+				var pt := Vector2(cell+corner)*TerrainField.CELL_SIZE
+				verts.append(Vector3(pt.x,0,pt.y))
+				flow.append(directions[cell+corner])
+		if verts.is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_TEX_UV] = flow
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		var surface := MeshInstance3D.new()
+		surface.mesh = mesh
+		var mat := ShaderMaterial.new()
+		mat.shader = ROUTE_WATER_SHADER
+		surface.material_override = mat
+		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(surface)
+		_water_surfaces[i] = surface
+		update_water_params(i,body)
+	if offsets != field.water_offsets:
+		field.set_water_offsets(offsets)
+		if terrain != null:
+			terrain.rebuild(field)

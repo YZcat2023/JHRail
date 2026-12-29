@@ -38,6 +38,8 @@ var ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
 var _fill: MeshInstance3D
 var _fill_mat: StandardMaterial3D
+var water_editor: JHRailRouteEditor
+var water_path: Array = []
 var _stamps := 0
 var _cells := {}
 var _path := {}
@@ -51,6 +53,7 @@ func _snapshot() -> Dictionary:
 	var state := {}
 	for key in ["trees", "grass", "keep_clear"]:
 		state[key] = doc.vegetation[key].duplicate(true)
+	state["water"] = doc.water.duplicate(true)
 	return state
 
 func _begin_stroke() -> void:
@@ -71,7 +74,10 @@ func restore(redo: bool) -> bool:
 	var source := _redo if redo else _undo
 	var target := _undo if redo else _redo
 	target.append(_snapshot())
-	doc.vegetation.merge(source.pop_back(), true)
+	var saved: Dictionary = source.pop_back()
+	doc.water = saved.water
+	saved.erase("water")
+	doc.vegetation.merge(saved, true)
 	return true
 
 func _include_disc(at: Vector3) -> void:
@@ -143,6 +149,8 @@ func set_active_on(on: bool) -> void:
 			_fill.visible = false
 
 func tool() -> Dictionary:
+	if water_editor != null:
+		return {"mode":"water", "radius":1.5 if water_editor.water_tool=="select" else water_editor.water_radius}
 	if doc == null:
 		return {}
 	return doc.vegetation_tool()
@@ -151,6 +159,8 @@ func radius() -> float:
 	return clampf(float(tool().get("radius", 10.0)), 1.5, 40.0)
 
 func _mode_color(mode: String) -> Color:
+	if mode == "water":
+		return Color(0.32,0.82,1.0,0.94)
 	match mode:
 		"tree_single":
 			return Color(1.0, 0.82, 0.42, 0.95)
@@ -262,6 +272,10 @@ func drag(screen_pos: Vector2) -> bool:
 func release() -> void:
 	if not stroke_active:
 		return
+	if not water_path.is_empty():
+		if water_editor != null:
+			water_editor.finish_water_path(water_path)
+		water_path.clear()
 	if not _cells.is_empty():
 		_paint_trees(Vector3.ZERO, false)
 	for at in _path.values():
@@ -284,6 +298,9 @@ func clear_hover() -> void:
 		_fill.visible = false
 
 func _apply_at(at: Vector3) -> void:
+	if water_editor != null:
+		water_path.append([at.x,at.z,field.height_at(at.x,at.z)])
+		return
 	var mode := String(tool().get("mode", "tree_brush"))
 	_stamps += 1
 	match mode:
@@ -493,7 +510,7 @@ var _zone_field: TerrainField
 func _process(_delta: float) -> void:
 	if not active or field == null or doc == null:
 		return
-	var areas: Array = doc.keep_clear_areas()
+	var areas: Array = doc.keep_clear_areas() if water_editor == null else []
 	var signature := hash(areas)
 	if signature == _zone_hash and field == _zone_field:
 		return

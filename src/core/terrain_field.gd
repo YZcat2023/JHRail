@@ -410,6 +410,12 @@ func _corridor_height(hn: float, x: float, z: float) -> float:
 	return base_h
 
 ## 轨道走廊 + 建筑地基约束后的最终地表高度。
+var water_offsets := {}
+
+func set_water_offsets(offsets: Dictionary) -> void:
+	water_offsets = offsets
+	version += 1
+
 func height_at(x: float, z: float) -> float:
 	var h := _corridor_height(natural_height_at(x, z), x, z)
 	for pad in _pad_grid.get(Vector2i(floori(x / PAD_GRID), floori(z / PAD_GRID)), []):
@@ -426,6 +432,12 @@ func height_at(x: float, z: float) -> float:
 		h = _apply_road_carves(h, x, z)
 	if not _road_beds.is_empty():
 		h = _grade_bed(h, Vector2(x, z))
+	if not water_offsets.is_empty():
+		var uv := Vector2(x,z) / CELL_SIZE
+		var cell := Vector2i(uv.floor())
+		var frac := uv - uv.floor()
+		h += lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
+			lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
 	return h
 
 # 冻结中心线剖面；按空间格登记，避免地形每个顶点扫描全路网。

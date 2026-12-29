@@ -408,26 +408,12 @@ func _test_route_editor_ui() -> void:
 	# 水系三维预览真实交互
 	ed._on_tab_pressed("water")
 	await process_frame
-	ok(ed.water_system != null and ed.water_field != null and ed.water_view != null, "水系书签创建真实 WaterField / WaterSystem 三维预览")
-	ed.water_tool = "dig"
-	ed.water_radius = 18.0
-	ed.water_depth = 2.6
-	ed._handle_water_click(Vector2(-14.0, 8.0))
-	ok(int(ed.doc.water.get("dig", []).size()) == 1, "水系挖坑工具把挖掘记录写入文档")
-	ed.water_tool = "lake"
-	ed._handle_water_click(Vector2(-14.0, 8.0))
-	ok(ed.water_system.lakes.size() == 1, "添加湖泊工具生成湖泊水体")
-	ed._on_water_tool("river")
-	ed._handle_water_click(Vector2(-46.0, 32.0))
-	ed._handle_water_click(Vector2(42.0, -28.0))
-	var act_river: WaterRiver = ed.water_system.find_river(ed.water_active_river_id)
-	ok(act_river != null and act_river.is_flow_unlocked(), "河流起点→终点工具生成河道并解锁流速")
-	if act_river != null and act_river.is_flow_unlocked():
-		ed._on_water_flow_changed(act_river.id, 4.0)
-		ed._on_water_flow_changed(act_river.id, 4.0)
-		await process_frame
-		ed.water_system.update(0.05, 0.5, 62.0)
-		ok(approx(float(ed.water_system.get_metrics(act_river.id).get("flow_speed_mps", 0.0)), 4.0, 0.1), "流速滑杆写入水系并反映在实时指标")
+	ed.water_tool = "river"
+	ed.finish_water_path([[-14.0,8.0,1.0],[0.0,8.0,1.0]])
+	ok(ed.doc.water.strokes.back().path.size()==2, "连续笔画对应一个河流水体")
+	ed.water_tool = "select"
+	ed.finish_water_path([[-14.0,8.0,1.0]])
+	ok(ed.water_selected==ed.doc.water.strokes.size()-1,"拾取画出的河流")
 	# 随机城市：在画布上拖矩形划定区域 → 只在框内生成；风格 / 重掷 / 删除
 	ed._on_tab_pressed("city")
 	await process_frame

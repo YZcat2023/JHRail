@@ -529,7 +529,7 @@ class Choice extends Button:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		for state in ["normal","hover","pressed","disabled","focus"]:
 			var hot: bool = state in ["hover","focus","pressed"]
-			var box := JHRailEditorKit.flat_style(Color(0.24,0.29,0.33,0.87) if hot else Color(0.15,0.18,0.2,0.8), Color(0.72,0.86,0.95,0.52 if hot else 0.18), 10,10,5)
+			var box := JHRailEditorKit.flat_style(Color(1,1,1,0.13) if hot else Color(1,1,1,0.065), Color(0.72,0.86,0.95,0.52 if hot else 0.18), 10,10,5)
 			box.content_margin_right = 30
 			add_theme_stylebox_override(state,box)
 		add_theme_color_override("font_color",Color("#edf3fa"))
@@ -592,12 +592,9 @@ class Choice extends Button:
 		shade.pressed.connect(_close)
 		overlay.add_child(shade)
 		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		var panel := PanelContainer.new()
-		var box := JHRailEditorKit.flat_style(Color("#20272efc"),Color(0.8,0.9,1,0.24),12,6,6)
-		box.shadow_color = Color(0,0,0,0.32)
-		box.shadow_size = 7
-		panel.add_theme_stylebox_override("panel",box)
-		overlay.add_child(panel)
+		var look := JHRailEditorKit.LOOK_PANEL.duplicate()
+		look["radius"] = 14.0
+		var panel := JHRailEditorKit.make_glass_panel(overlay,look,7,7)
 		var rect := get_global_rect()
 		var screen := get_viewport_rect().size
 		var below := screen.y-rect.end.y-12
@@ -621,9 +618,9 @@ class Choice extends Button:
 			row.add_theme_font_override("font",get_theme_font("font"))
 			row.add_theme_font_size_override("font_size",get_theme_font_size("font_size"))
 			row.add_theme_color_override("font_color",Color("#eef6ff"))
-			row.add_theme_stylebox_override("normal",JHRailEditorKit.flat_style(Color("#485e70") if i==selected else Color.TRANSPARENT,Color.TRANSPARENT,8,10,4))
+			row.add_theme_stylebox_override("normal",JHRailEditorKit.flat_style(Color(0.83,0.91,1,0.24) if i==selected else Color.TRANSPARENT,Color.TRANSPARENT,8,10,4))
 			for state in ["hover","pressed","focus"]:
-				row.add_theme_stylebox_override(state,JHRailEditorKit.flat_style(Color("#435564"),Color("#93b2c9"),8,10,4))
+				row.add_theme_stylebox_override(state,JHRailEditorKit.flat_style(Color(0.85,0.92,1,0.17),Color(0.85,0.92,1,0.42),8,10,4))
 			row.pressed.connect(_choose.bind(i))
 			rows.add_child(row)
 			if i == selected:

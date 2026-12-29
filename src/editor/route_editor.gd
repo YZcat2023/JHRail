@@ -22,7 +22,7 @@ const TAB_SUBTITLES := {
 	"scenery": "按名称、别名或标签检索景物，设置每类景物的布置权重。",
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "自动闭塞分区数量与首架信号机偏移。",
-	"water": "挖坑 / 抬升 / 湖泊 / 河流起点终点；水位、浑浊度、流速与风浪实时联动。",
+	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
 	"city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -87,28 +87,10 @@ var selected_city := -1
 var _train_preview_dirty := false
 var _train_preview_last := 0
 
-# --- 水系三维预览（常驻，跨面板重建复用） ---
-var water_view: SubViewportContainer
-var water_sub: SubViewport
-var water_world_env: WorldEnvironment
-var water_sun: DirectionalLight3D
-var water_cam: Camera3D
-var water_terrain_mi: MeshInstance3D
-var water_field: WaterField
-var water_system: WaterSystem
-var water_terrain_dirty := false
-var water_tool := "dig"
+var water_tool := "lake"
 var water_radius := 18.0
 var water_depth := 2.6
-var water_wind := 0.35
-var water_selected_id: StringName = &""
-var water_active_river_id: StringName = &""
-var water_status := ""
-var water_world_hint := "在画布上点击：先挖坑，再添加湖泊；或添加湖泊后再挖深。河流需依次点击起点与终点。"
-var water_metrics_labels: Dictionary = {}
-var _metrics_accum := 0.0
-var _water_tool_buttons: Dictionary = {}
-var _water_body_rows: Dictionary = {}
+var water_selected := -1
 
 func setup(p_main) -> void:
 	main_ref = p_main
@@ -134,17 +116,14 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	set_process(true)
 	_update_tabs()
 	_rebuild_panel()
-	_apply_water_visibility()
-	if active_tab == "water":
-		_ensure_water_preview()
-		call_deferred("_resize_water_sub")
 
 func close_editor() -> void:
 	_close_tree_picker()
 	if not open_state:
 		return
-	_sync_water_to_doc()
 	if doc != null:
+		if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
+			main_ref._finish_brush_stroke()
 		doc.save_to_disk()
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)
@@ -323,20 +302,18 @@ func _update_tabs() -> void:
 		tb.set_active(String(tid) == active_tab)
 
 func _on_tab_pressed(tab_id: String) -> void:
+	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
+		main_ref._finish_brush_stroke()
 	if active_tab == tab_id and panel_content != null:
 		return
 	active_tab = tab_id
 	_update_tabs()
 	_rebuild_panel()
-	if active_tab == "water":
-		_ensure_water_preview()
-		call_deferred("_resize_water_sub")
 
 func _on_save_pressed() -> void:
 	if _coordinate_error:
 		_set_status("经纬度未成对或超出范围，请修正或同时留空。")
 		return
-	_sync_water_to_doc()
 	var path := doc.save_to_disk()
 	if main_ref != null and main_ref.has_method("apply_editor_route"):
 		main_ref.apply_editor_route(doc, true)
@@ -390,6 +367,10 @@ func _restore_stroke(redo: bool) -> void:
 	var brush: VegetationBrush = main_ref.vegetation_brush
 	if brush != null and brush.doc == doc and brush.restore(redo):
 		main_ref._apply_vegetation_doc(doc, false)
+		main_ref.refresh_route_water()
+		water_selected = -1
+		if active_tab == "water":
+			_rebuild_panel()
 		_refresh_vegetation_stats()
 		_set_status("已重做一笔" if redo else "已撤销一笔")
 
@@ -428,25 +409,12 @@ func _process(delta: float) -> void:
 			_city_dirty = false
 			_city_last_ms = now_ms
 			_preview_city()
-	if active_tab == "water" and water_system != null and water_field != null:
-		if water_cam != null:
-			water_system.camera_world_pos = water_cam.global_position
-		water_system.update(delta, water_wind, 62.0)
-		_metrics_accum += delta
-		if _metrics_accum >= 0.12:
-			_metrics_accum = 0.0
-			_refresh_water_metrics_labels()
-
-func _detach_water_view() -> void:
-	if water_view != null and is_instance_valid(water_view) and water_view.get_parent() != null:
-		water_view.get_parent().remove_child(water_view)
 
 func _rebuild_panel() -> void:
 	_close_tree_picker()
 	_coordinate_error = false
 	if doc == null:
 		return
-	_detach_water_view()
 	for c in panel_content.get_children():
 		panel_content.remove_child(c)
 		c.queue_free()
@@ -457,9 +425,6 @@ func _rebuild_panel() -> void:
 	point_label = null
 	_scenery_results_host = null
 	_scenery_search_edit = null
-	water_metrics_labels.clear()
-	_water_tool_buttons.clear()
-	_water_body_rows.clear()
 	var tname := ""
 	for td in TABS:
 		if String(td["id"]) == active_tab:
@@ -1357,404 +1322,76 @@ func _apply_signal_layout() -> void:
 
 # ---------------------------------------------------------------- 6. 水系
 func _build_water_panel(parent: VBoxContainer) -> void:
-	_ensure_water_preview()
-	var stack := JHRailEditorKit.make_vbox(parent, 12)
-	var left := JHRailEditorKit.make_vbox(stack, 8)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var toolbar := HFlowContainer.new()
-	toolbar.add_theme_constant_override("h_separation", 6)
-	toolbar.add_theme_constant_override("v_separation", 6)
-	left.add_child(toolbar)
-	for tool in [["dig", "挖坑"], ["raise", "抬升"], ["lake", "添加湖泊"], ["river", "河流起点→终点"]]:
-		var tid := String(tool[0])
-		var pb := _make_pill(toolbar, String(tool[1]), water_tool == tid, func(): _on_water_tool(tid))
-		_water_tool_buttons[tid] = pb
-	left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	left.add_child(water_view)
-	water_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	water_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_add_slider(left, "工具半径", 8, 34, 1, water_radius, "%.0f m", func(v: float): water_radius = v)
-	_add_slider(left, "深度/抬升量", 0.5, 4.0, 0.1, water_depth, "%.1f m", func(v: float): water_depth = v)
-	var hint := "状态：%s" % (water_status if water_status != "" else water_world_hint)
-	left.add_child(JHRailEditorKit.make_label(fonts, hint, 12, JHRailEditorKit.COL_ACCENT, false, true))
-
-	var right := JHRailEditorKit.make_vbox(stack, 10)
-	var wind_sec := _make_section(right, "风场（实时驱动水面）", "风越大浪越高，水面波光越明显；风场与天气的风速同一量纲。")
-	_add_slider(wind_sec, "风速", 0.0, 100.0, 2.0, water_wind * 100.0, "%.0f%%", func(v: float): water_wind = clampf(v / 100.0, 0.0, 1.0))
-	var bodies_sec := _make_section(right, "水体列表", "湖泊为静水；河流由起点→终点生成河道后才解锁流速。")
-	if water_system == null or water_system.all_bodies().is_empty():
-		bodies_sec.add_child(JHRailEditorKit.make_label(fonts, "还没有水体。请先在左侧挖坑，再点击「添加湖泊」。", 12, JHRailEditorKit.COL_MUTED, false, true))
-	else:
-		for body in water_system.all_bodies():
-			var b: WaterBody = body
-			var bcard := JHRailEditorKit.make_card(bodies_sec, 12.0, 8.0)
-			var bv := JHRailEditorKit.make_vbox(bcard, 6)
-			var bh := JHRailEditorKit.make_hbox(bv, 8)
-			bh.add_child(JHRailEditorKit.make_label(fonts, "%s · %s" % [b.kind_label(), b.display_name], 14, JHRailEditorKit.COL_TEXT, true))
-			bh.add_child(JHRailEditorKit.make_spacer())
-			var sel_btn := _make_pill(bh, "已选中" if b.id == water_selected_id else "选中", b.id == water_selected_id, func(): _on_water_select(b.id))
-			sel_btn.custom_minimum_size = Vector2(72, 28)
-			var del_btn := _make_pill(bh, "删除", false, func(): _on_water_delete(b.id))
-			del_btn.custom_minimum_size = Vector2(60, 28)
-			_water_body_rows[b.id] = bcard
-			var lv_min := b.level_min_m
-			var lv_max := maxf(b.level_max_m, lv_min + 0.05)
-			var lv_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(lv_min, lv_max, 0.05, b.water_level_m)
-			var lv_l := JHRailEditorKit.make_label(fonts, "%.2f m" % b.water_level_m, 12, JHRailEditorKit.COL_TEXT, true, false, true)
-			_slider_row(bv, "水位", lv_sl, lv_l)
-			lv_sl.value_changed.connect(func(v: float):
-				lv_l.text = "%.2f m" % v
-				_on_water_level_changed(b.id, v)
+	var sec := _make_section(parent,"水系画刷","一笔形成一个水体，河流沿笔画方向流动。风浪跟随线路天气。")
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation",6)
+	flow.add_theme_constant_override("v_separation",6)
+	sec.add_child(flow)
+	for pair in [["lake","湖泊"],["river","河流"],["dig","挖坑"],["raise","抬升"],["select","选取"]]:
+		var key := String(pair[0])
+		_make_pill(flow,pair[1],water_tool==key,func():
+			water_tool = key
+			water_selected = -1
+			_rebuild_panel()
+		)
+	if water_tool != "select":
+		_add_slider(sec,"画刷半径",8,40,0.5,water_radius,"%.1f 米",func(v: float): water_radius = v)
+		_add_slider(sec,"抬升量" if water_tool=="raise" else "开挖深度",0.5,8,0.1,water_depth,"%.1f 米",func(v: float): water_depth = v)
+	var strokes: Array = doc.water.get("strokes",[])
+	if water_selected < 0 or water_selected >= strokes.size():
+		return
+	var body: Dictionary = strokes[water_selected]
+	var props := _make_section(parent, "当前笔画", "只修改选中的区域。")
+	if body.kind in ["lake","river"]:
+		var base := float(body.base)
+		_add_slider(props,"水位",base-float(body.depth)+0.1,base+2,0.05,body.level,"%.2f 米",func(v: float):
+			body.level = v
+			main_ref.update_water_params(water_selected,body)
+		)
+		_add_slider(props,"浑浊度",0,100,1,body.mud*100,"%.0f%%",func(v: float):
+			body.mud = v/100
+			main_ref.update_water_params(water_selected,body)
+		)
+		if body.kind == "river":
+			_add_slider(props,"流速",0,8,0.1,body.speed,"%.1f 米/秒",func(v: float):
+				body.speed = v
+				main_ref.update_water_params(water_selected,body)
 			)
-			var tb_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 1.0, 0.02, b.turbidity)
-			var tb_l := JHRailEditorKit.make_label(fonts, "%d%%" % int(round(b.turbidity * 100.0)), 12, JHRailEditorKit.COL_TEXT, true, false, true)
-			_slider_row(bv, "浑浊度", tb_sl, tb_l)
-			tb_sl.value_changed.connect(func(v: float):
-				tb_l.text = "%d%%" % int(round(v * 100.0))
-				_on_water_turbidity_changed(b.id, v)
-			)
-			if b is WaterRiver:
-				var rv := b as WaterRiver
-				var unlocked := rv.is_flow_unlocked()
-				var fl_sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 8.0, 0.1, rv.flow_speed_mps() if unlocked else 0.0)
-				fl_sl.set_enabled(unlocked)
-				var fl_l := JHRailEditorKit.make_label(fonts, "%.1f m/s" % rv.flow_speed_mps() if unlocked else "锁定", 12, JHRailEditorKit.COL_TEXT if unlocked else JHRailEditorKit.COL_FAINT, true, false, true)
-				_slider_row(bv, "流速", fl_sl, fl_l)
-				if unlocked:
-					fl_sl.value_changed.connect(func(v: float):
-						fl_l.text = "%.1f m/s" % v
-						_on_water_flow_changed(b.id, v)
-					)
-				var fh := rv.flow_unlock_hint()
-				if unlocked:
-					fh = "起点 (%.0f, %.0f) → 终点 (%.0f, %.0f) · 河长 %.0f m · 流速已解锁" % [rv.start_xz.x, rv.start_xz.y, rv.end_xz.x, rv.end_xz.y, rv.path_length]
-				else:
-					fh = "流速锁定：%s；请用「河流起点→终点」在画布依次点击起点和终点。" % fh
-				bv.add_child(JHRailEditorKit.make_label(fonts, fh, 11, JHRailEditorKit.COL_GOOD if unlocked else JHRailEditorKit.COL_WARN, false, true))
-	var msec := _make_section(right, "实时水面指标", "随风速、流速、水位与浑浊度实时刷新；流速会同时影响浪高与拍岸速度/幅度/频率。")
-	if water_selected_id == &"" or water_system == null or water_system.find_body(water_selected_id) == null:
-		msec.add_child(JHRailEditorKit.make_label(fonts, "选中一个水体查看指标。", 12, JHRailEditorKit.COL_MUTED))
-	else:
-		for item in [["wave", "浪高"], ["bank_speed", "拍岸速度"], ["bank_hz", "拍岸频率"], ["bank_amp", "拍岸幅度"], ["sparkle", "波光强度"], ["flow", "当前流速"]]:
-			var mh := JHRailEditorKit.make_hbox(msec, 8)
-			var cap := JHRailEditorKit.make_label(fonts, String(item[1]), 12, JHRailEditorKit.COL_MUTED)
-			cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			mh.add_child(cap)
-			var val := JHRailEditorKit.make_label(fonts, "—", 13, JHRailEditorKit.COL_TEXT, true, false, true)
-			mh.add_child(val)
-			water_metrics_labels[String(item[0])] = val
-		_refresh_water_metrics_labels()
-
-func _ensure_water_preview() -> void:
-	if water_view != null and is_instance_valid(water_view):
-		return
-	water_view = SubViewportContainer.new()
-	water_view.name = "WaterView"
-	water_view.custom_minimum_size = Vector2(0, 220)
-	water_view.stretch = true
-	water_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	water_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	water_view.mouse_filter = Control.MOUSE_FILTER_STOP
-	water_view.mouse_default_cursor_shape = Control.CURSOR_CROSS
-	water_view.gui_input.connect(_on_water_view_input)
-	water_view.resized.connect(_resize_water_sub)
-	water_sub = SubViewport.new()
-	water_sub.name = "WaterSubViewport"
-	water_sub.own_world_3d = true
-	water_sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	water_sub.msaa_3d = Viewport.MSAA_2X
-	water_sub.size = Vector2i(660, 430)
-	water_view.add_child(water_sub)
-
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.055, 0.085, 0.12, 1.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.70, 0.80, 0.92, 1.0)
-	env.ambient_light_energy = 0.42
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	water_world_env = WorldEnvironment.new()
-	water_world_env.environment = env
-	water_sub.add_child(water_world_env)
-	water_sun = DirectionalLight3D.new()
-	water_sun.light_color = Color(1.0, 0.92, 0.80)
-	water_sun.light_energy = 1.05
-	water_sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	water_sun.shadow_enabled = true
-	water_sub.add_child(water_sun)
-
-	water_cam = Camera3D.new()
-	water_cam.fov = 50.0
-	water_sub.add_child(water_cam)
-	water_cam.look_at_from_position(Vector3(0.0, 62.0, 92.0), Vector3(0.0, 0.0, -2.0), Vector3.UP)
-	water_cam.current = true
-
-	water_terrain_mi = MeshInstance3D.new()
-	water_terrain_mi.name = "WaterTerrain"
-	water_sub.add_child(water_terrain_mi)
-	water_field = WaterField.new()
-	water_field.build_default()
-	_load_water_doc_to_preview()
-	water_system = WaterSystem.new()
-	water_system.name = "WaterSystemPreview"
-	water_system.gust_enabled = true
-	water_sub.add_child(water_system)
-	water_system.setup(water_field)
-	_apply_water_doc_bodies()
-	_rebuild_water_terrain_mesh()
-	water_system.update(0.016, water_wind, 62.0)
-	water_system.set_weather_look(Vector3(-0.35, 0.55, 0.76).normalized(), Color(1.0, 0.90, 0.76), 0.95)
-
-func _load_water_doc_to_preview() -> void:
-	water_field.build_default()
-	var digs: Array = doc.water.get("dig", [])
-	for d in digs:
-		if d is Dictionary:
-			var dd: Dictionary = d
-			var c := Vector2(float(dd.get("x", 0.0)), float(dd.get("z", 0.0)))
-			water_field.dig_at(c, float(dd.get("r", 18.0)), float(dd.get("delta", -2.6)))
-
-func _apply_water_doc_bodies() -> void:
-	var bodies: Array = doc.water.get("bodies", [])
-	for raw in bodies:
-		if not (raw is Dictionary):
-			continue
-		var d: Dictionary = raw
-		var kind := String(d.get("kind", "lake"))
-		if kind == "lake":
-			var c: Array = d.get("center", [0.0, 0.0])
-			if c.size() < 2:
-				continue
-			var lake := water_system.create_lake_from_basin(Vector2(float(c[0]), float(c[1])), 0.68, clampf(float(d.get("basin_radius_m", 18.0)) * 1.2, 12.0, 34.0))
-			if lake != null:
-				lake.apply_dict(d)
-				water_system.set_water_level(lake.id, float(d.get("water_level_m", lake.water_level_m)))
-				water_system.set_turbidity(lake.id, float(d.get("turbidity", lake.turbidity)))
-		elif kind == "river":
-			var river := water_system.add_river(String(d.get("name", "")))
-			if river == null:
-				continue
-			river.apply_dict(d)
-			if bool(d.get("has_start", false)) and bool(d.get("has_end", false)):
-				var res := water_system.build_river_channel(river)
-				var d2: Dictionary = d
-				if bool(res.get("ok", false)):
-					water_system.set_turbidity(river.id, float(d2.get("turbidity", river.turbidity)))
-					water_system.set_water_level(river.id, float(d2.get("water_level_m", river.water_level_m)))
-					var fs := float(d2.get("flow_speed_mps", 0.0))
-					if fs > 0.0:
-						water_system.set_flow_speed(river.id, fs)
-	water_system.refresh_after_terrain_edit()
-
-func _resize_water_sub() -> void:
-	# SubViewportContainer 开启 stretch 后自动把 SubViewport 尺寸同步为容器尺寸，
-	# 这里不再手动改 water_sub.size（否则 Godot 会告警且被容器覆盖）。
-	if water_view == null or water_sub == null or not is_instance_valid(water_view):
-		return
-	if water_view.size.x >= 1.0 and water_view.size.y >= 1.0 and water_sub.size == Vector2i.ZERO:
-		water_sub.size = Vector2i(int(water_view.size.x), int(water_view.size.y))
-
-func _rebuild_water_terrain_mesh() -> void:
-	if water_field == null or water_terrain_mi == null:
-		return
-	var n := 55
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
-	var indices := PackedInt32Array()
-	verts.resize(n * n)
-	norms.resize(n * n)
-	cols.resize(n * n)
-	var base_spec := TerrainField.surface_spec(String(doc.ground.get("surface_type", "meadow")))
-	var base_col := Color(float(base_spec["color"][0]), float(base_spec["color"][1]), float(base_spec["color"][2]))
-	for iz in n:
-		var tz := float(iz) / float(n - 1) * 2.0 - 1.0
-		var z := tz * WaterField.WORLD_HALF
-		for ix in n:
-			var tx := float(ix) / float(n - 1) * 2.0 - 1.0
-			var x := tx * WaterField.WORLD_HALF
-			var k := iz * n + ix
-			var h := water_field.height_at(x, z)
-			verts[k] = Vector3(x, h, z)
-			norms[k] = water_field.normal_at(x, z, 1.2)
-			var c := base_col.darkened(0.36).lerp(base_col.darkened(0.18), clampf(h * 0.5 + 0.5, 0.0, 1.0))
-			if h < -0.35:
-				c = c.lerp(Color(0.15, 0.13, 0.11), 0.42)
-			cols[k] = c
-	for iz in n - 1:
-		for ix in n - 1:
-			var a := iz * n + ix
-			var b := a + 1
-			var c2 := a + n
-			var d := c2 + 1
-			indices.append_array(PackedInt32Array([a, b, c2, b, d, c2]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
-	mat.metallic_specular = 0.12
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	water_terrain_mi.mesh = mesh
-	water_terrain_mi.material_override = mat
-
-func _apply_water_visibility() -> void:
-	if water_view != null and is_instance_valid(water_view):
-		water_view.visible = active_tab == "water"
-
-func _on_water_tool(tool_id: String) -> void:
-	water_tool = tool_id
-	if tool_id == "river":
-		var river := water_system.find_river(water_active_river_id) if water_system != null else null
-		if river == null:
-			river = water_system.add_river()
-		water_active_river_id = river.id
-		water_selected_id = river.id
-		water_status = "河流工具：在画布上依次点击「起点」和「终点」（至少相距 14 m），生成河道后流速自动解锁。"
-	else:
-		var tnames := {"dig": "挖坑", "raise": "抬升", "lake": "添加湖泊"}
-		water_status = "当前工具：%s；在画布上点击以应用（半径 %.0f m，深度 %.1f m）。" % [String(tnames.get(tool_id, tool_id)), water_radius, water_depth]
-	_sync_water_to_doc()
-	_rebuild_panel()
-
-func _on_water_view_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			_handle_water_click(_water_screen_to_world(mb.position))
-			get_viewport().set_input_as_handled()
-
-func _water_screen_to_world(local_pos: Vector2) -> Vector2:
-	if water_cam == null:
-		return Vector2.ZERO
-	_resize_water_sub()
-	var p := Vector2(local_pos.x * float(water_sub.size.x) / maxf(water_view.size.x, 1.0), local_pos.y * float(water_sub.size.y) / maxf(water_view.size.y, 1.0))
-	var origin := water_cam.project_ray_origin(p)
-	var dir := water_cam.project_ray_normal(p)
-	if absf(dir.y) < 0.0001:
-		return Vector2.ZERO
-	var t := -origin.y / dir.y
-	var hit := origin + dir * t
-	return Vector2(hit.x, hit.z)
-
-func _handle_water_click(wxz: Vector2) -> void:
-	if water_field == null or water_system == null:
-		return
-	if not water_field.in_bounds(wxz.x, wxz.y, 5.0):
-		water_status = "点击位置超出水系地形范围（180 m × 180 m）。"
+	_make_pill(props,"删除选中区域",false,func():
+		var brush: VegetationBrush = main_ref.vegetation_brush
+		brush._begin_stroke()
+		brush.stroke_active = true
+		strokes.remove_at(water_selected)
+		brush.release()
+		water_selected = -1
+		main_ref.refresh_route_water()
 		_rebuild_panel()
+	)
+
+func finish_water_path(path: Array) -> void:
+	if path.is_empty():
 		return
-	match water_tool:
-		"dig", "raise":
-			var delta := -water_depth if water_tool == "dig" else water_depth
-			var changed := water_field.dig_at(wxz, water_radius, delta)
-			if changed > 0:
-				var digs: Array = doc.water.get("dig", [])
-				digs.append({"x": wxz.x, "z": wxz.y, "r": water_radius, "delta": delta})
-				doc.water["dig"] = digs
-				water_field.rebuild_texture()
-				water_system.refresh_after_terrain_edit()
-				_rebuild_water_terrain_mesh()
-				water_status = "%s完成：(%+.0f, %+.0f) m，%.0f m 半径，%+.1f m；地形已刷新。" % ["挖坑" if water_tool == "dig" else "抬升", wxz.x, wxz.y, water_radius, delta]
-			else:
-				water_status = "此处无法修改地形（太靠近边界或该处没有变化）。"
-		"lake":
-			var lake := water_system.create_lake_from_basin(wxz, 0.68, clampf(water_radius * 1.25, 12.0, 34.0))
-			if lake != null:
-				water_selected_id = lake.id
-				water_status = "已添加 %s（水位域 %.1f m）；可调整水位与浑浊度。" % [lake.display_name, lake.level_max_m - lake.level_min_m]
-			else:
-				water_status = "无法在此蓄水：%s。请先用「挖坑」工具下挖后再添加湖泊。" % water_system.last_error
-		"river":
-			var river := water_system.find_river(water_active_river_id)
-			if river == null:
-				river = water_system.add_river()
-				water_active_river_id = river.id
-			if not river.has_start:
-				water_system.set_river_start(river, wxz)
-				water_status = "已设起点 (%.0f, %.0f)；请在画布上点击终点。" % [wxz.x, wxz.y]
-			elif not river.has_end:
-				water_system.set_river_end(river, wxz)
-				var res := water_system.build_river_channel(river)
-				if bool(res.get("ok", false)):
-					water_selected_id = river.id
-					_rebuild_water_terrain_mesh()
-					water_status = "河道已生成：长 %.0f m，流速已解锁；拖动流速滑杆查看浪高与拍岸变化。" % float(res.get("length_m", 0.0))
-				else:
-					water_active_river_id = river.id
-					var rr := water_system.find_river(river.id)
-					rr.clear_channel(false)
-					water_status = "河道生成失败：%s。请重新点击终点。" % String(res.get("reason", "未知原因"))
-			else:
-				river.clear_channel(true)
-				water_system.set_river_start(river, wxz)
-				water_status = "已开始新河道：起点 (%.0f, %.0f)，请点击终点。" % [wxz.x, wxz.y]
-	_sync_water_to_doc()
+	if not doc.water.has("strokes"):
+		doc.water.strokes = []
+	var strokes: Array = doc.water.strokes
+	var first: Array = path[0]
+	if water_tool == "select":
+		water_selected = -1
+		for i in range(strokes.size()-1,-1,-1):
+			for point in strokes[i].path:
+				if Vector2(point[0]-first[0],point[1]-first[1]).length() <= float(strokes[i].radius):
+					water_selected = i
+					_rebuild_panel()
+					return
+		_set_status("此处没有水系笔画")
+	else:
+		var base := float(first[2])
+		strokes.append({"kind":water_tool,"path":path.duplicate(true),"radius":water_radius,"depth":water_depth,"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if water_tool=="river" else 0.0})
+		water_selected = strokes.size()-1
+		if main_ref != null and main_ref.has_method("refresh_route_water"):
+			main_ref.refresh_route_water()
 	_rebuild_panel()
 
-func _on_water_select(id: StringName) -> void:
-	water_selected_id = id
-	_rebuild_panel()
-
-func _on_water_delete(id: StringName) -> void:
-	if water_system != null:
-		water_system.remove_body(id)
-		if water_selected_id == id:
-			water_selected_id = &""
-		if water_active_river_id == id:
-			water_active_river_id = &""
-	water_status = "已删除水体"
-	_sync_water_to_doc()
-	_rebuild_panel()
-
-func _on_water_level_changed(id: StringName, v: float) -> void:
-	if water_system != null and water_system.set_water_level(id, v):
-		_sync_water_to_doc()
-
-func _on_water_turbidity_changed(id: StringName, v: float) -> void:
-	if water_system != null and water_system.set_turbidity(id, v):
-		_sync_water_to_doc()
-
-func _on_water_flow_changed(id: StringName, v: float) -> void:
-	if water_system != null and water_system.set_flow_speed(id, v):
-		_sync_water_to_doc()
-		water_status = "流速 %.1f m/s → 浪高与拍岸指标已同步更新。" % v
-
-func _sync_water_to_doc() -> void:
-	if doc == null or water_system == null:
-		return
-	var out: Array = []
-	for b in water_system.all_bodies():
-		out.append(b.to_dict())
-	doc.water["bodies"] = out
-	doc.water["version"] = int(doc.water.get("version", 0)) + 1
-
-func _refresh_water_metrics_labels() -> void:
-	if water_metrics_labels.is_empty() or water_system == null:
-		return
-	var m := water_system.get_metrics(water_selected_id)
-	if m.is_empty():
-		return
-	if water_metrics_labels.has("wave"):
-		(water_metrics_labels["wave"] as Label).text = "%.3f m" % float(m.get("wave_height_m", 0.0))
-	if water_metrics_labels.has("bank_speed"):
-		(water_metrics_labels["bank_speed"] as Label).text = "%.2f m/s" % float(m.get("bank_impact_speed_mps", 0.0))
-	if water_metrics_labels.has("bank_hz"):
-		(water_metrics_labels["bank_hz"] as Label).text = "%.2f Hz" % float(m.get("bank_impact_hz", 0.0))
-	if water_metrics_labels.has("bank_amp"):
-		(water_metrics_labels["bank_amp"] as Label).text = "%.3f m" % float(m.get("bank_amplitude_m", 0.0))
-	if water_metrics_labels.has("sparkle"):
-		(water_metrics_labels["sparkle"] as Label).text = "%.0f%%" % (float(m.get("sparkle", 0.0)) * 100.0)
-	if water_metrics_labels.has("flow"):
-		(water_metrics_labels["flow"] as Label).text = "%.1f m/s" % float(m.get("flow_speed_mps", 0.0))
-
-# ---------------------------------------------------------------- 7. 环境基线
 func _build_coordinates(parent: VBoxContainer, season_label: Label) -> void:
 	var line := HFlowContainer.new()
 	line.add_theme_constant_override("h_separation", 8)
