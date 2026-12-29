@@ -18,7 +18,7 @@ const VIEW_LIST := "list"
 const TYPE_CONTENT := "content"
 const TYPE_MOD := "mod"
 const TYPE_TABS := ["全部类型", "内容插件", "自定义界面"]
-const STATUS_TABS := ["全部状态", "已启用", "未启用", "不可用", "有错误"]
+const STATUS_TABS := ["全部状态", "已启用", "未启用", "不可用"]
 const SOURCE_TABS := ["全部来源", "项目内置", "用户安装"]
 const DEP_TABS := ["全部依赖", "有依赖", "被依赖", "无依赖"]
 const SORT_TABS := ["名称", "版本", "状态", "作者", "错误数"]
@@ -27,14 +27,13 @@ const AUTO_GROUPS := [
 	{"id": "enabled", "label": "已启用", "section": "状态"},
 	{"id": "disabled", "label": "未启用", "section": "状态"},
 	{"id": "invalid", "label": "不可用", "section": "状态"},
-	{"id": "errors", "label": "有错误", "section": "状态"},
 	{"id": "favorites", "label": "收藏", "section": "状态"},
 	{"id": "builtin_source", "label": "项目内置", "section": "来源"},
 	{"id": "user_source", "label": "用户安装", "section": "来源"},
 	{"id": "has_deps", "label": "有依赖", "section": "依赖"},
 	{"id": "depended", "label": "被其它插件依赖", "section": "依赖"},
 ]
-const CATEGORY_ORDER := ["景物与扩展", "建筑与城市", "植被与树林", "车辆与编组", "信号与闭塞", "界面与风格", "音频", "工具", "其他"]
+const CATEGORY_ORDER := ["景物与扩展", "建筑与城市", "植被与树林", "车辆与编组", "信号与闭塞", "界面与风格", "音频", "工具"]
 
 var manager: PluginManager
 var gui_mods: JHRailGuiModManager
@@ -1569,10 +1568,6 @@ func refresh_all(keep_selection: bool = true) -> void:
 	rebuild_group_nav()
 	refresh_list()
 	refresh_detail()
-	var stats := "共 %d 个插件：内容 %d · 界面 %d · 已启用 %d · 不可用 %d · 有错误 %d" % [
-		entries.size(), _count_type(TYPE_CONTENT), _count_type(TYPE_MOD),
-		_count_enabled(), _count_invalid(), _count_errors()
-	]
 	stats_label.text = "%d 个插件已启用 · 共 %d 个 · 占用 %s" % [_count_enabled(), entries.size(), _disk_usage_text()]
 	if nav_caption != null:
 		nav_caption.text = "%d 个插件 · %d 个分类" % [entries.size(), _category_count()]
@@ -1698,20 +1693,18 @@ func _count_enabled() -> int:
 	return n
 
 
+## 不可用 = 校验不通过（valid = false）或有诊断错误，二者合并为同一类。
 func _count_invalid() -> int:
 	var n := 0
 	for e in entries:
-		if not bool((e as Dictionary).get("valid", true)):
+		var entry: Dictionary = e
+		if _is_unusable(entry):
 			n += 1
 	return n
 
 
-func _count_errors() -> int:
-	var n := 0
-	for e in entries:
-		if not (e as Dictionary).get("errors", []).is_empty():
-			n += 1
-	return n
+func _is_unusable(e: Dictionary) -> bool:
+	return not bool(e.get("valid", true)) or not (e.get("errors", []) as Array).is_empty()
 
 
 # ---------------- 分组与筛选 ----------------
@@ -1760,9 +1753,7 @@ func _matches_group(e: Dictionary, group_id: String) -> bool:
 		"disabled":
 			return not bool(e.get("enabled", false))
 		"invalid":
-			return not bool(e.get("valid", true))
-		"errors":
-			return not (e.get("errors", []) as Array).is_empty()
+			return _is_unusable(e)
 		"favorites":
 			return bool(ui_state.get("favorites", {}).get(key, false))
 		"builtin_source":
@@ -1798,12 +1789,17 @@ func rebuild_group_nav() -> void:
 			if String(gd.get("section", "")) != section:
 				continue
 			_add_group_button(String(gd["id"]), String(gd["label"]), _group_count(String(gd["id"])))
-	group_scroll_box.add_child(_label("分类", 15, Color(0.55, 0.74, 0.78)))
+	var cat_rows: Array = []
 	for cat in CATEGORY_ORDER:
 		var gid: String = "category:" + String(cat)
 		var n := _group_count(gid)
-		if n > 0 or cat == "其他":
-			_add_group_button(gid, cat, n)
+		if n > 0:
+			cat_rows.append({"id": gid, "label": String(cat), "count": n})
+	if not cat_rows.is_empty():
+		group_scroll_box.add_child(_label("分类", 15, Color(0.55, 0.74, 0.78)))
+		for row_data in cat_rows:
+			var cd2: Dictionary = row_data
+			_add_group_button(String(cd2["id"]), String(cd2["label"]), int(cd2["count"]))
 	group_scroll_box.add_child(_label("我的分组", 15, Color(0.55, 0.74, 0.78)))
 	for g in _custom_groups():
 		var cd: Dictionary = g
@@ -1890,7 +1886,7 @@ func rebuild_category_filter() -> void:
 func _apply_saved_filters() -> void:
 	var filters: Dictionary = ui_state.get("filters", {})
 	type_filter = int(filters.get("type", 0))
-	status_filter = int(filters.get("status", 0))
+	status_filter = clampi(int(filters.get("status", 0)), 0, STATUS_TABS.size() - 1)
 	source_filter = int(filters.get("source", 0))
 	category_filter = int(filters.get("category", 0))
 	dep_filter = int(filters.get("dep", 0))
@@ -2001,9 +1997,7 @@ func _passes_filters(e: Dictionary) -> bool:
 		return false
 	if status_filter == 2 and bool(e.get("enabled", false)):
 		return false
-	if status_filter == 3 and bool(e.get("valid", true)):
-		return false
-	if status_filter == 4 and (e.get("errors", []) as Array).is_empty():
+	if status_filter == 3 and not _is_unusable(e):
 		return false
 	if source_filter == 1 and String(e.get("source", "")) != "项目内置":
 		return false
@@ -2184,7 +2178,7 @@ func _make_preview(e: Dictionary, height: float) -> Control:
 		wrap.add_child(tr)
 	else:
 		var cover := LibraryCover.new()
-		var cat := String(e.get("category", "其他"))
+		var cat := String(e.get("category", "工具"))
 		cover.configure(abs(int(hash(String(e.get("key", "")) + cat))), _category_accent(cat))
 		cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		wrap.add_child(cover)
@@ -3361,7 +3355,7 @@ func _make_detail_preview(e: Dictionary, height: float) -> Control:
 		wrap.add_child(tr)
 	else:
 		var cover := LibraryCover.new()
-		cover.configure(abs(int(hash(ck))), _category_accent(String(e.get("category", "其他"))))
+		cover.configure(abs(int(hash(ck))), _category_accent(String(e.get("category", "工具"))))
 		cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		wrap.add_child(cover)
 		var tip := _label("正在生成单件 3D 快照…" if _prop_rendering.has(ck) else "该内容项暂时没有 3D 快照", 15, Color(0.86, 0.98, 1.0, 0.92))
@@ -3486,7 +3480,7 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		"description": String(data.get("description", "")),
 		"api_version": PluginManager.API_VERSION,
 		"entry": "plugin.gd",
-		"category": String(data.get("category", "其他")),
+		"category": String(data.get("category", "工具")),
 		"tags": data.get("tags", []),
 		"preview_prop": prop_id,
 		"model": "model.glb",

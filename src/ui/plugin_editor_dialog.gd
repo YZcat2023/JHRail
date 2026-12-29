@@ -6,7 +6,7 @@ extends Window
 signal submitted(data: Dictionary)
 signal canceled
 
-const CATEGORIES := ["建筑与城市", "植被与树林", "车辆与编组", "信号与闭塞", "界面与风格", "音频", "工具", "其他"]
+const CATEGORIES := ["建筑与城市", "植被与树林", "车辆与编组", "信号与闭塞", "界面与风格", "音频", "工具"]
 const MODE_CREATE := "create"
 const MODE_EDIT := "edit"
 const SCENERY_CATEGORIES := ["building", "tree", "near"]
@@ -299,7 +299,7 @@ func _on_category_changed_for_id(_index: int) -> void:
 func _refresh_auto_id() -> void:
 	if dialog_mode != MODE_CREATE or name_edit == null or id_edit == null:
 		return
-	var cat := "其他"
+	var cat := "工具"
 	if category_option != null and category_option.selected >= 0 and category_option.selected < CATEGORIES.size():
 		cat = String(CATEGORIES[category_option.selected])
 	var nm := name_edit.text.strip_edges()
@@ -356,7 +356,7 @@ func setup_edit(record: Dictionary) -> void:
 	author_edit.text = String(record.get("author", ""))
 	var cat := String(record.get("category", ""))
 	var idx := CATEGORIES.find(cat)
-	category_option.selected = idx if idx >= 0 else CATEGORIES.size() - 1
+	category_option.selected = idx if idx >= 0 else max(CATEGORIES.find("工具"), 0)
 	var scenery_cat := String(manifest.get("scenery_category", "building"))
 	var sidx := SCENERY_CATEGORIES.find(scenery_cat)
 	scenery_option.selected = sidx if sidx >= 0 else 0
@@ -413,7 +413,7 @@ func _on_ok() -> void:
 		hint_label.text = "名称不能为空。"
 		return
 	if dialog_mode == MODE_CREATE:
-		var cat := "其他"
+		var cat := "工具"
 		if category_option.selected >= 0 and category_option.selected < CATEGORIES.size():
 			cat = String(CATEGORIES[category_option.selected])
 		pid = JHRailJhrPackage.compute_plugin_id(cat, name)
