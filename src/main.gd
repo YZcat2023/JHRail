@@ -2894,6 +2894,8 @@ func _sync_vegetation_paint_mode() -> void:
 func _route_view_contains(pos: Vector2) -> bool:
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
+	if route_editor.tree_picker != null and route_editor.tree_picker.get_global_rect().has_point(pos):
+		return false
 	var history := route_editor.root.get_node_or_null("StrokeHistory") as Control
 	if history != null and history.get_global_rect().has_point(pos):
 		return false

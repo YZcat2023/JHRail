@@ -140,6 +140,7 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 		call_deferred("_resize_water_sub")
 
 func close_editor() -> void:
+	_close_tree_picker()
 	if not open_state:
 		return
 	_sync_water_to_doc()
@@ -441,6 +442,7 @@ func _detach_water_view() -> void:
 		water_view.get_parent().remove_child(water_view)
 
 func _rebuild_panel() -> void:
+	_close_tree_picker()
 	_coordinate_error = false
 	if doc == null:
 		return
@@ -962,11 +964,11 @@ func _apply_auto_scatter() -> void:
 	_queue_scenery_preview()
 	_set_status("已请求沿铁路重新散布")
 
-const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["auto_scatter", "自动散布"], ["keep_clear", "禁植"], ["erase", "橡皮"]]
+const VEG_TOOLS := [["tree_brush", "树刷"], ["grass_brush", "草刷"], ["auto_scatter", "自动散布"], ["keep_clear", "禁植"], ["erase", "橡皮"]]
 const VEG_GROUP_KIND_NAMES := {"tree": "树组", "grass": "草组"}
 
 func _veg_kind_for_mode(mode: String) -> String:
-	if mode == "tree_brush" or mode == "tree_single":
+	if mode == "tree_brush":
 		return "tree"
 	if mode == "grass_brush":
 		return "grass"
@@ -986,6 +988,9 @@ func _veg_group_scope_text(kind: String) -> String:
 func _build_vegetation_panel(parent: VBoxContainer) -> void:
 	var tool := doc.vegetation_tool()
 	var mode := String(tool.get("mode", "tree_brush"))
+	if mode == "tree_single":
+		mode = "tree_brush"
+		tool["mode"] = mode
 	var kind := _veg_kind_for_mode(mode)
 	var radius := float(tool.get("radius", 10.0))
 
@@ -1001,13 +1006,10 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 
 	# 只给当前刷子显示用得上的卡片：树刷只有树木，草刷只有草。
 	if kind == "tree":
-		var tree_sec := _make_section(parent, "树刷" if mode == "tree_brush" else "单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。" if mode == "tree_brush" else "右键单击种下一株。")
-		var species_opts: Array = [{"id": "", "name": "不指定树种"}]
-		for e in _veg_tree_entries():
-			species_opts.append({"id": String(e["id"]), "name": String(e["display"])})
+		var tree_sec := _make_section(parent, "树刷", "选择树种，或按树组成员的丰度随机种植。")
 		var species_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
 		species_row.add_child(JHRailEditorKit.make_label(fonts, "树种", 12, JHRailEditorKit.COL_MUTED))
-		_make_dropdown(species_row, species_opts, String(tool.get("tree_species", "")), _on_veg_tree_species, 170)
+		_tree_picker_button(species_row, String(tool.get("tree_species", "")), "")
 		var tree_groups: Array = [{"id": "", "name": "按单种"}]
 		for g in doc.vegetation_groups("tree"):
 			tree_groups.append({"id": String(g.get("id", "")), "name": "%s · %d 种" % [String(g.get("name", "")), int((g.get("members", []) as Array).size())]})
@@ -1016,8 +1018,6 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		_make_dropdown(group_row, tree_groups, String(tool.get("tree_group", "")), _on_veg_tree_group, 170)
 		_add_slider(tree_sec, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
 		_add_slider(tree_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
-		if mode == "tree_single":
-			_add_slider(tree_sec, "单株缩放", 0.3, 3.0, 0.05, float(tool.get("scale", 1.0)), "%.2f ×", _on_veg_scale)
 
 	elif mode == "auto_scatter":
 		var den := _make_section(parent, "自动散布", "沿铁路两侧散布乔木，避开轨道和禁植区。近处密集，向外逐渐变稀，50 米外不生成。")
@@ -1127,8 +1127,6 @@ func _veg_tool_hint(mode: String) -> String:
 	match mode:
 		"auto_scatter":
 			return "自动散布：调好密度和树种权重后点「散布」。重新散布不叠加，也不改变手植树木。"
-		"tree_single":
-			return "单株：右键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
 		"grass_brush":
 			return "草刷：右键拖动画草区；草种/草组决定草型，丰度换算成该组草层密度。"
 		"keep_clear":
@@ -1314,10 +1312,9 @@ func _veg_group_row(parent: Node, g: Dictionary) -> void:
 	if kind == "grass":
 		for pid2 in OpenGrassPresets.GRASSES.keys():
 			opts.append({"id": String(pid2), "name": String(VEG_GRASS_NAMES.get(String(pid2), String(pid2)))})
+		_make_dropdown(add_row, opts, "", func(mid: String): _on_veg_member_add(gid, mid), 210)
 	else:
-		for e in _veg_tree_entries():
-			opts.append({"id": String(e["id"]), "name": String(e["display"])})
-	_make_dropdown(add_row, opts, "", func(mid: String): _on_veg_member_add(gid, mid), 210)
+		_tree_picker_button(add_row, "", gid)
 
 func _on_veg_clear_painted() -> void:
 	doc.vegetation["trees"] = []
@@ -2001,3 +1998,145 @@ func _preview_city() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_city"):
 		main_ref.apply_editor_city(doc)
 	_set_status("随机城市已应用：%d 个区域（只在框内生成）" % _city_area_list().size())
+
+var tree_picker: PanelContainer
+
+func _close_tree_picker() -> void:
+	if is_instance_valid(tree_picker):
+		tree_picker.hide()
+		tree_picker.queue_free()
+		tree_picker = null
+
+func _tree_picker_button(row: Control, current: String, group_id: String) -> void:
+	var button := Button.new()
+	button.text = "选择树种" if group_id.is_empty() else "选择成员"
+	for entry in _veg_tree_entries():
+		if entry.id == current:
+			button.text = entry.display
+			break
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.add_theme_font_override("font", fonts.ui)
+	button.add_theme_font_size_override("font_size", 13)
+	button.add_theme_stylebox_override("normal", JHRailEditorKit.flat_style(Color(1,1,1,0.07),Color(1,1,1,0.22),10,12,6))
+	button.custom_minimum_size.y = 36
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.pressed.connect(_open_tree_picker.bind(current, group_id))
+	row.add_child(button)
+
+func _open_tree_picker(current: String, group_id: String) -> void:
+	_close_tree_picker()
+	var adding := not group_id.is_empty()
+	var excluded := {}
+	if adding:
+		for member in doc.vegetation_group(group_id).get("members", []):
+			excluded[member.id] = true
+	var entries := _veg_tree_entries()
+	tree_picker = PanelContainer.new()
+	root.add_child(tree_picker)
+	tree_picker.add_theme_stylebox_override("panel", JHRailEditorKit.flat_style(Color(0.071,0.09,0.105,0.97),Color(0.8,0.9,1,0.3),16,12,10))
+	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	tree_picker.offset_top = 58
+	tree_picker.offset_bottom = -10
+	tree_picker.offset_right = -10
+	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
+	var header := JHRailEditorKit.make_hbox(stack,6)
+	var title := JHRailEditorKit.make_label(fonts,"加入树组" if adding else "选择树种",15,JHRailEditorKit.COL_TEXT,true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := Button.new()
+	close.text = "关闭"
+	close.pressed.connect(_close_tree_picker)
+	header.add_child(close)
+	var side := clampf(minf(root.size.y-260,-tree_picker.offset_left-38),80,288)
+	var image := TextureRect.new()
+	image.custom_minimum_size = Vector2(side,side)
+	image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	stack.add_child(image)
+	var view := SubViewport.new()
+	view.size = Vector2i(320,320)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	image.add_child(view)
+	image.texture = view.get_texture()
+	var camera := Camera3D.new()
+	view.add_child(camera)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color("#33444b")
+	camera.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	camera.environment.ambient_light_color = Color(0.85,0.92,1)
+	camera.environment.ambient_light_energy = 0.7
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-42,-32,0)
+	view.add_child(light)
+	var model := MeshInstance3D.new()
+	view.add_child(model)
+	var caption := JHRailEditorKit.make_label(fonts,"",13,JHRailEditorKit.COL_ACCENT,true)
+	caption.clip_text = true
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(caption)
+	var search := JHRailEditorKit.make_line_edit(fonts,"",100,13)
+	search.placeholder_text = "搜索树名、别名或标签"
+	stack.add_child(search)
+	var list := ItemList.new()
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.custom_minimum_size.y = 44
+	list.add_theme_font_override("font",fonts.ui)
+	list.add_theme_font_size_override("font_size",14)
+	list.add_theme_constant_override("v_separation",10)
+	stack.add_child(list)
+	var confirm := Button.new()
+	confirm.text = "加入树组" if adding else "使用此树种"
+	confirm.custom_minimum_size.y = 32
+	stack.add_child(confirm)
+	var preview := func(index: int):
+		var item: Dictionary = list.get_item_metadata(index)
+		model.mesh = item.def.get("_mesh") as Mesh
+		caption.text = item.display
+		confirm.disabled = model.mesh == null
+		if model.mesh != null:
+			var box := model.mesh.get_aabb()
+			var center := box.get_center()
+			camera.size = maxf(0.2,box.size.length()*1.08)
+			camera.position = center + Vector3(0.38,0.13,1)*camera.size*1.5
+			camera.look_at(center)
+		else:
+			caption.text = "暂无可用模型"
+		view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var populate := func(query: String):
+		list.clear()
+		var selected := 0
+		for entry in entries:
+			if excluded.has(entry.id) or not String(entry.search).contains(query.strip_edges().to_lower()):
+				continue
+			var index := list.add_item(entry.display)
+			list.set_item_metadata(index,entry)
+			if entry.id == current:
+				selected = index
+		if list.item_count == 0:
+			confirm.disabled = true
+			model.mesh = null
+			view.render_target_update_mode = SubViewport.UPDATE_ONCE
+			caption.text = "没有匹配的树种"
+			return
+		list.select(selected)
+		list.ensure_current_is_visible()
+		preview.call(selected)
+	list.item_selected.connect(preview)
+	search.text_changed.connect(populate)
+	confirm.pressed.connect(func():
+		var selected := list.get_selected_items()
+		if selected.is_empty():
+			return
+		var id := String(list.get_item_metadata(selected[0]).id)
+		if adding:
+			_on_veg_member_add(group_id,id)
+		else:
+			_on_veg_tree_species(id)
+	)
+	populate.call("")
