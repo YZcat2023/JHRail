@@ -1,5 +1,6 @@
 extends Node
 ## Mobile-only draw representation. Everything comes from existing baked transforms.
+const Levels = preload("res://src/core/mobile_lod.gd")
 const OFF := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 const ONLY := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 var _snow: Array[MultiMeshInstance3D] = []
@@ -65,6 +66,9 @@ void fragment() {
 			if key in ["Clips","Bands","Insulators","Droppers"]:
 				node.visibility_range_end = 125.0
 			_partition(node, 120.0)
+	var levels := Levels.new()
+	levels.batches(rail,_snow,_wire,_coil)
+	levels.sweeps(rail)
 	_sync_snow()
 	_terrain_occluder(terrain)
 
@@ -241,9 +245,15 @@ static func trees(root: Node3D, distance: float) -> void:
 			var b := far.duplicate() as MultiMeshInstance3D
 			a.multimesh = _subset(near.multimesh,ids)
 			b.multimesh = _subset(far.multimesh,ids)
-			b.set_meta("mobile_far", true)
-			var bounds := a.multimesh.get_aabb().merge(b.multimesh.get_aabb())
-			for item: MultiMeshInstance3D in [a,b]:
+			var c := far.duplicate() as MultiMeshInstance3D
+			c.multimesh = _subset(far.multimesh,ids)
+			c.multimesh.mesh = Levels.tree_far(far.multimesh.mesh)
+			var bounds := a.multimesh.get_aabb().merge(b.multimesh.get_aabb()).merge(c.multimesh.get_aabb())
+			var level := 0
+			for item: MultiMeshInstance3D in [a,b,c]:
+				item.set_meta("rail_kind",String(near.name))
+				item.set_meta("rail_level",level)
+				level += 1
 				item.custom_aabb = bounds
 				item.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 				item.visibility_range_begin_margin = 0.0
@@ -264,8 +274,5 @@ static func tree_ranges(group: Node, distance: float) -> void:
 		if item.cast_shadow == ONLY:
 			item.visibility_range_begin = 0.0
 			item.visibility_range_end = minf(distance,150.0)
-		elif item.has_meta("mobile_far"):
-			item.visibility_range_begin = split
-			item.visibility_range_end = distance * (620.0/470.0)
 		else:
-			item.visibility_range_end = split
+			Levels.ranges(item,item.custom_aabb,item.get_meta("rail_level"),Vector2(split,split*2.0),distance*(620.0/470.0))

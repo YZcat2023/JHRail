@@ -7,7 +7,7 @@ tools = Path(__file__).resolve().parent
 root = tools.parents[1]
 lab = root / ".toolchain/asr/lab"
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage", "rail-cost"], default="probe", nargs="?")
+parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage", "rail-cost", "history"], default="probe", nargs="?")
 parser.add_argument("--cores", type=int, choices=range(1, 9), default=2)
 parser.add_argument("--ram", type=int, choices=range(2048, 8193, 512), default=None)
 parser.add_argument("--seconds", type=int, default=0)
@@ -19,7 +19,7 @@ print("Lab:", out, flush=True)
 pack = out / "lab.zip"
 with zipfile.ZipFile(pack, "w") as z:
     if args.mode in ("game", "drive-scale", "garage", "rail-cost"):
-        package = {"drive-scale": "android-asr.6", "garage": "android-asr.7", "rail-cost": "android-asr.8"}.get(args.mode, "android-0.4.1")
+        package = {"drive-scale": "android-asr.6", "garage": "android-asr.7", "rail-cost": "android-asr.10"}.get(args.mode, "android-0.4.1")
         with zipfile.ZipFile(root / "build" / package / "JHRail.apk") as apk:
             for info in apk.infolist():
                 if info.filename.startswith("assets/") and not info.is_dir():
@@ -56,6 +56,8 @@ cmd = [exe, "--main-pack", pack, "--resolution","640x360", "--windowed",
        "--rendering-method","mobile","--rendering-driver","vulkan",
        "--audio-driver","Dummy","--max-fps","30","--log-file",out/"engine.log",
        "--script","res://lab_probe.gd","--","--mobile-render"]
+if args.mode == "history":
+    cmd.insert(1, "--verbose")
 with (out/"run.log").open("wb") as log:
     result = subprocess.run(cmd, cwd=out, env=env, stdout=log, stderr=log,
                             timeout=(args.seconds+240 if args.seconds else None))

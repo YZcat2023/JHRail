@@ -28,11 +28,11 @@ static func shelf(steps: int) -> ArrayMesh:
 			_join(st, (i-1)*Z.size(), i*Z.size(), Z.size(), false)
 	return st.commit()
 
-static func wire(coiled: bool) -> ArrayMesh:
+static func wire(coiled: bool, level := 0) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const SIDES := 8
-	var steps := STEPS if coiled else 24
+	var SIDES: int = [8,5,3][level]
+	var steps: int = [STEPS,50,25][level] if coiled else [24,8,3][level]
 	for i in steps + 1:
 		var t := float(i) / steps
 		var a := TAU * TWISTS * t

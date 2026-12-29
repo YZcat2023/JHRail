@@ -11,6 +11,28 @@ struct JhAsr {
     void *scratch = nullptr;
     bool ready = false;
     bool first = true;
+    bool moving = false;
+    unsigned quiet_frames = 0;
+
+    // Per viewport, invalidate exactly once after a transition to rest.
+    bool settled(const Transform3D &cur, const Transform3D &prev) {
+        const float travel = cur.origin.distance_squared_to(prev.origin);
+        const float turn = (cur.basis.get_column(2)-prev.basis.get_column(2)).length_squared()
+                         + (cur.basis.get_column(1)-prev.basis.get_column(1)).length_squared();
+        if (travel > 0.0001f || turn > 0.000001f) {
+            moving = true;
+            quiet_frames = 0;
+        } else if (moving && travel < 0.000004f && turn < 0.00000004f) {
+            if (++quiet_frames >= 2) {
+                moving = false;
+                print_verbose("ASR: settled history reset");
+                return true;
+            }
+        } else {
+            quiet_frames = 0;
+        }
+        return false;
+    }
     Size2i input, output;
     struct Job {
         JhAsr *owner;

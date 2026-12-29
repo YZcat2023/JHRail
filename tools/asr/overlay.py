@@ -210,6 +210,9 @@ if "--control" in sys.argv:
     start = changes[m].index(" > 15.0 ||", changes[m].index("bool cut = s->cam_transform"))
     end = changes[m].index(";", start)
     changes[m] = changes[m][:start] + " > 15.0" + changes[m][end:]
+    edit(m,"static_cast<JhAsr *>(rb_data->asr_context)->queue(", """auto *asr = static_cast<JhAsr *>(rb_data->asr_context);
+            cut |= asr->settled(s->cam_transform, s->prev_cam_transform);
+            asr->queue(""")
     edit(m, "Color(0.75f, 0, 0, 0)", "Color(0, 0, 0, 0)")
     edit(gl, "asr_reactive = invalid ? 1.0 : 0.48 * smoothstep(0.5, 8.0, length(velocity * scene_data.viewport_size));",
          "asr_reactive = 0.0;")

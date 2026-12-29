@@ -61,6 +61,9 @@ func start():
 	if OS.get_environment("JH_LAB_MODE") == "glow":
 		await glow_test(camera, env, mat)
 		return
+	if OS.get_environment("JH_LAB_MODE") == "history":
+		await history_test(camera, mat)
+		return
 	for i in 9:
 		var bar := MeshInstance3D.new()
 		var mesh := QuadMesh.new()
@@ -180,6 +183,33 @@ func rail_cost(scene) -> void:
 	scene.set_shadow_quality("medium")
 	scene.set_motion_persistence(0)
 	var groups := {}
+	var meshes := {}
+	var counts := {}
+	var distances := {}
+	for parent in [scene.track_nodes.root, scene.scenery]:
+		for n in parent.find_children("*","GeometryInstance3D",true,false):
+			if not n.has_meta("rail_level") or n.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				continue
+			var level: int = n.get_meta("rail_level")
+			var key: String = n.get_meta("rail_kind")
+			var mesh: Mesh = n.multimesh.mesh if n is MultiMeshInstance3D else n.mesh
+			var copies: int = n.multimesh.instance_count if n is MultiMeshInstance3D else 1
+			if not meshes.has(mesh):
+				meshes[mesh] = mesh.get_faces().size()/3
+			var totals: Array = counts.get_or_add(key,[0,0,0])
+			totals[level] += copies*meshes[mesh]
+			var span: Array = distances.get_or_add(key,[null,null,null])
+			span[level] = Vector2(n.visibility_range_begin,n.visibility_range_end)
+	var failures := 0
+	for k in counts:
+		var values: Array = counts[k]
+		var bands: Array = distances[k]
+		print("LEVEL ",k," ",values," ",bands)
+		if values.min() <= 0 or bands[0].y != bands[1].x or bands[1].y != bands[2].x:
+			failures += 1
+		elif k not in ["MeshPanel","CoilPanel"] and not (values[0]>values[1] and values[1]>values[2]):
+			failures += 1
+	print("LODTEST ",counts.size()," failures=",failures)
 	for parent in [scene.track_nodes.root, scene.scenery]:
 		for node in parent.find_children("*","MultiMeshInstance3D",true,false):
 			if not node.visible:
@@ -199,10 +229,35 @@ func rail_cost(scene) -> void:
 			row[0] += 1
 			row[1] += mm.instance_count
 			groups[key] = row
-	for key in groups:
-		print("COST ",key," ",groups[key])
+
 	for i in 14:
 		await RenderingServer.frame_post_draw
 	print("OCC ",root.use_occlusion_culling," proxies=",scene.find_children("*","OccluderInstance3D",true,false).size())
 	print("BENCH ",calls(root)," tris=", root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",root.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," camera=",root.get_camera_3d().global_transform)
+	quit(0 if counts.size()>=35 and failures==0 else 9)
+
+func history_test(camera: Camera3D, mat: Material) -> void:
+	Engine.max_fps = 10
+	root.scaling_3d_scale = 0.5
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	var bar := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(0.8,1.8)
+	bar.mesh = mesh
+	bar.material_override = mat
+	root.add_child(bar)
+	for j in 25:
+		await RenderingServer.frame_post_draw
+	print("HISTORY initial ", root.get_texture().get_image().get_pixel(320,180).r)
+	for step in 5:
+		camera.position.x += 0.25
+		await RenderingServer.frame_post_draw
+	for frame in 22:
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var peak := 0.0
+		for y in range(145,215):
+			for x in range(285,356):
+				peak = maxf(peak,image.get_pixel(x,y).r)
+		print("HISTORY frame ",frame+1," peak=",peak)
 	quit()

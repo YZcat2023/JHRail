@@ -8,7 +8,7 @@ if (!(Test-Path "$base/lab")) {
     if ($LASTEXITCODE) { throw 'Local checkout failed' }
 }
 if ((git -C "$base/lab" rev-parse HEAD) -ne '6b1d9928daae3867beddb1110a99468b4b09cf34') { throw 'Unexpected lab baseline' }
-& $Python -B "$PSScriptRoot/overlay.py" --lab
+& $Python -B "$PSScriptRoot/overlay.py" --lab --control
 if ($LASTEXITCODE) { throw 'Lab overlay failed' }
 Push-Location "$base/lab"
 try {
