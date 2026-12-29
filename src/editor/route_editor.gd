@@ -17,7 +17,7 @@ const TABS := [
 	{"id": "environment", "name": "环境", "icon": "environment"},
 ]
 const TAB_SUBTITLES := {
-	"railway": "平面线形、控制点、限速与轨道/接触网间距。拖动白色手柄调整线形，松手即重铺线路。",
+	"railway": "绿色三角为线路端点。右键操作，左键移动或环顾。",
 	"ground": "选择具体地表类型，并调整地形起伏与轨道整平带。",
 	"scenery": "按名称、别名或标签检索景物，设置每类景物的布置权重。",
 	"vegetation": "草丛质量、林木密度与树种权重。",
@@ -118,6 +118,7 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	_rebuild_panel()
 
 func close_editor() -> void:
+	_drag_point = -1
 	_close_tree_picker()
 	if not open_state:
 		return
@@ -155,6 +156,15 @@ func _prepare_doc(from_doc: JHRailRouteDoc) -> void:
 func _build_shell() -> void:
 	root = Control.new()
 	root.name = "RouteEditorRoot"
+	markers = Control.new()
+	var glow := CanvasItemMaterial.new()
+	glow.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	glow.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	markers.material = glow
+	markers.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	markers.draw.connect(_draw_endpoints)
+	root.add_child(markers)
+	markers.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
@@ -302,6 +312,7 @@ func _update_tabs() -> void:
 		tb.set_active(String(tid) == active_tab)
 
 func _on_tab_pressed(tab_id: String) -> void:
+	_drag_point = -1
 	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 		main_ref._finish_brush_stroke()
 	if active_tab == tab_id and panel_content != null:
@@ -314,9 +325,9 @@ func _on_save_pressed() -> void:
 	if _coordinate_error:
 		_set_status("经纬度未成对或超出范围，请修正或同时留空。")
 		return
+	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
+		main_ref._finish_brush_stroke()
 	var path := doc.save_to_disk()
-	if main_ref != null and main_ref.has_method("apply_editor_route"):
-		main_ref.apply_editor_route(doc, true)
 	_set_status("已保存：%s" % path.get_file())
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)
@@ -385,6 +396,9 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
+	markers.visible = active_tab == "railway"
+	if markers.visible:
+		markers.queue_redraw()
 	for i in _history_buttons.size():
 		var brush: VegetationBrush = main_ref.vegetation_brush if main_ref != null else null
 		_history_buttons[i].disabled = brush == null or brush.doc != doc or not brush.can_restore(i == 1)
@@ -510,6 +524,15 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tools := _make_section(stack,"端点编辑","新增：在轨道旁点地插入端点。移动：拖动三角。删除：点选三角。")
+	var flow := HFlowContainer.new()
+	tools.add_child(flow)
+	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
+		var key := String(pair[0])
+		_make_pill(flow,pair[1],rail_tool==key,func():
+			rail_tool = key
+			_rebuild_panel()
+		)
 	plan = JHRailRoutePlanCanvas.new()
 	plan.fonts = fonts
 	plan.custom_minimum_size = Vector2(0, 240)
@@ -540,15 +563,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	JHRailEditorKit.make_divider(st)
 	point_label = JHRailEditorKit.make_label(fonts, "当前控制点：P1", 12, JHRailEditorKit.COL_ACCENT, true, false, true)
 	st.add_child(point_label)
-	var prow := JHRailEditorKit.make_hbox(st, 8)
-	var add_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	add_btn.configure("新增控制点", "add", 134, 36, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-	add_btn.pressed.connect(_on_add_point)
-	prow.add_child(add_btn)
-	var del_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	del_btn.configure("删除选中点", "delete", 134, 36, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-	del_btn.pressed.connect(_on_remove_point)
-	prow.add_child(del_btn)
+
 	right.add_child(JHRailEditorKit.make_label(fonts, "操作：拖拽白色手柄移动控制点；松手后立即按 Catmull-Rom 样条重建线路并重铺地形。", 11, JHRailEditorKit.COL_FAINT, false, true))
 
 	var tr := _make_section(right, "轨道与限速", "轨道结构间距直接影响轨枕与接触网支柱数量。")
@@ -663,12 +678,12 @@ func _on_plan_committed() -> void:
 	doc.control_points = plan.points.duplicate()
 	_update_plan_stats()
 	_preview_route(true)
-	_set_status("线形已更新并重铺线路：%d 个控制点" % doc.control_points.size())
+	_set_status("已更新线形：%d 个控制点" % doc.control_points.size())
 
 func _update_plan_stats() -> void:
 	if stat_labels.is_empty():
 		return
-	_plan_temp.from_control_points(doc.control_points)
+	doc.build_track(_plan_temp)
 	if stat_labels.has("length"):
 		(stat_labels["length"] as Label).text = "%.2f km" % (_plan_temp.length / 1000.0)
 	if stat_labels.has("radius"):
@@ -1748,3 +1763,129 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 			_on_veg_tree_species(id)
 	)
 	populate.call("")
+
+var markers: Control
+var rail_tool := "move"
+var _drag_point := -1
+var _drag_world := Vector2.ZERO
+var _drag_origin := Vector2.ZERO
+
+func _marker_position(cam: Camera3D, p: Vector2) -> Vector2:
+	var world := Vector3(p.x,TrackPath.BASE_Y+0.45,p.y)
+	if cam.is_position_behind(world):
+		return Vector2(-999,-999)
+	return cam.unproject_position(world)
+
+func _draw_endpoints() -> void:
+	if not open_state or active_tab != "railway" or main_ref == null or main_ref.get("cam_rig")==null:
+		return
+	var cam: Camera3D = main_ref.cam_rig.cam
+	if cam == null:
+		return
+	var points := doc.control_points.duplicate()
+	if _drag_point >= 0 and _drag_point < points.size():
+		points[_drag_point] = _drag_world
+		for i in range(_drag_point-2,_drag_point+2):
+			if doc.route_id=="qingling" and (i<0 or i>=points.size()-1):
+				continue
+			var spline := Curve3D.new()
+			for j in [i,i+1]:
+				var p: Vector2 = points[posmod(j,points.size())]
+				var prev: Vector2 = points[posmod(j-1,points.size())]
+				var nxt: Vector2 = points[posmod(j+1,points.size())]
+				if doc.route_id=="qingling":
+					if j==0: prev = 2*p-nxt
+					if j==points.size()-1: nxt = 2*p-prev
+				var tan2 := (nxt-prev)/6.0
+				var handle := Vector3(tan2.x,0,tan2.y)
+				spline.add_point(Vector3(p.x,TrackPath.BASE_Y+0.15,p.y),-handle,handle)
+			for n in 20:
+				var a := spline.sample(0,n/20.0)
+				var b := spline.sample(0,(n+1)/20.0)
+				if not cam.is_position_behind(a) and not cam.is_position_behind(b):
+					markers.draw_line(cam.unproject_position(a),cam.unproject_position(b),Color(0.2,1,0.52,0.82),3,true)
+	for i in points.size():
+		var tip := _marker_position(cam,points[i])
+		if not root.get_rect().has_point(tip) or tip.x < column.size.x:
+			continue
+		var scale_factor := 1.25 if i==selected_point else 1.0
+		for k in [1.55,1.25,1.0]:
+			var w := float(k)*scale_factor
+			var poly := PackedVector2Array([tip+Vector2(-11,-19)*w,tip+Vector2(11,-19)*w,tip])
+			markers.draw_colored_polygon(poly,Color(0.12,1.0,0.38,0.69 if k==1.0 else 0.10))
+			if k==1.0:
+				poly.append(tip)
+				markers.draw_polyline(poly,Color(0.72,1.0,0.8,0.96),1.4,true)
+
+func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
+	if event is InputEventMouseMotion and _drag_point<0:
+		return false
+	if event is InputEventMouseButton and event.button_index!=MOUSE_BUTTON_RIGHT:
+		return false
+	var pos := event.position
+	var ray_pos := pos+_drag_origin if _drag_point>=0 else pos
+	var hit = Plane(Vector3.UP,TrackPath.BASE_Y+0.45).intersects_ray(cam.project_ray_origin(ray_pos),cam.project_ray_normal(ray_pos))
+	if event is InputEventMouseButton and event.pressed:
+		var nearest := -1
+		var best := 21.0
+		for i in doc.control_points.size():
+			var dist := pos.distance_to(_marker_position(cam,doc.control_points[i])+Vector2(0,-10))
+			if dist<best:
+				best = dist
+				nearest = i
+		if rail_tool=="add":
+			if hit==null or doc.control_points.size()>=72:
+				_set_status("请在地面落点，线路最多 72 个端点")
+				return true
+			var point := Vector2(hit.x,hit.z)
+			var segment := -1
+			best = INF
+			var count := doc.control_points.size()
+			for i in range(count-1 if doc.route_id=="qingling" else count):
+				var a := doc.control_points[i]
+				var b := doc.control_points[(i+1)%count]
+				var dist := point.distance_to(Geometry2D.get_closest_point_to_segment(point,a,b))
+				if dist < best:
+					best = dist
+					segment = i
+			if segment<0 or maxf(absf(point.x),absf(point.y))>440:
+				return true
+			for p in doc.control_points:
+				if p.distance_to(point)<1.0:
+					return true
+			selected_point = doc.add_point_after(segment)
+			doc.move_point(selected_point,point.x,point.y)
+			_commit_endpoint()
+		elif nearest>=0:
+			selected_point = nearest
+			if rail_tool=="delete":
+				if doc.control_points.size()<=8:
+					_set_status("线路至少保留 8 个端点")
+					return true
+				selected_point = doc.remove_point(nearest)
+				_commit_endpoint()
+			else:
+				_drag_origin = _marker_position(cam,doc.control_points[nearest])-pos
+				_drag_point = nearest
+				_drag_world = doc.control_points[nearest]
+		return true
+	if _drag_point>=0:
+		if hit!=null:
+			_drag_world = (Vector2(hit.x,hit.z)).clamp(Vector2(-440,-440),Vector2(440,440))
+		if event is InputEventMouseButton and not event.pressed:
+			var idx := _drag_point
+			_drag_point = -1
+			if doc.control_points[idx].is_equal_approx(_drag_world):
+				return true
+			for p in doc.control_points:
+				if p != doc.control_points[idx] and p.distance_to(_drag_world)<1.0:
+					return true
+			doc.move_point(idx,_drag_world.x,_drag_world.y)
+			_commit_endpoint()
+	return true
+
+func _commit_endpoint() -> void:
+	plan.set_points(doc.control_points,selected_point)
+	_update_plan_stats()
+	_preview_route(true)
+	_set_status("已更新端点 P%d" % (selected_point+1))

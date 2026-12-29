@@ -1803,6 +1803,8 @@ func _route_touch_button(pos: Vector2, down: bool) -> void:
 
 func _cancel_route_touch() -> void:
 	if _route_started:
+		if route_editor != null:
+			route_editor._drag_point = -1
 		_reset_camera_pointer()
 		_finish_brush_stroke()
 	_route_finger = -1
@@ -1889,6 +1891,8 @@ func _input(event: InputEvent) -> void:
 	if not capture_mode and _route_camera_active() and cam_rig != null and event is InputEventMouse:
 		_mouse_screen_pos = event.position
 		var inside := _route_view_contains(event.position)
+		if not inside and event is InputEventMouseButton and not event.pressed:
+			route_editor._drag_point = -1
 		if _veg_mode_active and vegetation_brush != null:
 			if not inside:
 				_veg_pending = false
@@ -2914,6 +2918,8 @@ func _route_view_contains(pos: Vector2) -> bool:
 
 ## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
+	if _route_camera_active() and route_editor.active_tab=="railway" and cam_rig.cam != null:
+		return route_editor.rail_input(event,cam_rig.cam)
 	if not _veg_mode_active or vegetation_brush == null or cam_rig.mode == CameraRig.Mode.INTERIOR:
 		return false
 	_veg_position = event.position
@@ -2924,6 +2930,8 @@ func _handle_vegetation_input(event: InputEventMouse) -> bool:
 		if event.pressed and not _cam_pointer_down:
 			_veg_pending = false
 			vegetation_brush.press(event.position)
+		elif not event.pressed:
+			_finish_brush_stroke()
 		return true
 	if event is InputEventMouseButton and event.pressed:
 		_veg_pending = true
@@ -2961,6 +2969,9 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 	if doc.route_id != "":
 		current_route_id = String(doc.route_id)
 	if rebuild_track:
+		if track != null and field != null and terrain != null and _route_camera_active() and track.curve.closed == (doc.route_id != "qingling"):
+			_edit_line(doc)
+			return
 		_rebuild_world_from_route_doc(doc)
 		_apply_vegetation_doc(doc, false)
 	else:
@@ -3807,3 +3818,48 @@ func refresh_route_water() -> void:
 		field.set_water_offsets(offsets)
 		if terrain != null:
 			terrain.rebuild(field)
+
+func _edit_line(doc: JHRailRouteDoc) -> void:
+	var old := track.control_points_xz()
+	var points := doc.control_points
+	if old == points:
+		return
+	var first := 0
+	while first < mini(old.size(),points.size()) and old[first]==points[first]:
+		first += 1
+	var tail := 0
+	while tail < mini(old.size(),points.size())-first and old[-1-tail]==points[-1-tail]:
+		tail += 1
+	var bounds := Rect2(points[mini(first,points.size()-1)],Vector2.ZERO)
+	for path in [old,points]:
+		for i in range(first-3,path.size()-tail+3):
+			bounds = bounds.expand(path[posmod(i,path.size())])
+	var old_tunnels := not field.tunnel_spans.is_empty()
+	var train_pos := track.sample_transform(train_sim.s).origin if train_sim != null else Vector3.ZERO
+	var prior_frames := {}
+	if track_nodes.has("stream"):
+		for k in track_nodes.stream.blocks:
+			prior_frames[k] = track_nodes.stream.block_frames(k)
+	doc.build_track(track)
+	var patch := field.edit_corridor(bounds)
+	terrain.edit_patch(patch)
+	if track.curve.closed:
+		var old_root: Node3D = track_nodes.root
+		track_nodes = TrackBuilder.edit_sections(track,_track_build_options(doc,track),track_nodes)
+		if old_root != track_nodes.root:
+			old_root.queue_free()
+			add_child(track_nodes.root)
+		if old_tunnels or not field.tunnel_spans.is_empty():
+			_rebuild_tunnels()
+	else:
+		track_nodes.stream.edit_line(_track_build_options(doc,track),prior_frames)
+	if train_sim != null:
+		train_sim.s = track.closest_s(train_pos)
+		if train_node != null:
+			train_node.set_track(track)
+		if signal_system != null:
+			signal_system.reset_for_track(track)
+			signal_system.set_layout(int(doc.signal_layout.get("block_count",6)),float(doc.signal_layout.get("offset_ratio",0.35)))
+			signal_system.reset_runtime(train_sim.s,train_sim.train_length_m)
+	if hud != null:
+		hud.set_route_info(_route_info())

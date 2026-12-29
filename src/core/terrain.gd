@@ -265,3 +265,30 @@ func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	layer.set_shader_parameter("retention", retention)
 	base.next_pass = layer
 	PropMeshFactory.register_snow_material(layer)
+
+func edit_patch(area: Rect2i) -> void:
+	if _arrays.is_empty() or area.size == Vector2i(TerrainField.COLS,TerrainField.ROWS):
+		rebuild(field)
+		return
+	var normals: PackedVector3Array = _arrays[Mesh.ARRAY_NORMAL]
+	var tangents: PackedFloat32Array = _arrays[Mesh.ARRAY_TANGENT]
+	var colors: PackedColorArray = _arrays[Mesh.ARRAY_COLOR]
+	for iz in range(area.position.y,area.end.y):
+		for ix in range(area.position.x,area.end.x):
+			var k := iz*TerrainField.COLS+ix
+			var v := _verts[k]
+			v.y = field.grid_height(ix,iz)
+			_verts[k] = v
+			normals[k] = field.grid_normal(ix,iz)
+			var tangent := normals[k].cross(Vector3.BACK).normalized()
+			for j in 3:
+				tangents[4*k+j] = tangent[j]
+			colors[k] = field.ground_color_w(v.x,v.z,phenology.x,phenology.y)
+	_arrays[Mesh.ARRAY_VERTEX] = _verts
+	_arrays[Mesh.ARRAY_NORMAL] = normals
+	_arrays[Mesh.ARRAY_TANGENT] = tangents
+	_arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := mesh_instance.mesh as ArrayMesh
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_arrays)
+	mesh.surface_set_material(0,material)

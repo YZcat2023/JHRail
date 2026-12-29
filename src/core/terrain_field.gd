@@ -699,18 +699,39 @@ func apply_terrain_params(params: Dictionary) -> void:
 	_baked_version = -1
 
 # ---------------------------------------------------------------- 烘焙缓存
+func edit_corridor(bounds: Rect2) -> Rect2i:
+	var old_roofs := _grid_roof.duplicate()
+	var old_tunnels := tunnel_spans.duplicate(true)
+	_detect_tunnel_spans()
+	_build_track_grid()
+	var margin := FLAT_RADIUS + maxf(leveling_width, CUT_RUN_PER_RISE*14.0)+CELL_SIZE*3.0
+	var region := bounds.grow(margin)
+	var low := Vector2i(((region.position+Vector2.ONE*HALF)/CELL_SIZE).floor())
+	var high := Vector2i(((region.end+Vector2.ONE*HALF)/CELL_SIZE).ceil())
+	var patch := Rect2i(low,high-low+Vector2i.ONE).intersection(Rect2i(0,0,COLS,ROWS))
+	if old_tunnels != tunnel_spans or _baked_version != version:
+		patch = Rect2i(0,0,COLS,ROWS)
+	version += 1
+	_bake_area(patch)
+	if old_roofs != _grid_roof:
+		return Rect2i(0,0,COLS,ROWS)
+	return patch
+
 func ensure_baked() -> void:
 	if _baked_version == version and _grid_h.size() == COLS * ROWS:
 		return
+	_bake_area(Rect2i(0,0,COLS,ROWS))
+
+func _bake_area(area: Rect2i) -> void:
 	_grid_h.resize(COLS * ROWS)
 	_grid_n.resize(COLS * ROWS)
 	_grid_roof.resize(COLS * ROWS)
-	_grid_roof.fill(0)
-	for iz in ROWS:
+	for iz in range(area.position.y,area.end.y):
 		var z := -HALF + float(iz) * CELL_SIZE
 		var row := iz * COLS
-		for ix in COLS:
+		for ix in range(area.position.x,area.end.x):
 			var x := -HALF + float(ix) * CELL_SIZE
+			_grid_roof[row+ix] = 0
 			var ground := height_at(x, z)
 			# 粗格内插时，以周围道路横截面限制地形格角点，避免坡折处穿过路肩。
 			_grid_h[row + ix] = _bed_grid_limit(Vector2(x, z), ground)
@@ -720,11 +741,11 @@ func ensure_baked() -> void:
 					var s := _nearest_track_s(x, z)
 					if s >= 0.0 and _tunnel_in_span(s, -1.0):
 						_grid_roof[row + ix] = 1
-	for iz in ROWS:
+	for iz in range(area.position.y,area.end.y):
 		var iz0 := maxi(iz - 1, 0)
 		var iz1 := mini(iz + 1, ROWS - 1)
 		var dz := float(iz1 - iz0) * CELL_SIZE
-		for ix in COLS:
+		for ix in range(area.position.x,area.end.x):
 			var ix0 := maxi(ix - 1, 0)
 			var ix1 := mini(ix + 1, COLS - 1)
 			var dx := float(ix1 - ix0) * CELL_SIZE

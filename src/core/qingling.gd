@@ -241,3 +241,33 @@ func _bridge(root: Node3D) -> void:
 			_box(br,Vector3(x,4.5,z),Vector3(0.32,8.6,0.32),"385650")
 	for z in [-3.2,3.2]:
 		_box(br,Vector3(0,6.77,z),Vector3(106,0.035,0.035),"292929")
+
+# Keep the running train and the opposite train alive. A block's bounds
+# depend on total chainage, so compare its sampled frames before reuse.
+func edit_line(options: Dictionary, prior_frames: Dictionary) -> void:
+	opts = options
+	reverse_line.start = line.length
+	reverse_line.length = line.length
+	ai_s = clampf(ai_s,0.0,line.length)
+	result.stations[0].s = line.length*0.03
+	result.stations[1].s = line.length*0.97
+	down_signals.reset_for_track(reverse_line)
+	for k in blocks.keys():
+		if prior_frames.get(k,[]) == block_frames(k):
+			continue
+		var old: Node3D = blocks[k]
+		for key in stats:
+			stats[key] -= int(old.get_meta(key))
+		remove_child(old)
+		old.queue_free()
+		blocks.erase(k)
+		_load(k)
+
+func block_frames(k: int) -> Array:
+	var frames := []
+	for i in 129:
+		var s := line.length*(k+i/128.0)/6.0
+		var frame := line.sample_transform(s)
+		frames.append(frame.origin.snapped(Vector3.ONE*0.001))
+		frames.append(snappedf(line.line_offset(s),0.001))
+	return frames

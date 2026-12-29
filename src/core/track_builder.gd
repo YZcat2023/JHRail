@@ -426,3 +426,58 @@ static func _build_sweep(track: TrackPath, profile: Array, s_step: float, uv_sca
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+# Cache editable spans by their four Catmull-Rom control points, not by
+# mileage: inserting a point must not invalidate every subsequent span.
+static func edit_sections(track: TrackPath, opts: Dictionary, previous: Dictionary) -> Dictionary:
+	var cache: Dictionary = previous.get("sections",{})
+	var shell: Node3D = previous.root if previous.has("sections") else Node3D.new()
+	var mats: Dictionary = previous.get("materials",{})
+	var next := {}
+	var stats := {"sleepers":0,"masts":0,"fence_posts":0,"rebuilt":0}
+	var pts := track.control_points
+	var n := pts.size()
+	var blocks := _normalize_tunnel_blocks(opts.tunnel_spans,track.length)
+	var Section = preload("res://src/core/qingling.gd").Section
+	for i in n:
+		var a := 0.0 if i==0 else track.control_s[i]
+		var b := track.length if i==n-1 else track.control_s[i+1]
+		if b-a < 0.5:
+			continue
+		var local := {}
+		for key in opts.accessories:
+			var config: Dictionary = opts.accessories[key]
+			var spans := []
+			for interval in _subtract_spans(config.spans,blocks,track.length):
+				var lo := maxf(a,interval.x)
+				var hi := minf(b,interval.y)
+				if hi-lo>0.2:
+					spans.append(Vector2(lo-a,hi-a))
+			local[key] = {"enabled":config.enabled,"spans":spans}
+		var signature := [opts.bed_style,opts.sleeper_style,opts.sleeper_spacing,opts.mast_spacing]
+		for j in range(i-2,i+4):
+			signature.append(pts[posmod(j,n)])
+		for key in local:
+			signature.append(local[key].enabled)
+			for span in local[key].spans:
+				signature.append(span.snapped(Vector2.ONE*0.5))
+		var part: Dictionary = cache.get(signature,{})
+		if part.is_empty():
+			var section: TrackPath = Section.new(track,a,b,false)
+			var options := opts.duplicate()
+			options.accessories = local
+			options.tunnel_spans = []
+			options.shared_finish = mats
+			part = build(section,options)
+			mats = part.materials
+			shell.add_child(part.root)
+			stats.rebuilt += 1
+		next[signature] = part
+		for key in ["sleepers","masts","fence_posts"]:
+			stats[key] += part.stats[key]
+	for key in cache:
+		if not next.has(key):
+			var old: Node3D = cache[key].root
+			shell.remove_child(old)
+			old.queue_free()
+	return {"root":shell,"materials":mats,"sections":next,"stats":stats}
