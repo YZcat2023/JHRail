@@ -210,7 +210,8 @@ func _build() -> void:
 	# 雾天轮廓柔化：原生雾之后按视距做渐进模糊，让雾里的物体轮廓真正变虚（近景半径 0）。
 	fog_soft_mat = ShaderMaterial.new()
 	fog_soft_mat.shader = preload("res://src/weather/fog_soften.gdshader")
-	fog_soft_mat.render_priority = 127
+	# 屏幕纹理只含不透明场景，必须先柔化背景，再叠加积雪、水洼和雨雪粒子。
+	fog_soft_mat.render_priority = Material.RENDER_PRIORITY_MIN
 	var soft_mesh := QuadMesh.new()
 	soft_mesh.size = Vector2(2.0, 2.0)
 	fog_soft_quad = MeshInstance3D.new()
