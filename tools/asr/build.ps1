@@ -30,6 +30,17 @@ New-Item -ItemType Directory -Force $overlay | Out-Null
 $header = Get-Content -Raw "$arm/include/host/backends/vk/ffxm_vk.h"
 $header.Replace('#if defined(__linux__)', '#if defined(__linux__) && !defined(__ANDROID__)').Replace('<Volk/volk.h>', '<volk/volk.h>').Replace('<host/ffxm_interface.h>', '"../../../../../arm/include/host/ffxm_interface.h"') | Set-Content "$overlay/ffxm_vk.h" -Encoding ascii
 $blobs = "$arm/src/backends/shared/blob_accessors"
+# Android only. ASR samples neighbouring pixels between fullscreen passes.
+$vk = (Get-Content -Raw "$arm/src/backends/vk/ffxm_vk.cpp").Replace("`r`n","`n")
+function ReplaceOnce([string]$from, [string]$to) {
+    if ($vk.IndexOf($from) -lt 0 -or $vk.IndexOf($from) -ne $vk.LastIndexOf($from)) { throw "ASR backend changed: $from" }
+    $vk.Replace($from, $to)
+}
+$vk = ReplaceOnce 'return VK_ACCESS_SHADER_WRITE_BIT;' 'return VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;'
+$vk = ReplaceOnce 'return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;' 'return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;'
+$vk = ReplaceOnce "case(FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ):`n        return VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;" "case(FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ):`n        return VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;"
+$vk = ReplaceOnce 'VK_DEPENDENCY_BY_REGION_BIT, 0, nullptr' '0, 0, nullptr'
+[IO.File]::WriteAllText("$build/ffxm_vk.cpp", $vk)
 (Get-Content -Raw "$blobs/ffxm_fsr2_shaderblobs.cpp").Replace('memset(&outBlob,', 'memset(outBlob,') | Set-Content "$build/ffxm_fsr2_shaderblobs.cpp" -Encoding ascii
 $includes = @('.', 'include', 'include/host', 'include/gpu', 'include/host/backends/vk',
     'src/components', 'src/backends/shared', 'src/backends/vk',
@@ -38,7 +49,7 @@ $flags = @('--target=aarch64-linux-android24','-std=c++20','-O2','-fPIC','-DNDEB
     '-DFFXM_VKLOADER_VOLK=1',"-I$build/include","-I$blobs","-I$godot/thirdparty","-I$godot/thirdparty/vulkan/include") + $includes
 $objects = foreach ($source in Get-ChildItem "$arm/src" -Recurse -Filter '*.cpp') {
     $obj = "$build/$($source.BaseName).o"
-    $inputFile = if ($source.Name -eq 'ffxm_fsr2_shaderblobs.cpp') { "$build/$($source.Name)" } else { $source.FullName }
+    $inputFile = if ($source.Name -in @('ffxm_fsr2_shaderblobs.cpp','ffxm_vk.cpp')) { "$build/$($source.Name)" } else { $source.FullName }
     & "$bin/clang++.exe" @flags -c $inputFile -o $obj
     if ($LASTEXITCODE) { throw "Compile failed: $source" }
     $obj
