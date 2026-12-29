@@ -184,7 +184,7 @@ func _ready() -> void:
 	var lighting := String(args.get("lighting", "standard"))
 	if not mobile_render and not args.has("lighting"):
 		dlss_available = profile.supported("rtx", false)
-		dlss_requested = dlss_available and bool(_prefs.get("dlss", false))
+		dlss_requested = dlss_available and bool(_prefs.get("dlss", true))
 		if dlss_requested:
 			lighting = "rtx"
 	dlss_active = lighting == "rtx"

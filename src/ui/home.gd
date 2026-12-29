@@ -1657,17 +1657,18 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		fp.add_child(b)
 	var active := bool(_quality_main_val("dlss_active", false))
 	if not OS.has_feature("mobile") and not bool(_quality_main_val("mobile_render", false)):
-		var toggle := CheckButton.new()
-		toggle.name = "QualityDLSS"
-		toggle.text = "DLSS"
-		toggle.disabled = not bool(_quality_main_val("dlss_available", false))
-		toggle.button_pressed = bool(_quality_main_val("dlss_requested", false))
-		toggle.toggled.connect(func(enabled: bool):
+		var selected := bool(_quality_main_val("dlss_requested", false))
+		var toggle := _quality_btn("DLSS", selected, 92.0, func():
+			var enabled := not selected
 			main_ref.dlss_requested = enabled
 			JHRailPrefs.save_patch({"dlss": enabled})
 			_quality_after_change("DLSS 设置已保存，重启后生效")
 		)
-		v.add_child(toggle)
+		toggle.name = "QualityDLSS"
+		toggle.disabled = not bool(_quality_main_val("dlss_available", false))
+		var row := _make_flow(8.0, 6.0)
+		v.add_child(row)
+		row.add_child(toggle)
 	if active:
 		aa_m = ""
 	# 抗锯齿
