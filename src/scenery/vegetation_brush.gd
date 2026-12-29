@@ -189,6 +189,25 @@ func pick(screen_pos: Vector2) -> bool:
 		return false
 	var origin := cam.project_ray_origin(screen_pos)
 	var dir := cam.project_ray_normal(screen_pos)
+	# Hit the surface before the submerged bed, including at shallow angles.
+	if water_editor != null and water_editor.water_tool=="select" and dir.y < -0.0005:
+		var nearest := INF
+		for body in doc.water.get("strokes",[]):
+			if body.kind not in ["lake","river"]:
+				continue
+			var travel := (float(body.level)-origin.y)/dir.y
+			if travel < 0 or travel >= nearest:
+				continue
+			var surface := origin + dir*travel
+			for point in body.path:
+				if Vector2(surface.x-point[0],surface.z-point[1]).length() <= JHRailRouteDoc.water_radius_at(body,point):
+					nearest = travel
+					break
+		if nearest < INF:
+			hover_pos = origin + dir*nearest
+			hover_valid = true
+			_place_ring()
+			return true
 	if dir.y > -0.0005:
 		clear_hover()
 		return false

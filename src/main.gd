@@ -3753,6 +3753,7 @@ func refresh_route_water() -> void:
 	_water_field_ref = field
 	_water_doc_ref = current_route_doc
 	for surface in _water_surfaces.values():
+		surface.hide()
 		surface.queue_free()
 	_water_surfaces.clear()
 	if field == null:
@@ -3763,14 +3764,20 @@ func refresh_route_water() -> void:
 		return
 	for i in strokes.size():
 		var body: Dictionary = strokes[i]
-		var radius := float(body.radius)
+		var depths := {}
 		var weights := {}
 		var directions := {}
 		var path: Array = body.path
 		for j in path.size():
+			var radius := JHRailRouteDoc.water_radius_at(body,path[j])
+			var depth := float(path[j][4]) if path[j].size()>4 else float(body.depth)
 			var p := Vector2(path[j][0],path[j][1])
 			var q: Array = path[maxi(0,j-1)]
 			var u: Array = path[mini(path.size()-1,j+1)]
+			if path[j].size()>5 and path[j][5]:
+				q = path[j]
+			if u.size()>5 and u[5]:
+				u = path[j]
 			var direction := Vector2(u[0]-q[0],u[1]-q[1]).normalized()
 			var extent := ceili(radius / TerrainField.CELL_SIZE)+1
 			var mid := Vector2i((p/TerrainField.CELL_SIZE).round())
@@ -3781,13 +3788,14 @@ func refresh_route_water() -> void:
 					if maxf(absf(pos.x),absf(pos.y)) > TerrainField.HALF:
 						continue
 					var weight := 1.0-smoothstep(0.4,1.0,p.distance_to(pos)/radius)
-					if weight > float(weights.get(cell,0.0)):
+					if weight*depth > float(depths.get(cell,0.0)):
+						depths[cell] = weight*depth
 						weights[cell] = weight
 						directions[cell] = direction
 		var verts := PackedVector3Array()
 		var flow := PackedVector2Array()
 		for cell in weights:
-			var delta := float(body.depth)*float(weights[cell])
+			var delta := float(depths[cell])
 			offsets[cell] = float(offsets.get(cell,0.0)) + (delta if body.kind=="raise" else -delta)
 			if body.kind not in ["lake","river"]:
 				continue

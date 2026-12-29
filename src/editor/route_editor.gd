@@ -109,6 +109,7 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	_scatter_density = -1.0
 	_scatter_weights.clear()
 	if not root.visible:
+		water_selected = -1
 		_prepare_doc(from_doc)
 	active_tab = tab_id if tab_id != "" else "railway"
 	root.visible = true
@@ -1337,7 +1338,7 @@ func _apply_signal_layout() -> void:
 
 # ---------------------------------------------------------------- 6. 水系
 func _build_water_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent,"水系画刷","一笔形成一个水体，河流沿笔画方向流动。风浪跟随线路天气。")
+	var sec := _make_section(parent,"水系画刷","相接水面合为一体，河流沿笔画方向流动。风浪跟随线路天气。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation",6)
 	flow.add_theme_constant_override("v_separation",6)
@@ -1356,7 +1357,7 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 	if water_selected < 0 or water_selected >= strokes.size():
 		return
 	var body: Dictionary = strokes[water_selected]
-	var props := _make_section(parent, "当前笔画", "只修改选中的区域。")
+	var props := _make_section(parent, "当前水体" if body.kind in ["lake","river"] else "当前地形", "调整和删除作用于整个选中对象。")
 	if body.kind in ["lake","river"]:
 		var base := float(body.base)
 		_add_slider(props,"水位",base-float(body.depth)+0.1,base+2,0.05,body.level,"%.2f 米",func(v: float):
@@ -1372,7 +1373,7 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 				body.speed = v
 				main_ref.update_water_params(water_selected,body)
 			)
-	_make_pill(props,"删除选中区域",false,func():
+	_make_pill(props,"删除整片水体" if body.kind in ["lake","river"] else "删除地形笔画",false,func():
 		var brush: VegetationBrush = main_ref.vegetation_brush
 		brush._begin_stroke()
 		brush.stroke_active = true
@@ -1392,9 +1393,11 @@ func finish_water_path(path: Array) -> void:
 	var first: Array = path[0]
 	if water_tool == "select":
 		water_selected = -1
-		for i in range(strokes.size()-1,-1,-1):
+		var order := range(strokes.size()-1,-1,-1)
+		order.sort_custom(func(a,b): return strokes[a].kind in ["lake","river"] and strokes[b].kind not in ["lake","river"])
+		for i in order:
 			for point in strokes[i].path:
-				if Vector2(point[0]-first[0],point[1]-first[1]).length() <= float(strokes[i].radius):
+				if Vector2(point[0]-first[0],point[1]-first[1]).length() <= JHRailRouteDoc.water_radius_at(strokes[i],point):
 					water_selected = i
 					_rebuild_panel()
 					return
@@ -1402,7 +1405,7 @@ func finish_water_path(path: Array) -> void:
 	else:
 		var base := float(first[2])
 		strokes.append({"kind":water_tool,"path":path.duplicate(true),"radius":water_radius,"depth":water_depth,"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if water_tool=="river" else 0.0})
-		water_selected = strokes.size()-1
+		water_selected = doc.merge_water_bodies()
 		if main_ref != null and main_ref.has_method("refresh_route_water"):
 			main_ref.refresh_route_water()
 	_rebuild_panel()

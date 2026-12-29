@@ -395,6 +395,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	var wt: Dictionary = d.get("water", {})
 	for k in wt.keys():
 		doc.water[k] = wt[k]
+	doc.merge_water_bodies()
 	var ci: Dictionary = d.get("city", {}) if d.get("city", {}) is Dictionary else {}
 	doc.city = {"areas": [], "version": int(ci.get("version", 0))}
 	var raw_areas = ci.get("areas", [])
@@ -695,3 +696,45 @@ func _grass_cuts(zone: Dictionary) -> Array:
 			if c is Dictionary and c.has_all(["x","z","r"]):
 				cuts.append({"x":float(c.x),"z":float(c.z),"r":clampf(float(c.r),0,40)})
 	return cuts
+
+# Preserve individual brush radii, depths and path breaks in one connected body.
+static func water_radius_at(body: Dictionary, point: Array) -> float:
+	return float(point[3]) if point.size()>3 else float(body.radius)
+
+static func _water_touches(a: Dictionary, b: Dictionary) -> bool:
+	for p in a.path:
+		var r := water_radius_at(a,p)
+		for q in b.path:
+			var reach := r + water_radius_at(b,q)
+			if Vector2(p[0]-q[0],p[1]-q[1]).length_squared() <= reach*reach:
+				return true
+	return false
+
+func merge_water_bodies() -> int:
+	var items: Array = water.get("strokes",[])
+	var selected := items.size()-1
+	for i in items.size():
+		if i >= items.size():
+			break
+		var body: Dictionary = items[i]
+		if body.kind not in ["lake","river"]:
+			continue
+		var j := i+1
+		while j < items.size():
+			var other: Dictionary = items[j]
+			if other.kind not in ["lake","river"] or not _water_touches(body,other):
+				j += 1
+				continue
+			for k in other.path.size():
+				var p: Array = other.path[k]
+				body.path.append([p[0],p[1],p[2],water_radius_at(other,p),p[4] if p.size()>4 else other.depth,k==0 or (p.size()>5 and p[5])])
+			if body.kind=="lake" and other.kind=="river":
+				body.kind = "river"
+				body.speed = other.speed
+			items.remove_at(j)
+			if selected==j:
+				selected = i
+			elif selected>j:
+				selected -= 1
+			j = i+1
+	return selected
