@@ -31,8 +31,11 @@ var extra_segments: Array = []
 ## 展平存储：索引 = signal_index * 3 + lamp_index（0 红、1 黄、2 绿）。
 var lamp_faults := PackedByteArray()
 
+var positions := PackedFloat64Array()
+
 func configure(p_track_length: float, p_block_count: int = DEFAULT_BLOCK_COUNT, p_offset_ratio: float = DEFAULT_OFFSET_RATIO) -> void:
 	track_length = maxf(p_track_length, 1.0)
+	positions.clear()
 	block_count = maxi(p_block_count, 3)
 	block_length = track_length / float(block_count)
 	boundary_offset = fposmod(block_length * p_offset_ratio, block_length)
@@ -56,6 +59,7 @@ func configure(p_track_length: float, p_block_count: int = DEFAULT_BLOCK_COUNT, 
 
 func signal_boundary(signal_index: int) -> float:
 	var i := posmod(signal_index, block_count)
+	if not positions.is_empty(): return positions[i]
 	return fposmod(boundary_offset + float(i) * block_length, track_length)
 
 func block_start(block_index: int) -> float:
@@ -67,6 +71,8 @@ func block_end(block_index: int) -> float:
 
 func block_index_at(s: float) -> int:
 	var u := fposmod(s, track_length)
+	if not positions.is_empty():
+		return posmod(positions.bsearch(u+0.000001,false)-1,block_count)
 	if u + 0.000001 < boundary_offset:
 		return block_count - 1
 	return clampi(int(floor((u - boundary_offset) / block_length)), 0, block_count - 1)
@@ -106,7 +112,7 @@ func _mark_train_segment(head_s: float, train_length: float, out_bits: PackedByt
 		var base := int(floor((head_s - b) / track_length))
 		for k in range(base - 1, base + 2):
 			var bs := b + float(k) * track_length
-			var be := bs + block_length
+			var be := bs + fposmod(block_end(i)-b,track_length)
 			if head_s >= bs - 0.000000001 and tail_s < be - 0.000000001:
 				out_bits[i] = 1
 				break

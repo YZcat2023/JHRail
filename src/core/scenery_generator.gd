@@ -82,6 +82,13 @@ func _register_builtin(id: String, builder: Callable, weight: float, category: S
 	catalog[id] = def
 	_builtin_ids.append(id)
 
+static func supports_prop(def: Dictionary, capability: String) -> bool:
+	for field_name in ["capabilities","accessory_types","accessory_type"]:
+		var raw = def.get(field_name,[])
+		if raw is String and raw==capability: return true
+		if (raw is Array or raw is PackedStringArray) and raw.has(capability): return true
+	return capability in ["rail_snap","endpoints"] and bool(def.get(capability,false))
+
 func register_prop(id: String, def: Dictionary) -> void:
 	if not def.has("builder") or not (def["builder"] is Callable):
 		push_warning("register_prop 缺少 builder: " + id)
@@ -687,6 +694,12 @@ func set_painted_clear(areas: Array) -> void:
 func _clear_grid(areas: Array) -> Dictionary:
 	var grid := {}
 	for area: Dictionary in areas:
+		if area.has("rect"):
+			var rect := JHRailRouteDoc.clear_rect(area).grow(0.0001)
+			for z in range(floori(rect.position.y/CLEAR_CELL),floori(rect.end.y/CLEAR_CELL)+1):
+				for x in range(floori(rect.position.x/CLEAR_CELL),floori(rect.end.x/CLEAR_CELL)+1):
+					grid.get_or_add(Vector2i(x,z),[]).append(rect)
+			continue
 		var p := Vector2(area.x, area.z)
 		var r := float(area.r)
 		var lo := Vector2i(((p - Vector2.ONE * r) / CLEAR_CELL).floor())
@@ -722,7 +735,12 @@ static func clear_indices(transforms: Array, manual_count: int, grid: Dictionary
 		var cell := Vector2i(floori(pos.x / CLEAR_CELL), floori(pos.z / CLEAR_CELL))
 		if not grid.has(cell):
 			continue
-		for disc: Vector3 in grid[cell]:
+		for disc in grid[cell]:
+			if disc is Rect2:
+				if disc.has_point(Vector2(pos.x,pos.z)):
+					hidden.append(i)
+					break
+				continue
 			if Vector2(pos.x - disc.x, pos.z - disc.y).length_squared() <= disc.z:
 				hidden.append(i)
 				break
@@ -764,6 +782,9 @@ func _in_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
 		if not (c is Dictionary):
 			continue
 		var cd: Dictionary = c
+		if cd.has("rect"):
+			if JHRailRouteDoc.clear_rect(cd).grow(extra+0.0001).has_point(Vector2(x,z)): return true
+			continue
 		var r := float(cd.get("r", 6.0)) + extra
 		if Vector2(x - float(cd.get("x", 0.0)), z - float(cd.get("z", 0.0))).length() <= r:
 			return true

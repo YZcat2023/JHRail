@@ -141,11 +141,17 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		cat_spans = _subtract_spans(cat_spans, tunnel_blocked, track.length)
 		fence_spans = _subtract_spans(fence_spans, tunnel_blocked, track.length)
 	var mast_count := 0
-	if not cat_spans.is_empty():
+	if not cat_spans.is_empty() and accessories.get("catenary",{}).has("module_mesh"):
+		mast_count = _modules(root,track,cat_spans,accessories.catenary.module_mesh,false)
+	elif not cat_spans.is_empty():
 		mast_count = preload("res://src/core/catenary.gd").new().build(root, track, mast_spacing, mast_mat, wire_mat, cat_spans)
 	var fence_posts := 0
-	if not fence_spans.is_empty():
-		fence_posts = preload("res://src/core/fence.gd").new().build(root, track, fence_spans, fence_mat, fence_rail_mat)
+	if not fence_spans.is_empty() and accessories.fence.has("module_mesh"):
+		fence_posts = _modules(root,track,fence_spans,accessories.fence.module_mesh,true)
+	elif not fence_spans.is_empty():
+		var fence := preload("res://src/core/fence.gd").new()
+		fence.fixed_style = int(accessories.fence.get("style",0))
+		fence_posts = fence.build(root,track,fence_spans,fence_mat,fence_rail_mat)
 
 	return {
 		"root": root,
@@ -453,7 +459,8 @@ static func edit_sections(track: TrackPath, opts: Dictionary, previous: Dictiona
 				var hi := minf(b,interval.y)
 				if hi-lo>0.2:
 					spans.append(Vector2(lo-a,hi-a))
-			local[key] = {"enabled":config.enabled,"spans":spans}
+			local[key] = config.duplicate()
+			local[key].spans = spans
 		var signature := [opts.bed_style,opts.sleeper_style,opts.sleeper_spacing,opts.mast_spacing]
 		for j in range(i-2,i+4):
 			signature.append(pts[posmod(j,n)])
@@ -481,3 +488,28 @@ static func edit_sections(track: TrackPath, opts: Dictionary, previous: Dictiona
 			shell.remove_child(old)
 			old.queue_free()
 	return {"root":shell,"materials":mats,"sections":next,"stats":stats}
+
+# Registered modules span local X. Fence origin is at the foot; overhead
+# modules are centered on rail top and include their own suspension.
+static func _modules(parent: Node3D,line: TrackPath,spans: Array,mesh: Mesh,fence: bool) -> int:
+	var frames: Array[Transform3D] = []
+	var width := maxf(0.5,mesh.get_aabb().size.x)
+	for span in spans:
+		var n := maxi(1,roundi((span.y-span.x)/width))
+		for side in ([-1,1] if fence else [0]):
+			for i in n:
+				var a := line.point_at(lerpf(span.x,span.y,float(i)/n),4.8*side)
+				var b := line.point_at(lerpf(span.x,span.y,float(i+1)/n),4.8*side)
+				if a.distance_to(b)<0.01: continue
+				var axis := (b-a).normalized()
+				var basis := Basis(axis*a.distance_to(b)/width,Vector3.UP,axis.cross(Vector3.UP).normalized())
+				frames.append(Transform3D(basis,(a+b)*0.5-basis.x*mesh.get_aabb().get_center().x-Vector3.UP*(TrackPath.BASE_Y if fence else 0.0)))
+	var node := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = frames.size()
+	for i in frames.size(): batch.set_instance_transform(i,frames[i])
+	node.multimesh = batch
+	parent.add_child(node)
+	return frames.size()

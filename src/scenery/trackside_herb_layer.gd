@@ -102,6 +102,9 @@ func set_clear(areas: Array) -> void:
 
 func _excluded(p: Vector3) -> bool:
 	for area in _clear:
+		if area.has("rect"):
+			if JHRailRouteDoc.clear_rect(area).grow(0.0001).has_point(Vector2(p.x,p.z)): return true
+			continue
 		if Vector2(p.x-float(area.x),p.z-float(area.z)).length_squared()<float(area.r)*float(area.r):
 			return true
 	return false

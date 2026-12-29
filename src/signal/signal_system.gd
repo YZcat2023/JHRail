@@ -29,6 +29,7 @@ var trip_active := false
 var trip_count := 0
 var last_trip: Dictionary = {}
 var last_event: Dictionary = {}
+var signal_models := []
 var block_count_setting := BLOCK_COUNT
 var offset_ratio_setting := BlockSignalling.DEFAULT_OFFSET_RATIO
 
@@ -162,7 +163,7 @@ func _build_signal_nodes() -> void:
 		signals_root.add_child(group)
 
 		# 全站统一用矮型信号机：不再立 4.4 m 长杆三灯，灯位仍保留红/黄/绿三路逻辑。
-		var dwarf := true
+		var dwarf: bool = i>=signal_models.size() or signal_models[i]!="mast"
 		if dwarf:
 			_add_box(group, Vector3(.55,.76,.52), Vector3(0,ground_local+.33,0), base_mat, "Footing")
 			_add_box(group, Vector3(.44,.36,.24), Vector3(0,.47,-.07), board_mat, "Backboard")
@@ -374,7 +375,7 @@ func build_snapshot(head_s: float, speed_kmh: float = 0.0) -> Dictionary:
 	var blocks_out: Array = []
 	for i in n:
 		var start := signalling.block_start(i)
-		var raw_end := start + signalling.block_length
+		var raw_end := start + fposmod(signalling.block_end(i)-start,signalling.track_length)
 		var range_text := _range_text(start, raw_end)
 		var asp := int(signalling.aspects[i])
 		var cmd := int(signalling.command_aspects[i])
@@ -429,3 +430,35 @@ func build_snapshot(head_s: float, speed_kmh: float = 0.0) -> Dictionary:
 		"speed_kmh": speed_kmh,
 		"head_s": head_s,
 	}
+
+static func layout_points(layout: Dictionary, length: float) -> Array:
+	var result := []
+	if layout.get("manual",false):
+		for value in layout.get("positions",[]):
+			if value >= 0 and value < length and not result.has(float(value)):
+				result.append(float(value))
+		result.sort()
+		if result.size()>=3:
+			return result
+		result.clear()
+	var spacing := clampf(float(layout.get("spacing_m",length/maxi(3,int(layout.get("block_count",6))))),minf(10,length/3),length/3)
+	var start := clampf(float(layout.get("offset_m",spacing*float(layout.get("offset_ratio",0.35)))),0,length-2*spacing-0.01)
+	var n := maxi(3,floori((length-start-0.001)/spacing)+1)
+	for i in n:
+		result.append(start+i*spacing)
+	return result
+
+func apply_layout(layout: Dictionary) -> void:
+	if track == null: return
+	signal_models = layout.get("models",[]).duplicate() if layout.get("manual",false) else []
+	var points := layout_points(layout,track.length)
+	if is_instance_valid(signals_root):
+		signals_root.hide()
+		signals_root.queue_free()
+	signal_entries.clear()
+	signalling.configure(track.length,points.size(),0)
+	signalling.positions = PackedFloat64Array(points)
+	signalling.boundary_offset = points[0]
+	signalling.block_length = points[1]-points[0]
+	_build_signal_nodes()
+	_update_visuals(true)

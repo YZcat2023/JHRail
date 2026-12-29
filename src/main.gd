@@ -398,6 +398,7 @@ func _build_quick_world() -> void:
 	signal_system.name = "SignalSystem"
 	add_child(signal_system)
 	signal_system.setup(track)
+	if current_route_doc != null: signal_system.apply_layout(current_route_doc.signal_layout)
 	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	var wseed := int(args.get("weather-seed", "20261215"))
 	weather_model = WeatherModel.new(wseed, initial_time)
@@ -546,6 +547,7 @@ func _build_live_world() -> void:
 	signal_system.name = "SignalSystem"
 	add_child(signal_system)
 	signal_system.setup(track)
+	if current_route_doc != null: signal_system.apply_layout(current_route_doc.signal_layout)
 	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 
 	var wseed := int(args.get("weather-seed", "20261215"))
@@ -1607,7 +1609,8 @@ func _process(delta: float) -> void:
 			train_sim.emergency = true
 		var prev_head := train_sim.s
 		var guided := signal_system != null and signal_system.guide_limit_active(prev_head)
-		train_sim.update(step, BlockSignalling.GUIDE_KMH if guided else INF, INF if track.curve.closed else track.length)
+		var cap := current_route_doc.speed_at(prev_head,track.length,track.curve.closed) if current_route_doc != null else INF
+		train_sim.update(step, minf(cap,BlockSignalling.GUIDE_KMH) if guided else cap, INF if track.curve.closed else track.length)
 		if track_nodes.has("stream"):
 			track_nodes.stream.advance(train_sim,step)
 		var detached_events: Array = train_node.step_detached(step)
@@ -1647,10 +1650,15 @@ func _process(delta: float) -> void:
 	var wind_dir := weather_model.wind_vector()
 	if field != _water_field_ref or current_route_doc != _water_doc_ref:
 		refresh_route_water()
+		sync_rail_links(current_route_doc)
+		sync_props(current_route_doc)
+		refresh_ground_paint()
 	for surface in _water_surfaces.values():
 		var mat: ShaderMaterial = surface.material_override
 		mat.set_shader_parameter("wind",wind_dir*wind01)
 	if grass != null:
+		if _flood_dirty:
+			_sync_flood()
 		grass.set_wind(wind01, wind_dir)
 	if farmland != null:
 		farmland.set_wind(wind01, wind_dir)
@@ -2045,6 +2053,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				weather_model.toggle_season_demo()
 				get_viewport().set_input_as_handled()
 			KEY_Z:
+				if event.ctrl_pressed: return
 				_step_season(-1)
 				get_viewport().set_input_as_handled()
 			KEY_V:
@@ -2880,9 +2889,10 @@ func _route_camera_active() -> bool:
 	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
 
 func _sync_vegetation_paint_mode() -> void:
-	var water := _route_camera_active() and route_editor.active_tab == "water"
+	var water := _route_camera_active() and (route_editor.active_tab in ["water","ground","scenery"] or (route_editor.active_tab=="railway" and route_editor.rail_tool in ["speed","fence","catenary"]))
 	var want: bool = water or (_route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter")
 	if vegetation_brush != null:
+		vegetation_brush.box_editor = route_editor
 		vegetation_brush.water_editor = route_editor if water else null
 	if want == _veg_mode_active:
 		return
@@ -2892,6 +2902,7 @@ func _sync_vegetation_paint_mode() -> void:
 			_veg_mode_active = false
 			return
 		current_route_doc = route_editor.doc
+		vegetation_brush.box_editor = route_editor
 		vegetation_brush.water_editor = route_editor if water else null
 		vegetation_brush.doc = current_route_doc
 		vegetation_brush.set_active_on(true)
@@ -2918,7 +2929,7 @@ func _route_view_contains(pos: Vector2) -> bool:
 
 ## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
-	if _route_camera_active() and route_editor.active_tab=="railway" and cam_rig.cam != null:
+	if _route_camera_active() and route_editor.active_tab=="railway" and route_editor.rail_tool in ["move","delete","add"] and cam_rig.cam != null:
 		return route_editor.rail_input(event,cam_rig.cam)
 	if not _veg_mode_active or vegetation_brush == null or cam_rig.mode == CameraRig.Mode.INTERIOR:
 		return false
@@ -2998,7 +3009,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
-	terrain.season = clampi(int(doc.env.get("season", 1)), 0, 3)
+	terrain.season = int(weather_model.season) if _route_camera_active() else clampi(int(doc.env.get("season", 1)), 0, 3)
 	terrain.build(field, track)
 	_rebuild_track_node(doc, track)
 	_rebuild_tunnels()
@@ -3019,7 +3030,7 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	if signal_system != null:
 		signal_system.reset_for_track(track)
 		signal_system.set_parked_segments([])
-		signal_system.set_layout(int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)))
+		signal_system.apply_layout(doc.signal_layout)
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	if weather != null:
 		weather.attach_world(track, train_node, field)
@@ -3035,7 +3046,8 @@ func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
 	_apply_editor_scenery_overrides(doc)
 	if scenery != null:
 		_generate_scenery(current_scenery_seed)
-	apply_editor_environment(doc.env, doc.calendar())
+	if not _route_camera_active():
+		apply_editor_environment(doc.env, doc.calendar())
 	apply_editor_city(doc)
 	if hud != null:
 		hud.set_route_info(_route_info())
@@ -3085,7 +3097,8 @@ func _saved_track_options() -> Dictionary:
 			var acc := {}
 			for spec in JHRailRouteDoc.ACCESSORY_SPECS:
 				var aid := String(spec["id"])
-				acc[aid] = {"enabled": saved.accessory_enabled(aid), "spans": saved.accessory_allowed_spans(track, aid)}
+				var spans := saved.accessory_allowed_spans(track, aid)
+				acc[aid] = saved.accessory_options(aid,scenery.catalog if scenery!=null else {},spans)
 			opts["accessories"] = acc
 	if demo_fence and track != null and track.length > 0.0:
 		# 临时：整环两侧连续护栏，隧道口由 TrackBuilder 自动扣掉。
@@ -3096,7 +3109,8 @@ func _track_build_options(doc: JHRailRouteDoc, p_track: TrackPath) -> Dictionary
 	var acc := {}
 	for spec in JHRailRouteDoc.ACCESSORY_SPECS:
 		var aid := String(spec["id"])
-		acc[aid] = {"enabled": doc.accessory_enabled(aid), "spans": doc.accessory_allowed_spans(p_track, aid)}
+		var spans := doc.accessory_allowed_spans(p_track, aid)
+		acc[aid] = doc.accessory_options(aid,scenery.catalog if scenery!=null else {},spans)
 	return {
 		"bed_style": doc.bed_style, "sleeper_style": doc.sleeper_style,
 		"sleeper_spacing": float(doc.sleeper_spacing_m),
@@ -3186,12 +3200,11 @@ func apply_editor_signal(doc: JHRailRouteDoc) -> void:
 	if doc == null or signal_system == null:
 		return
 	current_route_doc = doc
-	signal_system.set_layout(int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)))
+	signal_system.apply_layout(doc.signal_layout)
 	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	if hud != null:
 		hud.set_route_info(_route_info())
 		hud.update_hud(_hud_data())
-	print("[editor] 信号布局：%d 区 / 偏移 %.0f%% → %d 架" % [int(doc.signal_layout.get("block_count", 6)), float(doc.signal_layout.get("offset_ratio", 0.35)) * 100.0, signal_system.signal_entries.size()])
 
 func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
 	if doc == null or scenery == null:
@@ -3738,12 +3751,15 @@ func voice_snapshot() -> Dictionary:
 var _water_field_ref: TerrainField
 var _water_doc_ref: JHRailRouteDoc
 var _water_surfaces := {}
+var _water_cells := {}
+var _flood_dirty := false
 const ROUTE_WATER_SHADER := preload("res://src/water/route_surface.gdshader")
 
 func update_water_params(index: int, body: Dictionary) -> void:
 	if not _water_surfaces.has(index):
 		return
 	var surface: MeshInstance3D = _water_surfaces[index]
+	_flood_dirty = _flood_dirty or surface.position.y != float(body.level)
 	surface.position.y = float(body.level)
 	var mat: ShaderMaterial = surface.material_override
 	mat.set_shader_parameter("mud",float(body.mud))
@@ -3756,6 +3772,8 @@ func refresh_route_water() -> void:
 		surface.hide()
 		surface.queue_free()
 	_water_surfaces.clear()
+	_water_cells.clear()
+	_flood_dirty = true
 	if field == null:
 		return
 	var offsets := {}
@@ -3767,7 +3785,15 @@ func refresh_route_water() -> void:
 		var depths := {}
 		var weights := {}
 		var directions := {}
-		var path: Array = body.path
+		if body.get("box",false):
+			var rect := JHRailRouteDoc.path_rect(body.path)
+			var step := TerrainField.CELL_SIZE
+			for x in range(ceili(rect.position.x/step),floori(rect.end.x/step)+1):
+				for z in range(ceili(rect.position.y/step),floori(rect.end.y/step)+1):
+					var cell := Vector2i(x,z)
+					offsets[cell] = offsets.get(cell,0.0)+float(body.depth)*(1 if body.kind=="raise" else -1)
+			continue
+		var path: Array = JHRailRouteDoc.sample_path(body)
 		for j in path.size():
 			var radius := JHRailRouteDoc.water_radius_at(body,path[j])
 			var depth := float(path[j][4]) if path[j].size()>4 else float(body.depth)
@@ -3801,6 +3827,7 @@ func refresh_route_water() -> void:
 				continue
 			if not (weights.has(cell+Vector2i.ONE) and weights.has(cell+Vector2i.RIGHT) and weights.has(cell+Vector2i.DOWN)):
 				continue
+			_water_cells[cell] = i
 			for corner in [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.ONE,Vector2i.ZERO,Vector2i.ONE,Vector2i.DOWN]:
 				var pt := Vector2(cell+corner)*TerrainField.CELL_SIZE
 				verts.append(Vector3(pt.x,0,pt.y))
@@ -3867,7 +3894,131 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 			train_node.set_track(track)
 		if signal_system != null:
 			signal_system.reset_for_track(track)
-			signal_system.set_layout(int(doc.signal_layout.get("block_count",6)),float(doc.signal_layout.get("offset_ratio",0.35)))
+			signal_system.apply_layout(doc.signal_layout)
 			signal_system.reset_runtime(train_sim.s,train_sim.train_length_m)
 	if hud != null:
 		hud.set_route_info(_route_info())
+
+var _rail_links := {}
+
+func sync_rail_links(doc: JHRailRouteDoc) -> void:
+	var live := {}
+	if doc != null:
+		for edge in doc.rail_links:
+			var a := doc.rail_pos(edge[0])
+			var b := doc.rail_pos(edge[1])
+			var from := Vector3(a.x,TrackPath.BASE_Y,a.y)
+			var dest := Vector3(b.x,TrackPath.BASE_Y,b.y)
+			var neighbors := doc.rail_neighbors(edge[0])
+			var fork: bool = neighbors.size()==3 and neighbors.back()==edge[1]
+			var tangent := (dest-from).normalized()
+			if fork:
+				var delta := doc.rail_pos(neighbors[1])-doc.rail_pos(neighbors[0])
+				var axis := Vector3(delta.x,0,delta.y).normalized()
+				tangent = axis if axis.dot(tangent)>=0 else -axis
+			var key := [a,b,tangent,fork,doc.bed_style,doc.sleeper_style]
+			if _rail_links.has(key):
+				live[key] = _rail_links[key]
+				continue
+			var node := Node3D.new()
+			add_child(node)
+			live[key] = node
+			if fork:
+				var turnout := preload("res://src/core/turnout.gd").new()
+				turnout.number = 6
+				var side := tangent.cross(Vector3.UP)
+				turnout.left_hand = side.dot(dest-from)<0
+				if turnout.left_hand: side = -side
+				turnout.transform = Transform3D(Basis.looking_at(tangent),from)
+				turnout.track_materials = track_nodes.get("materials",{})
+				node.add_child(turnout)
+				from += tangent*turnout.finish+side*turnout._offset(turnout.finish)
+				tangent = (tangent+side/turnout.number).normalized()
+			var line := TrackPath.new()
+			line.curve.closed = false
+			line.curve.bake_interval = 0.5
+			line.curve.add_point(from,Vector3.ZERO,tangent*minf(12,from.distance_to(dest)*0.35))
+			line.curve.add_point(dest,-(dest-from)*0.25)
+			line.length = line.curve.get_baked_length()
+			if line.length < 0.5: continue
+			line.control_points = PackedVector3Array([from,dest])
+			line._build_samples()
+			var built := TrackBuilder.build(line,{"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"sleeper_spacing":doc.sleeper_spacing_m,"accessories":{"catenary":{"enabled":false}}})
+			node.add_child(built.root)
+	for key in _rail_links:
+		if not live.has(key):
+			_rail_links[key].queue_free()
+	_rail_links = live
+
+func refresh_ground_paint() -> void:
+	if terrain != null:
+		terrain.apply_paint(current_route_doc.ground.get("paint",[]) if current_route_doc!=null else [])
+
+func _sync_flood() -> void:
+	if grass==null or field==null: return
+	var levels := {}
+	for cell in _water_cells:
+		levels[cell] = _water_surfaces[_water_cells[cell]].position.y
+	grass.set_flood(levels,field)
+	_flood_dirty = false
+
+var _props_root: Node3D
+func sync_props(doc: JHRailRouteDoc) -> void:
+	if is_instance_valid(_props_root):
+		_props_root.hide()
+		_props_root.queue_free()
+		_props_root = null
+	if doc==null or scenery==null or field==null: return
+	_props_root = Node3D.new()
+	add_child(_props_root)
+	for rec in doc.scenery.get("placed",[]):
+		var def: Dictionary = scenery.catalog.get(rec.id,{})
+		var mesh := def.get("_mesh") as Mesh
+		if mesh==null and def.get("builder") is Callable:
+			mesh = def.builder.call() as Mesh
+			def["_mesh"] = mesh
+		if mesh==null: continue
+		var a := Vector2(rec.x,rec.z)
+		var b := Vector2(rec.bx,rec.bz)
+		var angle := deg_to_rad(float(rec.rot))
+		var count := 1
+		var width := maxf(mesh.get_aabb().size.x,0.1)
+		var scale_x := 1.0
+		if SceneryGenerator.supports_prop(def,"endpoints"):
+			if SceneryGenerator.supports_prop(def,"rail_snap") and rec.snap and track!=null:
+				var points := [a,b]
+				for j in 2:
+					var pos: Vector2 = points[j]
+					var rail := track.sample_transform(track.closest_s(Vector3(pos.x,TrackPath.BASE_Y,pos.y))).origin
+					if pos.distance_to(Vector2(rail.x,rail.z))<=35:
+						points[j] = Vector2(rail.x,rail.z)
+				a = points[0]
+				b = points[1]
+			var span := b-a
+			if span.length()<0.1: continue
+			count = maxi(1,roundi(span.length()/width))
+			scale_x = span.length()/count/width
+			angle -= span.angle()
+			b = a+span.rotated(-deg_to_rad(float(rec.rot)))
+		elif SceneryGenerator.supports_prop(def,"rail_snap") and rec.snap and track!=null:
+			var xf := track.sample_transform(track.closest_s(Vector3(a.x,TrackPath.BASE_Y,a.y)))
+			var rail := Vector2(xf.origin.x,xf.origin.z)
+			if a.distance_to(rail)<=35:
+				var side := Vector2(xf.basis.x.x,xf.basis.x.z).normalized()
+				if (a-rail).dot(side)<0: side = -side
+				var offset := 0.0 if rec.id=="old_station_crossing" else maxf(2.1,2.1+mesh.get_aabb().end.z)
+				a = rail+side*offset
+				b = a
+				angle -= side.orthogonal().angle()
+				rec.x = a.x
+				rec.z = a.y
+				rec.bx = a.x
+				rec.bz = a.y
+		for i in count:
+			var pos := a.lerp(b,(i+0.5)/count)
+			var model := MeshInstance3D.new()
+			model.mesh = mesh
+			model.position = Vector3(pos.x,field.height_at(pos.x,pos.y)+rec.height,pos.y)
+			model.rotation.y = angle
+			model.scale.x = scale_x
+			_props_root.add_child(model)

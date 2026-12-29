@@ -38,6 +38,10 @@ var ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
 var _fill: MeshInstance3D
 var _fill_mat: StandardMaterial3D
+var box_editor: JHRailRouteEditor
+var box_active := false
+var box_start := Vector2.ZERO
+var box_end := Vector2.ZERO
 var water_editor: JHRailRouteEditor
 var water_path: Array = []
 var _stamps := 0
@@ -54,6 +58,9 @@ func _snapshot() -> Dictionary:
 	for key in ["trees", "grass", "keep_clear"]:
 		state[key] = doc.vegetation[key].duplicate(true)
 	state["water"] = doc.water.duplicate(true)
+	state["placed"] = doc.scenery.get("placed",[]).duplicate(true)
+	state["rail_paint"] = doc.rail_paint.duplicate(true)
+	state["surface"] = doc.ground.get("paint",[]).duplicate(true)
 	return state
 
 func _begin_stroke() -> void:
@@ -77,6 +84,12 @@ func restore(redo: bool) -> bool:
 	var saved: Dictionary = source.pop_back()
 	doc.water = saved.water
 	saved.erase("water")
+	doc.scenery.placed = saved.placed
+	saved.erase("placed")
+	doc.rail_paint = saved.rail_paint
+	doc.ground.paint = saved.surface
+	saved.erase("rail_paint")
+	saved.erase("surface")
 	doc.vegetation.merge(saved, true)
 	return true
 
@@ -150,7 +163,7 @@ func set_active_on(on: bool) -> void:
 
 func tool() -> Dictionary:
 	if water_editor != null:
-		return {"mode":"water", "radius":1.5 if water_editor.water_tool=="select" else water_editor.water_radius}
+		return {"mode":"water", "radius":1.5 if water_editor.active_tab=="water" and water_editor.water_tool=="select" else water_editor.water_radius}
 	if doc == null:
 		return {}
 	return doc.vegetation_tool()
@@ -190,7 +203,7 @@ func pick(screen_pos: Vector2) -> bool:
 	var origin := cam.project_ray_origin(screen_pos)
 	var dir := cam.project_ray_normal(screen_pos)
 	# Hit the surface before the submerged bed, including at shallow angles.
-	if water_editor != null and water_editor.water_tool=="select" and dir.y < -0.0005:
+	if water_editor != null and water_editor.active_tab=="water" and water_editor.water_tool=="select" and dir.y < -0.0005:
 		var nearest := INF
 		for body in doc.water.get("strokes",[]):
 			if body.kind not in ["lake","river"]:
@@ -199,7 +212,7 @@ func pick(screen_pos: Vector2) -> bool:
 			if travel < 0 or travel >= nearest:
 				continue
 			var surface := origin + dir*travel
-			for point in body.path:
+			for point in JHRailRouteDoc.sample_path(body):
 				if Vector2(surface.x-point[0],surface.z-point[1]).length() <= JHRailRouteDoc.water_radius_at(body,point):
 					nearest = travel
 					break
@@ -265,6 +278,13 @@ func press(screen_pos: Vector2) -> bool:
 	stroke_active = true
 	_last_stamp_pos = Vector2(hover_pos.x, hover_pos.z)
 	_stamps = 0
+	box_active = box_editor != null and box_editor.uses_box()
+	if box_active:
+		box_start = _last_stamp_pos
+		box_end = box_start
+		ring.hide()
+		_fill.hide()
+		return true
 	_apply_at(hover_pos)
 	return true
 
@@ -276,6 +296,11 @@ func drag(screen_pos: Vector2) -> bool:
 	if not stroke_active or not hover_valid:
 		return stroke_active
 	var p2 := Vector2(hover_pos.x, hover_pos.z)
+	if box_active:
+		box_end = p2
+		ring.hide()
+		_fill.hide()
+		return true
 	var step := STAMP_MIN_STEP
 	var mode := String(tool().get("mode", "tree_brush"))
 	if mode == "tree_single":
@@ -291,6 +316,14 @@ func drag(screen_pos: Vector2) -> bool:
 func release() -> void:
 	if not stroke_active:
 		return
+	if box_active:
+		box_active = false
+		var rect := Rect2(box_start,box_end-box_start).abs()
+		if rect.has_area():
+			if water_editor!=null:
+				water_editor.finish_water_path([[box_start.x,box_start.y,0.0],[box_end.x,box_end.y,0.0]],true)
+			else:
+				_mark_box(rect)
 	if not water_path.is_empty():
 		if water_editor != null:
 			water_editor.finish_water_path(water_path)
@@ -334,8 +367,21 @@ func _apply_at(at: Vector3) -> void:
 		"erase":
 			_erase(at)
 
+func _mark_box(rect: Rect2) -> void:
+	doc.vegetation.keep_clear.append({"rect":[rect.position.x,rect.position.y,rect.size.x,rect.size.y]})
+	doc.vegetation.trees = doc.painted_trees().filter(func(tree): return not rect.grow(0.0001).has_point(Vector2(tree.x,tree.z)))
+	doc.vegetation.grass = doc.grass_zones().filter(func(zone):
+		return not rect.encloses(Rect2(Vector2(zone.x,zone.z)-Vector2.ONE*zone.r,Vector2.ONE*zone.r*2))
+	)
+	if layer != null: layer.apply(doc.painted_trees())
+	changed.emit("erase")
+
 func _within_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
 	for c in doc.keep_clear_areas():
+		if c.has("rect"):
+			var box := JHRailRouteDoc.clear_rect(c).grow(extra+0.0001)
+			if box.has_area() and box.has_point(Vector2(x,z)): return true
+			continue
 		if not (c is Dictionary):
 			continue
 		var r := float(c.get("r", 6.0)) + extra
@@ -530,6 +576,10 @@ func _process(_delta: float) -> void:
 	if not active or field == null or doc == null:
 		return
 	var areas: Array = doc.keep_clear_areas() if water_editor == null else []
+	if box_active:
+		var r := Rect2(box_start,box_end-box_start).abs()
+		areas = areas.duplicate()
+		areas.append({"rect":[r.position.x,r.position.y,r.size.x,r.size.y]})
 	var signature := hash(areas)
 	if signature == _zone_hash and field == _zone_field:
 		return
@@ -552,13 +602,29 @@ func _process(_delta: float) -> void:
 		_zone_tint.material_override = tint
 		_zone_outline.add_child(_zone_tint)
 	var discs: Array[Vector3] = []
+	var boxes: Array[Rect2] = []
 	for area in areas:
+		if area.has("rect"):
+			boxes.append(JHRailRouteDoc.clear_rect(area))
+			continue
 		if area is Dictionary and float(area.get("r", 0)) > 0:
 			discs.append(Vector3(area.x, area.z, area.r))
 	var vertices := PackedVector3Array()
 	for i in discs.size():
 		_zone_arcs(discs, i, vertices)
-	_zone_tint.mesh = _zone_fill_mesh(discs)
+	for rect in boxes:
+		var corners := [rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
+		for i in 4:
+			var a: Vector2 = corners[i]
+			var b: Vector2 = corners[(i+1)%4]
+			var offset := (b-a).normalized().orthogonal()*0.09
+			var steps := maxi(1,ceili(a.distance_to(b)))
+			for j in steps:
+				var l := a.lerp(b,float(j)/steps)
+				var h := a.lerp(b,float(j+1)/steps)
+				for pt in [l-offset,l+offset,h-offset,h-offset,l+offset,h+offset]:
+					vertices.append(Vector3(pt.x,field.height_at(pt.x,pt.y)+0.12,pt.y))
+	_zone_tint.mesh = _zone_fill_mesh(discs,boxes)
 	_zone_outline.mesh = null
 	if not vertices.is_empty():
 		var arrays := []
@@ -617,9 +683,12 @@ func _zone_strip(center: Vector2, r: float, a: float, b: float, vertices: Packed
 		prev_r = right
 
 # Merge horizontal spans before drawing so overlapping stamps never darken.
-func _zone_fill_mesh(discs: Array[Vector3]) -> ArrayMesh:
+func _zone_fill_mesh(discs: Array[Vector3],boxes: Array[Rect2]) -> ArrayMesh:
 	var rows := {}
 	const STEP := 0.5
+	for rect in boxes:
+		for k in range(floori(rect.position.y/STEP),ceili(rect.end.y/STEP)):
+			rows.get_or_add(k,[]).append(Vector2(rect.position.x,rect.end.x))
 	for disc in discs:
 		for k in range(floori((disc.y-disc.z)/STEP), ceili((disc.y+disc.z)/STEP)):
 			var dz := (k+0.5)*STEP-disc.y

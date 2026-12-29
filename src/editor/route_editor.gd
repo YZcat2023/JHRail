@@ -21,7 +21,7 @@ const TAB_SUBTITLES := {
 	"ground": "选择具体地表类型，并调整地形起伏与轨道整平带。",
 	"scenery": "按名称、别名或标签检索景物，设置每类景物的布置权重。",
 	"vegetation": "草丛质量、林木密度与树种权重。",
-	"signal": "自动闭塞分区数量与首架信号机偏移。",
+	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
 	"city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
@@ -61,9 +61,6 @@ var year_edit: LineEdit
 var _coordinate_error := false
 
 var plan: JHRailRoutePlanCanvas
-var stat_labels: Dictionary = {}
-var point_label: Label
-var _plan_temp: TrackPath
 
 var scenery_search := ""
 var scenery_category := ""
@@ -96,9 +93,10 @@ func setup(p_main) -> void:
 	main_ref = p_main
 	layer = 34
 	fonts = JHRailHomeWidgets.Fonts.new()
-	_plan_temp = TrackPath.new()
 	_build_shell()
 	root.visible = false
+	if is_instance_valid(_marker_root): _marker_root.hide()
+	_origin_id = -1
 	open_state = false
 	set_process(false)
 
@@ -130,6 +128,8 @@ func close_editor() -> void:
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)
 	root.visible = false
+	if is_instance_valid(_marker_root): _marker_root.hide()
+	_origin_id = -1
 	open_state = false
 	set_process(false)
 	closed.emit()
@@ -268,6 +268,7 @@ func _build_shell() -> void:
 	status_label = JHRailEditorKit.make_label(fonts, "线路草稿已载入", 11, JHRailEditorKit.COL_ACCENT, false, true)
 	ph.add_child(panel_title)
 	ph.add_child(panel_subtitle)
+	status_label.visible = false
 	ph.add_child(status_label)
 	JHRailEditorKit.make_divider(panel_v)
 	panel_scroll = ScrollContainer.new()
@@ -310,6 +311,7 @@ func _update_tabs() -> void:
 		tb.set_active(String(tid) == active_tab)
 
 func _on_tab_pressed(tab_id: String) -> void:
+	_origin_id = -1
 	_drag_point = -1
 	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 		main_ref._finish_brush_stroke()
@@ -377,6 +379,10 @@ func _restore_stroke(redo: bool) -> void:
 	if brush != null and brush.doc == doc and brush.restore(redo):
 		main_ref._apply_vegetation_doc(doc, false)
 		main_ref.refresh_route_water()
+		main_ref.refresh_ground_paint()
+		main_ref.sync_props(doc)
+		prop_index = -1
+		_apply_accessories()
 		water_selected = -1
 		if active_tab == "water":
 			_rebuild_panel()
@@ -394,9 +400,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
-	markers.visible = active_tab == "railway"
+	markers.visible = active_tab == "railway" and rail_tool in ["move","delete","add"]
 	if markers.visible:
 		markers.queue_redraw()
+	_sync_rail_markers()
 	for i in _history_buttons.size():
 		var brush: VegetationBrush = main_ref.vegetation_brush if main_ref != null else null
 		_history_buttons[i].disabled = brush == null or brush.doc != doc or not brush.can_restore(i == 1)
@@ -433,8 +440,6 @@ func _rebuild_panel() -> void:
 	plan = null
 	city_canvas = null
 	_city_side_host = null
-	stat_labels.clear()
-	point_label = null
 	_scenery_results_host = null
 	_scenery_search_edit = null
 	var tname := ""
@@ -522,17 +527,19 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tools := _make_section(stack,"端点编辑","新增：在轨道旁点地插入端点。移动：拖动三角。删除：点选三角。")
+	var tools := _make_section(stack,"端点编辑","右键双击空地创建独立端点；先点端点再点空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
 		var key := String(pair[0])
 		_make_pill(flow,pair[1],rail_tool==key,func():
 			rail_tool = key
+			_origin_id = -1
 			_rebuild_panel()
 		)
 	plan = JHRailRoutePlanCanvas.new()
 	plan.fonts = fonts
+	plan.route_doc = doc
 	plan.custom_minimum_size = Vector2(0, 240)
 	plan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plan.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -543,43 +550,37 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	stack.add_child(plan)
 	var right := JHRailEditorKit.make_vbox(stack, 10)
 
-	var st := _make_section(right, "线形统计", "由当前控制点实时计算，不使用随机线形。")
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 8)
-	st.add_child(grid)
-	for item in [["length", "线路全长"], ["radius", "最小曲线半径"], ["cant", "最大超高"], ["points", "控制点数"], ["grade", "限制坡度"]]:
-		var k := String(item[0])
-		var cap := JHRailEditorKit.make_label(fonts, String(item[1]), 12, JHRailEditorKit.COL_MUTED)
-		grid.add_child(cap)
-		var val := JHRailEditorKit.make_label(fonts, "—", 16, JHRailEditorKit.COL_TEXT, true, false, true)
-		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(val)
-		stat_labels[k] = val
-	JHRailEditorKit.make_divider(st)
-	point_label = JHRailEditorKit.make_label(fonts, "当前控制点：P1", 12, JHRailEditorKit.COL_ACCENT, true, false, true)
-	st.add_child(point_label)
-
-	right.add_child(JHRailEditorKit.make_label(fonts, "操作：拖拽白色手柄移动控制点；松手后立即按 Catmull-Rom 样条重建线路并重铺地形。", 11, JHRailEditorKit.COL_FAINT, false, true))
-
 	var tr := _make_section(right, "轨道与限速", "轨道结构间距直接影响轨枕与接触网支柱数量。")
-	_add_slider(tr, "线路限速", 40, 160, 5, doc.speed_limit_kmh, "%.0f km/h", func(v: float): doc.speed_limit_kmh = v)
-	var bed_row := JHRailEditorKit.make_hbox(tr, 10, true)
-	bed_row.add_child(JHRailEditorKit.make_label(fonts, "路基风格", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(bed_row, TrackBuilder.Finish.BEDS, doc.bed_style, func(value: String):
-		doc.bed_style = value
-		_queue_train_preview())
-	var tie_row := JHRailEditorKit.make_hbox(tr, 10, true)
-	tie_row.add_child(JHRailEditorKit.make_label(fonts, "枕木风格", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(tie_row, TrackBuilder.Finish.TIES, doc.sleeper_style, func(value: String):
-		doc.sleeper_style = value
-		_queue_train_preview())
+	var speed_row := JHRailEditorKit.make_hbox(tr,6)
+	_make_pill(speed_row,"全线限速",rail_tool!="speed",func():
+		rail_tool = "move"
+		_rebuild_panel()
+	)
+	_make_pill(speed_row,"限速画刷",rail_tool=="speed",func():
+		rail_tool = "speed"
+		_rebuild_panel()
+	)
+	if rail_tool=="speed":
+		_add_slider(tr,"区段限速",10,160,5,paint_speed,"%.0f 千米/时",func(v: float): paint_speed = v)
+		_brush_size(tr)
+	else:
+		_add_slider(tr,"全线限速",10,160,5,doc.speed_limit_kmh,"%.0f 千米/时",func(v: float):
+			doc.speed_limit_kmh = v
+			doc.rail_paint.erase("speed")
+		)
+	for pair in [["路基风格","bed_style",TrackBuilder.Finish.BEDS],["枕木风格","sleeper_style",TrackBuilder.Finish.TIES]]:
+		var key := String(pair[1])
+		var choices: Array = pair[2]
+		var row := JHRailEditorKit.make_hbox(tr,6)
+		row.add_child(JHRailEditorKit.make_label(fonts,pair[0],12,JHRailEditorKit.COL_MUTED))
+		var title := String(pair[0])
+		for option in choices:
+			if option.id==doc.get(key): title = option.name
+		_make_pill(row,title,false,func(): _track_picker(key,choices))
 	_add_slider(tr, "轨枕间距", 0.45, 1.0, 0.05, doc.sleeper_spacing_m, "%.2f m", func(v: float): doc.sleeper_spacing_m = v; _queue_train_preview())
 	_add_slider(tr, "支柱间距", 25, 90, 1, doc.mast_spacing_m, "%.0f m", func(v: float): doc.mast_spacing_m = v; _queue_train_preview())
 
-	var acc_sec := _make_section(right, "线路附属", "点击把接触网 / 围栏应用到整段铁道；用控制点圈出的区间不铺设。")
+	var acc_sec := _make_section(right, "线路附属", "沿轨道补刷或擦除。切换自动铺设不会丢失手动画过的区段。")
 	for spec in JHRailRouteDoc.ACCESSORY_SPECS:
 		var aid := String(spec["id"])
 		var enabled := doc.accessory_enabled(aid)
@@ -587,51 +588,45 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 		var av := JHRailEditorKit.make_vbox(acard, 6)
 		var ah := JHRailEditorKit.make_hbox(av, 8)
 		ah.add_child(JHRailEditorKit.make_label(fonts, String(spec["name"]), 14, JHRailEditorKit.COL_TEXT, true))
-		var acc_lbl := JHRailEditorKit.make_label(fonts, "整段铺设中" if enabled else "未铺设", 11, JHRailEditorKit.COL_GOOD if enabled else JHRailEditorKit.COL_MUTED)
-		acc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ah.add_child(acc_lbl)
-		var toggle_btn := _make_pill(ah, "取消铺设" if enabled else "应用到整段", enabled, func(): _on_accessory_toggle(aid))
-		toggle_btn.custom_minimum_size = Vector2(98, 28)
-		av.add_child(JHRailEditorKit.make_label(fonts, String(spec["hint"]), 11, JHRailEditorKit.COL_FAINT, false, true))
-		if aid == "fence":
-			var choices := []
-			for label in ["自动 · 按房屋密度和地形", "1 · 矮墙钢网", "2 · 水泥柱钢网", "3 · 水泥透空栅栏", "4 · 白墙钢网", "5 · 山地阶梯栅栏"]:
-				choices.append({"id": str(choices.size()), "name": label})
-			_make_dropdown(av, choices, str(doc.accessories.fence.get("style", 0)), func(value: String):
-				doc.accessories.fence.style = int(value)
-				if doc.accessory_enabled("fence"):
-					_apply_accessories()
+		_make_pill(ah,"自动铺设：开" if enabled else "自动铺设：关",enabled,func():
+			doc.set_accessory_enabled(aid,not doc.accessory_enabled(aid))
+			_apply_accessories()
+			_rebuild_panel()
+		)
+		var mode_row := JHRailEditorKit.make_hbox(av,6)
+		for erase in [false,true]:
+			_make_pill(mode_row,"擦除" if erase else "补刷",rail_tool==aid and remove_span==erase,func():
+				rail_tool = aid
+				remove_span = erase
+				_rebuild_panel()
 			)
-		var exs: Array = doc.accessory_exclusions(aid)
-		for ei in exs.size():
-			var pair: Array = exs[ei]
-			var ex_row := JHRailEditorKit.make_hbox(av, 6)
-			var ex_lbl := JHRailEditorKit.make_label(fonts, "不铺设：P%d → P%d" % [int(pair[0]) + 1, int(pair[1]) + 1], 12, JHRailEditorKit.COL_WARN)
-			ex_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			ex_row.add_child(ex_lbl)
-			var ex_del_btn := _make_pill(ex_row, "删除", false, func(): _on_accessory_exclusion_remove(aid, ei))
-			ex_del_btn.custom_minimum_size = Vector2(54, 26)
-		var n_pts := doc.control_points.size()
-		if n_pts >= 3:
-			var opts: Array = []
-			for pi in n_pts:
-				opts.append({"id": str(pi), "name": "P%d" % (pi + 1)})
-			var start_sel := clampi(selected_point, 0, n_pts - 1)
-			var end_sel := (start_sel + 1) % n_pts
-			var ex_add := HFlowContainer.new()
-			ex_add.add_theme_constant_override("h_separation", 6)
-			ex_add.add_theme_constant_override("v_separation", 6)
-			av.add_child(ex_add)
-			var start_dd := _make_dropdown(ex_add, opts, str(start_sel), func(_v): pass, 84)
-			ex_add.add_child(JHRailEditorKit.make_label(fonts, "→", 12, JHRailEditorKit.COL_MUTED))
-			var end_dd := _make_dropdown(ex_add, opts, str(end_sel), func(_v): pass, 84)
-			var add_ex_btn := _make_pill(ex_add, "圈出区间", false, func():
-				var sa := int(String(start_dd.get_item_metadata(start_dd.selected)))
-				var sb := int(String(end_dd.get_item_metadata(end_dd.selected)))
-				_on_accessory_exclusion_add(aid, sa, sb)
-			)
-			add_ex_btn.custom_minimum_size = Vector2(86, 30)
-	_update_plan_stats()
+		if rail_tool==aid:
+			_brush_size(av)
+		var choices := _accessory_choices(aid)
+		var title := String(choices[0].name)
+		for option in choices:
+			if option.id == _style_id(aid): title = option.name
+		_make_pill(av,title,false,func(): _track_picker(aid,choices))
+
+func _accessory_choices(aid: String) -> Array:
+	var choices := []
+	var names := ["自动 · 按地形与房屋密度","矮墙钢网","水泥柱钢网","水泥透空栅栏","白墙钢网","山地阶梯栅栏"] if aid=="fence" else ["单线悬挂接触网"]
+	for label in names:
+		choices.append({"id":str(choices.size()),"name":label})
+	for entry in _catalog_entries():
+		if SceneryGenerator.supports_prop(entry.def,aid):
+			choices.append({"id":"prop:"+entry.id,"name":entry.display})
+	return choices
+
+func _style_id(key: String) -> String:
+	if key not in ["fence","catenary"]: return str(doc.get(key))
+	var state: Dictionary = doc.accessories[key]
+	var id := String(state.get("model_id",""))
+	return "prop:"+id if id!="" else str(state.get("style",0))
+
+func _set_accessory_style(key: String,id: String) -> void:
+	doc.accessories[key].model_id = id.trim_prefix("prop:") if id.begins_with("prop:") else ""
+	doc.accessories[key].style = int(id) if id.is_valid_int() else 0
 
 func _apply_accessories() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_accessories"):
@@ -665,43 +660,21 @@ func _on_accessory_exclusion_remove(id: String, idx: int) -> void:
 
 func _on_plan_point_selected(idx: int) -> void:
 	selected_point = idx
-	if point_label != null:
-		point_label.text = "当前控制点：P%d（%d 点）" % [selected_point + 1, plan.points.size()]
 
 func _on_plan_preview() -> void:
 	doc.control_points = plan.points.duplicate()
-	_update_plan_stats()
 
 func _on_plan_committed() -> void:
 	doc.control_points = plan.points.duplicate()
-	_update_plan_stats()
+	_refresh_branches()
 	_preview_route(true)
 	_set_status("已更新线形：%d 个控制点" % doc.control_points.size())
-
-func _update_plan_stats() -> void:
-	if stat_labels.is_empty():
-		return
-	doc.build_track(_plan_temp)
-	if stat_labels.has("length"):
-		(stat_labels["length"] as Label).text = "%.2f km" % (_plan_temp.length / 1000.0)
-	if stat_labels.has("radius"):
-		(stat_labels["radius"] as Label).text = "%.0f m" % _plan_temp.min_radius
-	if stat_labels.has("cant"):
-		(stat_labels["cant"] as Label).text = "%.2f°" % rad_to_deg(_plan_temp.max_cant)
-	if stat_labels.has("points"):
-		(stat_labels["points"] as Label).text = "%d" % doc.control_points.size()
-	if stat_labels.has("grade"):
-		(stat_labels["grade"] as Label).text = "平坡 0‰"
-	if point_label != null:
-		var p := doc.control_points[clampi(selected_point, 0, doc.control_points.size() - 1)]
-		point_label.text = "P%d · X %.0f m · Z %.0f m" % [selected_point + 1, p.x, p.y]
 
 func _on_add_point() -> void:
 	selected_point = doc.add_point_after(selected_point)
 	doc.control_points = doc.control_points.duplicate()
 	if plan != null:
 		plan.set_points(doc.control_points, selected_point)
-	_update_plan_stats()
 	_preview_route(true)
 	_set_status("已新增控制点 P%d" % (selected_point + 1))
 
@@ -712,53 +685,179 @@ func _on_remove_point() -> void:
 	selected_point = doc.remove_point(selected_point)
 	if plan != null:
 		plan.set_points(doc.control_points, selected_point)
-	_update_plan_stats()
 	_preview_route(true)
 	_set_status("已删除控制点，当前 %d 点" % doc.control_points.size())
 
 # ---------------------------------------------------------------- 2. 地表
-func _build_ground_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent, "地表类型", "选择具体地表类型：不同地表拥有独立贴图类别、色板与提示，并立即应用到三维地形。")
-	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 8)
-	flow.add_theme_constant_override("v_separation", 8)
-	sec.add_child(flow)
-	var cur := String(doc.ground.get("surface_type", "meadow"))
-	for spec in TerrainField.SURFACE_TYPES:
-		var sid := String(spec["id"])
-		var spec2: Dictionary = spec
-		var pb := _make_pill(flow, "%s · %s" % [String(spec2["name"]), String(spec2["texture"])], sid == cur, func(): _on_ground_type_selected(sid))
-		pb.custom_minimum_size = Vector2(126, 34)
-		pb.tooltip_text = String(spec2.get("hint", ""))
-	var active_spec := TerrainField.surface_spec(cur)
-	var card := JHRailEditorKit.make_card(sec, 14.0, 10.0)
-	var ch := JHRailEditorKit.make_hbox(card, 12)
-	var sw := ColorRect.new()
-	sw.color = Color(float(active_spec["color"][0]), float(active_spec["color"][1]), float(active_spec["color"][2]))
-	sw.custom_minimum_size = Vector2(46, 46)
-	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ch.add_child(sw)
-	var cv := JHRailEditorKit.make_vbox(ch, 2)
-	cv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(active_spec["name"]), String(active_spec["hint"])], 14, JHRailEditorKit.COL_TEXT, true, true))
-	cv.add_child(JHRailEditorKit.make_label(fonts, "贴图类别：%s；季节只改变冷暖明暗，不改变地表类型。" % String(active_spec["texture"]), 12, JHRailEditorKit.COL_MUTED, false, true))
+var box_mode := false
+var earth_amount := {"dig":2.6,"raise":2.6}
+var last_paint := "meadow"
 
+func _area_mode(parent: Control) -> void:
+	var row := JHRailEditorKit.make_hbox(parent,6)
+	for box in [false,true]:
+		_make_pill(row,"框选" if box else "画刷",box_mode==box,func():
+			box_mode = box
+			_rebuild_panel()
+		)
+
+func uses_box() -> bool:
+	return box_mode and (active_tab=="ground" or (active_tab=="vegetation" and doc.vegetation_tool().mode=="keep_clear"))
+
+func _build_ground_panel(parent: VBoxContainer) -> void:
+	var row := HFlowContainer.new()
+	parent.add_child(row)
+	for pair in [["dig","挖坑"],["raise","抬高"],[last_paint,"地表涂色"]]:
+		var key := String(pair[0])
+		_make_pill(row,pair[1],surface_tool==key,_on_ground_type_selected.bind(key))
+	var sculpt: bool = surface_tool in ["dig","raise"]
+	var sec := _make_section(parent,("挖坑" if surface_tool=="dig" else "抬高") if sculpt else "地表涂色")
+	_area_mode(sec)
+	if not box_mode: _brush_size(sec)
+	if sculpt:
+		var key := surface_tool
+		var controls := JHRailEditorKit.make_hbox(sec,8)
+		controls.add_child(JHRailEditorKit.make_label(fonts,"挖坑深度" if key=="dig" else "抬高高度",13,JHRailEditorKit.COL_TEXT))
+		var number := JHRailEditorKit.make_line_edit(fonts,str(earth_amount[key]),112,14)
+		number.name = "EarthMetres"
+		number.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+		number.select_all_on_focus = true
+		controls.add_child(number)
+		controls.add_child(JHRailEditorKit.make_label(fonts,"米",13,JHRailEditorKit.COL_MUTED))
+		var warning := JHRailEditorKit.make_label(fonts,"请输入大于零的米数",12,JHRailEditorKit.COL_WARN)
+		sec.add_child(warning)
+		warning.hide()
+		number.text_submitted.connect(func(_v): number.release_focus())
+		number.focus_exited.connect(func():
+			var value := number.text.strip_edges()
+			var n := value.to_float()
+			warning.visible = not value.is_valid_float() or not is_finite(n) or n<=0
+			if not warning.visible: earth_amount[key] = n
+			number.text = str(earth_amount[key])
+		)
+	else:
+		var grid := GridContainer.new()
+		grid.columns = 2
+		sec.add_child(grid)
+		for spec in TerrainField.SURFACE_TYPES:
+			var sid := String(spec.id)
+			var btn := Button.new()
+			btn.text = spec.name
+			btn.add_theme_font_override("font",fonts.ui)
+			btn.custom_minimum_size = Vector2(0,66)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.expand_icon = true
+			btn.add_theme_stylebox_override("normal",JHRailEditorKit.flat_style(Color(1,1,1,0.1),Color(0.85,1,1,1 if surface_tool==sid else 0.15),10,8,6))
+			if main_ref!=null and main_ref.get("terrain") is Terrain:
+				btn.icon = main_ref.terrain._base_texture_for(sid,main_ref.terrain.season)
+			btn.pressed.connect(_on_ground_type_selected.bind(sid))
+			grid.add_child(btn)
 	var sec2 := _make_section(parent, "地形起伏与轨道整平", "调整后重建高度层与轨道走廊；自然山体高出轨顶达到「隧道触发高差」且持续成段时自动生成隧道（石砌/混凝土洞门交替）。")
 	_add_slider(sec2, "起伏强度", 0.0, 10.0, 0.05, float(doc.ground.get("relief_strength", 1.0)), "%.2f ×", func(v: float): doc.ground["relief_strength"] = v; _queue_ground_preview())
 	_add_slider(sec2, "起伏尺度", 0.35, 2.5, 0.05, float(doc.ground.get("relief_scale", 1.0)), "%.2f ×", func(v: float): doc.ground["relief_scale"] = v; _queue_ground_preview())
 	_add_slider(sec2, "整平带宽度", 6, 80, 1, float(doc.ground.get("leveling_width", 22.0)), "%.0f m", func(v: float): doc.ground["leveling_width"] = v; _queue_ground_preview())
 	_add_slider(sec2, "隧道触发高差", 7.5, 14.0, 0.25, float(doc.ground.get("tunnel_trigger_m", 7.5)), "%.2f m", func(v: float): doc.ground["tunnel_trigger_m"] = v; _queue_ground_preview())
-	_make_section(parent, "与其它类别的边界", "地表类型只属于线路本体；挖坑蓄水请切到「水系」书签。湖泊与河流是独立水体，可并列保存在线路文档里。")
 
 func _on_ground_type_selected(id: String) -> void:
-	doc.ground["surface_type"] = id
-	if main_ref != null and main_ref.has_method("apply_editor_ground_type"):
-		main_ref.apply_editor_ground_type(doc)
-	else:
-		_preview_route(false)
-	_set_status("地表类型 → %s" % TerrainField.surface_name(id))
+	surface_tool = id
+	if id not in ["dig","raise"]: last_paint = id
 	_rebuild_panel()
 
-# ---------------------------------------------------------------- 3. 景物（含搜索）
+func _brush_size(parent: Control) -> void:
+	_add_slider(parent,"画刷半径",8,40,0.5,water_radius,"%.1f 米",func(v: float): water_radius = v)
+
+func _paint_rail(path: Array) -> void:
+	var line: TrackPath = main_ref.track
+	var value := paint_speed if rail_tool=="speed" else (0.0 if remove_span else 1.0)
+	for v in path:
+		var pos := Vector3(v[0],TrackPath.BASE_Y,v[1])
+		var u := line.closest_s(pos)
+		var dist := pos.distance_to(line.sample_transform(u).origin)
+		if dist >= water_radius: continue
+		var r := sqrt(water_radius*water_radius-dist*dist)
+		doc.paint_span(rail_tool,maxf(0,u-r),minf(line.length,u+r),value)
+		if line.curve.closed:
+			if u-r<0: doc.paint_span(rail_tool,line.length+u-r,line.length,value)
+			if u+r>line.length: doc.paint_span(rail_tool,0,u+r-line.length,value)
+	if rail_tool!="speed": _apply_accessories()
+
+func _track_picker(key: String,choices: Array) -> void:
+	_close_tree_picker()
+	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
+	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	tree_picker.offset_top = 58
+	tree_picker.offset_bottom = -10
+	tree_picker.offset_right = -10
+	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
+	var header := JHRailEditorKit.make_hbox(stack,6)
+	header.add_child(JHRailEditorKit.make_label(fonts,{"bed_style":"路基风格","sleeper_style":"枕木风格","fence":"围栏类型","catenary":"接触网类型"}[key],15,JHRailEditorKit.COL_TEXT,true))
+	_make_pill(header,"关闭",false,_close_tree_picker)
+	var image := TextureRect.new()
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var side := clampf(minf(root.size.y-238,-tree_picker.offset_left-38),72,288)
+	image.custom_minimum_size = Vector2(side,side)
+	image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stack.add_child(image)
+	var view := SubViewport.new()
+	view.size = Vector2i(320,320)
+	view.own_world_3d = true
+	view.transparent_bg = true
+	image.add_child(view)
+	image.texture = view.get_texture()
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.look_at_from_position(Vector3(3,4,3),Vector3(0,0.3,0))
+	var light := DirectionalLight3D.new()
+	view.add_child(light)
+	light.rotation_degrees = Vector3(-50,-25,0)
+	var list := ItemList.new()
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.add_theme_font_override("font",fonts.ui)
+	list.add_theme_constant_override("v_separation",10)
+	list.add_theme_stylebox_override("panel",JHRailEditorKit.flat_style(Color(0,0,0,0.12),Color(1,1,1,0.15),10,8,6))
+	stack.add_child(list)
+	var sample := TrackPath.new()
+	sample.from_control_points([Vector2(0,6),Vector2.ZERO,Vector2(0,-6)],TrackPath.BASE_Y,true)
+	sample.seed_value = 0
+	var preview := func(i: int):
+		for child in view.get_children():
+			if child is Node3D and child!=cam and child!=light:
+				view.remove_child(child)
+				child.queue_free()
+		var opts := {"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"accessories":{"catenary":{"enabled":false}}}
+		if key in ["fence","catenary"]:
+			var old: Dictionary = doc.accessories[key].duplicate()
+			_set_accessory_style(key,choices[i].id)
+			var catalog: Dictionary = main_ref.scenery.catalog if main_ref!=null and main_ref.scenery!=null else {}
+			opts.accessories[key] = doc.accessory_options(key,catalog,[Vector2(0,sample.length)])
+			doc.accessories[key] = old
+			if key=="fence":
+				cam.look_at_from_position(Vector3(9,2.6,3),Vector3(4.8,1,0))
+			else:
+				cam.look_at_from_position(Vector3(9,5,12),Vector3(1.5,3.5,0))
+		else:
+			opts[key] = choices[i].id
+		view.add_child(TrackBuilder.build(sample,opts).root)
+		view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var initial := 0
+	for i in choices.size():
+		list.add_item(choices[i].name)
+		if choices[i].id==_style_id(key): initial = i
+	list.select(initial)
+	list.item_selected.connect(preview)
+	preview.call(initial)
+	_make_pill(stack,"应用样式",true,func():
+		var id := String(choices[list.get_selected_items()[0]].id)
+		if key in ["fence","catenary"]:
+			_set_accessory_style(key,id)
+			_apply_accessories()
+		else:
+			doc.set(key,id)
+			_queue_train_preview()
+		_rebuild_panel()
+	)
+
 func _catalog_entries() -> Array:
 	var out: Array = []
 	if main_ref == null or main_ref.scenery == null:
@@ -774,7 +873,55 @@ func _catalog_entries() -> Array:
 	out.sort_custom(func(a, b): return String(a["display"]) < String(b["display"]))
 	return out
 
+var prop_tool := "place"
+var prop_id := ""
+var prop_rotation := 0.0
+var prop_height := 0.0
+var prop_index := -1
+var prop_first := Vector2.INF
+var prop_snap := true
+
 func _build_scenery_panel(parent: VBoxContainer) -> void:
+	var sec_prop := _make_section(parent,"景物放置","右键点地放置。围墙可拖出一段，或依次点起点和终点。")
+	var bar := HFlowContainer.new()
+	sec_prop.add_child(bar)
+	_make_pill(bar,"选择景物",false,func(): _open_tree_picker(prop_id,"",true))
+	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"]]:
+		var key := String(pair[0])
+		_make_pill(bar,pair[1],prop_tool==key,func():
+			prop_tool = key
+			prop_index = -1
+			prop_first = Vector2.INF
+			_rebuild_panel()
+		)
+	if prop_tool=="erase":
+		_brush_size(sec_prop)
+	else:
+		var def: Dictionary = main_ref.scenery.catalog.get(prop_id,{}) if main_ref!=null and main_ref.scenery!=null else {}
+		if not def.is_empty():
+			sec_prop.add_child(JHRailEditorKit.make_label(fonts,def.get("display_name",prop_id),13,JHRailEditorKit.COL_TEXT,true))
+		if SceneryGenerator.supports_prop(def,"rail_snap"):
+			_make_pill(sec_prop,"吸附钢轨",prop_snap,func():
+				prop_snap = not prop_snap
+				_update_prop()
+				_rebuild_panel()
+			)
+		if SceneryGenerator.supports_prop(def,"endpoints") and prop_index>=0:
+			var ends := JHRailEditorKit.make_hbox(sec_prop,5)
+			for pair in [["start","移动起点"],["end","移动终点"]]:
+				var key := String(pair[0])
+				_make_pill(ends,pair[1],prop_tool==key,func():
+					prop_tool = key
+					_rebuild_panel()
+				)
+		_add_slider(sec_prop,"旋转",-180,180,1,prop_rotation,"%.0f°",func(v: float):
+			prop_rotation = v
+			_update_prop()
+		)
+		_add_slider(sec_prop,"Z 高度",-20,50,0.05,prop_height,"%.2f 米",func(v: float):
+			prop_height = v
+			_update_prop()
+		)
 	var prop_density := _make_section(parent, "沿线景物密度")
 	_add_slider(prop_density, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
 	_add_slider(prop_density, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
@@ -1017,7 +1164,8 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, true, true))
 	elif mode == "keep_clear":
 		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，淡粉色区域内禁止种植。")
-		_add_slider(kc, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+		_area_mode(kc)
+		if not box_mode: _brush_size(kc)
 		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时到「橡皮」下选择「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
 	else:
 		var er := _make_section(parent, "橡皮", "右键拖动擦除手植树木和草，擦完可重新种植，不改变禁植区。")
@@ -1293,54 +1441,133 @@ func _on_grass_quality(q: String) -> void:
 	_rebuild_panel()
 
 # ---------------------------------------------------------------- 5. 信号
+var _signal_index := 0
+
 func _build_signal_panel(parent: VBoxContainer) -> void:
-	var info := _make_section(parent, "闭塞与布置方式", "自动闭塞 · 三显示色灯信号机；按线路周长均分闭塞分区。")
-	var row := JHRailEditorKit.make_hbox(info, 10, true)
-	row.add_child(JHRailEditorKit.make_label(fonts, "信号制式", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(row, [{"id": "auto_block", "name": "自动闭塞 · 三显示"}], "auto_block", func(_id): pass, 200)
-	info.add_child(JHRailEditorKit.make_label(fonts, "信号机按反向行车方向布置在分区入口前，首架位置可按线路比例偏移。", 12, JHRailEditorKit.COL_MUTED, false, true))
-
-	var sec := _make_section(parent, "分区参数", "分区数量与偏移改动后立即重新布置信号机。")
-	_add_slider(sec, "闭塞分区数", 3, 12, 1, float(doc.signal_layout.get("block_count", 6)), "%.0f 区", func(v: float): doc.signal_layout["block_count"] = int(round(v)); _apply_signal_layout(); _refresh_signal_formula())
-	_add_slider(sec, "首架位置偏移", 0.0, 95.0, 5.0, float(doc.signal_layout.get("offset_ratio", 0.35)) * 100.0, "%.0f%%", func(v: float): doc.signal_layout["offset_ratio"] = clampf(v / 100.0, 0.0, 0.95); _apply_signal_layout(); _refresh_signal_formula())
-	var formula := _make_section(parent, "分区计算", "")
-	formula.name = "SignalFormula"
-	var fl := JHRailEditorKit.make_label(fonts, _signal_formula_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
-	fl.name = "SignalFormulaLabel"
-	formula.add_child(fl)
-	var cur_count := 0
+	var layout := doc.signal_layout
+	var line := TrackPath.new()
+	doc.build_track(line)
+	var length := line.length
+	var manual := bool(layout.get("manual",false))
+	var points := SignalSystem.layout_points(layout,length)
+	var row := JHRailEditorKit.make_hbox(parent,8)
+	for option in [false,true]:
+		_make_pill(row,"手动布置" if option else "自动布置",manual==option,func():
+			if option and not layout.has("positions"):
+				layout.positions = points.duplicate()
+			layout.manual = option
+			_apply_signal_layout()
+			_rebuild_panel()
+		)
+	if not manual:
+		var sec := _make_section(parent,"自动布置")
+		_add_slider(sec,"信号机间距",10,floorf(length/3),1,points[1]-points[0],"%.0f 米",func(v: float):
+			layout.spacing_m = v
+			layout.offset_m = minf(float(layout.get("offset_m",points[0])),length-2*v-0.01)
+			_apply_signal_layout()
+		)
+		_add_slider(sec,"首架偏移",0,floorf(length/3)-1,1,points[0],"%.0f 米",func(v: float):
+			layout.offset_m = v
+			_apply_signal_layout()
+		)
+		return
+	layout.positions = points
+	_signal_index = clampi(_signal_index,0,points.size()-1)
+	var sec := _make_section(parent,"手动布置","在左侧选择位置，在右侧选择型号。")
+	var models: Array = layout.get_or_add("models",[])
+	while models.size()<points.size(): models.append("dwarf")
+	var choices := []
+	for i in points.size():
+		choices.append({"id":str(i),"name":"第 %d 架" % (i+1)})
+	_make_dropdown(sec,choices,str(_signal_index),func(id: String):
+		_signal_index = int(id)
+		_rebuild_panel.call_deferred()
+	)
+	var lo := 0.0 if _signal_index==0 else float(points[_signal_index-1])+0.1
+	var hi := length-0.1 if _signal_index==points.size()-1 else float(points[_signal_index+1])-0.1
+	var list := ItemList.new()
+	_add_slider(sec,"信号机里程",lo,hi,0.1,points[_signal_index],"%.1f 米",func(v: float):
+		points[_signal_index] = v
+		_apply_signal_layout()
+	)
+	var actions := JHRailEditorKit.make_hbox(sec,8)
+	_make_pill(actions,"新增",false,func():
+		var next := float(points[_signal_index+1]) if _signal_index+1<points.size() else length
+		if next-points[_signal_index]<1: return
+		models.insert(_signal_index+1,models[_signal_index])
+		points.insert(_signal_index+1,(points[_signal_index]+next)/2.0)
+		_signal_index += 1
+		_apply_signal_layout()
+		_rebuild_panel()
+	)
+	if points.size()>3:
+		_make_pill(actions,"删除",false,func():
+			points.remove_at(_signal_index)
+			models.remove_at(_signal_index)
+			_apply_signal_layout()
+			_rebuild_panel()
+		)
+	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
+	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	tree_picker.offset_top = 58
+	tree_picker.offset_bottom = -10
+	tree_picker.offset_right = -10
+	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
+	stack.add_child(JHRailEditorKit.make_label(fonts,"信号机型号",15,JHRailEditorKit.COL_TEXT,true))
+	var image := TextureRect.new()
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var side := clampf(minf(root.size.y-224,-tree_picker.offset_left-38),80,288)
+	image.custom_minimum_size = Vector2(side,side)
+	image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stack.add_child(image)
+	var view := SubViewport.new()
+	view.size = Vector2i(320,320)
+	view.own_world_3d = true
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	image.add_child(view)
+	image.texture = view.get_texture()
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	if models[_signal_index]=="mast":
+		cam.look_at_from_position(Vector3(2.1,2.4,5.5),Vector3(0,1.7,0))
+	else:
+		cam.look_at_from_position(Vector3(1.1,0.85,2.25),Vector3(0,0.05,0))
+	var light := DirectionalLight3D.new()
+	view.add_child(light)
+	light.rotation_degrees = Vector3(-28,25,0)
 	if main_ref != null and main_ref.signal_system != null:
-		var entries_value = main_ref.signal_system.get("entries")
-		if entries_value != null:
-			cur_count = entries_value.size()
-	formula.add_child(JHRailEditorKit.make_label(fonts, "当前已布置信号机：%d 架" % cur_count, 12, JHRailEditorKit.COL_MUTED))
-
-func _signal_formula_text() -> String:
-	var length := 1400.0
-	if main_ref != null and main_ref.track != null:
-		length = main_ref.track.length
-	var n := maxi(int(round(float(doc.signal_layout.get("block_count", 6)))), 3)
-	var off := float(doc.signal_layout.get("offset_ratio", 0.35))
-	return "分区长度 %.1f m · 首架偏移 %.1f m · 预计 %d 架" % [length / float(n), length * off, n]
-
-func _refresh_signal_formula() -> void:
-	var lbl := panel_content.find_child("SignalFormulaLabel", true, false) as Label
-	if lbl != null:
-		lbl.text = _signal_formula_text()
+		var entries: Array = main_ref.signal_system.signal_entries
+		if _signal_index < entries.size():
+			var model: Node3D = entries[_signal_index].node.duplicate()
+			model.transform = Transform3D.IDENTITY
+			view.add_child(model)
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.add_theme_font_override("font",fonts.ui)
+	list.add_theme_stylebox_override("panel",JHRailEditorKit.flat_style(Color(0,0,0,0.15),Color(1,1,1,0.14),12,8,6))
+	list.add_theme_constant_override("v_separation",12)
+	stack.add_child(list)
+	list.add_item("矮型三显示信号机")
+	list.add_item("高柱三显示信号机")
+	list.select(1 if models[_signal_index]=="mast" else 0)
+	list.item_selected.connect(func(idx: int):
+		models[_signal_index] = "mast" if idx==1 else "dwarf"
+		_apply_signal_layout()
+		_rebuild_panel.call_deferred()
+	)
 
 func _apply_signal_layout() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_signal"):
 		main_ref.apply_editor_signal(doc)
-	_set_status("信号布局已更新：%d 区 / 偏移 %.0f%%" % [int(round(float(doc.signal_layout.get("block_count", 6)))), float(doc.signal_layout.get("offset_ratio", 0.35)) * 100.0])
 
-# ---------------------------------------------------------------- 6. 水系
 func _build_water_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent,"水系画刷","相接水面合为一体，河流沿笔画方向流动。风浪跟随线路天气。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation",6)
 	flow.add_theme_constant_override("v_separation",6)
 	sec.add_child(flow)
-	for pair in [["lake","湖泊"],["river","河流"],["dig","挖坑"],["raise","抬升"],["select","选取"]]:
+	for pair in [["lake","湖泊"],["river","河流"],["select","选取"]]:
 		var key := String(pair[0])
 		_make_pill(flow,pair[1],water_tool==key,func():
 			water_tool = key
@@ -1381,19 +1608,32 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		_rebuild_panel()
 	)
 
-func finish_water_path(path: Array) -> void:
-	if path.is_empty():
+func finish_water_path(path: Array, box := false) -> void:
+	if path.is_empty(): return
+	if active_tab=="scenery":
+		_prop_stroke(path)
 		return
+	if active_tab=="railway":
+		_paint_rail(path)
+		return
+	path = JHRailRouteDoc.compact_path(path,water_radius)
+	if active_tab=="ground" and surface_tool not in ["dig","raise"]:
+		if not doc.ground.has("paint"): doc.ground.paint = []
+		doc.ground.paint.append({"box":box,"id":surface_tool,"path":path,"radius":water_radius})
+		if main_ref!=null: main_ref.refresh_ground_paint()
+		return
+	var kind := surface_tool if active_tab=="ground" else water_tool
 	if not doc.water.has("strokes"):
 		doc.water.strokes = []
 	var strokes: Array = doc.water.strokes
 	var first: Array = path[0]
-	if water_tool == "select":
+	if kind == "select":
 		water_selected = -1
 		var order := range(strokes.size()-1,-1,-1)
 		order.sort_custom(func(a,b): return strokes[a].kind in ["lake","river"] and strokes[b].kind not in ["lake","river"])
 		for i in order:
-			for point in strokes[i].path:
+			if strokes[i].kind not in ["lake","river"]: continue
+			for point in JHRailRouteDoc.sample_path(strokes[i]):
 				if Vector2(point[0]-first[0],point[1]-first[1]).length() <= JHRailRouteDoc.water_radius_at(strokes[i],point):
 					water_selected = i
 					_rebuild_panel()
@@ -1401,7 +1641,7 @@ func finish_water_path(path: Array) -> void:
 		_set_status("此处没有水系笔画")
 	else:
 		var base := float(first[2])
-		strokes.append({"kind":water_tool,"path":path.duplicate(true),"radius":water_radius,"depth":water_depth,"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if water_tool=="river" else 0.0})
+		strokes.append({"box":box,"kind":kind,"path":path.duplicate(true),"radius":water_radius,"depth":earth_amount.get(kind,water_depth),"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if kind=="river" else 0.0})
 		water_selected = doc.merge_water_bodies()
 		if main_ref != null and main_ref.has_method("refresh_route_water"):
 			main_ref.refresh_route_water()
@@ -1648,14 +1888,14 @@ func _tree_picker_button(row: Control, current: String, group_id: String) -> voi
 	button.pressed.connect(_open_tree_picker.bind(current, group_id))
 	row.add_child(button)
 
-func _open_tree_picker(current: String, group_id: String) -> void:
+func _open_tree_picker(current: String, group_id: String, props := false) -> void:
 	_close_tree_picker()
 	var adding := not group_id.is_empty()
 	var excluded := {}
 	if adding:
 		for member in doc.vegetation_group(group_id).get("members", []):
 			excluded[member.id] = true
-	var entries := _veg_tree_entries()
+	var entries := _catalog_entries().filter(func(item): return item.id=="rock" or item.category not in ["tree","bush","vegetation"]) if props else _veg_tree_entries()
 	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
 	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	tree_picker.offset_top = 58
@@ -1664,7 +1904,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
 	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
 	var header := JHRailEditorKit.make_hbox(stack,6)
-	var title := JHRailEditorKit.make_label(fonts,"加入树组" if adding else "选择树种",15,JHRailEditorKit.COL_TEXT,true)
+	var title := JHRailEditorKit.make_label(fonts,"选择景物" if props else ("加入树组" if adding else "选择树种"),15,JHRailEditorKit.COL_TEXT,true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var close := JHRailEditorKit.GlassIconButton.new()
@@ -1707,7 +1947,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(caption)
 	var search := JHRailEditorKit.make_line_edit(fonts,"",100,13)
-	search.placeholder_text = "搜索树名、别名或标签"
+	search.placeholder_text = "搜索名称、别名或标签"
 	stack.add_child(search)
 	var list := ItemList.new()
 	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1721,7 +1961,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	list.add_theme_constant_override("v_separation",10)
 	stack.add_child(list)
 	var confirm := JHRailEditorKit.GlassIconButton.new()
-	confirm.configure("加入树组" if adding else "使用此树种","",0,34,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,13)
+	confirm.configure("使用此景物" if props else ("加入树组" if adding else "使用此树种"),"",0,34,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,13)
 	confirm.custom_minimum_size.y = 32
 	stack.add_child(confirm)
 	var preview := func(index: int):
@@ -1759,7 +1999,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 			confirm.disabled = true
 			model.mesh = null
 			view.render_target_update_mode = SubViewport.UPDATE_ONCE
-			caption.text = "没有匹配的树种" if not term.is_empty() else ("没有可添加的树种" if adding else "树种目录为空")
+			caption.text = "没有匹配的景物" if props else "没有匹配的树种" if not term.is_empty() else ("没有可添加的树种" if adding else "树种目录为空")
 			return
 		list.select(selected)
 		list.ensure_current_is_visible()
@@ -1771,7 +2011,14 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 		if selected.is_empty():
 			return
 		var id := String(list.get_item_metadata(selected[0]).id)
-		if adding:
+		if props:
+			prop_id = id
+			prop_index = -1
+			prop_tool = "place"
+			prop_first = Vector2.INF
+			prop_snap = true
+			_rebuild_panel()
+		elif adding:
 			_on_veg_member_add(group_id,id)
 		else:
 			_on_veg_tree_species(id)
@@ -1780,6 +2027,9 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 
 var markers: Control
 var rail_tool := "move"
+var paint_speed := 90.0
+var remove_span := false
+var surface_tool := "meadow"
 var _drag_point := -1
 var _drag_world := Vector2.ZERO
 var _drag_origin := Vector2.ZERO
@@ -1818,88 +2068,206 @@ func _draw_endpoints() -> void:
 				var b := spline.sample(0,(n+1)/20.0)
 				if not cam.is_position_behind(a) and not cam.is_position_behind(b):
 					markers.draw_line(cam.unproject_position(a),cam.unproject_position(b),Color(0.2,1,0.52,0.82),3,true)
-	for i in points.size():
-		var tip := _marker_position(cam,points[i])
-		if not root.get_rect().has_point(tip) or tip.x < column.size.x:
-			continue
-		var scale_factor := 1.25 if i==selected_point else 1.0
-		for k in [1.55,1.25,1.0]:
-			var w := float(k)*scale_factor
-			var poly := PackedVector2Array([tip+Vector2(-11,-19)*w,tip+Vector2(11,-19)*w,tip])
-			markers.draw_colored_polygon(poly,Color(0.12,1.0,0.38,0.69 if k==1.0 else 0.10))
-			if k==1.0:
-				poly.append(tip)
-				markers.draw_polyline(poly,Color(0.72,1.0,0.8,0.96),1.4,true)
+
+var _origin_id := -1
+var _last_empty := -1000
+var _last_pixel := Vector2.ZERO
+var _marker_root: Node3D
+var _handles := {}
+
+func _marker_world(id: int) -> Vector3:
+	var pt := _drag_world if id==_drag_point else doc.rail_pos(id)
+	var y := TrackPath.BASE_Y
+	if main_ref != null and main_ref.get("field") != null:
+		y = maxf(y,main_ref.field.height_at(pt.x,pt.y))
+	return Vector3(pt.x,y+0.18,pt.y)
+
+func _sync_rail_markers() -> void:
+	if not markers.visible or not open_state or main_ref == null or main_ref.get("cam_rig")==null:
+		if is_instance_valid(_marker_root): _marker_root.hide()
+		return
+	if not is_instance_valid(_marker_root):
+		_marker_root = Node3D.new()
+		add_child(_marker_root)
+	_marker_root.show()
+	var ids := doc.rail_ids()
+	for id in _handles.keys():
+		if not ids.has(id):
+			_handles[id].queue_free()
+			_handles.erase(id)
+	for id in ids:
+		if not _handles.has(id):
+			var handle := MeshInstance3D.new()
+			var mesh := ImmediateMesh.new()
+			mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+			for v in [Vector3.ZERO,Vector3(-0.48,0.88,0),Vector3(0.48,0.88,0)]:
+				mesh.surface_add_vertex(v)
+			mesh.surface_end()
+			var mat := StandardMaterial3D.new()
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			mat.emission_enabled = true
+			mat.emission = Color(0.07,1,0.22)
+			handle.mesh = mesh
+			handle.material_override = mat
+			handle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_marker_root.add_child(handle)
+			_handles[id] = handle
+		var h: MeshInstance3D = _handles[id]
+		h.global_position = _marker_world(id)
+		var selected: bool = id==_origin_id or id==_drag_point
+		h.material_override.albedo_color = Color(0.82,1,0.22,0.92) if selected else Color(0.06,1,0.25,0.62)
+		h.scale = Vector3.ONE*(1.25 if selected else 1.0)
 
 func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
-	if event is InputEventMouseMotion and _drag_point<0:
+	if event is InputEventMouseMotion and _drag_point==-1:
 		return false
 	if event is InputEventMouseButton and event.button_index!=MOUSE_BUTTON_RIGHT:
 		return false
 	var pos := event.position
-	var ray_pos := pos+_drag_origin if _drag_point>=0 else pos
-	var hit = Plane(Vector3.UP,TrackPath.BASE_Y+0.45).intersects_ray(cam.project_ray_origin(ray_pos),cam.project_ray_normal(ray_pos))
+	var pixel := pos+_drag_origin if _drag_point!=-1 else pos
+	var hit = Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(cam.project_ray_origin(pixel),cam.project_ray_normal(pixel))
 	if event is InputEventMouseButton and event.pressed:
 		var nearest := -1
-		var best := 21.0
-		for i in doc.control_points.size():
-			var dist := pos.distance_to(_marker_position(cam,doc.control_points[i])+Vector2(0,-10))
-			if dist<best:
-				best = dist
-				nearest = i
+		var best := INF
+		for id in doc.rail_ids():
+			var tip := _marker_world(id)
+			if cam.is_position_behind(tip): continue
+			var height := cam.unproject_position(tip).distance_to(cam.unproject_position(tip+cam.global_basis.y*0.88))
+			var distance := pos.distance_to(cam.unproject_position(tip+cam.global_basis.y*0.49))
+			if distance < maxf(8,height*0.65) and distance < best:
+				best = distance
+				nearest = id
 		if rail_tool=="add":
-			if hit==null or doc.control_points.size()>=72:
-				_set_status("请在地面落点，线路最多 72 个端点")
+			if nearest!=-1:
+				_last_empty = -1000
+				_origin_id = nearest
+				_set_status("已选起点，右键点空地铺轨")
 				return true
-			var point := Vector2(hit.x,hit.z)
-			var segment := -1
-			best = INF
-			var count := doc.control_points.size()
-			for i in range(count-1 if doc.route_id=="qingling" else count):
-				var a := doc.control_points[i]
-				var b := doc.control_points[(i+1)%count]
-				var dist := point.distance_to(Geometry2D.get_closest_point_to_segment(point,a,b))
-				if dist < best:
-					best = dist
-					segment = i
-			if segment<0 or maxf(absf(point.x),absf(point.y))>440:
+			if hit==null: return true
+			var target := Vector2(hit.x,hit.z)
+			if maxf(absf(target.x),absf(target.y))>TerrainField.HALF: return true
+			var now := Time.get_ticks_msec()
+			if _origin_id==-1 and not event.double_click and (now-_last_empty>400 or pos.distance_to(_last_pixel)>12):
+				_last_empty = now
+				_last_pixel = pos
 				return true
-			for p in doc.control_points:
-				if p.distance_to(point)<1.0:
-					return true
-			selected_point = doc.add_point_after(segment)
-			doc.move_point(selected_point,point.x,point.y)
-			_commit_endpoint()
-		elif nearest>=0:
-			selected_point = nearest
+			_last_empty = -1000
+			for id in doc.rail_ids():
+				if target.distance_to(doc.rail_pos(id))<1.0: return true
+			var degree := doc.rail_neighbors(_origin_id).size() if _origin_id!=-1 else -1
+			if degree>=3:
+				_set_status("该端点已有道岔，请另选端点")
+				return true
+			if degree==2 and target.distance_to(doc.rail_pos(_origin_id))<22:
+				_set_status("道岔需预留至少 22 米，请选更远的位置")
+				return true
+			doc.add_rail_node(target,_origin_id)
+			_origin_id = -1
+			_set_status("已创建独立端点" if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
+			_refresh_branches()
+		elif nearest!=-1:
 			if rail_tool=="delete":
-				if doc.control_points.size()<=8:
-					_set_status("线路至少保留 8 个端点")
-					return true
-				selected_point = doc.remove_point(nearest)
-				_commit_endpoint()
+				if nearest<0:
+					doc.detach_rail_node(nearest)
+					_refresh_branches()
+				elif doc.control_points.size()>8:
+					selected_point = doc.remove_point(nearest)
+					_commit_endpoint()
 			else:
-				_drag_origin = _marker_position(cam,doc.control_points[nearest])-pos
 				_drag_point = nearest
-				_drag_world = doc.control_points[nearest]
+				_drag_world = doc.rail_pos(nearest)
+				_drag_origin = cam.unproject_position(Vector3(_drag_world.x,TrackPath.BASE_Y,_drag_world.y))-pos
 		return true
-	if _drag_point>=0:
+	if _drag_point!=-1:
 		if hit!=null:
-			_drag_world = (Vector2(hit.x,hit.z)).clamp(Vector2(-440,-440),Vector2(440,440))
+			_drag_world = Vector2(hit.x,hit.z).clamp(Vector2(-440,-440),Vector2(440,440))
 		if event is InputEventMouseButton and not event.pressed:
 			var idx := _drag_point
 			_drag_point = -1
-			if doc.control_points[idx].is_equal_approx(_drag_world):
-				return true
-			for p in doc.control_points:
-				if p != doc.control_points[idx] and p.distance_to(_drag_world)<1.0:
-					return true
-			doc.move_point(idx,_drag_world.x,_drag_world.y)
-			_commit_endpoint()
+			for id in doc.rail_ids():
+				if id!=idx and doc.rail_pos(id).distance_to(_drag_world)<1: return true
+			if idx<0:
+				doc.rail_nodes[idx] = _drag_world
+				_refresh_branches()
+			else:
+				selected_point = idx
+				doc.move_point(idx,_drag_world.x,_drag_world.y)
+				_commit_endpoint()
 	return true
+
+func _refresh_branches() -> void:
+	if plan != null: plan.queue_redraw()
+	if main_ref != null and main_ref.has_method("sync_rail_links"):
+		main_ref.sync_rail_links(doc)
 
 func _commit_endpoint() -> void:
 	plan.set_points(doc.control_points,selected_point)
-	_update_plan_stats()
 	_preview_route(true)
+	_refresh_branches()
 	_set_status("已更新端点 P%d" % (selected_point+1))
+
+func _update_prop() -> void:
+	var records: Array = doc.scenery.get("placed",[])
+	if prop_index<0 or prop_index>=records.size(): return
+	var rec: Dictionary = records[prop_index]
+	rec.rot = prop_rotation
+	rec.height = prop_height
+	rec.snap = prop_snap
+	main_ref.sync_props(doc)
+
+func _prop_stroke(path: Array) -> void:
+	var items: Array = doc.scenery.get_or_add("placed",[])
+	var a := Vector2(path[0][0],path[0][1])
+	var b := Vector2(path.back()[0],path.back()[1])
+	if prop_tool in ["pick","erase"]:
+		var best := 12.0
+		prop_index = -1
+		for i in range(items.size()-1,-1,-1):
+			var rec: Dictionary = items[i]
+			var pos := Vector2(rec.x,rec.z)
+			var end := Vector2(rec.bx,rec.bz)
+			for p in path:
+				var pt := Vector2(p[0],p[1])
+				var dist := pt.distance_to(Geometry2D.get_closest_point_to_segment(pt,pos,end))
+				if prop_tool=="erase" and dist<=water_radius:
+					items.remove_at(i)
+					break
+				if prop_tool=="pick" and dist<best:
+					prop_index = i
+					best = dist
+		if prop_index>=0:
+			var rec: Dictionary = items[prop_index]
+			prop_id = rec.id
+			prop_rotation = rec.rot
+			prop_height = rec.height
+			prop_snap = rec.snap
+	elif prop_tool in ["start","end"] and prop_index>=0:
+		var rec: Dictionary = items[prop_index]
+		if prop_tool=="start":
+			rec.x = b.x
+			rec.z = b.y
+		else:
+			rec.bx = b.x
+			rec.bz = b.y
+		rec.rot = 0
+		prop_rotation = 0
+		prop_tool = "pick"
+	else:
+		if prop_id=="": return
+		var def: Dictionary = main_ref.scenery.catalog.get(prop_id,{})
+		if SceneryGenerator.supports_prop(def,"endpoints"):
+			if prop_first!=Vector2.INF:
+				a = prop_first
+			if a.distance_to(b)<0.5:
+				prop_first = a
+				return
+			prop_first = Vector2.INF
+		else:
+			b = a
+		items.append({"id":prop_id,"x":a.x,"z":a.y,"bx":b.x,"bz":b.y,"rot":prop_rotation,"height":prop_height,"snap":prop_snap})
+		prop_index = items.size()-1
+	main_ref.sync_props(doc)
+	_rebuild_panel()

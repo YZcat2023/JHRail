@@ -9,7 +9,7 @@ const ITEMS = {"hall":"红砖站房与混凝土雨棚", "hut":"道班值守小�
 func on_enable() -> void:
 	for key in ITEMS.keys() + EXTRA.keys():
 		api.register_prop("old_station_" + key, {"builder": _build.bind(key), "display_name": ITEMS.get(key, EXTRA.get(key)),
-			"category":"老站设施", "weight":0.0, "scale":Vector2.ONE, "shadow":true})
+			"category":"老站设施", "capabilities":["fence","endpoints"] if key=="fence" else ([] if key=="hut" else ["rail_snap"]), "weight":0.0, "scale":Vector2.ONE, "shadow":true})
 
 func _build(key: String) -> Mesh:
 	if EXTRA.has(key): return Regional.new().build(key)

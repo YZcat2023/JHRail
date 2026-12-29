@@ -47,6 +47,8 @@ func local_to_world(lp: Vector2) -> Vector2:
 func _catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
 
+var route_doc: JHRailRouteDoc
+
 func _draw() -> void:
 	var m := _side_metrics()
 	var center: Vector2 = m["center"]
@@ -68,23 +70,32 @@ func _draw() -> void:
 		return
 	# 控制多边形细虚线
 	var n := points.size()
-	for i in n:
+	var closed := route_doc==null or route_doc.route_id!="qingling"
+	for i in range(n if closed else n-1):
 		var a := world_to_local(points[i])
 		var b := world_to_local(points[(i + 1) % n])
 		draw_dashed_line(a, b, Color(0.80, 0.90, 1.0, 0.22), 1.0, 4.0, true, true)
 	# 平滑预览曲线
 	var poly := PackedVector2Array()
-	for i in n:
+	for i in range(n if closed else n-1):
 		var p0 := points[(i - 1 + n) % n]
 		var p1 := points[i]
 		var p2 := points[(i + 1) % n]
 		var p3 := points[(i + 2) % n]
+		if not closed:
+			if i==0: p0 = p1*2-p2
+			if i==n-2: p3 = p2*2-p1
 		for k in 10:
 			var t := float(k) / 10.0
 			poly.append(world_to_local(_catmull(p0, p1, p2, p3, t)))
-	poly.append(world_to_local(points[0]))
+	poly.append(world_to_local(points[0 if closed else -1]))
 	draw_polyline(poly, Color(0.03, 0.06, 0.10, 0.55), 5.0, true)
 	draw_polyline(poly, Color(0.93, 0.97, 1.0, 0.92), 2.2, true)
+	if route_doc != null:
+		for edge in route_doc.rail_links:
+			draw_line(world_to_local(route_doc.rail_pos(edge[0])),world_to_local(route_doc.rail_pos(edge[1])),Color(0.3,1,0.65),2,true)
+		for pt in route_doc.rail_nodes.values():
+			draw_circle(world_to_local(pt),4,Color(0.35,1,0.56))
 	# 手柄
 	for i in n:
 		var lp := world_to_local(points[i])

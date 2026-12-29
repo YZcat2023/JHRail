@@ -53,6 +53,8 @@ var _mask_tex: ImageTexture
 var _clear_base: Image
 var _clear_target: ImageTexture
 var _clear_signature := -1
+var flooded := {}
+var flood_field: TerrainField
 var _slope_tex: ImageTexture
 var _height_min := 0.0
 var _height_scale := 1.0
@@ -567,6 +569,14 @@ func _painted_mask_image(group_id: String) -> Image:
 		if not (c is Dictionary):
 			continue
 		var cd: Dictionary = c
+		if cd.has("rect"):
+			var box := JHRailRouteDoc.clear_rect(cd)
+			var low := Vector2i(((box.position-MASK_RECT.position)/Vector2(sx,sz)).floor())
+			var high := Vector2i(((box.end-MASK_RECT.position)/Vector2(sx,sz)).ceil())
+			for z in range(maxi(0,low.y),mini(n,high.y)):
+				for x in range(maxi(0,low.x),mini(n,high.x)):
+					buf[z*n+x] = 0
+			continue
 		var ccx := float(cd.get("x", 0.0))
 		var ccz := float(cd.get("z", 0.0))
 		var cr := maxf(float(cd.get("r", 6.0)), 1.0)
@@ -587,6 +597,7 @@ func _painted_mask_image(group_id: String) -> Image:
 		var ix3 := idx3 % n
 		var wz3 := oz + (float(iz3) + 0.5) * sz
 		var v := buf[idx3]
+		if v>0 and _under_water(ox+(float(ix3)+0.5)*sx,wz3): continue
 		if v <= 0.0:
 			continue
 		var wx3 := ox + (float(ix3) + 0.5) * sx
@@ -1004,7 +1015,7 @@ func _sync_clear_mask() -> void:
 		_clear_target = _mask_tex
 		_clear_base = _mask_tex.get_image()
 		_clear_signature = hash([])
-	var signature := hash(painted_clear)
+	var signature := hash([painted_clear,flooded])
 	if signature == _clear_signature or _clear_base == null:
 		return
 	_mask_tex.update(_masked_grass_image())
@@ -1014,6 +1025,12 @@ func _masked_grass_image() -> Image:
 	var img := _clear_base.duplicate() as Image
 	var scale := Vector2(img.get_size()) / MASK_RECT.size
 	for disc in painted_clear:
+		if disc.has("rect"):
+			var box := JHRailRouteDoc.clear_rect(disc)
+			var low := Vector2i(((box.position-MASK_RECT.position)*scale).floor())
+			var high := Vector2i(((box.end-MASK_RECT.position)*scale).ceil())
+			img.fill_rect(Rect2i(low,high-low).intersection(Rect2i(Vector2i.ZERO,img.get_size())),Color.BLACK)
+			continue
 		var center := (Vector2(disc.x,disc.z)-MASK_RECT.position)*scale
 		var radius := float(disc.r)*scale.x+0.7
 		for y in range(maxi(0,floori(center.y-radius)),mini(img.get_height(),ceili(center.y+radius))):
@@ -1023,6 +1040,14 @@ func _masked_grass_image() -> Image:
 			var end := mini(img.get_width(),floori(center.x+dx-0.5)+1)
 			if end>start:
 				img.fill_rect(Rect2i(start,y,end-start,1),Color.BLACK)
+	for tile in flooded:
+		var low := Vector2i(((Vector2(tile)*TerrainField.CELL_SIZE-MASK_RECT.position)*scale).floor())
+		var high := Vector2i(((Vector2(tile+Vector2i.ONE)*TerrainField.CELL_SIZE-MASK_RECT.position)*scale).ceil())
+		for y in range(maxi(0,low.y),mini(img.get_height(),high.y)):
+			for x in range(maxi(0,low.x),mini(img.get_width(),high.x)):
+				var at := MASK_RECT.position+Vector2(x+0.5,y+0.5)/scale
+				if _under_water(at.x,at.y):
+					img.set_pixel(x,y,Color.BLACK)
 	return img
 
 func _bind_mask() -> void:
@@ -1034,3 +1059,21 @@ func _bind_mask() -> void:
 			continue
 		node.mask_rect = MASK_RECT
 		node.mask = _mask_tex
+
+func _under_water(x: float,z: float) -> bool:
+	if flooded.is_empty(): return false
+	var key := Vector2i((Vector2(x,z)/TerrainField.CELL_SIZE).floor())
+	return flooded.has(key) and flood_field.mesh_height_at(x,z) <= flooded[key]
+
+func set_flood(levels: Dictionary, ground: TerrainField) -> void:
+	if flooded.is_empty() and levels.is_empty(): return
+	flooded = levels
+	flood_field = ground
+	_clear_signature = -1
+	_sync_clear_mask()
+	var done := {}
+	for i in _painted_nodes.size():
+		var group: String = _painted_role[i].group
+		if not done.has(group):
+			(_painted_nodes[i].mask as ImageTexture).update(_painted_mask_image(group))
+			done[group] = true

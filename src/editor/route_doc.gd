@@ -33,6 +33,49 @@ var tagline := "新世纪的第一班电力客车"
 var year := "2000.12"
 var accent := "vermilion"
 var control_points: Array[Vector2] = []
+# Extra points use negative IDs (-2, -3, ...); -1 is no selection.
+var rail_nodes := {}
+var rail_links: Array = []
+
+func rail_pos(id: int) -> Vector2:
+	return control_points[id] if id>=0 else rail_nodes[id]
+
+func rail_ids() -> Array:
+	var ids := range(control_points.size())
+	ids.append_array(rail_nodes.keys())
+	return ids
+
+func rail_neighbors(id: int) -> Array:
+	var out := []
+	if id>=0:
+		var n := control_points.size()
+		if id>0 or route_id!="qingling": out.append(posmod(id-1,n))
+		if id<n-1 or route_id!="qingling": out.append((id+1)%n)
+	for link in rail_links:
+		if link[0]==id: out.append(link[1])
+		if link[1]==id: out.append(link[0])
+	return out
+
+func add_rail_node(pos: Vector2, source: int = -1) -> int:
+	var id := -2
+	while rail_nodes.has(id):
+		id -= 1
+	rail_nodes[id] = pos
+	if source != -1:
+		rail_links.append([source,id])
+	return id
+
+func detach_rail_node(id: int) -> void:
+	for i in range(rail_links.size()-1,-1,-1):
+		var link: Array = rail_links[i]
+		if link.has(id):
+			rail_links.remove_at(i)
+		elif id>=0:
+			for j in 2:
+				if link[j]>id: link[j] -= 1
+	rail_nodes.erase(id)
+
+var rail_paint := {}
 var speed_limit_kmh := 90.0
 var bed_style := "standard"
 var sleeper_style := "concrete"
@@ -149,6 +192,28 @@ func _drop_accessory_exclusions_at(removed_idx: int) -> void:
 ## 返回该附属品当前允许铺设的弧长区段 [Vector2(start_s, end_s)]。
 ## 关闭或整环被排除时返回 []；区段 end 允许超过 track.length 一次以跨环缝。
 func accessory_allowed_spans(track: TrackPath, id: String) -> Array:
+	var base := _automatic_spans(track,id)
+	if track==null or not rail_paint.has(id): return base
+	var intervals := []
+	var holes := []
+	for span in base:
+		intervals.append(Vector2(span.x,minf(span.y,track.length)))
+		if span.y>track.length: intervals.append(Vector2(0,span.y-track.length))
+	for row in rail_paint[id]:
+		if row[0]>=track.length: continue
+		var interval := Vector2(row[0],minf(row[1],track.length))
+		if row[2]>0: intervals.append(interval)
+		else: holes.append(interval)
+	intervals.sort()
+	var union := []
+	for iv in intervals:
+		if union.is_empty() or union.back().y < iv.x:
+			union.append(iv)
+		else:
+			union[-1] = Vector2(union.back().x,maxf(union.back().y,iv.y))
+	return TrackBuilder._subtract_spans(union,holes,track.length)
+
+func _automatic_spans(track: TrackPath, id: String) -> Array:
 	if not accessory_enabled(id):
 		return []
 	if track == null or track.length <= 0.0:
@@ -294,6 +359,9 @@ func add_point_after(idx: int) -> int:
 	var a := control_points[i]
 	var b := control_points[(i + 1) % control_points.size()]
 	var np := (a + b) * 0.5
+	for link in rail_links:
+		for j in 2:
+			if link[j]>i: link[j]+=1
 	control_points.insert(i + 1, np)
 	_shift_accessory_exclusions_for_insert(i + 1)
 	return i + 1
@@ -302,6 +370,7 @@ func remove_point(idx: int) -> int:
 	if control_points.size() <= 8:
 		return clampi(idx, 0, control_points.size() - 1)
 	var i := clampi(idx, 0, control_points.size() - 1)
+	detach_rail_node(i)
 	control_points.remove_at(i)
 	_drop_accessory_exclusions_at(i)
 	return mini(i, control_points.size() - 1)
@@ -329,13 +398,16 @@ func to_dict() -> Dictionary:
 	var pts: Array = []
 	for p in control_points:
 		pts.append([p.x, p.y])
+	var nodes := []
+	for id in rail_nodes:
+		nodes.append([id,rail_nodes[id].x,rail_nodes[id].y])
 	var g := ground.duplicate(true)
 	g["surface_type"] = String(g.get("surface_type", "meadow"))
 	return {
 		"kind": "jhrail_route", "version": 1,
 		"route_id": route_id, "climate_region": climate_region, "latitude": latitude, "longitude": longitude,
 		"code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
-		"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
+		"rail_paint":rail_paint.duplicate(true),"rail_nodes":nodes,"rail_links":rail_links.duplicate(true),"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
 		"bed_style": bed_style, "sleeper_style": sleeper_style,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
 		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
@@ -364,6 +436,13 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 			doc.control_points.append(Vector2(float(raw[0]), float(raw[1])))
 	if doc.control_points.size() < 6:
 		doc.reset_default_loop()
+	for row in d.get("rail_nodes",[]):
+		if row is Array and row.size()==3 and int(row[0]) < -1:
+			doc.rail_nodes[int(row[0])] = Vector2(row[1],row[2])
+	for edge in d.get("rail_links",[]):
+		if edge is Array and edge.size()==2 and doc.rail_ids().has(int(edge[0])) and doc.rail_nodes.has(int(edge[1])):
+			doc.rail_links.append([int(edge[0]),int(edge[1])])
+	doc.rail_paint = d.get("rail_paint",{}).duplicate(true)
 	doc.speed_limit_kmh = float(d.get("speed_limit_kmh", doc.speed_limit_kmh))
 	doc.bed_style = String(d.get("bed_style", doc.bed_style))
 	doc.sleeper_style = String(d.get("sleeper_style", doc.sleeper_style))
@@ -414,6 +493,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 		st["enabled"] = bool(src.get("enabled", aid == "catenary"))
 		if aid == "fence":
 			st["style"] = clampi(int(src.get("style", 0)), 0, 5)
+		st["model_id"] = String(src.get("model_id",""))
 		var exs: Array = []
 		var raw_exs = src.get("exclusions", [])
 		if raw_exs is Array:
@@ -529,6 +609,9 @@ func _vegetation_doc_dict() -> Dictionary:
 	for c in vegetation.get("keep_clear", []):
 		if c is Dictionary:
 			var cc: Dictionary = c
+			if cc.has("rect"):
+				clear.append(cc.duplicate(true))
+				continue
 			clear.append({"x": float(cc.get("x", 0.0)), "z": float(cc.get("z", 0.0)), "r": float(cc.get("r", 6.0))})
 	return {
 		"groups": groups, "trees": trees, "grass": grass, "keep_clear": clear,
@@ -599,6 +682,9 @@ func _load_vegetation(raw) -> void:
 			if not (c is Dictionary):
 				continue
 			var cd: Dictionary = c
+			if cd.has("rect") and cd.rect is Array and cd.rect.size()==4:
+				vegetation.keep_clear.append(cd.duplicate(true))
+				continue
 			(vegetation["keep_clear"] as Array).append({
 				"x": float(cd.get("x", 0.0)), "z": float(cd.get("z", 0.0)),
 				"r": clampf(float(cd.get("r", 6.0)), 1.0, 40.0),
@@ -702,9 +788,10 @@ static func water_radius_at(body: Dictionary, point: Array) -> float:
 	return float(point[3]) if point.size()>3 else float(body.radius)
 
 static func _water_touches(a: Dictionary, b: Dictionary) -> bool:
-	for p in a.path:
+	var samples := sample_path(b)
+	for p in sample_path(a):
 		var r := water_radius_at(a,p)
-		for q in b.path:
+		for q in samples:
 			var reach := r + water_radius_at(b,q)
 			if Vector2(p[0]-q[0],p[1]-q[1]).length_squared() <= reach*reach:
 				return true
@@ -738,3 +825,93 @@ func merge_water_bodies() -> int:
 				selected -= 1
 			j = i+1
 	return selected
+
+func speed_at(s: float,length: float,closed: bool) -> float:
+	var u := fposmod(s,length) if closed else s
+	for span in rail_paint.get("speed",[]):
+		if u>=span[0] and u<span[1]: return float(span[2])
+	return speed_limit_kmh
+
+func paint_span(kind: String,a: float,b: float,value: float) -> void:
+	if b<=a: return
+	var intervals := []
+	for old in rail_paint.get(kind,[]):
+		if old[1]<=a or old[0]>=b:
+			intervals.append(old)
+		else:
+			if old[0]<a: intervals.append([old[0],a,old[2]])
+			if old[1]>b: intervals.append([b,old[1],old[2]])
+	if value>0 or kind in ["catenary","fence"]: intervals.append([a,b,value])
+	intervals.sort_custom(func(x,y): return x[0]<y[0])
+	var merged := []
+	for row in intervals:
+		if not merged.is_empty() and row[0]<=merged.back()[1]+0.001 and row[2]==merged.back()[2]:
+			merged.back()[1] = row[1]
+		else:
+			merged.append(row)
+	rail_paint[kind] = merged
+
+# Douglas-Peucker in world metres. Breaks between strokes are not interpolated.
+static func compact_path(path: Array,radius: float) -> Array:
+	if path.size()<3: return path.duplicate(true)
+	var kept := {0:true}
+	kept[path.size()-1] = true
+	var stack := [Vector2i(0,path.size()-1)]
+	while not stack.is_empty():
+		var pair: Vector2i = stack.pop_back()
+		var a := Vector2(path[pair.x][0],path[pair.x][1])
+		var b := Vector2(path[pair.y][0],path[pair.y][1])
+		var best := minf(0.3,radius*0.02)
+		var idx := -1
+		for j in range(pair.x+1,pair.y):
+			var pt := Vector2(path[j][0],path[j][1])
+			var dist := pt.distance_to(Geometry2D.get_closest_point_to_segment(pt,a,b))
+			if dist>best:
+				best = dist
+				idx = j
+		if idx>=0:
+			kept[idx] = true
+			stack.append(Vector2i(pair.x,idx))
+			stack.append(Vector2i(idx,pair.y))
+	var result := []
+	for i in path.size():
+		if kept.has(i): result.append(path[i].duplicate())
+	return result
+
+static func sample_path(body: Dictionary) -> Array:
+	var result := []
+	var prev := Vector2.ZERO
+	for point in body.path:
+		var pos := Vector2(point[0],point[1])
+		if not result.is_empty() and not (point.size()>5 and point[5]):
+			var steps := ceili(prev.distance_to(pos)/maxf(0.5,water_radius_at(body,point)*0.35))
+			for j in range(1,steps):
+				var mid := prev.lerp(pos,float(j)/steps)
+				var copy: Array = point.duplicate()
+				copy[0]=mid.x
+				copy[1]=mid.y
+				result.append(copy)
+		result.append(point)
+		prev = pos
+	return result
+
+static func clear_rect(area: Dictionary) -> Rect2:
+	return Rect2(area.rect[0],area.rect[1],area.rect[2],area.rect[3])
+
+static func path_rect(path: Array) -> Rect2:
+	var a := Vector2(path[0][0],path[0][1])
+	var b := Vector2(path.back()[0],path.back()[1])
+	return Rect2(a,b-a).abs()
+
+func accessory_options(id: String, catalog: Dictionary, spans: Array) -> Dictionary:
+	var st := _accessory_state(id)
+	var options := {"enabled":not spans.is_empty(),"spans":spans,"style":int(st.get("style",0))}
+	var model_id := String(st.get("model_id",""))
+	var entry: Dictionary = catalog.get(model_id,{})
+	if not model_id.is_empty() and SceneryGenerator.supports_prop(entry,id):
+		var mesh := entry.get("_mesh") as Mesh
+		if mesh==null and entry.get("builder") is Callable:
+			mesh = entry.builder.call() as Mesh
+			if mesh!=null: entry["_mesh"] = mesh
+		if mesh!=null: options["module_mesh"] = mesh
+	return options

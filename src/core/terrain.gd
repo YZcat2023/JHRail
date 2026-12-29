@@ -145,6 +145,7 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	add_child(mesh_instance)
 	attach_patch_snow(material, 1.0)
 	triangle_count = cells_x * cells_z * 2
+	if not paint_paths.is_empty(): apply_paint(paint_paths)
 
 func rebuild(p_field: TerrainField) -> void:
 	build(p_field)
@@ -257,6 +258,7 @@ func _refresh_season_colors() -> void:
 	m.clear_surfaces()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
 	m.surface_set_material(0, material)
+	if not paint_paths.is_empty(): apply_paint(paint_paths)
 
 func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	var layer := ShaderMaterial.new()
@@ -292,3 +294,64 @@ func edit_patch(area: Rect2i) -> void:
 	mesh.clear_surfaces()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_arrays)
 	mesh.surface_set_material(0,material)
+	if not paint_paths.is_empty(): apply_paint(paint_paths)
+
+var paint_paths := []
+
+func apply_paint(paths: Array) -> void:
+	var was_empty := paint_paths.is_empty()
+	paint_paths = paths.duplicate(true)
+	if (was_empty and paths.is_empty()) or _arrays.is_empty(): return
+	var mesh := mesh_instance.mesh as ArrayMesh
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_arrays)
+	mesh.surface_set_material(0,material)
+	# One alpha field per material; blend at shared vertices instead of cutting
+	# triangles along hard grid boundaries. Later strokes replace older weights.
+	var masks := {}
+	var step := TerrainField.CELL_SIZE
+	for stroke in paths:
+		var radius := float(stroke.radius)
+		var coverage := {}
+		var box := JHRailRouteDoc.path_rect(stroke.path)
+		var is_box := bool(stroke.get("box",false))
+		var samples := [stroke.path[0]] if is_box else JHRailRouteDoc.sample_path(stroke)
+		for point in samples:
+			var p := Vector2(point[0],point[1])
+			var bounds := box if is_box else Rect2(p,Vector2.ZERO).grow(radius)
+			var low := Vector2i(((bounds.position+Vector2.ONE*TerrainField.HALF)/step).floor())
+			var high := Vector2i(((bounds.end+Vector2.ONE*TerrainField.HALF)/step).ceil())
+			for z in range(maxi(0,low.y),mini(TerrainField.ROWS,high.y+1)):
+				for x in range(maxi(0,low.x),mini(TerrainField.COLS,high.x+1)):
+					var i := z*TerrainField.COLS+x
+					var at := Vector2(x,z)*step-Vector2.ONE*TerrainField.HALF
+					var margin := radius-p.distance_to(at)
+					if is_box:
+						margin = minf(minf(at.x-box.position.x,box.end.x-at.x),minf(at.y-box.position.y,box.end.y-at.y))
+					var w := smoothstep(-1.0,3.0,margin)
+					if w>0: coverage[i] = maxf(w,coverage.get(i,0.0))
+		masks.get_or_add(stroke.id,{})
+		for i in coverage:
+			for key in masks:
+				var old := float(masks[key].get(i,0.0))
+				masks[key][i] = lerpf(old,1.0 if key==stroke.id else 0.0,coverage[i])
+	for key in masks:
+		var colors: PackedColorArray = _arrays[Mesh.ARRAY_COLOR].duplicate()
+		for i in colors.size():
+			colors[i].a = masks[key].get(i,0.0)
+		var indices := PackedInt32Array()
+		var original: PackedInt32Array = _arrays[Mesh.ARRAY_INDEX]
+		for j in range(0,original.size(),3):
+			if colors[original[j]].a+colors[original[j+1]].a+colors[original[j+2]].a>0:
+				indices.append_array(original.slice(j,j+3))
+		if indices.is_empty(): continue
+		var arrays := _arrays.duplicate()
+		arrays[Mesh.ARRAY_INDEX] = indices
+		arrays[Mesh.ARRAY_COLOR] = colors
+		var mat := material.duplicate() as StandardMaterial3D
+		mat.next_pass = null
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_texture = _base_texture_for(key,season)
+		mat.albedo_color = season_base_color_for(season,key)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		mesh.surface_set_material(mesh.get_surface_count()-1,mat)
