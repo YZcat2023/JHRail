@@ -994,6 +994,12 @@ func _apply(redraw_clouds := false) -> void:
 	env.volumetric_fog_enabled = quality_volumetric_fog and volumetric_allowed
 	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.015, mist_mix)
 	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
+	# 雨幕的大部分消光交给连续深度雾，避免高密度体素切片。按远端透射率相乘，
+	# 保留局部光束所需的体积散射；无体积雾的后端不补偿。
+	if env.volumetric_fog_enabled and rain > 0.0:
+		var transferred := env.volumetric_fog_density * 0.65 * smoothstep(0.0, 0.72, rain) * (1.0 - mist_mix)
+		env.volumetric_fog_density -= transferred
+		env.fog_density = 1.0 - (1.0 - env.fog_density) * exp(-transferred * env.volumetric_fog_length)
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_albedo = fog_col.lightened(0.25).lerp(Color(0.92, 0.95, 0.99), mist_mix)
 	env.volumetric_fog_emission = fog_col * 0.08

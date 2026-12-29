@@ -61,7 +61,11 @@ void fragment() {
 	plant_tint *= instance_tint;
 	ALBEDO = plant_tint * tex.rgb;
 	ALPHA = albedo.a * tex.a;
-	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;
+	// 远处 mip 平均后的叶缘覆盖率降低，固定裁切会在树冠中露出零星亮天空。
+	// 仅在叶卡短边不足 16 像素时补偿，始终剔除全透明背景。
+	float card_px = min(tex_size.x, tex_size.y) * exp2(-max(mip, 0.0));
+	float distant = smoothstep(35.0, 95.0, length(VERTEX)) * (1.0 - smoothstep(4.0, 16.0, card_px));
+	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold * mix(1.0, 0.62, distant);
 	// 每张叶片卡片一个稳定随机数（按局部位置 + 树种子），季节效果逐叶不同。
 	float card_rand = fract(grain_hash(rest.xz * 9.0 + vec2(rest.y * 5.3, tree_seed * 37.0)) + 0.37 * grain_hash(rest.xy * 4.1 + vec2(tree_seed * 19.0, rest.z * 2.7)));
 	if (multimesh_tint) {
@@ -97,7 +101,7 @@ void fragment() {
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 	AO = COLOR.r;
 	AO_LIGHT_AFFECT = ao_light_affect;
-	BACKLIGHT = backlight*(1.0-powder_mask);
+	BACKLIGHT = backlight*(1.0-powder_mask) * (1.0 - 0.65 * distant);
 	ROUGHNESS = 1.0;
-	SPECULAR = 0.2;
+	SPECULAR = 0.2 * (1.0 - distant);
 }
