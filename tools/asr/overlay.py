@@ -156,6 +156,12 @@ if lab:
     for unit in ["src/backends/shared/ffxm_shader_blobs", "src/backends/vk/ffxm_hash", "src/backends/vk/ffxm_vk", "src/components/fsr2/ffxm_fsr2", "src/shared/ffxm_assert", "src/shared/ffxm_object_management", "../arm64/ffxm_fsr2_shaderblobs"]:
         sources += asr.Object("#bin/obj/asrlab/"+unit.split("/")[-1], "#../arm/"+unit+".cpp")
     prog = env.add_program(""")
+# Mobile glow gathers 4x4 blocks using destination fragment coordinates.
+# Its temporal blur pyramid is target-sized; sample the matching image.
+edit(rd+"renderer_scene_render_rd.cpp", "Size2i source_size = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_COLOR, 0);\n\n\t\t\t\tsource = rb->get_internal_texture(l);",
+     """const bool temporal_glow = rb->has_upscaled_texture() && scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2;
+                Size2i source_size = temporal_glow ? rb->get_target_size() : rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_COLOR, 0);
+                source = temporal_glow ? rb->get_upscaled_texture(l) : rb->get_internal_texture(l);""")
 if "--gentle" in sys.argv:
     # cos(8 degrees); retain the existing invalid-vector and camera cut guards.
     for file, old, new, count in [

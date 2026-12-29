@@ -40,6 +40,9 @@ func start():
 	camera.environment = env
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if OS.get_environment("JH_LAB_MODE") == "glow":
+		await glow_test(camera, env, mat)
+		return
 	for i in 9:
 		var bar := MeshInstance3D.new()
 		var mesh := QuadMesh.new()
@@ -71,3 +74,37 @@ func start():
 				changes += 1
 	print("LAB changed pixels=", changes)
 	quit(0 if changes > 100 else 5)
+
+# Two bright emitters just inside the last source column/row. The test
+# bands are black in the scene, far away from both actual emitters.
+func glow_test(camera: Camera3D, env: Environment, mat: StandardMaterial3D) -> void:
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 3.6
+	env.glow_enabled = true
+	env.glow_intensity = 1.0
+	env.glow_bloom = 0.5
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	mat.albedo_color = Color(3, 3, 3)
+	for pos in [Vector3(3.16, 0.6, 0), Vector3(-1.6, -1.76, 0)]:
+		var emitter := MeshInstance3D.new()
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2(0.14, 0.14)
+		emitter.mesh = mesh
+		emitter.material_override = mat
+		emitter.position = pos
+		root.add_child(emitter)
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	root.scaling_3d_scale = 0.67
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	for i in 42:
+		await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	img.save_png(OS.get_environment("JH_LAB_OUT") + "/glow.png")
+	var right := 0.0
+	var down := 0.0
+	for i in 100:
+		right += img.get_pixel(460+i, 80).r
+		down += img.get_pixel(107, 248+i).r
+	var peak := img.get_pixel(636, 120).r
+	print("LAB glow right=", right/100, " down=", down/100, " emitter=", peak)
+	quit(0 if peak > 0.5 and right < 5 and down < 5 else 6)
