@@ -29,41 +29,43 @@ float interleaved_noise(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
+vec3 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 	float raw_depth = texture(depth_tex, uv).x;
 	if (raw_depth <= 0.00001) {
-		return vec2(0.0);
+		return vec3(0.0);
 	}
 	vec4 view_pos = inv_proj * vec4(uv * 2.0 - 1.0, raw_depth, 1.0);
 	view_pos /= view_pos.w;
 	vec3 world = (inv_view * vec4(view_pos.xyz, 1.0)).xyz;
 	vec3 old_world = world;
 	float mask = 1.0;
+	float body = 0.0;
 	if (use_train > 0.5) {
 		vec3 local = (train_inv * vec4(world, 1.0)).xyz;
 		vec3 nearest = clamp(local, box_min, box_max);
 		float body_dist = length(local - nearest);
 		mask = 1.0 - smoothstep(range_inner, range_outer, body_dist);
 		if (body_dist < 0.001) {
+			body = 1.0;
 			if (lock_train > 0.5) {
-				return vec2(0.0);
+				return vec3(0.0, 0.0, body);
 			}
 			// 自由视角：车体像素按车体上一帧位姿 + 上一帧相机重投影；相机不动车在跑时由车体自身运动产生拖影。
 			old_world = (prev_train * vec4(local, 1.0)).xyz;
 		}
 		if (mask <= 0.0001) {
-			return vec2(0.0);
+			return vec3(0.0);
 		}
 	}
 	vec3 old_view = (prev_view * vec4(old_world, 1.0)).xyz;
 	float old_w = -old_view.z;
 	if (old_w <= 0.0001) {
-		return vec2(0.0);
+		return vec3(0.0);
 	}
 	vec2 old_ndc = vec2(old_view.x * prev_focal / prev_aspect, old_view.y * prev_focal) / old_w;
 	// SCREEN_UV 的 Y 向下，NDC 的 Y 向上：Y 必须翻转，否则竖向运动/消失点方向会上下颠倒。
 	vec2 old_uv = vec2(old_ndc.x * 0.5 + 0.5, 0.5 - old_ndc.y * 0.5);
-	return (uv - old_uv) * motion_gain * mask;
+	return vec3((uv - old_uv) * motion_gain * mask, body);
 }
 
 void vertex() {
@@ -73,7 +75,8 @@ void vertex() {
 void fragment() {
 	mat4 inv_proj = INV_PROJECTION_MATRIX;
 	mat4 inv_view = INV_VIEW_MATRIX;
-	vec2 best = pixel_flow(SCREEN_UV, inv_proj, inv_view);
+	vec3 center_flow = pixel_flow(SCREEN_UV, inv_proj, inv_view);
+	vec2 best = center_flow.xy;
 	vec2 best_px = best / pixel_size;
 	float best_len = length(best_px);
 	vec3 col = texture(screen_tex, SCREEN_UV).rgb;
@@ -82,7 +85,9 @@ void fragment() {
 		// 朝运动方向由近到远探测，接住前景扫过附近背景时留下的残影。
 		for (int k = 0; k < 3; k++) {
 			float probe_px = k == 0 ? 6.0 : (k == 1 ? 22.0 : 60.0);
-			vec2 cand = pixel_flow(SCREEN_UV + dir * probe_px * pixel_size, inv_proj, inv_view);
+			vec3 probe = pixel_flow(SCREEN_UV + dir * probe_px * pixel_size, inv_proj, inv_view);
+			if (probe.z != center_flow.z) continue;
+			vec2 cand = probe.xy;
 			float cand_len = length(cand / pixel_size);
 			if (cand_len > best_len && dot(cand, best) > 0.0) {
 				best = cand;
@@ -98,6 +103,8 @@ void fragment() {
 			float u = i == 0 ? 0.0 : (float(i) + jitter) / 5.0;
 			float w = 1.0 - u * 0.8;
 			vec2 p = clamp(SCREEN_UV + best * u, vec2(0.0), vec2(1.0));
+			// Never drag a train pixel along the scenery vector.
+			if (use_train > 0.5 && center_flow.z < 0.5 && i > 0 && pixel_flow(p, inv_proj, inv_view).z > 0.5) continue;
 			sum += texture(screen_tex, p).rgb * w;
 			weights += w;
 		}
