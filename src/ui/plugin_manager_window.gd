@@ -92,7 +92,80 @@ var status_label: Label
 var new_group_edit: LineEdit
 var import_dialog: FileDialog
 var confirm_dialog: ConfirmationDialog
-var context_menu: PopupMenu
+var context_menu: InlineMenu
+
+class InlineMenu extends Control:
+	signal id_pressed(id: int)
+	var panel := PanelContainer.new()
+	var rows := VBoxContainer.new()
+	var item_count: int:
+		get: return rows.get_child_count()
+
+	func _init(styles: Theme) -> void:
+		hide()
+		theme = styles
+		mouse_force_pass_scroll_events = false
+		add_child(panel)
+		panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		panel.add_theme_stylebox_override("panel", styles.get_stylebox("panel", "PopupMenu"))
+		panel.add_child(rows)
+		rows.add_theme_constant_override("separation", 2)
+		resized.connect(hide)
+
+	func clear() -> void:
+		for child in rows.get_children():
+			rows.remove_child(child)
+			child.queue_free()
+
+	func add_separator() -> void:
+		rows.add_child(HSeparator.new())
+
+	func add_item(caption: String, id: int) -> void:
+		var b := Button.new()
+		b.text = caption
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(268, 32)
+		b.add_theme_font_size_override("font_size", 18)
+		b.add_theme_color_override("font_color", Color("192938"))
+		b.add_theme_color_override("font_disabled_color", Color("888e96"))
+		var blank := StyleBoxEmpty.new()
+		blank.content_margin_left = 12
+		blank.content_margin_right = 12
+		for state in ["normal", "disabled", "focus"]:
+			b.add_theme_stylebox_override(state, blank)
+		var highlight := theme.get_stylebox("hover", "PopupMenu").duplicate() as StyleBoxFlat
+		highlight.content_margin_left = 12
+		highlight.content_margin_right = 12
+		for state in ["hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, highlight)
+			b.add_theme_color_override("font_" + state + "_color", Color("102032"))
+		b.pressed.connect(func():
+			hide()
+			id_pressed.emit(id)
+		)
+		rows.add_child(b)
+
+	func set_item_disabled(index: int, value: bool) -> void:
+		(rows.get_child(index) as Button).disabled = value
+
+	func get_item_text(index: int) -> String:
+		var b := rows.get_child(index) as Button
+		return b.text if b else ""
+
+	func open_at(point: Vector2) -> void:
+		move_to_front()
+		show()
+		panel.reset_size()
+		panel.position = point.clamp(Vector2.ZERO, (size - panel.size).max(Vector2.ZERO))
+		for child in rows.get_children():
+			if child is Button and not child.disabled:
+				child.grab_focus()
+				break
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed:
+			accept_event()
+			hide()
 var _context_key := ""
 var type_list: Array = []
 var nav_caption: Label
@@ -412,6 +485,8 @@ func _box_blur_rgb(src: PackedFloat32Array, w: int, h: int, r: int) -> PackedFlo
 	return pass_c
 
 func close_window() -> void:
+	if context_menu != null:
+		context_menu.hide()
 	_save_window_state()
 	_save_ui_state()
 	_close_detail_drawer()
@@ -441,6 +516,11 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if context_menu != null and context_menu.is_visible_in_tree():
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			context_menu.hide()
+			get_viewport().set_input_as_handled()
+		return
 	if not visible:
 		return
 	if event is InputEventKey:
@@ -2589,8 +2669,7 @@ func _open_context_menu(key: String) -> void:
 	if String(e.get("source", "")) == "用户安装":
 		context_menu.add_separator()
 		context_menu.add_item("移除（移入暂存）", 5)
-	context_menu.position = DisplayServer.mouse_get_position()
-	context_menu.popup()
+	context_menu.open_at(root.get_local_mouse_position())
 
 
 func _on_context_menu_id(id: int) -> void:
@@ -3021,13 +3100,11 @@ func _build_import_dialogs() -> void:
 	add_child(confirm_dialog)
 	for dlg in [import_dialog, export_dialog, confirm_dialog]:
 		(dlg as Window).theme = ui_theme
-	context_menu = PopupMenu.new()
-	context_menu.theme = ui_theme
-	context_menu.transparent_bg = true
-	context_menu.borderless = true
+	context_menu = InlineMenu.new(ui_theme)
 	context_menu.name = "PluginContextMenu"
 	context_menu.id_pressed.connect(_on_context_menu_id)
-	add_child(context_menu)
+	root.add_child(context_menu)
+	context_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _open_import(kind: String) -> void:
