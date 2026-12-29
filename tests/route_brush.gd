@@ -65,7 +65,7 @@ func run() -> void:
 	rig.update(0)
 	var p := Vector2(940,520)
 	var tool := doc.vegetation_tool()
-	tool.mode = "erase"
+	tool.mode = "keep_clear"
 	var yaw := rig.free_yaw
 	mouse(p,MOUSE_BUTTON_LEFT,true)
 	await process_frame
@@ -90,7 +90,7 @@ func run() -> void:
 	mouse(p,MOUSE_BUTTON_RIGHT,true)
 	motion(p+Vector2(2,1),Vector2(2,1),MOUSE_BUTTON_MASK_RIGHT)
 	mouse(p,MOUSE_BUTTON_RIGHT,false)
-	print("BRUSH erase_us=",Time.get_ticks_usec()-now, " chunks=",main.scenery.chunks.size()," pads=",main.field.pads_count())
+	print("BRUSH keep_clear_us=",Time.get_ticks_usec()-now, " chunks=",main.scenery.chunks.size()," pads=",main.field.pads_count())
 	check(doc.keep_clear_areas().size() == 1 and not brush.stroke_active,"右键落笔，细微抖动不重复盖章")
 	check(first == main.scenery.chunks[0].root and signature == main.scenery.layout_signature and not first.is_queued_for_deletion(),"橡皮不重建整条线路")
 	var side: Vector2 = main.route_editor.column.get_global_rect().get_center()

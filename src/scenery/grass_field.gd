@@ -77,7 +77,7 @@ var _grass_region := ""
 var _grass_species: Array = []
 
 ## 手绘草区：每组草层一个独立 OpenGrass 节点，mask 只在该组画过的圆区里有密度；
-## keep_clear 是橡皮留下的永久禁植区，草也一并让开。
+## keep_clear 是禁植刷绘制的禁植区，草也一并让开。
 var painted_groups: Array = []
 var painted_zones: Array = []
 var painted_clear: Array = []
@@ -541,6 +541,13 @@ func _painted_mask_image(group_id: String) -> Image:
 				var dx := (wx - cx) * (wx - cx)
 				var dist := sqrt(dx + rowz)
 				if dist > r:
+					continue
+				var erased := false
+				for cut in zd.get("cuts", []):
+					if Vector2(wx-cut.x,wz-cut.z).length_squared() <= cut.r*cut.r:
+						erased = true
+						break
+				if erased:
 					continue
 				var k := 1.0
 				if dist > r * (1.0 - soft):

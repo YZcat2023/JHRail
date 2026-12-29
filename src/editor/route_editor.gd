@@ -1067,11 +1067,11 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 			gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
 		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, true, true))
 	elif mode == "keep_clear":
-		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，粉红色轮廓内禁止种植。")
+		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，淡粉色区域内禁止种植。")
 		_add_slider(kc, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
 		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时到「橡皮」下选择「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
 	else:
-		var er := _make_section(parent, "橡皮", "右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。")
+		var er := _make_section(parent, "橡皮", "右键拖动擦除手植树木和草，擦完可重新种植，不改变禁植区。")
 		_add_slider(er, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
 
 		_build_veg_stats(parent)
@@ -1134,7 +1134,7 @@ func _veg_tool_hint(mode: String) -> String:
 		"keep_clear":
 			return "禁植：右键拖动把半径范围记成禁植区；已有植株自动清除。"
 		"erase":
-			return "橡皮：右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。"
+			return "橡皮：右键拖动擦除手植树木和草，擦完可重新种植，不改变禁植区。"
 		_:
 			return "树刷：右键拖动按树种/组随机撒树与灌木；组内丰度是加权概率。"
 

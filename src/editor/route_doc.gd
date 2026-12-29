@@ -519,6 +519,7 @@ func _vegetation_doc_dict() -> Dictionary:
 		if z is Dictionary:
 			var zz: Dictionary = z
 			grass.append({
+				"cuts": _grass_cuts(zz),
 				"group": String(zz.get("group", "")),
 				"x": float(zz.get("x", 0.0)), "z": float(zz.get("z", 0.0)),
 				"r": float(zz.get("r", 4.0)), "density": float(zz.get("density", 0.5)),
@@ -587,6 +588,7 @@ func _load_vegetation(raw) -> void:
 			if gid2 == "":
 				continue
 			(vegetation["grass"] as Array).append({
+				"cuts": _grass_cuts(zd),
 				"group": gid2, "x": float(zd.get("x", 0.0)), "z": float(zd.get("z", 0.0)),
 				"r": clampf(float(zd.get("r", 4.0)), 1.0, 40.0), "density": clampf(float(zd.get("density", 0.5)), 0.02, 1.0),
 			})
@@ -685,3 +687,11 @@ func terrain_params() -> Dictionary:
 
 func environment_params() -> Dictionary:
 	return env.duplicate(true)
+
+func _grass_cuts(zone: Dictionary) -> Array:
+	var cuts: Array = []
+	if zone.get("cuts") is Array:
+		for c in zone.cuts:
+			if c is Dictionary and c.has_all(["x","z","r"]):
+				cuts.append({"x":float(c.x),"z":float(c.z),"r":clampf(float(c.r),0,40)})
+	return cuts

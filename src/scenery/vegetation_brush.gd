@@ -6,7 +6,7 @@ extends Node3D
 ##   tree_single —— 单击种下所选树种的单株；
 ##   grass_brush —— 按所选草种或「草组」画出草区（OpenGrass 按组生成独立草层）；
 ##   keep_clear  —— 清除植株并记录禁植区；
-##   erase       —— 删掉圆内手植树木与草区，并把坐标记成永久禁植区（自动散布也不再进这里）。
+##   erase       —— 擦除手植树木与草，不限制补种。
 ## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；右键作画，左键与滚轮保留驾驶视角操作。
 
 signal changed(reason: String)
@@ -221,7 +221,7 @@ func _place_ring() -> void:
 	var mode := String(tool().get("mode", "tree_brush"))
 	var visual_r := r if mode != "tree_single" else 1.2
 	ring.visible = active and hover_valid
-	_fill.visible = active and hover_valid and mode not in ["tree_single", "keep_clear"]
+	_fill.visible = active and hover_valid and mode != "tree_single"
 	ring.position = hover_pos + Vector3(0.0, 0.10, 0.0)
 	ring.scale = Vector3(visual_r, visual_r, visual_r)
 	_fill.position = hover_pos + Vector3(0.0, 0.07, 0.0)
@@ -437,9 +437,8 @@ func _paint_keep_clear(at: Vector3) -> void:
 
 func _erase(at: Vector3, marking := false) -> void:
 	var r := radius()
-	var removed_trees := 0
 	if layer != null:
-		removed_trees = layer.remove_in_disc(at.x, at.z, r)
+		layer.remove_in_disc(at.x, at.z, r)
 	var trees: Array = doc.vegetation["trees"]
 	var kept: Array = []
 	for rec in trees:
@@ -456,18 +455,23 @@ func _erase(at: Vector3, marking := false) -> void:
 		if not (zone is Dictionary):
 			continue
 		var zd: Dictionary = zone
-		if Vector2(float(zd.get("x", 0.0)) - at.x, float(zd.get("z", 0.0)) - at.z).length() + float(zd.get("r", 0.0)) <= r:
+		var distance := Vector2(float(zd.x)-at.x, float(zd.z)-at.z).length()
+		var zr := float(zd.r)
+		if distance + zr <= r:
 			continue
+		# Cuts belong to this old grass patch only, never to a future stroke.
+		if not marking and distance < zr + r:
+			if not zd.has("cuts"):
+				zd["cuts"] = []
+			zd.cuts.append({"x":at.x, "z":at.z, "r":r})
 		zkept.append(zd)
 	doc.vegetation["grass"] = zkept
-	var clear: Array = doc.vegetation["keep_clear"]
-	if marking and _within_keep_clear(at.x, at.z, -r):
-		changed.emit("erase")
-		return
-	clear.append({"x": at.x, "z": at.z, "r": r})
-	if clear.size() > KEEP_CLEAR_MAX:
-		clear.remove_at(0)
-	status.emit(("禁植：" if marking else "橡皮：") + "删树 %d 株、删草区 %d 个，禁植区 (%.0f, %.0f) r=%.1f m" % [removed_trees, zones.size() - zkept.size(), at.x, at.z, r])
+	if marking and not _within_keep_clear(at.x, at.z, -r):
+		var clear: Array = doc.vegetation["keep_clear"]
+		clear.append({"x":at.x, "z":at.z, "r":r})
+		if clear.size() > KEEP_CLEAR_MAX:
+			clear.remove_at(0)
+	status.emit(("禁植：" if marking else "橡皮：") + "清除手植树木 %d 株 · 半径 %.1f 米" % [trees.size()-kept.size(), r])
 	changed.emit("erase")
 
 func stats() -> Dictionary:
@@ -482,6 +486,7 @@ func stats() -> Dictionary:
 
 const ZONE_PINK := Color(1.0, 0.35, 0.65, 0.68)
 var _zone_outline: MeshInstance3D
+var _zone_tint: MeshInstance3D
 var _zone_hash := -1
 var _zone_field: TerrainField
 
@@ -504,6 +509,12 @@ func _process(_delta: float) -> void:
 		mat.albedo_color = ZONE_PINK
 		_zone_outline.material_override = mat
 		add_child(_zone_outline)
+		_zone_tint = MeshInstance3D.new()
+		_zone_tint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var tint := mat.duplicate() as StandardMaterial3D
+		tint.albedo_color = Color(1.0, 0.35, 0.65, 0.15)
+		_zone_tint.material_override = tint
+		_zone_outline.add_child(_zone_tint)
 	var discs: Array[Vector3] = []
 	for area in areas:
 		if area is Dictionary and float(area.get("r", 0)) > 0:
@@ -511,6 +522,7 @@ func _process(_delta: float) -> void:
 	var vertices := PackedVector3Array()
 	for i in discs.size():
 		_zone_arcs(discs, i, vertices)
+	_zone_tint.mesh = _zone_fill_mesh(discs)
 	_zone_outline.mesh = null
 	if not vertices.is_empty():
 		var arrays := []
@@ -567,3 +579,47 @@ func _zone_strip(center: Vector2, r: float, a: float, b: float, vertices: Packed
 			vertices.append_array(PackedVector3Array([prev_l, prev_r, left, left, prev_r, right]))
 		prev_l = left
 		prev_r = right
+
+# Merge horizontal spans before drawing so overlapping stamps never darken.
+func _zone_fill_mesh(discs: Array[Vector3]) -> ArrayMesh:
+	var rows := {}
+	const STEP := 0.5
+	for disc in discs:
+		for k in range(floori((disc.y-disc.z)/STEP), ceili((disc.y+disc.z)/STEP)):
+			var dz := (k+0.5)*STEP-disc.y
+			if absf(dz) >= disc.z:
+				continue
+			var dx := sqrt(disc.z*disc.z-dz*dz)
+			if not rows.has(k):
+				rows[k] = []
+			rows[k].append(Vector2(disc.x-dx,disc.x+dx))
+	var points := PackedVector3Array()
+	for k in rows:
+		var spans: Array = rows[k]
+		spans.sort()
+		var span: Vector2 = spans[0]
+		for i in range(1, spans.size()+1):
+			if i < spans.size() and spans[i].x <= span.y:
+				span.y = maxf(span.y, spans[i].y)
+				continue
+			var z := float(k)*STEP
+			var x := span.x
+			var a := Vector3(x, field.height_at(x,z)+0.09,z)
+			var b := Vector3(x, field.height_at(x,z+STEP)+0.09,z+STEP)
+			while x < span.y:
+				x = minf(x+1.0,span.y)
+				var c := Vector3(x,field.height_at(x,z)+0.09,z)
+				var d := Vector3(x,field.height_at(x,z+STEP)+0.09,z+STEP)
+				points.append_array(PackedVector3Array([a,b,c,c,b,d]))
+				a = c
+				b = d
+			if i < spans.size():
+				span = spans[i]
+	if points.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return result
