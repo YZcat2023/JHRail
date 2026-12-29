@@ -2748,6 +2748,7 @@ func _apply_editor_scenery_overrides(doc: JHRailRouteDoc) -> void:
 	if doc == null:
 		return
 	scenery_overrides["density"] = clampf(float(doc.scenery.get("density", 1.0)), 0.4, 1.6)
+	scenery_overrides["rail_scatter"] = bool(doc.scenery.get("rail_scatter", false))
 	scenery_overrides["tree_density"] = clampf(float(doc.scenery.get("tree_density", 1.0)), 0.0, 2.5)
 	scenery_overrides["house_density"] = clampf(float(doc.scenery.get("house_density", 1.0)), 0.0, 2.5)
 	scenery_overrides["near_density"] = clampf(float(doc.scenery.get("near_density", 1.0)), 0.0, 2.5)
@@ -2870,7 +2871,7 @@ func _route_camera_active() -> bool:
 	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
 
 func _sync_vegetation_paint_mode() -> void:
-	var want := _route_camera_active() and route_editor.active_tab == "vegetation"
+	var want: bool = _route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter"
 	if want == _veg_mode_active:
 		return
 	_veg_mode_active = want

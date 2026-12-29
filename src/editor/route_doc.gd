@@ -50,7 +50,7 @@ var vegetation := {
 	"keep_clear": [],
 	"tool": {},
 }
-const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "erase"]
+const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "auto_scatter", "erase"]
 const VEG_DEFAULT_TOOL := {
 	"mode": "tree_brush", "tree_species": "", "tree_group": "", "grass_group": "",
 	"radius": 10.0, "density": 0.30, "scale": 1.0,

@@ -23,6 +23,7 @@ var field: TerrainField
 var base_seed: int = 0
 var chunk_len := CHUNK_LEN
 var density := 1.0
+var rail_scatter := false
 var tree_density_scale := 1.0
 var house_density_scale := 1.0
 var near_density_scale := 1.0
@@ -137,6 +138,7 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	rain_eaves.clear()
 	base_seed = p_seed
 	density = float(p_overrides.get("density", 1.0))
+	rail_scatter = bool(p_overrides.get("rail_scatter", false))
 	tree_density_scale = clampf(float(p_overrides.get("tree_density", 1.0)), 0.0, 2.5)
 	house_density_scale = clampf(float(p_overrides.get("house_density", 1.0)), 0.0, 2.5)
 	near_density_scale = clampf(float(p_overrides.get("near_density", 1.0)), 0.0, 2.5)
@@ -325,6 +327,16 @@ func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_ro
 
 const START_DECIDUOUS_RADIUS := 150.0
 
+# 偏向近轨带，保留原线路未启用散布时的随机序列。
+static func rail_tree_offset(u: float) -> float:
+	return 14.0 + 36.0 * u * u
+
+func _outside_rail_band(pos: Vector3) -> bool:
+	if not rail_scatter:
+		return false
+	var distance := field.distance_to_track(pos.x, pos.z)
+	return distance < 12.5 or distance > 50.0
+
 func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d:%d:%s" % [base_seed, ci, catalog_fingerprint])
@@ -411,7 +423,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		for c in cluster_count:
 			var cs := s0 + rng.randf() * chunk_len
 			var cside := -1.0 if rng.randf() < 0.5 else 1.0
-			var clat := cside * rng.randf_range(20.0, 70.0)
+			var clat := cside * (rail_tree_offset(rng.randf()) if rail_scatter else rng.randf_range(20.0, 70.0))
 			var crad := rng.randf_range(6.0, 19.0)
 			var ccount := rng.randi_range(5, 15)
 			for k in ccount:
@@ -438,7 +450,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 						if (hxz as Vector2).distance_to(wxz) < 11.0:
 							blocked = true
 							break
-				if blocked or field.slope_at(wp.x, wp.z) > 0.62 or field.is_cut_face(wp.x, wp.z) or _in_keep_clear(wp.x, wp.z):
+				if blocked or _outside_rail_band(wp) or field.slope_at(wp.x, wp.z) > 0.62 or field.is_cut_face(wp.x, wp.z) or _in_keep_clear(wp.x, wp.z):
 					continue
 				wp.y = field.height_at(wp.x, wp.z) - 0.08
 				var tt := _weighted_pick(rng, tree_ids)
@@ -458,7 +470,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		for i in n_single:
 			var ss := s0 + rng.randf() * chunk_len
 			var sside := -1.0 if rng.randf() < 0.5 else 1.0
-			var slat := sside * rng.randf_range(13.0, 54.0)
+			var slat := sside * (rail_tree_offset(rng.randf()) if rail_scatter else rng.randf_range(13.0, 54.0))
 			var sp := track.point_at(ss, slat, 0.0)
 			var sxz := Vector2(sp.x, sp.z)
 			var blk := false
@@ -475,7 +487,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 					if (hxz as Vector2).distance_to(sxz) < 11.0:
 						blk = true
 						break
-			if blk or field.slope_at(sp.x, sp.z) > 0.66 or field.is_cut_face(sp.x, sp.z) or _in_keep_clear(sp.x, sp.z):
+			if blk or _outside_rail_band(sp) or field.slope_at(sp.x, sp.z) > 0.66 or field.is_cut_face(sp.x, sp.z) or _in_keep_clear(sp.x, sp.z):
 				continue
 			sp.y = field.height_at(sp.x, sp.z) - 0.08
 			var st := _weighted_pick(rng, tree_ids)
@@ -1014,6 +1026,10 @@ func _ridge_grove(items: Dictionary) -> void:
 				var px := x + rng.randf_range(-0.42,0.42)*step
 				var pz := z + rng.randf_range(-0.42,0.42)*step
 				if rng.randf() > density*tree_density_scale*(0.78 if layer == 0 else 0.57): continue
+				if rail_scatter:
+					var dist := field.distance_to_track(px, pz)
+					if dist < 12.5 or dist > 50.0 or rng.randf() > 1.0 - smoothstep(16.0, 50.0, dist):
+						continue
 				if field.natural_height_at(px,pz) < 1.2 or _in_keep_clear(px,pz): continue
 				if absf(px)>69 and minf(absf(pz-120),absf(pz-102)) < 11: continue
 				var h := field.mesh_height_at(px,pz)

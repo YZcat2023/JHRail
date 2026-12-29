@@ -124,6 +124,8 @@ func is_open() -> bool:
 	return open_state
 
 func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
+	_scatter_density = -1.0
+	_scatter_weights.clear()
 	if not root.visible:
 		_prepare_doc(from_doc)
 	active_tab = tab_id if tab_id != "" else "railway"
@@ -822,6 +824,9 @@ func _catalog_entries() -> Array:
 	return out
 
 func _build_scenery_panel(parent: VBoxContainer) -> void:
+	var prop_density := _make_section(parent, "沿线景物密度")
+	_add_slider(prop_density, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
+	_add_slider(prop_density, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
 	var sec := _make_section(parent, "景物库检索", "输入名称、别名或标签筛选景物；每条可单独设置布置权重。")
 	var srow := JHRailEditorKit.make_hbox(sec, 8)
 	srow.add_child(JHRailEditorKit.make_icon("search", 18))
@@ -944,7 +949,20 @@ const VEG_GRASS_NAMES := {
 	"wildflowers": "野花", "lawn": "草坪", "fescue_tussock": "羊茅丛", "rye": "黑麦",
 	"reeds": "芦苇", "winter_stubble": "冬枯茬",
 }
-const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["keep_clear", "禁植"], ["erase", "橡皮"]]
+var _scatter_density := -1.0
+var _scatter_weights := {}
+
+func _apply_auto_scatter() -> void:
+	if _scatter_density >= 0.0:
+		doc.scenery["tree_density"] = _scatter_density
+	doc.scenery["weights"].merge(_scatter_weights, true)
+	doc.scenery["rail_scatter"] = true
+	_scatter_weights.clear()
+	_scatter_density = -1.0
+	_queue_scenery_preview()
+	_set_status("已请求沿铁路重新散布")
+
+const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["auto_scatter", "自动散布"], ["keep_clear", "禁植"], ["erase", "橡皮"]]
 const VEG_GROUP_KIND_NAMES := {"tree": "树组", "grass": "草组"}
 
 func _veg_kind_for_mode(mode: String) -> String:
@@ -971,7 +989,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 	var kind := _veg_kind_for_mode(mode)
 	var radius := float(tool.get("radius", 10.0))
 
-	var tip := _make_section(parent, "画刷工具", "右键作画。左键拖动环顾，点地面移动，滚轮缩放，↑ ↓ 升降。点车或 Esc 回到环绕，空白处连点四下进入自由视角。")
+	var tip := _make_section(parent, "画刷工具", "" if mode == "auto_scatter" else "右键作画。左键拖动环顾，点地面移动，滚轮缩放，↑ ↓ 升降。点车或 Esc 回到环绕，空白处连点四下进入自由视角。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
@@ -1001,11 +1019,14 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		if mode == "tree_single":
 			_add_slider(tree_sec, "单株缩放", 0.3, 3.0, 0.05, float(tool.get("scale", 1.0)), "%.2f ×", _on_veg_scale)
 
-		var den := _make_section(parent, "自动散布（底色）", "保留自动随机作底：乔木、近轨杂物与民居仍按倍率整段随机生成；画刷在其上叠加。")
-		_add_slider(den, "乔木密度", 0.0, 2.0, 0.05, float(doc.scenery.get("tree_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["tree_density"] = v; _queue_scenery_preview())
-		_add_slider(den, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
-		_add_slider(den, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
-
+	elif mode == "auto_scatter":
+		var den := _make_section(parent, "自动散布", "沿铁路两侧散布乔木，避开轨道和禁植区。近处密集，向外逐渐变稀，50 米外不生成。")
+		var amount := _scatter_density if _scatter_density >= 0.0 else float(doc.scenery.get("tree_density", 1.0))
+		_add_slider(den, "乔木密度", 0.0, 2.0, 0.05, amount, "%.2f ×", func(v: float): _scatter_density = v)
+		var scatter := JHRailEditorKit.GlassIconButton.new()
+		scatter.configure("散布", "vegetation", 118, 36, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 13, 16)
+		scatter.pressed.connect(_apply_auto_scatter)
+		den.add_child(scatter)
 		var trees := _make_section(parent, "自动散布树种权重", "仅列出目录中归类为树木/灌木的景物；只影响自动随机部分，不影响画刷选种。")
 		var tree_entries: Array = _veg_tree_entries()
 		if tree_entries.is_empty():
@@ -1013,7 +1034,8 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		else:
 			for e in tree_entries:
 				var id := String(e["id"])
-				_add_slider(trees, String(e["display"]), 0.0, 3.0, 0.05, float(doc.scenery.get("weights", {}).get(id, 1.0)), "%.2f ×", func(v: float): _on_prop_weight_changed(id, v))
+				_add_slider(trees, String(e["display"]), 0.0, 3.0, 0.05, float(_scatter_weights.get(id, doc.scenery.get("weights", {}).get(id, 1.0))), "%.2f ×", func(v: float): _scatter_weights[id] = v)
+		return
 	elif kind == "grass":
 		var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
 		var grass_opts: Array = [{"id": "", "name": "不指定草种"}]
@@ -1103,6 +1125,8 @@ func _veg_tree_entries() -> Array:
 
 func _veg_tool_hint(mode: String) -> String:
 	match mode:
+		"auto_scatter":
+			return "自动散布：调好密度和树种权重后点「散布」。重新散布不叠加，也不改变手植树木。"
 		"tree_single":
 			return "单株：右键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
 		"grass_brush":
@@ -1136,7 +1160,7 @@ func _on_veg_tool(mode: String) -> void:
 	_veg_ensure_tool()["mode"] = mode
 	_set_status("画刷 → %s" % _veg_tool_hint(mode).get_slice("：", 0))
 	if main_ref != null and main_ref.vegetation_brush != null:
-		main_ref.vegetation_brush.set_active_on(true)
+		main_ref.vegetation_brush.set_active_on(mode != "auto_scatter")
 	_rebuild_panel()
 
 func _on_veg_tree_species(id: String) -> void:
