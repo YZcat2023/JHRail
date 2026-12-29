@@ -12,7 +12,6 @@ const TRASH_DIR := "user://_plugin_manager_trash"
 const WINDOW_MIN := Vector2i(960, 640)
 const DESIGN_WIDTH := 1240
 const DESIGN_HEIGHT := 820
-const THUMB_CACHE_DIR := "user://plugin_manager_thumbs"
 const VIEW_GRID := "grid"
 const VIEW_LIST := "list"
 const TYPE_CONTENT := "content"
@@ -119,7 +118,6 @@ var batch_summary: Label
 var type_group: ButtonGroup
 var status_group: ButtonGroup
 var _detail_open := false
-var _thumb_textures: Dictionary = {}
 var _chip_gradient_cache: Dictionary = {}
 var _empty_state: Control
 var _drop_layer: Control
@@ -129,8 +127,6 @@ var _drop_src = null
 var scroll_fade: ColorRect
 var scroll_fade_mat: ShaderMaterial
 var _size_cache := -1.0
-var _preview_queue: Array = []
-var _preview_busy := false
 var _thumb_viewport: SubViewport
 var _thumb_world: Node3D
 var _thumb_camera: Camera3D
@@ -442,7 +438,6 @@ func _process(delta: float) -> void:
 		_status_clear_timer -= delta
 		if _status_clear_timer <= 0.0 and status_label != null:
 			status_label.text = "就绪：启停、分组和筛选改动即时保存。"
-	_pump_preview_queue()
 
 
 func _input(event: InputEvent) -> void:
@@ -1316,7 +1311,7 @@ func _resolve_declared_thumbnail(e: Dictionary) -> void:
 	var candidates: Array = []
 	if declared != "":
 		candidates.append(declared)
-	for n in ["preview.png", "preview.jpg", "thumbnail.png", "thumbnail.jpg", "cover.png", "cover.jpg", "icon.png", "icon.jpg"]:
+	for n in ["preview.png", "preview.jpg", "thumbnail.png", "thumbnail.jpg", "cover.png", "cover.jpg", "icon.png", "icon.jpg", "jhr_preview.png"]:
 		candidates.append(n)
 	for n in candidates:
 		var p := dir.path_join(String(n))
@@ -1324,15 +1319,6 @@ func _resolve_declared_thumbnail(e: Dictionary) -> void:
 		if tex != null:
 			e["thumb_texture"] = tex
 			e["thumb_source"] = "file"
-			_thumb_textures[String(e.get("key", ""))] = tex
-			return
-	var cached := _thumb_cache_path(e)
-	if cached != "" and FileAccess.file_exists(cached):
-		var cached_tex := _load_texture_path(cached)
-		if cached_tex != null:
-			e["thumb_texture"] = cached_tex
-			e["thumb_source"] = "3d"
-			_thumb_textures[String(e.get("key", ""))] = cached_tex
 			return
 
 
@@ -1354,77 +1340,6 @@ func _load_texture_path(path: String) -> Texture2D:
 	if img == null or img.is_empty():
 		return null
 	return ImageTexture.create_from_image(img)
-
-
-func _pick_preview_prop(e: Dictionary) -> String:
-	if manager == null or String(e.get("type", "")) != TYPE_CONTENT:
-		return ""
-	var preferred := String(e.get("preview_prop", "")).strip_edges()
-	if preferred != "" and not manager.get_preview_prop_def(String(e.get("id", "")), preferred).is_empty():
-		return preferred
-	var ids: Array = manager.get_preview_prop_ids(String(e.get("id", "")))
-	return String(ids[0]) if not ids.is_empty() else ""
-
-
-func _thumb_cache_path(e: Dictionary) -> String:
-	var prop := _pick_preview_prop(e)
-	if prop == "":
-		return ""
-	var entry_path := ProjectSettings.globalize_path(String(e.get("dir", "")).path_join(String(e.get("entry", ""))))
-	var mtime := 0
-	if FileAccess.file_exists(entry_path):
-		mtime = FileAccess.get_modified_time(entry_path)
-	var sig := "v2|%s|%s|%s|%s|%d" % [String(e.get("id", "")), String(e.get("version", "")), prop, entry_path, mtime]
-	var hashed := sig.sha256_text().substr(0, 12)
-	var safe := String(e.get("id", "plugin")).replace(":", "_").replace("/", "_")
-	return THUMB_CACHE_DIR.path_join("%s_%s.png" % [safe, hashed])
-
-
-func _queue_missing_previews() -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	for e in entries:
-		var entry: Dictionary = e
-		if entry.get("thumb_texture") == null:
-			_resolve_declared_thumbnail(entry)
-		if entry.get("thumb_texture") != null:
-			continue
-		if String(entry.get("type", "")) != TYPE_CONTENT:
-			continue
-		if not bool(entry.get("valid", true)):
-			continue
-		var cached_mem = _thumb_textures.get(String(entry.get("key", "")), null)
-		if cached_mem is Texture2D:
-			entry["thumb_texture"] = cached_mem
-			entry["thumb_source"] = "3d"
-			continue
-		var cache := _thumb_cache_path(entry)
-		if cache == "":
-			continue
-		if FileAccess.file_exists(cache):
-			var tex := _load_texture_path(cache)
-			if tex != null:
-				entry["thumb_texture"] = tex
-				entry["thumb_source"] = "3d"
-				continue
-		var key := String(entry.get("key", ""))
-		if not _preview_queue.has(key):
-			_preview_queue.append(key)
-
-
-func _pump_preview_queue() -> void:
-	if _preview_busy or _preview_queue.is_empty() or not visible:
-		return
-	if DisplayServer.get_name() == "headless":
-		_preview_queue.clear()
-		return
-	_preview_busy = true
-	var key := String(_preview_queue.pop_front())
-	var e := _entry_by_key(key)
-	if e.is_empty():
-		_preview_busy = false
-		return
-	_render_preview_entry(e)
 
 
 func _ensure_thumb_viewport() -> void:
@@ -1483,36 +1398,50 @@ func _snapshot_mesh(mesh: Mesh) -> Image:
 	return img
 
 
-func _render_preview_entry(e: Dictionary) -> void:
-	var cache := _thumb_cache_path(e)
-	if cache == "" or manager == null:
-		_preview_busy = false
+# 只由创建或内容变更后的保存调用。共享视口串行使用，防止连续保存串图。
+var _saving_preview := false
+
+
+func _save_previews(dir: String, manifest: Dictionary) -> void:
+	if DisplayServer.get_name() == "headless" or manager == null:
 		return
-	var prop := _pick_preview_prop(e)
-	var def: Dictionary = manager.get_preview_prop_def(String(e.get("id", "")), prop)
-	var builder = def.get("builder", null)
-	if not (builder is Callable):
-		_preview_busy = false
-		return
-	_ensure_thumb_viewport()
-	var mesh = (builder as Callable).call()
-	if not (mesh is Mesh):
-		_preview_busy = false
-		return
-	var img := await _snapshot_mesh(mesh as Mesh)
-	if img == null or img.is_empty():
-		_preview_busy = false
-		return
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_CACHE_DIR))
-	var abs_cache := ProjectSettings.globalize_path(cache)
-	img.save_png(abs_cache)
-	e["thumb_texture"] = ImageTexture.create_from_image(img)
-	e["thumb_source"] = "3d"
-	_thumb_textures[String(e.get("key", ""))] = e["thumb_texture"]
-	_preview_busy = false
-	refresh_list()
-	if _detail_open:
-		refresh_detail()
+	while _saving_preview:
+		await get_tree().process_frame
+	_saving_preview = true
+	var plugin_id := String(manifest.get("id", ""))
+	var managed := String(manifest.get("managed", "")) == "jhr_plugin_manager"
+	var primary := String(manifest.get("preview_prop", ""))
+	var ids: Array = manager.get_preview_prop_ids(plugin_id)
+	if managed:
+		ids = [primary if primary != "" else plugin_id + "_model"]
+	if not ids.has(primary) and not ids.is_empty():
+		primary = String(ids[0])
+	for prop in ids:
+		var mesh: Mesh
+		if managed:
+			mesh = JHRailGlbPropFactory.build(dir.path_join("model.glb"))
+		else:
+			var def: Dictionary = manager.get_preview_prop_def(plugin_id, prop)
+			var builder = def.get("builder")
+			if builder is Callable:
+				mesh = builder.call() as Mesh
+		if mesh == null:
+			continue
+		var img := await _snapshot_mesh(mesh)
+		if img == null or img.is_empty():
+			continue
+		var e := {"dir": dir}
+		var path := _prop_cache_path(e, prop)
+		if img.save_png(path) != OK:
+			_set_status("单件缩略图保存失败：" + path, 5.0)
+			continue
+		if prop == primary and img.save_png(dir.path_join("jhr_preview.png")) != OK:
+			_set_status("插件缩略图保存失败：" + dir, 5.0)
+		var ck := TYPE_CONTENT + ":" + plugin_id + "|" + String(prop)
+		_prop_metrics[ck] = {"tris": _mesh_triangle_count(mesh), "size": mesh.get_aabb().size}
+		_prop_textures[ck] = ImageTexture.create_from_image(img)
+	_saving_preview = false
+	refresh_all(true)
 
 
 # ---------------- 数据归一化 ----------------
@@ -1557,6 +1486,8 @@ func _dir_bytes(path: String) -> int:
 
 func refresh_all(keep_selection: bool = true) -> void:
 	entries = _collect_entries()
+	for entry in entries:
+		_resolve_declared_thumbnail(entry)
 	if not keep_selection:
 		selected_keys.clear()
 	for key in selected_keys.keys():
@@ -1571,7 +1502,6 @@ func refresh_all(keep_selection: bool = true) -> void:
 	stats_label.text = "%d 个插件已启用 · 共 %d 个 · 占用 %s" % [_count_enabled(), entries.size(), _disk_usage_text()]
 	if nav_caption != null:
 		nav_caption.text = "%d 个插件 · %d 个分类" % [entries.size(), _category_count()]
-	_queue_missing_previews()
 
 
 func _collect_entries() -> Array:
@@ -3258,24 +3188,15 @@ func _select_prop_view(key: String, prop_id: String) -> void:
 		return
 	_prop_view[key] = prop_id
 	var ck := key + "|" + prop_id
-	var tex = _prop_textures.get(ck, null)
-	if not (tex is Texture2D):
-		_render_prop_snapshot(e, prop_id)
+	if not _prop_textures.has(ck):
+		var tex := _load_texture_path(_prop_cache_path(e, prop_id))
+		if tex != null:
+			_prop_textures[ck] = tex
 	refresh_detail()
 
 
 func _prop_cache_path(e: Dictionary, prop_id: String) -> String:
-	var entry_path := ProjectSettings.globalize_path(String(e.get("dir", "")).path_join(String(e.get("entry", ""))))
-	var mtime := 0
-	if FileAccess.file_exists(entry_path):
-		mtime = FileAccess.get_modified_time(entry_path)
-	var model_abs := ProjectSettings.globalize_path(String(e.get("dir", "")).path_join("model.glb"))
-	if FileAccess.file_exists(model_abs):
-		mtime += FileAccess.get_modified_time(model_abs)
-	var sig := "p1|%s|%s|%s|%d" % [String(e.get("id", "")), prop_id, entry_path, mtime]
-	var hashed := sig.sha256_text().substr(0, 12)
-	var safe := String(e.get("id", "plugin")).replace(":", "_").replace("/", "_")
-	return THUMB_CACHE_DIR.path_join("%s_prop_%s.png" % [safe, hashed])
+	return String(e["dir"]).path_join("jhr_prop_%s.png" % prop_id.sha256_text())
 
 
 func _mesh_triangle_count(mesh: Mesh) -> int:
@@ -3292,48 +3213,6 @@ func _mesh_triangle_count(mesh: Mesh) -> int:
 	return total
 
 
-func _render_prop_snapshot(e: Dictionary, prop_id: String) -> void:
-	var key := String(e.get("key", ""))
-	var ck := key + "|" + prop_id
-	if _prop_rendering.has(ck):
-		return
-	_prop_rendering[ck] = true
-	var cache := _prop_cache_path(e, prop_id)
-	if cache != "" and FileAccess.file_exists(cache):
-		var cached_tex := _load_texture_path(cache)
-		if cached_tex != null:
-			_prop_textures[ck] = cached_tex
-			_prop_rendering.erase(ck)
-			refresh_detail()
-			return
-	if DisplayServer.get_name() == "headless" or manager == null:
-		_prop_rendering.erase(ck)
-		return
-	var def: Dictionary = manager.get_preview_prop_def(String(e.get("id", "")), prop_id)
-	var builder = def.get("builder", null)
-	if not (builder is Callable):
-		_prop_rendering.erase(ck)
-		refresh_detail()
-		return
-	var mesh = (builder as Callable).call()
-	if not (mesh is Mesh):
-		_prop_rendering.erase(ck)
-		refresh_detail()
-		return
-	var img := await _snapshot_mesh(mesh as Mesh)
-	_prop_rendering.erase(ck)
-	if img == null or img.is_empty():
-		refresh_detail()
-		return
-	var aabb: AABB = (mesh as Mesh).get_aabb()
-	_prop_metrics[ck] = {"tris": _mesh_triangle_count(mesh as Mesh), "size": aabb.size}
-	_prop_textures[ck] = ImageTexture.create_from_image(img)
-	if cache != "":
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_CACHE_DIR))
-		img.save_png(ProjectSettings.globalize_path(cache))
-	refresh_detail()
-
-
 func _make_detail_preview(e: Dictionary, height: float) -> Control:
 	var key := String(e.get("key", ""))
 	var prop_id := String(_prop_view.get(key, ""))
@@ -3345,6 +3224,8 @@ func _make_detail_preview(e: Dictionary, height: float) -> Control:
 	wrap.clip_contents = true
 	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var tex = _prop_textures.get(ck, null)
+	if tex == null:
+		tex = _load_texture_path(_prop_cache_path(e, prop_id))
 	if tex is Texture2D:
 		var tr := TextureRect.new()
 		tr.texture = tex
@@ -3507,6 +3388,7 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		refresh_all(false)
 		_set_status("已创建插件「%s」（%s）；在详情里可逐项看 3D。" % [String(data.get("name", pid)), pid], 6.0)
 		_open_detail(TYPE_CONTENT + ":" + pid)
+		_save_previews(root_user.path_join(pid), manifest)
 	return dir_abs
 
 
@@ -3525,6 +3407,8 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		_set_status("保存失败：plugin.json 不是合法 JSON 对象。", 3.0)
 		return
 	var manifest: Dictionary = parsed
+	var changed := not is_equal_approx(float(manifest.get("scale", 1.0)), float(data.get("scale", 1.0)))
+	changed = changed or String(manifest.get("scenery_category", "building")) != String(data.get("scenery_category", "building"))
 	manifest["name"] = String(data.get("name", ""))
 	manifest["version"] = String(data.get("version", ""))
 	manifest["author"] = String(data.get("author", ""))
@@ -3538,14 +3422,19 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		if not FileAccess.file_exists(new_glb):
 			_set_status("保存失败：GLB 文件不存在：" + new_glb, 4.0)
 			return
-		if not _copy_file(new_glb, dir_abs.path_join("model.glb")):
+		var target := dir_abs.path_join("model.glb")
+		var replace_model := not FileAccess.file_exists(target) or FileAccess.get_sha256(new_glb) != FileAccess.get_sha256(target)
+		changed = changed or replace_model or String(manifest.get("model", "")) != "model.glb"
+		if replace_model and not _copy_file(new_glb, target):
 			_set_status("保存失败：替换 GLB 时出错。", 4.0)
 			return
 		manifest["model"] = "model.glb"
 	var cover := String(data.get("cover_path", ""))
 	if cover != "" and FileAccess.file_exists(cover):
 		var name_c := "cover." + _image_ext(cover)
-		if _copy_file(cover, dir_abs.path_join(name_c)):
+		if FileAccess.file_exists(dir_abs.path_join(name_c)) and FileAccess.get_sha256(cover) == FileAccess.get_sha256(dir_abs.path_join(name_c)):
+			manifest["thumbnail"] = name_c
+		elif _copy_file(cover, dir_abs.path_join(name_c)):
 			manifest["thumbnail"] = name_c
 	if not _write_manifest(dir_abs, manifest):
 		_set_status("保存失败：写 plugin.json 出错。", 4.0)
@@ -3554,7 +3443,9 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		var pid := String(manifest.get("id", ""))
 		var prop_id := String(manifest.get("preview_prop", pid + "_model"))
 		var name_txt := String(data.get("name", pid))
-		_write_managed_scripts(dir_abs, pid, name_txt, prop_id, String(manifest.get("scenery_category", "building")), float(manifest.get("scale", 1.0)))
+		if not _write_managed_scripts(dir_abs, pid, name_txt, prop_id, String(manifest.get("scenery_category", "building")), float(manifest.get("scale", 1.0))):
+			_set_status("保存失败：写 plugin.gd 出错。", 4.0)
+			return
 	_prepare_vehicle_views("user://plugins".path_join(dir_abs.get_file()))
 	_prop_textures.clear()
 	_prop_metrics.clear()
@@ -3562,6 +3453,8 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		manager.reload()
 	refresh_all(true)
 	_set_status("已保存插件「%s」；下次启动会按新参数生效。" % String(data.get("name", "")), 6.0)
+	if changed:
+		_save_previews(dir, manifest)
 
 
 func _image_ext(path: String) -> String:
