@@ -25,14 +25,12 @@ static func icon_tex(icon_name: String) -> Texture2D:
 	if _icon_cache.has(icon_name):
 		return _icon_cache[icon_name]
 	var path := ICON_DIR + icon_name + ".svg"
-	if not FileAccess.file_exists(path):
+	# 导出包只保留导入后的纹理，按资源路径解析 SVG 映射。
+	if not ResourceLoader.exists(path):
 		return null
-	var bytes := FileAccess.get_file_as_bytes(path)
-	var img := Image.new()
-	var err := img.load_svg_from_buffer(bytes, 2.0)
-	if err != OK:
+	var tex := ResourceLoader.load(path) as Texture2D
+	if tex == null:
 		return null
-	var tex := ImageTexture.create_from_image(img)
 	_icon_cache[icon_name] = tex
 	return tex
 
