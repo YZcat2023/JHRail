@@ -1781,7 +1781,79 @@ func _update_emergency_latch(dt: float) -> void:
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
+# 移动端线路画布：首指按落点分区，双指接管后等全部抬起再恢复。
+var _route_finger := -1
+var _route_right := false
+var _route_origin := Vector2.ZERO
+var _route_started := false
+
+func _route_touch_button(pos: Vector2, down: bool) -> void:
+	var button := InputEventMouseButton.new()
+	button.position = pos
+	button.global_position = pos
+	button.button_index = MOUSE_BUTTON_RIGHT if _route_right else MOUSE_BUTTON_LEFT
+	button.pressed = down
+	if not _handle_vegetation_input(button):
+		_handle_camera_mouse_button(button)
+
+func _cancel_route_touch() -> void:
+	if _route_started:
+		_reset_camera_pointer()
+		_finish_brush_stroke()
+	_route_finger = -1
+	_route_started = false
+
+func _route_touch(event: InputEvent) -> bool:
+	if capture_mode or not _route_camera_active() or cam_rig == null:
+		_cancel_route_touch()
+		return false
+	if event is InputEventMouse:
+		# Godot 还会为首指合成鼠标事件，侧栏仍需正常接收。
+		return event.device == -1 and (_route_finger >= 0 or _route_view_contains(event.position))
+	if event is InputEventScreenTouch:
+		if event.pressed and not event.canceled:
+			if not _touch_points.is_empty():
+				_cancel_route_touch()
+			elif _route_view_contains(event.position):
+				_route_origin = event.position
+				_route_finger = event.index
+				var edge := route_editor.column.get_global_rect().end.x
+				_route_right = _route_origin.x >= (edge + get_viewport().get_visible_rect().end.x) * 0.5
+				var focus := get_viewport().gui_get_focus_owner()
+				if focus != null:
+					focus.release_focus()
+		elif event.index == _route_finger:
+			if not event.canceled and _route_view_contains(event.position):
+				_mouse_screen_pos = event.position
+				if not _route_started:
+					_route_touch_button(_route_origin, true)
+				_route_touch_button(event.position, false)
+				_route_started = false
+			_cancel_route_touch()
+	elif event is InputEventScreenDrag and event.index == _route_finger:
+		if not _route_view_contains(event.position):
+			_cancel_route_touch()
+			return false
+		# 小幅抖动不落笔，避免第二指按下前误画。
+		if not _route_started and _route_origin.distance_to(event.position) < 6.0:
+			return false
+		var motion := InputEventMouseMotion.new()
+		motion.position = event.position
+		motion.global_position = event.position
+		motion.relative = event.relative if _route_started else event.position - _route_origin
+		motion.button_mask = MOUSE_BUTTON_MASK_RIGHT if _route_right else MOUSE_BUTTON_MASK_LEFT
+		if not _route_started:
+			_route_touch_button(_route_origin, true)
+			_route_started = true
+		_mouse_screen_pos = event.position
+		if not _handle_vegetation_input(motion):
+			_handle_camera_mouse_motion(motion)
+	return false
+
 func _input(event: InputEvent) -> void:
+	if OS.has_feature("mobile") and (_route_finger >= 0 or (route_editor != null and route_editor.is_open())) and _route_touch(event):
+		get_viewport().set_input_as_handled()
+		return
 	# 触屏：双指捏合缩放（手机没有滚轮，靠指距变化换算成与滚轮同样的缩放步长）。
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
@@ -1857,6 +1929,7 @@ func _notification(what: int) -> void:
 		_clear_coupler_hover()
 		_touch_points.clear()
 		_touch_previous.clear()
+		_cancel_route_touch()
 
 ## 同帧合并两指事件，避免先到的一指把平移误判为捏合。
 func _apply_two_finger_motion() -> void:
