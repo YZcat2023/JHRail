@@ -109,6 +109,8 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	if not root.visible:
 		water_selected = -1
 		_prepare_doc(from_doc)
+		if main_ref!=null and main_ref.has_method("_ensure_vegetation_systems") and main_ref._ensure_vegetation_systems():
+			main_ref.vegetation_brush.watch_document(doc)
 	active_tab = tab_id if tab_id != "" else "railway"
 	root.visible = true
 	open_state = true
@@ -359,6 +361,7 @@ func _on_preview_slider_drag_started() -> void:
 	_active_slider_drags += 1
 
 func _on_preview_slider_drag_ended() -> void:
+	_checkpoint.call_deferred()
 	_active_slider_drags = maxi(_active_slider_drags - 1, 0)
 	var now := Time.get_ticks_msec()
 	if _ground_dirty:
@@ -377,19 +380,38 @@ func _restore_stroke(redo: bool) -> void:
 		return
 	var brush: VegetationBrush = main_ref.vegetation_brush
 	if brush != null and brush.doc == doc and brush.restore(redo):
-		main_ref._apply_vegetation_doc(doc, false)
-		main_ref.refresh_route_water()
-		main_ref.refresh_ground_paint()
-		main_ref.sync_props(doc)
+		var keys := brush.restored_fields
+		if "control_points" in keys:
+			selected_point = clampi(selected_point,0,doc.control_points.size()-1)
+			_preview_route(true)
+		if "ground" in keys or "bed_style" in keys or "sleeper_style" in keys or "mast_spacing_m" in keys or "sleeper_spacing_m" in keys:
+			_preview_route(false)
+			main_ref.refresh_ground_paint()
+		if "rail_nodes" in keys or "rail_links" in keys or "rail_heights" in keys or "rail_datum" in keys:
+			_origin_id = -1
+			main_ref.sync_rail_links(doc)
+		if "vegetation" in keys: main_ref._apply_vegetation_doc(doc,false)
+		if "grass_quality" in keys: main_ref._set_grass_preset(doc.grass_quality)
+		if "water" in keys: main_ref.refresh_route_water()
+		if "scenery" in keys:
+			main_ref.sync_props(doc)
+			main_ref.apply_editor_scenery(doc)
+		if "city" in keys: main_ref.apply_editor_city(doc)
+		if "signal_layout" in keys: _apply_signal_layout()
+		if "env" in keys or "latitude" in keys or "longitude" in keys or "climate_region" in keys: _preview_env()
+		if "accessories" in keys or "rail_paint" in keys: _apply_accessories()
 		prop_index = -1
-		_apply_accessories()
 		water_selected = -1
-		if active_tab == "water":
-			_rebuild_panel()
-		_refresh_vegetation_stats()
-		_set_status("已重做一笔" if redo else "已撤销一笔")
+		_rebuild_panel()
+
+func _checkpoint() -> void:
+	if not open_state or main_ref==null or _active_slider_drags>0 or not main_ref is Node: return
+	var brush: VegetationBrush = main_ref.vegetation_brush
+	if brush!=null and brush.doc==doc: brush.checkpoint()
 
 func _input(event: InputEvent) -> void:
+	if open_state and ((event is InputEventMouseButton and not event.pressed) or (event is InputEventScreenTouch and not event.pressed) or (event is InputEventKey and event.pressed and event.keycode==KEY_ENTER)):
+		_checkpoint.call_deferred()
 	if not open_state or not event is InputEventKey or not event.pressed or event.echo or not event.ctrl_pressed:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
@@ -537,6 +559,34 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 			_origin_id = -1
 			_rebuild_panel()
 		)
+	var grade := JHRailEditorKit.make_hbox(tools,6)
+	grade.add_child(JHRailEditorKit.make_label(fonts,"新线轨顶标高",12,JHRailEditorKit.COL_TEXT))
+	var elevation := JHRailEditorKit.make_line_edit(fonts,"" if doc.rail_datum==null else str(doc.rail_datum),105,13)
+	elevation.name = "RailElevation"
+	elevation.placeholder_text = "首段自动"
+	grade.add_child(elevation)
+	grade.add_child(JHRailEditorKit.make_label(fonts,"米",12,JHRailEditorKit.COL_MUTED))
+	elevation.text_submitted.connect(func(_text): elevation.release_focus())
+	elevation.focus_exited.connect(func():
+		var raw := elevation.text.strip_edges()
+		if raw.is_valid_float() and is_finite(raw.to_float()) and doc.rail_datum!=raw.to_float():
+			doc.rail_datum = raw.to_float()
+			_refresh_branches()
+		elevation.text = "" if doc.rail_datum==null else str(doc.rail_datum)
+	)
+	tools.add_child(JHRailEditorKit.make_label(fonts,"默认以首段起点为准。修改后调整新线，接入既有线的端点保持原标高。",11,JHRailEditorKit.COL_MUTED,false,true))
+	var works := _make_section(stack,"桥梁与隧道","按沿线地形与轨顶高差自动生成。点选类型在右侧查看。")
+	var works_row := JHRailEditorKit.make_hbox(works,6)
+	_make_pill(works_row,"桥梁",false,func(): _track_picker("bridge",[{"id":"beam","name":"混凝土梁桥"}]))
+	_make_pill(works_row,"隧道",false,func(): _track_picker("tunnel",[{"id":"auto","name":"自动交替"},{"id":"masonry","name":"石砌洞门"},{"id":"concrete","name":"混凝土洞门"}]))
+	_add_slider(works,"桥梁触发落差",3,25,0.5,float(doc.ground.get("bridge_drop_m",5.0)),"%.1f 米",func(v: float):
+		doc.ground.bridge_drop_m = v
+		_queue_ground_preview()
+	)
+	_add_slider(works,"隧道触发高差",7.5,14,0.25,float(doc.ground.get("tunnel_trigger_m",7.5)),"%.2f 米",func(v: float):
+		doc.ground.tunnel_trigger_m = v
+		_queue_ground_preview()
+	)
 	plan = JHRailRoutePlanCanvas.new()
 	plan.fonts = fonts
 	plan.route_doc = doc
@@ -619,6 +669,8 @@ func _accessory_choices(aid: String) -> Array:
 	return choices
 
 func _style_id(key: String) -> String:
+	if key=="bridge": return "beam"
+	if key=="tunnel": return doc.ground.get("portal_kind","auto")
 	if key not in ["fence","catenary"]: return str(doc.get(key))
 	var state: Dictionary = doc.accessories[key]
 	var id := String(state.get("model_id",""))
@@ -629,6 +681,7 @@ func _set_accessory_style(key: String,id: String) -> void:
 	doc.accessories[key].style = int(id) if id.is_valid_int() else 0
 
 func _apply_accessories() -> void:
+	_checkpoint.call_deferred()
 	if main_ref != null and main_ref.has_method("apply_editor_accessories"):
 		main_ref.apply_editor_accessories(doc)
 
@@ -665,6 +718,7 @@ func _on_plan_preview() -> void:
 	doc.control_points = plan.points.duplicate()
 
 func _on_plan_committed() -> void:
+	_checkpoint.call_deferred()
 	doc.control_points = plan.points.duplicate()
 	_refresh_branches()
 	_preview_route(true)
@@ -752,11 +806,10 @@ func _build_ground_panel(parent: VBoxContainer) -> void:
 				btn.icon = main_ref.terrain._base_texture_for(sid,main_ref.terrain.season)
 			btn.pressed.connect(_on_ground_type_selected.bind(sid))
 			grid.add_child(btn)
-	var sec2 := _make_section(parent, "地形起伏与轨道整平", "调整后重建高度层与轨道走廊；自然山体高出轨顶达到「隧道触发高差」且持续成段时自动生成隧道（石砌/混凝土洞门交替）。")
+	var sec2 := _make_section(parent, "地形起伏与轨道整平")
 	_add_slider(sec2, "起伏强度", 0.0, 10.0, 0.05, float(doc.ground.get("relief_strength", 1.0)), "%.2f ×", func(v: float): doc.ground["relief_strength"] = v; _queue_ground_preview())
 	_add_slider(sec2, "起伏尺度", 0.35, 2.5, 0.05, float(doc.ground.get("relief_scale", 1.0)), "%.2f ×", func(v: float): doc.ground["relief_scale"] = v; _queue_ground_preview())
 	_add_slider(sec2, "整平带宽度", 6, 80, 1, float(doc.ground.get("leveling_width", 22.0)), "%.0f m", func(v: float): doc.ground["leveling_width"] = v; _queue_ground_preview())
-	_add_slider(sec2, "隧道触发高差", 7.5, 14.0, 0.25, float(doc.ground.get("tunnel_trigger_m", 7.5)), "%.2f m", func(v: float): doc.ground["tunnel_trigger_m"] = v; _queue_ground_preview())
 
 func _on_ground_type_selected(id: String) -> void:
 	surface_tool = id
@@ -791,7 +844,7 @@ func _track_picker(key: String,choices: Array) -> void:
 	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
 	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
 	var header := JHRailEditorKit.make_hbox(stack,6)
-	header.add_child(JHRailEditorKit.make_label(fonts,{"bed_style":"路基风格","sleeper_style":"枕木风格","fence":"围栏类型","catenary":"接触网类型"}[key],15,JHRailEditorKit.COL_TEXT,true))
+	header.add_child(JHRailEditorKit.make_label(fonts,{"bed_style":"路基风格","sleeper_style":"枕木风格","fence":"围栏类型","catenary":"接触网类型","bridge":"铁路桥梁","tunnel":"铁路隧道"}[key],15,JHRailEditorKit.COL_TEXT,true))
 	_make_pill(header,"关闭",false,_close_tree_picker)
 	var image := TextureRect.new()
 	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -818,7 +871,8 @@ func _track_picker(key: String,choices: Array) -> void:
 	list.add_theme_stylebox_override("panel",JHRailEditorKit.flat_style(Color(0,0,0,0.12),Color(1,1,1,0.15),10,8,6))
 	stack.add_child(list)
 	var sample := TrackPath.new()
-	sample.from_control_points([Vector2(0,6),Vector2.ZERO,Vector2(0,-6)],TrackPath.BASE_Y,true)
+	var reach := 19 if key in ["bridge","tunnel"] else 6
+	sample.from_control_points([Vector2(0,reach),Vector2.ZERO,Vector2(0,-reach)],TrackPath.BASE_Y,true)
 	sample.seed_value = 0
 	var preview := func(i: int):
 		for child in view.get_children():
@@ -826,7 +880,19 @@ func _track_picker(key: String,choices: Array) -> void:
 				view.remove_child(child)
 				child.queue_free()
 		var opts := {"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"accessories":{"catenary":{"enabled":false}}}
-		if key in ["fence","catenary"]:
+		if key=="bridge":
+			var works := preload("res://src/core/branch_works.gd").new()
+			works.bridges = [{"s0":0.0,"s1":sample.length,"length":sample.length}]
+			var field := TerrainField.new()
+			works.build(view,sample,field,true)
+			cam.look_at_from_position(Vector3(21,6,18),Vector3(0,-3,0))
+		elif key=="tunnel":
+			var field := TerrainField.new()
+			field.tunnel_spans = [{"s0":9.0,"s1":30.0,"length":21.0}]
+			var bore := TunnelGenerator.build(sample,field,{"portal_kind":choices[i].id,"plaque_text":"铁路隧道"})
+			view.add_child(bore.root)
+			cam.look_at_from_position(Vector3(5,6,27),Vector3(0,4,10))
+		elif key in ["fence","catenary"]:
 			var old: Dictionary = doc.accessories[key].duplicate()
 			_set_accessory_style(key,choices[i].id)
 			var catalog: Dictionary = main_ref.scenery.catalog if main_ref!=null and main_ref.scenery!=null else {}
@@ -847,9 +913,13 @@ func _track_picker(key: String,choices: Array) -> void:
 	list.select(initial)
 	list.item_selected.connect(preview)
 	preview.call(initial)
+	if key=="bridge": return
 	_make_pill(stack,"应用样式",true,func():
 		var id := String(choices[list.get_selected_items()[0]].id)
-		if key in ["fence","catenary"]:
+		if key=="tunnel":
+			doc.ground.portal_kind = id
+			_queue_ground_preview()
+		elif key in ["fence","catenary"]:
 			_set_accessory_style(key,id)
 			_apply_accessories()
 		else:
@@ -886,7 +956,7 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	var bar := HFlowContainer.new()
 	sec_prop.add_child(bar)
 	_make_pill(bar,"选择景物",false,func(): _open_tree_picker(prop_id,"",true))
-	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"]]:
+	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"],["restore","恢复自动景物"]]:
 		var key := String(pair[0])
 		_make_pill(bar,pair[1],prop_tool==key,func():
 			prop_tool = key
@@ -894,7 +964,7 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 			prop_first = Vector2.INF
 			_rebuild_panel()
 		)
-	if prop_tool=="erase":
+	if prop_tool in ["erase","restore"]:
 		_brush_size(sec_prop)
 	else:
 		var def: Dictionary = main_ref.scenery.catalog.get(prop_id,{}) if main_ref!=null and main_ref.scenery!=null else {}
@@ -1558,6 +1628,7 @@ func _build_signal_panel(parent: VBoxContainer) -> void:
 	)
 
 func _apply_signal_layout() -> void:
+	_checkpoint.call_deferred()
 	if main_ref != null and main_ref.has_method("apply_editor_signal"):
 		main_ref.apply_editor_signal(doc)
 
@@ -1647,7 +1718,7 @@ func finish_water_path(path: Array, box := false) -> void:
 			main_ref.refresh_route_water()
 	_rebuild_panel()
 
-func _build_coordinates(parent: VBoxContainer, season_label: Label) -> void:
+func _build_coordinates(parent: VBoxContainer, panel: WeatherPanel) -> void:
 	var line := HFlowContainer.new()
 	line.add_theme_constant_override("h_separation", 8)
 	parent.add_child(line)
@@ -1673,13 +1744,14 @@ func _build_coordinates(parent: VBoxContainer, season_label: Label) -> void:
 			return
 		doc.read_coordinates({} if empty else {"latitude": a.to_float(), "longitude": b.to_float()})
 		hint.text = doc.calendar().detail
-		season_label.text = WeatherModel.SEASON_NAMES[doc.env["season"]]
+		panel.model.set_calendar(doc.calendar())
+		panel.refresh()
 		_preview_env()
 	lat.text_changed.connect(update)
 	lon.text_changed.connect(update)
 
 func _build_environment_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent, "默认环境基线", "坐标优先于地区。使用十进制度，南纬、西经填负数；两项留空则使用线路地区。")
+	var sec := _make_section(parent, "线路地理", "坐标优先于地区。使用十进制度，南纬、西经填负数；两项留空则使用线路地区。")
 	var places := HFlowContainer.new()
 	places.add_theme_constant_override("h_separation", 8)
 	sec.add_child(places)
@@ -1687,37 +1759,74 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	for id in JHRailRouteDoc.Calendar.NAMES:
 		var region := String(id)
 		_make_pill(places, JHRailRouteDoc.Calendar.NAMES[id], doc.climate_region == region, func(): _on_env_region(region))
-	var season_label := JHRailEditorKit.make_label(fonts, WeatherModel.SEASON_NAMES[doc.env["season"]], 13, JHRailEditorKit.COL_ACCENT, true)
-	places.add_child(season_label)
-	_build_coordinates(sec, season_label)
-	_add_slider(sec, "默认月份", 1, 12, 1, doc.env["month"], "%.0f 月", func(v: float):
-		doc.set_month(roundi(v))
-		season_label.text = WeatherModel.SEASON_NAMES[doc.env["season"]]
+	var climate := _make_section(parent, "季节与天气", "月份和所在地决定季节。天气现象与积雪厚度分别保存。")
+	var panel := WeatherPanel.new()
+	var model := WeatherModel.new(1, doc.env.time_hours)
+	model.set_calendar(doc.calendar())
+	model.set_month(doc.env.month)
+	model.force(doc.env.weather, true)
+	model.set_manual("temp", doc.env.temp_c)
+	model.set_manual("wind", doc.env.wind_pct / 100.0)
+	model.set_snow_thickness_m(doc.env.snow_cm / 100.0)
+	panel.setup(model)
+	climate.add_child(panel)
+	_build_coordinates(sec, panel)
+
+	# 复用驾驶页的卡片和信号，外层滚动由编辑器负责。只展示线路能持久化的字段。
+	var column := panel._title.get_parent() as VBoxContainer
+	column.reparent(panel, false)
+	panel._glass_bg.hide()
+	panel._kicker.get_parent().hide()
+	panel._title.hide()
+	panel._sub.hide()
+	panel._reset_btn.get_parent().hide()
+	for card in panel._cards:
+		card.visible = (card.is_ancestor_of(panel.month_slider)
+			or card.is_ancestor_of(panel.time_slider) or card == panel._thickness_card
+			or card.is_ancestor_of(panel._sliders.temp) or card.is_ancestor_of(panel._sliders.wind))
+	panel._auto_buttons.temp.hide()
+	panel._auto_buttons.wind.hide()
+	panel.month_slider.scrollable = false
+	panel.month_slider.value_changed.connect(func(value: float):
+		doc.set_month(roundi(value))
 		_preview_env()
 	)
-	var sh := HFlowContainer.new()
-	sh.add_theme_constant_override("h_separation", 8)
-	sh.add_theme_constant_override("v_separation", 8)
-	sec.add_child(sh)
-	sh.add_child(JHRailEditorKit.make_label(fonts, "天气现象", 12, JHRailEditorKit.COL_MUTED))
-	for w in JHRailRouteDoc.WEATHER_OPTIONS:
-		var wid := int(w["id"])
-		_make_pill(sh, String(w["name"]), int(doc.env.get("weather", 0)) == wid, func(): _on_env_weather(wid))
+	_bind_env_value(panel.time_slider, "time_hours")
+	_bind_env_value(panel.thickness_slider, "snow_cm")
+	_bind_env_value(panel._sliders.temp, "temp_c")
+	_bind_env_value(panel._sliders.wind, "wind_pct")
 
-	var sec2 := _make_section(parent, "时间、气温、积雪与风", "拖动任意滑杆只改对应字段，立即应用到当前世界预览。")
-	_add_slider(sec2, "默认时刻", 0.0, 24.0, 0.25, float(doc.env.get("time_hours", 6.5)), "%05.2f 时", func(v: float): doc.env["time_hours"] = fposmod(v, 24.0); _preview_env())
-	_add_slider(sec2, "气温", -20.0, 40.0, 0.5, float(doc.env.get("temp_c", -3.0)), "%.1f °C", func(v: float): doc.env["temp_c"] = v; _preview_env())
-	_add_slider(sec2, "积雪厚度", 5.0, 26.0, 1.0, float(doc.env.get("snow_cm", 8.0)), "%.0f cm", func(v: float): doc.env["snow_cm"] = v; _preview_env())
-	_add_slider(sec2, "风速", 0.0, 100.0, 1.0, float(doc.env.get("wind_pct", 20.0)), "%.0f%%", func(v: float): doc.env["wind_pct"] = v; _preview_env())
-	_add_slider(sec2, "时间流速", 0.0, 10.0, 0.1, float(doc.env.get("time_flow_x", 1.0)), "%.1f ×", func(v: float): doc.env["time_flow_x"] = v; _preview_env())
-	var sec3 := _make_section(parent, "解耦说明", "天气只决定云、雨、雪粒子与雾；积雪厚度单独驱动地表雪层覆盖，不会在下雪停止或切换到晴天时被清空。")
-	var chip_row := HFlowContainer.new()
-	chip_row.add_theme_constant_override("h_separation", 8)
-	chip_row.add_theme_constant_override("v_separation", 8)
-	sec3.add_child(chip_row)
-	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "积雪覆盖 = 厚度单独映射", JHRailEditorKit.COL_ACCENT))
-	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "雪天 ≠ 必须有积雪", JHRailEditorKit.COL_GOOD))
-	chip_row.add_child(JHRailEditorKit.make_chip_label(fonts, "晴天 / 暖天可保留积雪", JHRailEditorKit.COL_GOOD))
+	var presets := HFlowContainer.new()
+	presets.add_theme_constant_override("h_separation", 8)
+	climate.add_child(presets)
+	var group := ButtonGroup.new()
+	for option in JHRailRouteDoc.WEATHER_OPTIONS:
+		var id := int(option.id)
+		var button := panel._glass_btn(option.name, 64, 36)
+		button.toggle_mode = true
+		button.button_group = group
+		button.toggled.connect(func(active: bool):
+			panel._style_btn(button, active)
+			if active:
+				doc.env.weather = id
+				model.force(id, true)
+				panel.refresh()
+				_preview_env("weather")
+		)
+		button.set_pressed_no_signal(id == int(doc.env.weather))
+		panel._style_btn(button, button.button_pressed)
+		presets.add_child(button)
+	_add_slider(climate, "时间流速", 0.0, 10.0, 0.1, doc.env.time_flow_x, "%.1f ×", func(v: float):
+		doc.env.time_flow_x = v
+		_preview_env("time_flow_x")
+	)
+
+func _bind_env_value(slider: HSlider, field: String) -> void:
+	slider.scrollable = false
+	slider.value_changed.connect(func(value: float):
+		doc.env[field] = fposmod(value / 60.0, 24.0) if field == "time_hours" else value
+		_preview_env(field)
+	)
 
 func _on_env_region(region: String) -> void:
 	doc.climate_region = region
@@ -1725,14 +1834,22 @@ func _on_env_region(region: String) -> void:
 	_preview_env()
 	_rebuild_panel()
 
-func _on_env_weather(idx: int) -> void:
-	doc.env["weather"] = idx
-	_preview_env()
-	_rebuild_panel()
-
-func _preview_env() -> void:
-	if main_ref != null and main_ref.has_method("apply_editor_environment"):
-		main_ref.apply_editor_environment(doc.env, doc.calendar())
+func _preview_env(field: String = "") -> void:
+	_checkpoint.call_deferred()
+	# 非日历编辑不能重放整份基线，否则会把当前预览强制切回默认月份。
+	if main_ref != null and field.is_empty() and main_ref.has_method("apply_editor_environment"):
+		main_ref.apply_editor_environment(doc.environment_params(), doc.calendar())
+	elif main_ref != null and main_ref.get("weather_model") != null:
+		var live: WeatherModel = main_ref.weather_model
+		match field:
+			"time_hours": live.set_time(doc.env.time_hours)
+			"time_flow_x": live.time_scale = doc.env.time_flow_x / 3600.0
+			"temp_c": live.set_manual("temp", doc.env.temp_c)
+			"wind_pct": live.set_manual("wind", doc.env.wind_pct / 100.0)
+			"snow_cm":
+				live.set_snow_thickness_m(doc.env.snow_cm / 100.0)
+				live.set_snow_cover(doc.env.snow_cm / 26.0)
+			"weather": live.force(doc.env.weather, true)
 	_set_status("环境基线已应用：%s · %d°C · 积雪 %.0f cm" % [String(JHRailRouteDoc.SEASON_NAMES[clampi(int(doc.env.get("season", 0)), 0, 3)]), int(round(float(doc.env.get("temp_c", 0.0)))), float(doc.env.get("snow_cm", 0.0))])
 
 # ---------------------------------------------------------------- 8. 随机城市
@@ -2077,7 +2194,7 @@ var _handles := {}
 
 func _marker_world(id: int) -> Vector3:
 	var pt := _drag_world if id==_drag_point else doc.rail_pos(id)
-	var y := TrackPath.BASE_Y
+	var y := doc.rail_height(id)
 	if main_ref != null and main_ref.get("field") != null:
 		y = maxf(y,main_ref.field.height_at(pt.x,pt.y))
 	return Vector3(pt.x,y+0.18,pt.y)
@@ -2148,6 +2265,7 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 				elif _origin_id==nearest:
 					_origin_id = -1
 				elif doc.connect_rail(_origin_id,nearest):
+					doc.begin_grade(_origin_id,main_ref.field if main_ref!=null else null)
 					_origin_id = -1
 					_refresh_branches()
 				else:
@@ -2173,6 +2291,8 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			if degree==2 and target.distance_to(doc.rail_pos(_origin_id))<22:
 				_set_status("道岔需预留至少 22 米，请选更远的位置")
 				return true
+			if _origin_id!=-1:
+				doc.begin_grade(_origin_id,main_ref.field if main_ref!=null else null)
 			doc.add_rail_node(target,_origin_id)
 			_origin_id = -1
 			_set_status("已创建独立端点" if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
@@ -2208,6 +2328,9 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	return true
 
 func _refresh_branches() -> void:
+	_checkpoint.call_deferred()
+	var edit := panel_content.find_child("RailElevation",true,false) as LineEdit
+	if edit!=null and doc.rail_datum!=null: edit.text = str(doc.rail_datum)
 	if plan != null: plan.queue_redraw()
 	if main_ref != null and main_ref.has_method("sync_rail_links"):
 		main_ref.sync_rail_links(doc)
@@ -2228,6 +2351,13 @@ func _update_prop() -> void:
 	main_ref.sync_props(doc)
 
 func _prop_stroke(path: Array) -> void:
+	if prop_tool in ["erase","restore"]:
+		var areas: Array = doc.scenery.get_or_add("prop_clear", [])
+		for p in path:
+			areas.append({"x":p[0],"z":p[1],"r":water_radius,"restore":prop_tool=="restore"})
+		main_ref.scenery.set_prop_clear(areas)
+		if prop_tool=="restore":
+			return
 	var items: Array = doc.scenery.get_or_add("placed",[])
 	var a := Vector2(path[0][0],path[0][1])
 	var b := Vector2(path.back()[0],path.back()[1])
@@ -2237,7 +2367,7 @@ func _prop_stroke(path: Array) -> void:
 		for i in range(items.size()-1,-1,-1):
 			var rec: Dictionary = items[i]
 			var pos := Vector2(rec.x,rec.z)
-			var end := Vector2(rec.bx,rec.bz)
+			var end := Vector2(rec.get("bx",pos.x),rec.get("bz",pos.y))
 			for p in path:
 				var pt := Vector2(p[0],p[1])
 				var dist := pt.distance_to(Geometry2D.get_closest_point_to_segment(pt,pos,end))

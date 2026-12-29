@@ -121,6 +121,7 @@ var _veg_camera := Transform3D.IDENTITY
 var train_sim: TrainSim
 var train_node: TrainNode
 var signal_system: SignalSystem
+var _branch_run := preload("res://src/core/branch_run.gd").new()
 var weather: WeatherSystem
 var weather_model: WeatherModel
 var plugins: PluginManager
@@ -1063,6 +1064,7 @@ func _rebuild_route_geometry() -> void:
 		grass.set_load_radius(_lod_grass_radius())
 
 func _reset_route_runtime(was_return: bool, t0: int) -> void:
+	_branch_run.clear()
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
 	train_sim.reset()
@@ -1462,6 +1464,7 @@ func _on_horn_requested() -> void:
 		train_node.blow_horn()
 
 func _on_train_reset_requested() -> void:
+	_branch_run.clear()
 	if train_node != null:
 		train_node.clear_detached_cuts()
 	if weather != null and weather.impacts != null:
@@ -1610,15 +1613,14 @@ func _process(delta: float) -> void:
 		var prev_head := train_sim.s
 		var guided := signal_system != null and signal_system.guide_limit_active(prev_head)
 		var cap := current_route_doc.speed_at(prev_head,track.length,track.curve.closed) if current_route_doc != null else INF
-		train_sim.update(step, minf(cap,BlockSignalling.GUIDE_KMH) if guided else cap, INF if track.curve.closed else track.length)
+		prev_head = _branch_run.step(train_sim,step,minf(cap,BlockSignalling.GUIDE_KMH) if guided else cap,track,signal_system)
 		if track_nodes.has("stream"):
 			track_nodes.stream.advance(train_sim,step)
 		var detached_events: Array = train_node.step_detached(step)
 		if not detached_events.is_empty():
 			couple_events.append_array(detached_events)
 		if signal_system != null:
-			signal_system.set_parked_segments(_parked_signal_segments())
-			signal_system.on_train_step(prev_head, train_sim.s, train_sim.train_length_m, train_sim.speed_kmh())
+			_branch_run.signal_step(signal_system,prev_head,train_sim,_parked_signal_segments())
 			if signal_system.is_trip_active():
 				train_sim.throttle = 0.0
 				train_sim.emergency = true
@@ -1634,7 +1636,7 @@ func _process(delta: float) -> void:
 	# 补上余量后每帧位移严格正比于帧时长，物理与信号系统仍只看 sim.s。
 	var render_accum := clampf(_sim_accum, 0.0, step)
 	var s_render := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
-	train_node.sync_to_track(s_render)
+	_branch_run.render(train_node,s_render)
 	if not _paused:
 		weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
@@ -2040,6 +2042,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		match ke.keycode:
 			KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5:
 				_set_grass_preset(GrassField.QUALITIES[ke.keycode - KEY_F1])
+			KEY_F6:
+				var message := "有解挂车列，不能转换道岔"
+				if train_node.detached_cuts.is_empty():
+					message = _branch_run.toggle(current_route_doc,track,_rail_links.values(),train_sim)
+				if hud != null: hud.show_toast(message,"info")
+				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
 				if _camera_escape():
 					get_viewport().set_input_as_handled()
@@ -2197,6 +2205,9 @@ func _parked_signal_segments() -> Array:
 	return out
 
 func _try_uncouple(gap_index: int) -> bool:
+	if _branch_run.main != null:
+		if hud != null: hud.show_toast("支线进路中不能解挂","warning")
+		return false
 	if train_sim == null or train_node == null:
 		return false
 	if gap_index < 0 or gap_index >= train_sim.consist.vehicles.size() - 1:
@@ -2989,6 +3000,7 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 		_apply_editor_ground_and_spacing(doc)
 
 func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
+	_branch_run.clear()
 	var t0 := Time.get_ticks_msec()
 	if track_nodes.has("root") and is_instance_valid(track_nodes["root"]):
 		(track_nodes["root"] as Node).queue_free()
@@ -3070,6 +3082,7 @@ func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 		_rebuild_track_node(doc)
 	_rebuild_tunnels()
 	terrain.rebuild(field)
+	sync_rail_links(doc)
 	_refresh_slope_protection()
 	if grass != null:
 		grass.refresh_terrain(field, scenery.building_pads if scenery != null else [])
@@ -3145,7 +3158,7 @@ func _rebuild_tunnels() -> void:
 	if track == null or field == null:
 		return
 	if not track.curve.closed: return
-	var res := TunnelGenerator.build(track, field, {"plaque_text": _tunnel_plaque_text()})
+	var res := TunnelGenerator.build(track, field, {"plaque_text": _tunnel_plaque_text(),"portal_kind":current_route_doc.ground.get("portal_kind","auto") if current_route_doc!=null else "auto"})
 	tunnels = res["root"] as Node3D
 	add_child(tunnels)
 	var stats: Dictionary = res.get("stats", {})
@@ -3168,6 +3181,7 @@ func apply_editor_accessories(doc: JHRailRouteDoc) -> void:
 		return
 	current_route_doc = doc
 	_rebuild_track_node(doc)
+	sync_rail_links(doc)
 	if hud != null:
 		hud.set_route_info(_route_info())
 	var stats: Dictionary = track_nodes.get("stats", {})
@@ -3851,6 +3865,7 @@ func refresh_route_water() -> void:
 		update_water_params(i,body)
 	if offsets != field.water_offsets:
 		field.set_water_offsets(offsets)
+		if not _rail_links.is_empty(): sync_rail_links(current_route_doc)
 		if terrain != null:
 			terrain.rebuild(field)
 
@@ -3859,6 +3874,7 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 	var points := doc.control_points
 	if old == points:
 		return
+	_branch_run.clear()
 	var first := 0
 	while first < mini(old.size(),points.size()) and old[first]==points[first]:
 		first += 1
@@ -3907,8 +3923,8 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 		for edge in doc.rail_links:
 			var a := doc.rail_pos(edge[0])
 			var b := doc.rail_pos(edge[1])
-			var from := Vector3(a.x,TrackPath.BASE_Y,a.y)
-			var dest := Vector3(b.x,TrackPath.BASE_Y,b.y)
+			var from := Vector3(a.x,doc.rail_height(edge[0]),a.y)
+			var dest := Vector3(b.x,doc.rail_height(edge[1]),b.y)
 			var ends := [from,dest]
 			var tangents := [(dest-from).normalized(),(from-dest).normalized()]
 			var forks := [false,false]
@@ -3920,7 +3936,7 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 				var axis := Vector3(delta.x,0,delta.y).normalized()
 				tangents[i] = axis if axis.dot(tangents[i])>=0 else -axis
 				forks[i] = true
-			var key := [a,b,tangents.duplicate(),forks,doc.bed_style,doc.sleeper_style,doc.sleeper_spacing_m]
+			var key := [from,dest,tangents.duplicate(),forks,doc.bed_style,doc.sleeper_style,doc.sleeper_spacing_m,doc.mast_spacing_m,hash(doc.accessories),hash(doc.rail_paint),terrain_seed,hash(doc.terrain_params()),doc.ground.get("portal_kind","auto"),doc.ground.get("bridge_drop_m",5.0),field.tunnel_trigger_m,hash(field.water_offsets)]
 			if _rail_links.has(key):
 				live[key] = _rail_links[key]
 				continue
@@ -3952,27 +3968,49 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			var handle := minf(12,from.distance_to(dest)*0.35)
 			line.curve.add_point(from,Vector3.ZERO,tangents[0]*handle)
 			line.curve.add_point(dest,tangents[1]*handle)
-			paths.append(line.curve.get_baked_points())
-			node.set_meta("branch_paths",paths)
+			node.set_meta("line",line)
 			line.length = line.curve.get_baked_length()
 			if line.length < 0.5: continue
 			line.control_points = PackedVector3Array([from,dest])
 			line._build_samples()
-			var built := TrackBuilder.build(line,{"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"sleeper_spacing":doc.sleeper_spacing_m,"accessories":{"catenary":{"enabled":false}}})
+			var works := preload("res://src/core/branch_works.gd").new()
+			works.bridge_drop = float(doc.ground.get("bridge_drop_m",5.0))
+			works.portal_kind = doc.ground.get("portal_kind","auto")
+			works.analyse(line,field)
+			var profiles := []
+			for path in paths: profiles.append([])
+			profiles.append(works.sections)
+			paths.append(works.sections[0])
+			node.set_meta("branch_paths",paths)
+			node.set_meta("profiles",profiles)
+			node.set_meta("works",works)
+			var acc := {}
+			for id in ["catenary","fence"]:
+				var spans := [Vector2(0,line.length)] if doc.accessory_enabled(id) else []
+				acc[id] = doc.accessory_options(id,scenery.catalog if scenery!=null else {},spans)
+			var built := TrackBuilder.build(line,{"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"sleeper_spacing":doc.sleeper_spacing_m,"mast_spacing":doc.mast_spacing_m,"accessories":acc,"tunnel_spans":works.tunnels})
 			node.add_child(built.root)
 	for key in _rail_links:
 		if not live.has(key):
 			_rail_links[key].queue_free()
 	var changed := live != _rail_links
+	if changed: _branch_run.clear()
 	_rail_links = live
 	if field!=null and (changed or (not live.is_empty() and field.branch_cells.is_empty())):
 		var paths := []
-		for node in live.values(): paths.append_array(node.get_meta("branch_paths"))
-		var area := field.set_branch_lines(paths)
+		var profiles := []
+		for node in live.values():
+			paths.append_array(node.get_meta("branch_paths"))
+			profiles.append_array(node.get_meta("profiles"))
+		var area := field.set_branch_lines(paths,profiles)
 		if area.has_area() and terrain!=null:
 			terrain.edit_patch(area)
 			if grass!=null: grass.refresh_terrain(field,scenery.building_pads if scenery!=null else [])
 			if snow_field!=null: snow_field.set_terrain(field)
+		for node in live.values():
+			if not node.has_meta("constructed"):
+				node.get_meta("works").build(node,node.get_meta("line"),field)
+				node.set_meta("constructed",true)
 
 func refresh_ground_paint() -> void:
 	if terrain != null:

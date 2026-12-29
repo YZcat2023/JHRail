@@ -34,6 +34,18 @@ var year := "2000.12"
 var accent := "vermilion"
 var control_points: Array[Vector2] = []
 # Extra points use negative IDs (-2, -3, ...); -1 is no selection.
+var rail_datum: Variant = null
+var rail_heights := {}
+
+func rail_height(id: int) -> float:
+	if id>=0: return TrackPath.BASE_Y
+	return float(rail_heights.get(str(id),TrackPath.BASE_Y if rail_datum==null else rail_datum))
+
+func begin_grade(source: int,field: TerrainField) -> void:
+	if rail_datum!=null: return
+	var pos := rail_pos(source)
+	rail_datum = TrackPath.BASE_Y if source>=0 or field==null else snappedf(field.ungraded_height(pos.x,pos.y)-TrackBuilder.CORRIDOR_Y,0.01)
+
 var rail_nodes := {}
 var rail_links: Array = []
 
@@ -74,6 +86,7 @@ func detach_rail_node(id: int) -> void:
 			for j in 2:
 				if link[j]>id: link[j] -= 1
 	rail_nodes.erase(id)
+	rail_heights.erase(str(id))
 
 var rail_paint := {}
 var speed_limit_kmh := 90.0
@@ -85,7 +98,7 @@ var ground := {"surface_type": "meadow", "relief_strength": 1.0, "relief_scale":
 var scenery := {"density": 1.0, "tree_density": 1.0, "near_density": 1.0, "house_density": 1.0, "weights": {}, "manual": []}
 var grass_quality := "medium"
 ## 绿植手工编辑：用户自建树种/草种「组」（组内成员各带丰度）、手植树木实例、
-## 手绘草区、擦除后留下的永久禁植区，以及画刷的当前状态。全部随线路文档保存。
+## 手绘草区、禁植刷绘制的禁植区，以及画刷的当前状态。全部随线路文档保存。
 var vegetation := {
 	"groups": [],
 	"trees": [],
@@ -93,7 +106,7 @@ var vegetation := {
 	"keep_clear": [],
 	"tool": {},
 }
-const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "auto_scatter", "erase"]
+const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "auto_scatter", "keep_clear", "erase"]
 const VEG_DEFAULT_TOOL := {
 	"mode": "tree_brush", "tree_species": "", "tree_group": "", "grass_group": "",
 	"radius": 10.0, "density": 0.30, "scale": 1.0,
@@ -407,7 +420,7 @@ func to_dict() -> Dictionary:
 		"kind": "jhrail_route", "version": 1,
 		"route_id": route_id, "climate_region": climate_region, "latitude": latitude, "longitude": longitude,
 		"code": code, "name": name, "tagline": tagline, "year": year, "accent": accent,
-		"rail_paint":rail_paint.duplicate(true),"rail_nodes":nodes,"rail_links":rail_links.duplicate(true),"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
+		"rail_paint":rail_paint.duplicate(true),"rail_datum":rail_datum,"rail_heights":rail_heights.duplicate(),"rail_nodes":nodes,"rail_links":rail_links.duplicate(true),"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
 		"bed_style": bed_style, "sleeper_style": sleeper_style,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
 		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
@@ -436,6 +449,8 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 			doc.control_points.append(Vector2(float(raw[0]), float(raw[1])))
 	if doc.control_points.size() < 6:
 		doc.reset_default_loop()
+	doc.rail_datum = d.get("rail_datum",null)
+	doc.rail_heights = d.get("rail_heights",{}).duplicate()
 	for row in d.get("rail_nodes",[]):
 		if row is Array and row.size()==3 and int(row[0]) < -1:
 			doc.rail_nodes[int(row[0])] = Vector2(row[1],row[2])

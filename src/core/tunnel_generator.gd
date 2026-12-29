@@ -268,7 +268,7 @@ static func _level_frame(track: TrackPath, s: float, inward_forward: bool) -> Tr
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
 	var b := Basis.looking_at(fwd, Vector3.UP)
-	return Transform3D(b, Vector3(fr.origin.x, TrackPath.BASE_Y, fr.origin.z))
+	return Transform3D(b, fr.origin)
 
 
 static func _arch_y(x: float) -> float:
@@ -591,7 +591,7 @@ static func _build_tube(track: TrackPath, _field: TerrainField, s0: float, s1: f
 		fwd.y = 0.0
 		fwd = fwd.normalized() if fwd.length_squared() > 1e-6 else Vector3.FORWARD
 		var basis := Basis.looking_at(fwd, Vector3.UP)
-		var frame := Transform3D(basis, Vector3(fr.origin.x, TrackPath.BASE_Y, fr.origin.z))
+		var frame := Transform3D(basis, fr.origin)
 		frames.append(frame)
 		var ring: Array = []
 		for pt in profile:
@@ -647,7 +647,7 @@ static func _build_tube(track: TrackPath, _field: TerrainField, s0: float, s1: f
 		fwd.y = 0.0
 		fwd = fwd.normalized() if fwd.length_squared() > 1e-6 else Vector3.FORWARD
 		var basis := Basis.looking_at(fwd, Vector3.UP)
-		var origin := Vector3(fr.origin.x, TrackPath.BASE_Y, fr.origin.z)
+		var origin := fr.origin
 		var stagger := 0.14 if i % 2 == 0 else -0.14
 		var pt := origin + basis.x * stagger + Vector3.UP * wire_y
 		if i > 0:
@@ -662,7 +662,7 @@ static func _build_tube(track: TrackPath, _field: TerrainField, s0: float, s1: f
 		fwd.y = 0.0
 		fwd = fwd.normalized() if fwd.length_squared() > 1e-6 else Vector3.FORWARD
 		var basis := Basis.looking_at(fwd, Vector3.UP)
-		var origin := Vector3(fr.origin.x, TrackPath.BASE_Y, fr.origin.z)
+		var origin := fr.origin
 		var ceil_pt := origin + Vector3.UP * (CROWN_Y - 0.02)
 		var wire_pt := origin + Vector3.UP * wire_y
 		geo.rod("wire", wire_pt, ceil_pt, 0.022)

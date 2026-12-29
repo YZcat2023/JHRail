@@ -392,7 +392,7 @@ func _corridor_height(hn: float, x: float, z: float) -> float:
 			var portal := 1.0 - smoothstep(79, 82, absf(x))
 			return hn * maxf(portal, smoothstep(7.6, 26, lateral))
 
-	var d := distance_to_track(x, z)
+	var d := _main_distance(x, z)
 	var base_h := hn
 	if d <= FLAT_RADIUS:
 		base_h = TRACK_HEIGHT
@@ -422,20 +422,51 @@ func branch_distance(x: float,z: float) -> float:
 		best = minf(best,p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,seg[0],seg[1])))
 	return sqrt(best)
 
-func set_branch_lines(paths: Array) -> Rect2i:
+var _branch_portals := {}
+var _branch_changed := false
+
+func branch_grade(x: float,z: float) -> Vector3:
+	var p := Vector2(x,z)
+	var best := Vector3(INF,0,0)
+	var bucket = branch_cells.get(Vector2i(floori(x/BRANCH_GRID),floori(z/BRANCH_GRID)))
+	if bucket==null: return best
+	for seg in bucket:
+		var foot := Geometry2D.get_closest_point_to_segment(p,seg[0],seg[1])
+		var dist := p.distance_to(foot)
+		if dist>=best.x: continue
+		var t: float = foot.distance_to(seg[0])/seg[0].distance_to(seg[1])
+		best = Vector3(dist,lerpf(seg[2],seg[3],t),seg[4])
+	return best
+
+func set_branch_lines(paths: Array,profiles: Array=[]) -> Rect2i:
 	var dirty := Rect2()
-	var old := branch_cells.keys()
+	var previous := branch_cells
+	var old_portals := _branch_portals
+	_branch_portals = {}
 	branch_cells = {}
-	for path in paths:
+	for j in paths.size():
+		var path: PackedVector3Array = paths[j]
+		var modes: Array = profiles[j] if j<profiles.size() else []
 		for i in range(1,path.size()):
 			var a := Vector2(path[i-1].x,path[i-1].z)
 			var b := Vector2(path[i].x,path[i].z)
 			if a.is_equal_approx(b): continue
+			var mode := int(modes[i]) if i<modes.size() else 0
+			if i>1 and i<modes.size() and (mode==1)!=(modes[i-1]==1):
+				var center := Vector2i(((a+Vector2.ONE*HALF)/CELL_SIZE).floor())
+				for dz in range(-2,3):
+					for dx in range(-2,3):
+						_branch_portals[center+Vector2i(dx,dz)] = true
 			var bounds := Rect2(a,b-a).abs().grow(20)
 			for z in range(floori(bounds.position.y/BRANCH_GRID),floori(bounds.end.y/BRANCH_GRID)+1):
 				for x in range(floori(bounds.position.x/BRANCH_GRID),floori(bounds.end.x/BRANCH_GRID)+1):
-					branch_cells.get_or_add(Vector2i(x,z),[]).append([a,b])
-	var keys := branch_cells.keys()+old
+					branch_cells.get_or_add(Vector2i(x,z),[]).append([a,b,path[i-1].y,path[i].y,mode])
+	var keys := []
+	for k in branch_cells:
+		if previous.get(k)!=branch_cells[k]: keys.append(k)
+	for k in previous:
+		if not branch_cells.has(k): keys.append(k)
+	_branch_changed = old_portals!=_branch_portals or not _branch_portals.is_empty()
 	if keys.is_empty(): return Rect2i()
 	dirty = Rect2(Vector2(keys[0])*BRANCH_GRID,Vector2.ZERO)
 	for key in keys: dirty = dirty.expand(Vector2(key)*BRANCH_GRID)
@@ -446,6 +477,7 @@ func set_branch_lines(paths: Array) -> Rect2i:
 	if _baked_version!=version: area = Rect2i(0,0,COLS,ROWS)
 	version += 1
 	_bake_area(area)
+	if _branch_changed: return Rect2i(0,0,COLS,ROWS)
 	return area
 
 var water_offsets := {}
@@ -454,7 +486,7 @@ func set_water_offsets(offsets: Dictionary) -> void:
 	water_offsets = offsets
 	version += 1
 
-func height_at(x: float, z: float) -> float:
+func ungraded_height(x: float, z: float) -> float:
 	var h := _corridor_height(natural_height_at(x, z), x, z)
 	for pad in _pad_grid.get(Vector2i(floori(x / PAD_GRID), floori(z / PAD_GRID)), []):
 		var dx := x - float(pad["x"])
@@ -476,11 +508,14 @@ func height_at(x: float, z: float) -> float:
 		var frac := uv - uv.floor()
 		h += lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
 			lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
-	if not branch_cells.is_empty():
-		var distance := branch_distance(x,z)
-		if distance<20:
-			h = lerpf(TrackPath.BASE_Y+TrackBuilder.CORRIDOR_Y,h,smoothstep(3.2+CELL_SIZE*sqrt(2.0),20.0,distance))
 	return h
+
+func height_at(x: float,z: float) -> float:
+	var h := ungraded_height(x,z)
+	if branch_cells.is_empty(): return h
+	var grade := branch_grade(x,z)
+	if grade.x>=20 or grade.z!=0: return h
+	return lerpf(grade.y+TrackBuilder.CORRIDOR_Y,h,smoothstep(3.2+CELL_SIZE*sqrt(2.0),20.0,grade.x))
 
 # 冻结中心线剖面；按空间格登记，避免地形每个顶点扫描全路网。
 func set_road_beds(edges: Array) -> void:
@@ -658,8 +693,11 @@ func in_bounds(x: float, z: float, margin: float = 0.0) -> bool:
 	return absf(x) <= HALF - margin and absf(z) <= HALF - margin
 
 func distance_to_track(x: float, z: float) -> float:
-	var d := _bilinear(_track_dist, x, z)
-	if not branch_cells.is_empty(): d = minf(d,branch_distance(x,z))
+	var d := _main_distance(x,z)
+	return d if branch_cells.is_empty() else minf(d,branch_distance(x,z))
+
+func _main_distance(x: float,z: float) -> float:
+	var d := _bilinear(_track_dist,x,z)
 	if track != null and not track.curve.closed and d < 25:
 		var u := _nearest_track_s(x,z)
 		var p := track.point_at(u, -track.line_offset(u))
@@ -809,6 +847,13 @@ func grid_roof(ix: int, iz: int) -> bool:
 
 ## 地形网格在隧道洞口处需要断开的单元：位于净空投影内、同时跨过“低路堑/高山体”边界。
 func should_skip_terrain_cell(ix: int, iz: int) -> bool:
+	if _branch_portals.has(Vector2i(ix,iz)):
+		var x := -HALF+ix*CELL_SIZE
+		var z := -HALF+iz*CELL_SIZE
+		var roof := 0
+		for offset in [Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.ONE]:
+			if branch_grade(x+offset.x*CELL_SIZE,z+offset.y*CELL_SIZE).z==1: roof+=1
+		if roof>0 and roof<4 and branch_distance(x+CELL_SIZE*0.5,z+CELL_SIZE*0.5)<4.5: return true
 	if tunnel_spans.is_empty():
 		return false
 	ensure_baked()

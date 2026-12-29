@@ -37,6 +37,8 @@ var manual_placements: Array = []
 var keep_clear: Array = []
 # 手绘橡皮独立于生成参数；每个实例保留未擦除的原始批次，解除禁植时直接复原。
 var _painted_clear: Array = []
+var _prop_clear: Array = []
+var _prop_grid := {}
 var building_pads: Array = []
 var rain_eaves: Array = []
 var layout_signature: String = ""
@@ -83,7 +85,7 @@ func _register_builtin(id: String, builder: Callable, weight: float, category: S
 	_builtin_ids.append(id)
 
 static func supports_prop(def: Dictionary, capability: String) -> bool:
-	for field_name in ["capabilities","accessory_types","accessory_type"]:
+	for field_name in ["capabilities","model_attributes","accessory_types","accessory_type"]:
 		var raw = def.get(field_name,[])
 		if raw is String and raw==capability: return true
 		if (raw is Array or raw is PackedStringArray) and raw.has(capability): return true
@@ -124,6 +126,8 @@ func _prop_allowed_in_region(e: Dictionary) -> bool:
 
 func _clear_chunks() -> void:
 	_painted_clear = []
+	_prop_clear = []
+	_prop_grid = {}
 	for c in chunks:
 		var lm: ShaderMaterial = c.get("litter_mat", null)
 		if lm != null:
@@ -151,6 +155,7 @@ func generate(p_track: TrackPath, p_field: TerrainField, p_seed: int, p_override
 	near_density_scale = clampf(float(p_overrides.get("near_density", 1.0)), 0.0, 2.5)
 	prop_weights = p_overrides.get("weights", {}) if p_overrides.get("weights", {}) is Dictionary else {}
 	manual_placements = p_overrides.get("manual", [])
+	set_prop_clear(p_overrides.get("prop_clear", []))
 	keep_clear = p_overrides.get("keep_clear", []) if p_overrides.get("keep_clear", []) is Array else []
 	var t_mesh := Time.get_ticks_msec()
 	_ensure_meshes()
@@ -676,6 +681,8 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 			var o: Vector3 = (xf as Transform3D).origin
 			var sc = (xf as Transform3D).basis.get_scale().x
 			sig_parts.append("%s:%.2f,%.2f,%.2f,%.2f" % [String(t), o.x, o.y, o.z, sc])
+	if not _prop_grid.is_empty():
+		_mask_chunk(root, manual_counts, _prop_grid, layout, ci, true)
 	if not _painted_clear.is_empty():
 		_mask_chunk(root, manual_counts, _clear_grid(_painted_clear), layout, ci)
 	return {"index": ci, "start_s": s0, "manual_counts": manual_counts, "root": root, "count": count, "sig": ",".join(sig_parts), "layout": layout, "active": true, "litter_count": litter_xf.size(), "litter_mat": litter_mat}
@@ -683,7 +690,20 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 ## 对既有分块（含预制线路）做非破坏性筛选，不重新抽样整条线路、地基、电网或道路。
 const CLEAR_CELL := 32.0
 
+func set_prop_clear(areas: Array) -> void:
+	if _prop_clear == areas:
+		return
+	_prop_clear = areas.duplicate(true)
+	_prop_grid = _clear_grid(_prop_clear)
+	for c in chunks:
+		_mask_chunk(c.root, c.get("manual_counts", {}), _prop_grid, c.layout, c.index, true)
+
 func set_painted_clear(areas: Array) -> void:
+	# 主场景在读档、重建和撤销后均同步此处，生成参数未转发景物笔迹。
+	var host := get_parent()
+	if host != null and "current_route_doc" in host:
+		var route: JHRailRouteDoc = host.current_route_doc
+		set_prop_clear(route.scenery.get("prop_clear", []) if route != null else [])
 	if _painted_clear == areas:
 		return
 	_painted_clear = areas.duplicate(true)
@@ -706,11 +726,11 @@ func _clear_grid(areas: Array) -> Dictionary:
 		var hi := Vector2i(((p + Vector2.ONE * r) / CLEAR_CELL).floor())
 		for z in range(lo.y, hi.y + 1):
 			for x in range(lo.x, hi.x + 1):
-				grid.get_or_add(Vector2i(x, z), []).append(Vector3(p.x, p.y, r * r))
+				grid.get_or_add(Vector2i(x, z), []).append(Vector3(p.x, p.y, -r * r if area.get("restore", false) else r * r))
 	return grid
 
 # 直接使用烘焙时保存的 CPU 变换，避免在首笔擦除时同步回读整批 GPU 缓冲。
-func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Array, ci: int) -> void:
+func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Array, ci: int, props := false) -> void:
 	var batches := {}
 	if not grid.is_empty():
 		for rec in layout:
@@ -719,7 +739,8 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1"):
 			continue
 		var id := String(node.name).trim_prefix("MM_")
-		if id == "rock" or catalog.get(id, {}).get("category", "") != "tree":
+		var is_prop: bool = id == "rock" or catalog.get(id, {}).get("category", "") not in ["tree","bush","vegetation"]
+		if is_prop != props:
 			continue
 		var transforms: Array = batches.get(id, [])
 		var hidden := clear_indices(transforms, int(manual.get(id, 0)), grid)
@@ -735,14 +756,18 @@ static func clear_indices(transforms: Array, manual_count: int, grid: Dictionary
 		var cell := Vector2i(floori(pos.x / CLEAR_CELL), floori(pos.z / CLEAR_CELL))
 		if not grid.has(cell):
 			continue
-		for disc in grid[cell]:
+		# 最后一笔优先，负平方半径表示局部恢复。
+		var stamps: Array = grid[cell]
+		for j in range(stamps.size()-1, -1, -1):
+			var disc = stamps[j]
 			if disc is Rect2:
 				if disc.has_point(Vector2(pos.x,pos.z)):
 					hidden.append(i)
 					break
 				continue
-			if Vector2(pos.x - disc.x, pos.z - disc.y).length_squared() <= disc.z:
-				hidden.append(i)
+			if Vector2(pos.x - disc.x, pos.z - disc.y).length_squared() <= absf(disc.z):
+				if disc.z >= 0:
+					hidden.append(i)
 				break
 	return hidden
 

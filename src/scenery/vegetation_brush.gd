@@ -47,28 +47,47 @@ var water_path: Array = []
 var _stamps := 0
 var _cells := {}
 var _path := {}
-var _before := {}
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 var _owner_doc
 const HISTORY_LIMIT := 10
 
+const EDIT_FIELDS := ["control_points","rail_datum","rail_heights","rail_nodes","rail_links","rail_paint","speed_limit_kmh","bed_style","sleeper_style","sleeper_spacing_m","mast_spacing_m","ground","scenery","grass_quality","vegetation","signal_layout","env","water","city","accessories","latitude","longitude","climate_region"]
+var _baseline := {}
+var restored_fields := []
+
 func _snapshot() -> Dictionary:
 	var state := {}
-	for key in ["trees", "grass", "keep_clear"]:
-		state[key] = doc.vegetation[key].duplicate(true)
-	state["water"] = doc.water.duplicate(true)
-	state["placed"] = doc.scenery.get("placed",[]).duplicate(true)
-	state["rail_paint"] = doc.rail_paint.duplicate(true)
-	state["surface"] = doc.ground.get("paint",[]).duplicate(true)
+	for key in EDIT_FIELDS:
+		var value = doc.get(key)
+		state[key] = value.duplicate(true) if value is Array or value is Dictionary else value
+	state.vegetation.erase("tool")
 	return state
 
-func _begin_stroke() -> void:
-	if _owner_doc != doc:
+func watch_document(value: JHRailRouteDoc) -> void:
+	doc = value
+	if _owner_doc!=doc:
 		_owner_doc = doc
 		_undo.clear()
 		_redo.clear()
-	_before = _snapshot()
+		_baseline = _snapshot()
+
+func checkpoint() -> void:
+	if doc==null or stroke_active: return
+	watch_document(doc)
+	var current := _snapshot()
+	var patch := {}
+	for key in EDIT_FIELDS:
+		if _baseline[key]!=current[key]:
+			patch[key] = _baseline[key]
+	if not patch.is_empty():
+		_undo.append(patch)
+		if _undo.size()>HISTORY_LIMIT: _undo.pop_front()
+		_redo.clear()
+	_baseline = current
+
+func _begin_stroke() -> void:
+	checkpoint()
 	_cells.clear()
 	_path.clear()
 
@@ -76,21 +95,20 @@ func can_restore(redo: bool) -> bool:
 	return not stroke_active and doc == _owner_doc and not (_redo if redo else _undo).is_empty()
 
 func restore(redo: bool) -> bool:
-	if not can_restore(redo):
-		return false
+	checkpoint()
+	if not can_restore(redo): return false
 	var source := _redo if redo else _undo
 	var target := _undo if redo else _redo
-	target.append(_snapshot())
 	var saved: Dictionary = source.pop_back()
-	doc.water = saved.water
-	saved.erase("water")
-	doc.scenery.placed = saved.placed
-	saved.erase("placed")
-	doc.rail_paint = saved.rail_paint
-	doc.ground.paint = saved.surface
-	saved.erase("rail_paint")
-	saved.erase("surface")
-	doc.vegetation.merge(saved, true)
+	restored_fields = saved.keys()
+	var inverse := {}
+	var tool_state: Dictionary = doc.vegetation_tool()
+	for key in saved:
+		inverse[key] = _baseline[key]
+		doc.set(key,saved[key])
+	doc.vegetation.tool = tool_state
+	target.append(inverse)
+	_baseline = _snapshot()
 	return true
 
 func _include_disc(at: Vector3) -> void:
@@ -334,13 +352,8 @@ func release() -> void:
 		_paint_grass(at)
 	_cells.clear()
 	_path.clear()
-	if not _before.is_empty() and _before != _snapshot():
-		_undo.append(_before)
-		if _undo.size() > HISTORY_LIMIT:
-			_undo.pop_front()
-		_redo.clear()
-	_before = {}
 	stroke_active = false
+	checkpoint()
 
 func clear_hover() -> void:
 	hover_valid = false

@@ -6,6 +6,7 @@ extends RefCounted
 const MODEL_ATTRIBUTES := {
 	"building": "建筑", "tree": "树木", "bush": "灌木", "rock": "岩石",
 	"near": "近景", "vehicle": "车辆", "signal": "信号",
+	"fence":"围栏", "catenary":"接触网", "rail_snap":"钢轨吸附", "endpoints":"双端点",
 }
 
 static func model_attributes(source: Dictionary) -> Array:

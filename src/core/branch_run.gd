@@ -83,11 +83,11 @@ func _trace(doc: JHRailRouteDoc, nodes: Array, index: int, source: int) -> bool:
 			if child.has_method("request_route"): switches.append(child)
 		var a := doc.rail_pos(source)
 		var b := doc.rail_pos(dest)
-		_connector(Vector3(a.x,BASE_Y,a.y),true)
+		_connector(Vector3(a.x,doc.rail_height(source),a.y),true)
 		var points := line.curve.get_baked_points()
 		if reverse: points.reverse()
 		for p in points: _append(p)
-		_connector(Vector3(b.x,BASE_Y,b.y),false)
+		_connector(Vector3(b.x,doc.rail_height(dest),b.y),false)
 		if dest >= 0:
 			if dest >= main.control_s.size(): return false
 			var out := float(main.control_s[dest])
