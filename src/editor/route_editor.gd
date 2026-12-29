@@ -527,7 +527,7 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tools := _make_section(stack,"端点编辑","右键双击空地创建独立端点；先点端点再点空地铺轨。已有两条轨段的端点会生成道岔。")
+	var tools := _make_section(stack,"端点编辑","右键双击空地创建独立端点；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
@@ -2143,8 +2143,17 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 		if rail_tool=="add":
 			if nearest!=-1:
 				_last_empty = -1000
-				_origin_id = nearest
-				_set_status("已选起点，右键点空地铺轨")
+				if _origin_id==-1:
+					_origin_id = nearest
+				elif _origin_id==nearest:
+					_origin_id = -1
+				elif doc.connect_rail(_origin_id,nearest):
+					_origin_id = -1
+					_refresh_branches()
+				else:
+					_origin_id = -1
+					if main_ref!=null and main_ref.hud!=null:
+						main_ref.hud.show_toast("端点已连接、道岔已满或铺轨距离不足","error")
 				return true
 			if hit==null: return true
 			var target := Vector2(hit.x,hit.z)

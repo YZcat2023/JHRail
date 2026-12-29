@@ -3909,36 +3909,51 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			var b := doc.rail_pos(edge[1])
 			var from := Vector3(a.x,TrackPath.BASE_Y,a.y)
 			var dest := Vector3(b.x,TrackPath.BASE_Y,b.y)
-			var neighbors := doc.rail_neighbors(edge[0])
-			var fork: bool = neighbors.size()==3 and neighbors.back()==edge[1]
-			var tangent := (dest-from).normalized()
-			if fork:
+			var ends := [from,dest]
+			var tangents := [(dest-from).normalized(),(from-dest).normalized()]
+			var forks := [false,false]
+			for i in 2:
+				var neighbors := doc.rail_neighbors(edge[i])
+				if neighbors.size()!=3 or neighbors.back()!=edge[1-i]: continue
 				var delta := doc.rail_pos(neighbors[1])-doc.rail_pos(neighbors[0])
+				if delta.length()<0.001: continue
 				var axis := Vector3(delta.x,0,delta.y).normalized()
-				tangent = axis if axis.dot(tangent)>=0 else -axis
-			var key := [a,b,tangent,fork,doc.bed_style,doc.sleeper_style]
+				tangents[i] = axis if axis.dot(tangents[i])>=0 else -axis
+				forks[i] = true
+			var key := [a,b,tangents.duplicate(),forks,doc.bed_style,doc.sleeper_style,doc.sleeper_spacing_m]
 			if _rail_links.has(key):
 				live[key] = _rail_links[key]
 				continue
 			var node := Node3D.new()
 			add_child(node)
 			live[key] = node
-			if fork:
+			var paths := []
+			for i in 2:
+				if not forks[i]: continue
+				var tangent: Vector3 = tangents[i]
 				var turnout := preload("res://src/core/turnout.gd").new()
 				turnout.number = 6
 				var side := tangent.cross(Vector3.UP)
-				turnout.left_hand = side.dot(dest-from)<0
+				turnout.left_hand = side.dot(ends[1-i]-ends[i])<0
 				if turnout.left_hand: side = -side
-				turnout.transform = Transform3D(Basis.looking_at(tangent),from)
+				turnout.transform = Transform3D(Basis.looking_at(tangent),ends[i])
 				turnout.track_materials = track_nodes.get("materials",{})
 				node.add_child(turnout)
-				from += tangent*turnout.finish+side*turnout._offset(turnout.finish)
-				tangent = (tangent+side/turnout.number).normalized()
+				var finish := (TrackPath.GAUGE+1.375)*turnout.number
+				var exit: Vector3 = ends[i]+tangent*finish+side*turnout._offset(finish)
+				paths.append(PackedVector3Array([ends[i],exit]))
+				ends[i] = exit
+				tangents[i] = (tangent+side/turnout.number).normalized()
+			from = ends[0]
+			dest = ends[1]
 			var line := TrackPath.new()
 			line.curve.closed = false
 			line.curve.bake_interval = 0.5
-			line.curve.add_point(from,Vector3.ZERO,tangent*minf(12,from.distance_to(dest)*0.35))
-			line.curve.add_point(dest,-(dest-from)*0.25)
+			var handle := minf(12,from.distance_to(dest)*0.35)
+			line.curve.add_point(from,Vector3.ZERO,tangents[0]*handle)
+			line.curve.add_point(dest,tangents[1]*handle)
+			paths.append(line.curve.get_baked_points())
+			node.set_meta("branch_paths",paths)
 			line.length = line.curve.get_baked_length()
 			if line.length < 0.5: continue
 			line.control_points = PackedVector3Array([from,dest])
@@ -3948,7 +3963,16 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 	for key in _rail_links:
 		if not live.has(key):
 			_rail_links[key].queue_free()
+	var changed := live != _rail_links
 	_rail_links = live
+	if field!=null and (changed or (not live.is_empty() and field.branch_cells.is_empty())):
+		var paths := []
+		for node in live.values(): paths.append_array(node.get_meta("branch_paths"))
+		var area := field.set_branch_lines(paths)
+		if area.has_area() and terrain!=null:
+			terrain.edit_patch(area)
+			if grass!=null: grass.refresh_terrain(field,scenery.building_pads if scenery!=null else [])
+			if snow_field!=null: snow_field.set_terrain(field)
 
 func refresh_ground_paint() -> void:
 	if terrain != null:

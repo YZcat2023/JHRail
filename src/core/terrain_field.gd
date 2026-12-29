@@ -410,6 +410,44 @@ func _corridor_height(hn: float, x: float, z: float) -> float:
 	return base_h
 
 ## 轨道走廊 + 建筑地基约束后的最终地表高度。
+var branch_cells := {}
+const BRANCH_GRID := 8.0
+
+func branch_distance(x: float,z: float) -> float:
+	var segments = branch_cells.get(Vector2i(floori(x/BRANCH_GRID),floori(z/BRANCH_GRID)))
+	if segments==null: return INF
+	var p := Vector2(x,z)
+	var best := INF
+	for seg in segments:
+		best = minf(best,p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,seg[0],seg[1])))
+	return sqrt(best)
+
+func set_branch_lines(paths: Array) -> Rect2i:
+	var dirty := Rect2()
+	var old := branch_cells.keys()
+	branch_cells = {}
+	for path in paths:
+		for i in range(1,path.size()):
+			var a := Vector2(path[i-1].x,path[i-1].z)
+			var b := Vector2(path[i].x,path[i].z)
+			if a.is_equal_approx(b): continue
+			var bounds := Rect2(a,b-a).abs().grow(20)
+			for z in range(floori(bounds.position.y/BRANCH_GRID),floori(bounds.end.y/BRANCH_GRID)+1):
+				for x in range(floori(bounds.position.x/BRANCH_GRID),floori(bounds.end.x/BRANCH_GRID)+1):
+					branch_cells.get_or_add(Vector2i(x,z),[]).append([a,b])
+	var keys := branch_cells.keys()+old
+	if keys.is_empty(): return Rect2i()
+	dirty = Rect2(Vector2(keys[0])*BRANCH_GRID,Vector2.ZERO)
+	for key in keys: dirty = dirty.expand(Vector2(key)*BRANCH_GRID)
+	dirty = dirty.grow(BRANCH_GRID+CELL_SIZE)
+	var lo := Vector2i(((dirty.position+Vector2.ONE*HALF)/CELL_SIZE).floor())
+	var hi := Vector2i(((dirty.end+Vector2.ONE*HALF)/CELL_SIZE).ceil())
+	var area := Rect2i(lo,hi-lo+Vector2i.ONE).intersection(Rect2i(0,0,COLS,ROWS))
+	if _baked_version!=version: area = Rect2i(0,0,COLS,ROWS)
+	version += 1
+	_bake_area(area)
+	return area
+
 var water_offsets := {}
 
 func set_water_offsets(offsets: Dictionary) -> void:
@@ -438,6 +476,10 @@ func height_at(x: float, z: float) -> float:
 		var frac := uv - uv.floor()
 		h += lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
 			lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
+	if not branch_cells.is_empty():
+		var distance := branch_distance(x,z)
+		if distance<20:
+			h = lerpf(TrackPath.BASE_Y+TrackBuilder.CORRIDOR_Y,h,smoothstep(3.2+CELL_SIZE*sqrt(2.0),20.0,distance))
 	return h
 
 # 冻结中心线剖面；按空间格登记，避免地形每个顶点扫描全路网。
@@ -617,6 +659,7 @@ func in_bounds(x: float, z: float, margin: float = 0.0) -> bool:
 
 func distance_to_track(x: float, z: float) -> float:
 	var d := _bilinear(_track_dist, x, z)
+	if not branch_cells.is_empty(): d = minf(d,branch_distance(x,z))
 	if track != null and not track.curve.closed and d < 25:
 		var u := _nearest_track_s(x,z)
 		var p := track.point_at(u, -track.line_offset(u))

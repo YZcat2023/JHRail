@@ -440,7 +440,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 		if row is Array and row.size()==3 and int(row[0]) < -1:
 			doc.rail_nodes[int(row[0])] = Vector2(row[1],row[2])
 	for edge in d.get("rail_links",[]):
-		if edge is Array and edge.size()==2 and doc.rail_ids().has(int(edge[0])) and doc.rail_nodes.has(int(edge[1])):
+		if edge is Array and edge.size()==2 and doc.rail_ids().has(int(edge[0])) and doc.rail_ids().has(int(edge[1])) and int(edge[0])!=int(edge[1]) and not doc.rail_neighbors(int(edge[0])).has(int(edge[1])):
 			doc.rail_links.append([int(edge[0]),int(edge[1])])
 	doc.rail_paint = d.get("rail_paint",{}).duplicate(true)
 	doc.speed_limit_kmh = float(d.get("speed_limit_kmh", doc.speed_limit_kmh))
@@ -915,3 +915,13 @@ func accessory_options(id: String, catalog: Dictionary, spans: Array) -> Diction
 			if mesh!=null: entry["_mesh"] = mesh
 		if mesh!=null: options["module_mesh"] = mesh
 	return options
+
+func connect_rail(a: int,b: int) -> bool:
+	if a==b or not rail_ids().has(a) or not rail_ids().has(b): return false
+	var left := rail_neighbors(a)
+	var right := rail_neighbors(b)
+	if left.has(b) or left.size()>=3 or right.size()>=3: return false
+	var required := 1.0+20.0*int(left.size()==2)+20.0*int(right.size()==2)
+	if rail_pos(a).distance_to(rail_pos(b))<required: return false
+	rail_links.append([a,b])
+	return true
