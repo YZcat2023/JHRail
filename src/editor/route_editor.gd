@@ -32,6 +32,9 @@ const CATEGORY_NAMES := {
 }
 ## 景物检索的分类控件不显示树木：树木归入「绿植」书签（2026-12-19 用户要求）。
 const SCENERY_FILTER_HIDDEN_CATEGORIES := ["tree"]
+## 侧栏宽度恒定：切书签时不随内容变宽（2026-12-29 用户要求）。
+const COLUMN_MIN_WIDTH := 392.0
+const COLUMN_MAX_WIDTH := 468.0
 const PROP_NAME_MAP := {
 	"rock": "山岩", "house": "民居", "tree_pine": "松树", "tree_oak": "阔叶树", "tree": "乔木",
 	"bush": "灌木", "grass": "草丛", "pole": "电线杆", "fence": "围栏", "sign": "路牌",
@@ -262,9 +265,30 @@ func _build_shell() -> void:
 	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel_scroll.custom_minimum_size = Vector2(0, 300)
 	JHRailEditorKit.style_scroll(panel_scroll)
+	# 横向滚动打开：超宽内容自己滚动，不再把侧栏撑宽（宽度恒定）。
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	panel_v.add_child(panel_scroll)
 	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 10)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.resized.connect(_apply_column_width)
+	_apply_column_width()
+
+func _apply_column_width() -> void:
+	if column == null or root == null:
+		return
+	var total := root.size.x
+	if total <= 0.0:
+		total = get_viewport().get_visible_rect().size.x
+	var w := clampf(total * 0.25, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH)
+	for c in [column, backdrop]:
+		if c == null:
+			continue
+		var ctrl: Control = c
+		ctrl.anchor_left = 0.0
+		ctrl.anchor_right = 0.0
+		ctrl.offset_left = 0.0
+		ctrl.offset_right = w
+	column.custom_minimum_size = Vector2(0, 0)
 
 func _set_status(text: String) -> void:
 	if status_label != null:
@@ -433,6 +457,27 @@ func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Calla
 	ob.item_selected.connect(func(idx: int): cb.call(String(ob.get_item_metadata(idx))))
 	if parent != null:
 		parent.add_child(ob)
+	if active_tab == "vegetation":
+		ob.fit_to_longest_item = false
+		ob.clip_text = true
+		ob.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ob.custom_minimum_size = Vector2(108, 36)
+		ob.add_theme_constant_override("arrow_margin", 10)
+		pop.transparent_bg = true
+		pop.transparent = true
+		pop.add_theme_stylebox_override("panel", JHRailEditorKit.flat_style(Color(0.115,0.13,0.15,0.98), Color(0.78,0.88,1,0.28), 10, 6, 6))
+		pop.add_theme_stylebox_override("hover", JHRailEditorKit.flat_style(Color(0.65,0.82,1,0.18), Color.TRANSPARENT, 7, 6, 4))
+		pop.add_theme_constant_override("v_separation", 14)
+		pop.add_theme_constant_override("h_separation", 9)
+		if options.size() <= 1:
+			ob.disabled = true
+			ob.add_theme_color_override("font_disabled_color", JHRailEditorKit.COL_MUTED)
+			ob.add_theme_stylebox_override("disabled", JHRailEditorKit.flat_style(Color(1,1,1,0.04), Color(1,1,1,0.12), 10, 12, 6))
+			ob.add_theme_icon_override("arrow", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8)))
+			if options.size() == 1 and ob.get_item_text(0) == "按单种":
+				ob.set_item_text(0, "暂无树组 · 按单种种植")
+				ob.tooltip_text = "可在下方「组编辑」中新建树组"
 	return ob
 
 func _make_pill(parent: Node, text_value: String, active: bool, cb: Callable) -> JHRailEditorKit.PillButton:
@@ -855,12 +900,32 @@ const VEG_GRASS_NAMES := {
 	"wildflowers": "野花", "lawn": "草坪", "fescue_tussock": "羊茅丛", "rye": "黑麦",
 	"reeds": "芦苇", "winter_stubble": "冬枯茬",
 }
-const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["erase", "橡皮"]]
+const VEG_TOOLS := [["tree_brush", "树刷"], ["tree_single", "单株"], ["grass_brush", "草刷"], ["keep_clear", "禁植"], ["erase", "橡皮"]]
 const VEG_GROUP_KIND_NAMES := {"tree": "树组", "grass": "草组"}
+
+func _veg_kind_for_mode(mode: String) -> String:
+	if mode == "tree_brush" or mode == "tree_single":
+		return "tree"
+	if mode == "grass_brush":
+		return "grass"
+	return ""
+
+
+func _veg_group_scope_text(kind: String) -> String:
+	match kind:
+		"tree":
+			return "当前是树刷，这里只列树组；草组请切到草刷。"
+		"grass":
+			return "当前是草刷，这里只列草组；树组请切到树刷。"
+		_:
+			return "当前刷子不分树种/草种，这里列出全部组。"
+
 
 func _build_vegetation_panel(parent: VBoxContainer) -> void:
 	var tool := doc.vegetation_tool()
 	var mode := String(tool.get("mode", "tree_brush"))
+	var kind := _veg_kind_for_mode(mode)
+	var radius := float(tool.get("radius", 10.0))
 
 	var tip := _make_section(parent, "画刷工具", "右键作画。左键拖动环顾，点地面移动，滚轮缩放，↑ ↓ 升降。点车或 Esc 回到环绕，空白处连点四下进入自由视角。")
 	var flow := HFlowContainer.new()
@@ -872,95 +937,114 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		_make_pill(flow, String(pair[1]), mode == key, _on_veg_tool.bind(key))
 	tip.add_child(JHRailEditorKit.make_label(fonts, _veg_tool_hint(mode), 12, JHRailEditorKit.COL_MUTED, false, true))
 
-	var stats := _make_section(parent, "已画内容", "手植树木、草区和禁植区都记录世界坐标；橡皮擦过的区域永远不再自动长树。")
+	var stats := _make_section(parent, "已画内容", "手植树木、草区和禁植区都记录世界坐标；禁植过的区域永远不再自动长树。")
 	var stat_lbl := JHRailEditorKit.make_label(fonts, _veg_stats_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
 	stat_lbl.name = "VegStats"
 	stats.add_child(stat_lbl)
 	var clr_row := JHRailEditorKit.make_hbox(stats, 8)
 	var btn_clear_paint: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_clear_paint.configure("清空手植树木/草区", "delete", 176, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+	btn_clear_paint.configure("清空手植树木/草区", "delete", 164, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
 	btn_clear_paint.pressed.connect(_on_veg_clear_painted)
 	clr_row.add_child(btn_clear_paint)
 	var btn_clear_clear: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_clear_clear.configure("解除全部禁植区", "back", 156, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+	btn_clear_clear.configure("解除全部禁植区", "back", 144, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
 	btn_clear_clear.pressed.connect(_on_veg_clear_keep_clear)
 	clr_row.add_child(btn_clear_clear)
 
-	var tree_sec := _make_section(parent, "树刷 / 单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。单株模式点击一次种一株。")
-	var species_opts: Array = [{"id": "", "name": "— 不指定树种 —"}]
-	for e in _veg_tree_entries():
-		species_opts.append({"id": String(e["id"]), "name": String(e["display"])})
-	var species_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
-	species_row.add_child(JHRailEditorKit.make_label(fonts, "树种", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(species_row, species_opts, String(tool.get("tree_species", "")), _on_veg_tree_species, 230)
-	var tree_groups: Array = [{"id": "", "name": "— 不用组（按单种）—"}]
-	for g in doc.vegetation_groups("tree"):
-		tree_groups.append({"id": String(g.get("id", "")), "name": "%s · %d 种" % [String(g.get("name", "")), int((g.get("members", []) as Array).size())]})
-	var group_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
-	group_row.add_child(JHRailEditorKit.make_label(fonts, "树组", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(group_row, tree_groups, String(tool.get("tree_group", "")), _on_veg_tree_group, 230)
-	_add_slider(tree_sec, "画刷半径", 1.5, 40.0, 0.5, float(tool.get("radius", 10.0)), "%.1f m", _on_veg_radius)
-	_add_slider(tree_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
-	_add_slider(tree_sec, "单株缩放", 0.3, 3.0, 0.05, float(tool.get("scale", 1.0)), "%.2f ×", _on_veg_scale)
+	# 只给当前刷子显示用得上的卡片：树刷只有树木，草刷只有草。
+	if kind == "tree":
+		var tree_sec := _make_section(parent, "树刷 / 单株" if mode == "tree_brush" else "单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。单株模式点击一次种一株。")
+		var species_opts: Array = [{"id": "", "name": "不指定树种"}]
+		for e in _veg_tree_entries():
+			species_opts.append({"id": String(e["id"]), "name": String(e["display"])})
+		var species_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
+		species_row.add_child(JHRailEditorKit.make_label(fonts, "树种", 12, JHRailEditorKit.COL_MUTED))
+		_make_dropdown(species_row, species_opts, String(tool.get("tree_species", "")), _on_veg_tree_species, 170)
+		var tree_groups: Array = [{"id": "", "name": "按单种"}]
+		for g in doc.vegetation_groups("tree"):
+			tree_groups.append({"id": String(g.get("id", "")), "name": "%s · %d 种" % [String(g.get("name", "")), int((g.get("members", []) as Array).size())]})
+		var group_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
+		group_row.add_child(JHRailEditorKit.make_label(fonts, "树组", 12, JHRailEditorKit.COL_MUTED))
+		_make_dropdown(group_row, tree_groups, String(tool.get("tree_group", "")), _on_veg_tree_group, 170)
+		_add_slider(tree_sec, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+		_add_slider(tree_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
+		if mode == "tree_single":
+			_add_slider(tree_sec, "单株缩放", 0.3, 3.0, 0.05, float(tool.get("scale", 1.0)), "%.2f ×", _on_veg_scale)
 
-	var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
-	var grass_opts: Array = [{"id": "", "name": "— 不指定草种 —"}]
-	for g in doc.vegetation_groups("grass"):
-		grass_opts.append({"id": String(g.get("id", "")), "name": "组 · %s" % String(g.get("name", ""))})
-	for pid in OpenGrassPresets.GRASSES.keys():
-		var key2 := String(pid)
-		grass_opts.append({"id": "gs_" + key2, "name": "单种 · %s" % String(VEG_GRASS_NAMES.get(key2, key2))})
-	var grass_sel := String(tool.get("grass_group", ""))
-	if grass_sel.begins_with("grass_single_"):
-		grass_sel = "gs_" + grass_sel.substr("grass_single_".length())
-	var grass_row := JHRailEditorKit.make_hbox(grass_sec, 10, true)
-	grass_row.add_child(JHRailEditorKit.make_label(fonts, "草种 / 草组", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(grass_row, grass_opts, grass_sel, _on_veg_grass_group, 230)
-	grass_sec.add_child(JHRailEditorKit.make_label(fonts, "草区半径与密度沿用上面的画刷半径 / 丰度。", 11, JHRailEditorKit.COL_FAINT, false, true))
+		var den := _make_section(parent, "自动散布（底色）", "保留自动随机作底：乔木、近轨杂物与民居仍按倍率整段随机生成；画刷在其上叠加。")
+		_add_slider(den, "乔木密度", 0.0, 2.0, 0.05, float(doc.scenery.get("tree_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["tree_density"] = v; _queue_scenery_preview())
+		_add_slider(den, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
+		_add_slider(den, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
 
-	var groups_sec := _make_section(parent, "组编辑", "组是独立的自建集合：成员自己选、丰度自己调；树组给树刷用，草组给草刷用。")
+		var trees := _make_section(parent, "自动散布树种权重", "仅列出目录中归类为树木/灌木的景物；只影响自动随机部分，不影响画刷选种。")
+		var tree_entries: Array = _veg_tree_entries()
+		if tree_entries.is_empty():
+			trees.add_child(JHRailEditorKit.make_label(fonts, "当前景物目录没有独立树种条目；可通过「景物」书签查看全部条目。", 12, JHRailEditorKit.COL_MUTED, false, true))
+		else:
+			for e in tree_entries:
+				var id := String(e["id"])
+				_add_slider(trees, String(e["display"]), 0.0, 3.0, 0.05, float(doc.scenery.get("weights", {}).get(id, 1.0)), "%.2f ×", func(v: float): _on_prop_weight_changed(id, v))
+	elif kind == "grass":
+		var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
+		var grass_opts: Array = [{"id": "", "name": "不指定草种"}]
+		for g in doc.vegetation_groups("grass"):
+			grass_opts.append({"id": String(g.get("id", "")), "name": "组 · %s" % String(g.get("name", ""))})
+		for pid in OpenGrassPresets.GRASSES.keys():
+			var key2 := String(pid)
+			grass_opts.append({"id": "gs_" + key2, "name": "单种 · %s" % String(VEG_GRASS_NAMES.get(key2, key2))})
+		var grass_sel := String(tool.get("grass_group", ""))
+		if grass_sel.begins_with("grass_single_"):
+			grass_sel = "gs_" + grass_sel.substr("grass_single_".length())
+		var grass_row := JHRailEditorKit.make_hbox(grass_sec, 10, true)
+		grass_row.add_child(JHRailEditorKit.make_label(fonts, "草种 / 草组", 12, JHRailEditorKit.COL_MUTED))
+		_make_dropdown(grass_row, grass_opts, grass_sel, _on_veg_grass_group, 170)
+		_add_slider(grass_sec, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+		_add_slider(grass_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
+
+		var qsec := _make_section(parent, "草丛质量", "控制 OpenGrass 质量档位；关闭后仅保留地表贴图（手绘草区一并关闭）。")
+		var qflow := HFlowContainer.new()
+		qflow.add_theme_constant_override("h_separation", 8)
+		qflow.add_theme_constant_override("v_separation", 8)
+		qsec.add_child(qflow)
+		for qid in ["off", "low", "medium", "high", "ultra"]:
+			var key3 := String(qid)
+			_make_pill(qflow, String(JHRailRouteDoc.GRASS_QUALITY_NAMES.get(key3, key3)), doc.grass_quality == key3, func(): _on_grass_quality(key3))
+		var gstats := ""
+		if main_ref != null and main_ref.grass != null:
+			var gs: Dictionary = main_ref.grass.get_stats()
+			gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
+		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, false, true))
+	elif mode == "keep_clear":
+		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，粉红色轮廓内禁止种植。")
+		_add_slider(kc, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时用上面的「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
+	else:
+		var er := _make_section(parent, "橡皮", "右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。")
+		_add_slider(er, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+
+	var groups_sec := _make_section(parent, "组编辑", _veg_group_scope_text(kind))
 	var new_row := JHRailEditorKit.make_hbox(groups_sec, 8)
-	var btn_tree: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_tree.configure("新建树组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-	btn_tree.pressed.connect(_on_veg_new_group.bind("tree"))
-	new_row.add_child(btn_tree)
-	var btn_grass: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_grass.configure("新建草组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-	btn_grass.pressed.connect(_on_veg_new_group.bind("grass"))
-	new_row.add_child(btn_grass)
-	JHRailEditorKit.make_label(fonts, "可在下方逐个增删成员并调丰度。", 11, JHRailEditorKit.COL_FAINT, false, true)
-	if doc.vegetation_groups("").is_empty():
-		groups_sec.add_child(JHRailEditorKit.make_label(fonts, "还没有组：点「新建树组 / 新建草组」开始。", 12, JHRailEditorKit.COL_MUTED, false, true))
-	for g in doc.vegetation_groups(""):
+	if kind != "grass":
+		var btn_tree: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+		btn_tree.configure("新建树组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+		btn_tree.pressed.connect(_on_veg_new_group.bind("tree"))
+		new_row.add_child(btn_tree)
+	if kind != "tree":
+		var btn_grass: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+		btn_grass.configure("新建草组", "add", 118, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+		btn_grass.pressed.connect(_on_veg_new_group.bind("grass"))
+		new_row.add_child(btn_grass)
+	var listed_groups: Array = doc.vegetation_groups(kind) if kind != "" else doc.vegetation_groups("")
+	if listed_groups.is_empty():
+		var empty_text := "还没有组：点上面的按钮开始。"
+		if kind == "tree":
+			empty_text = "还没有树组：点「新建树组」开始。"
+		elif kind == "grass":
+			empty_text = "还没有草组：点「新建草组」开始。"
+		groups_sec.add_child(JHRailEditorKit.make_label(fonts, empty_text, 12, JHRailEditorKit.COL_MUTED, false, true))
+	for g in listed_groups:
 		_veg_group_row(groups_sec, g)
 
-	var den := _make_section(parent, "自动散布（底色）", "保留自动随机作底：乔木、近轨杂物与民居仍按倍率整段随机生成；画刷在其上叠加。")
-	_add_slider(den, "乔木密度", 0.0, 2.0, 0.05, float(doc.scenery.get("tree_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["tree_density"] = v; _queue_scenery_preview())
-	_add_slider(den, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
-	_add_slider(den, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
-
-	var trees := _make_section(parent, "自动散布树种权重", "仅列出目录中归类为树木/灌木的景物；只影响自动随机部分，不影响画刷选种。")
-	var tree_entries: Array = _veg_tree_entries()
-	if tree_entries.is_empty():
-		trees.add_child(JHRailEditorKit.make_label(fonts, "当前景物目录没有独立树种条目；可通过「景物」书签查看全部条目。", 12, JHRailEditorKit.COL_MUTED, false, true))
-	else:
-		for e in tree_entries:
-			var id := String(e["id"])
-			_add_slider(trees, String(e["display"]), 0.0, 3.0, 0.05, float(doc.scenery.get("weights", {}).get(id, 1.0)), "%.2f ×", func(v: float): _on_prop_weight_changed(id, v))
-
-	var sec := _make_section(parent, "草丛质量", "控制 OpenGrass 质量档位；关闭后仅保留地表贴图（手绘草区一并关闭）。")
-	var qflow := HFlowContainer.new()
-	qflow.add_theme_constant_override("h_separation", 8)
-	qflow.add_theme_constant_override("v_separation", 8)
-	sec.add_child(qflow)
-	for qid in ["off", "low", "medium", "high", "ultra"]:
-		var key3 := String(qid)
-		_make_pill(qflow, String(JHRailRouteDoc.GRASS_QUALITY_NAMES.get(key3, key3)), doc.grass_quality == key3, func(): _on_grass_quality(key3))
-	var gstats := ""
-	if main_ref != null and main_ref.grass != null:
-		var gs: Dictionary = main_ref.grass.get_stats()
-		gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
-	sec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, false, true))
 
 func _veg_tree_entries() -> Array:
 	var out: Array = []
@@ -976,10 +1060,13 @@ func _veg_tool_hint(mode: String) -> String:
 			return "单株：右键单击种下所选树种的一株；半径滑杆此时只影响落点容差。"
 		"grass_brush":
 			return "草刷：右键拖动画草区；草种/草组决定草型，丰度换算成该组草层密度。"
+		"keep_clear":
+			return "禁植：右键拖动把半径范围记成禁植区；已有植株自动清除。"
 		"erase":
 			return "橡皮：右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。"
 		_:
 			return "树刷：右键拖动按树种/组随机撒树与灌木；组内丰度是加权概率。"
+
 
 func _veg_stats_text() -> String:
 	var n_trees := doc.painted_trees().size()
@@ -1152,7 +1239,7 @@ func _veg_group_row(parent: Node, g: Dictionary) -> void:
 		row.add_child(rm)
 	var add_row := JHRailEditorKit.make_hbox(v, 8)
 	add_row.add_child(JHRailEditorKit.make_label(fonts, "加入成员", 11, JHRailEditorKit.COL_MUTED))
-	var opts: Array = [{"id": "", "name": "— 选择 —"}]
+	var opts: Array = [{"id": "", "name": "选择成员"}]
 	if kind == "grass":
 		for pid2 in OpenGrassPresets.GRASSES.keys():
 			opts.append({"id": String(pid2), "name": String(VEG_GRASS_NAMES.get(String(pid2), String(pid2)))})

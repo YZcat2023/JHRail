@@ -5,7 +5,7 @@ extends Node3D
 ##   tree_brush  —— 按所选树种或「组」（组内成员按丰度加权）在笔画范围内随机撒树/灌木；
 ##   tree_single —— 单击种下所选树种的单株；
 ##   grass_brush —— 按所选草种或「草组」画出草区（OpenGrass 按组生成独立草层）；
-##   keep_clear  —— 只把笔画范围记成禁植区（自动散布与画刷都不再进入），不动已长出的树；
+##   keep_clear  —— 清除植株并记录禁植区；
 ##   erase       —— 删掉圆内手植树木与草区，并把坐标记成永久禁植区（自动散布也不再进这里）。
 ## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；右键作画，左键与滚轮保留驾驶视角操作。
 
@@ -363,6 +363,8 @@ func _plant_single(at: Vector3) -> void:
 	changed.emit("trees")
 
 func _paint_grass(at: Vector3) -> void:
+	if _within_keep_clear(at.x, at.z, -radius()):
+		return
 	var t := tool()
 	var gid := String(t.get("grass_group", ""))
 	if gid == "":
@@ -377,24 +379,10 @@ func _paint_grass(at: Vector3) -> void:
 	status.emit("草刷：%s 草区 @ (%.0f, %.0f) r=%.1f m" % [gid, at.x, at.z, r])
 	changed.emit("grass")
 
-## 禁植刷：只记禁植区，已长出来的手植树不动（要清树请用橡皮）。
 func _paint_keep_clear(at: Vector3) -> void:
-	var r := radius()
-	var clear: Array = doc.vegetation["keep_clear"]
-	for c in clear:
-		if not (c is Dictionary):
-			continue
-		var cd: Dictionary = c
-		if Vector2(float(cd.get("x", 0.0)) - at.x, float(cd.get("z", 0.0)) - at.z).length() <= maxf(r, float(cd.get("r", 0.0))) * 0.5:
-			return
-	clear.append({"x": at.x, "z": at.z, "r": r})
-	if clear.size() > KEEP_CLEAR_MAX:
-		clear.remove_at(0)
-	status.emit("禁植：禁植区 (%.0f, %.0f) r=%.1f m" % [at.x, at.z, r])
-	changed.emit("keep_clear")
+	_erase(at, true)
 
-
-func _erase(at: Vector3) -> void:
+func _erase(at: Vector3, marking := false) -> void:
 	var r := radius()
 	var removed_trees := 0
 	if layer != null:
@@ -415,15 +403,18 @@ func _erase(at: Vector3) -> void:
 		if not (zone is Dictionary):
 			continue
 		var zd: Dictionary = zone
-		if Vector2(float(zd.get("x", 0.0)) - at.x, float(zd.get("z", 0.0)) - at.z).length() <= maxf(r, float(zd.get("r", 0.0))) * 0.75:
+		if Vector2(float(zd.get("x", 0.0)) - at.x, float(zd.get("z", 0.0)) - at.z).length() + float(zd.get("r", 0.0)) <= r:
 			continue
 		zkept.append(zd)
 	doc.vegetation["grass"] = zkept
 	var clear: Array = doc.vegetation["keep_clear"]
+	if marking and _within_keep_clear(at.x, at.z, -r):
+		changed.emit("erase")
+		return
 	clear.append({"x": at.x, "z": at.z, "r": r})
 	if clear.size() > KEEP_CLEAR_MAX:
 		clear.remove_at(0)
-	status.emit("橡皮：删树 %d 株、删草区 %d 个，禁植区 (%.0f, %.0f) r=%.1f m" % [removed_trees, zones.size() - zkept.size(), at.x, at.z, r])
+	status.emit(("禁植：" if marking else "橡皮：") + "删树 %d 株、删草区 %d 个，禁植区 (%.0f, %.0f) r=%.1f m" % [removed_trees, zones.size() - zkept.size(), at.x, at.z, r])
 	changed.emit("erase")
 
 func stats() -> Dictionary:
