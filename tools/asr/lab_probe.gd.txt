@@ -61,6 +61,9 @@ func start():
 	if OS.get_environment("JH_LAB_MODE") == "glow":
 		await glow_test(camera, env, mat)
 		return
+	if OS.get_environment("JH_LAB_MODE") == "follow":
+		await follow_test(camera,mat)
+		return
 	if OS.get_environment("JH_LAB_MODE") == "history":
 		await history_test(camera, mat)
 		return
@@ -260,4 +263,45 @@ func history_test(camera: Camera3D, mat: Material) -> void:
 			for x in range(285,356):
 				peak = maxf(peak,image.get_pixel(x,y).r)
 		print("HISTORY frame ",frame+1," peak=",peak)
+	quit()
+
+class VelocityRead extends CompositorEffect:
+	var tex := RID()
+	func _init():
+		effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+	func _render_callback(_stage, data):
+		tex = data.get_render_scene_buffers().get_velocity_texture()
+
+func follow_test(cam: Camera3D, mat: Material) -> void:
+	var read := VelocityRead.new()
+	cam.compositor = Compositor.new()
+	cam.compositor.compositor_effects = [read]
+	root.scaling_3d_scale = 0.5
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	var car := MeshInstance3D.new()
+	car.mesh = BoxMesh.new()
+	car.material_override = mat
+	root.add_child(car)
+	var wall := MeshInstance3D.new()
+	wall.mesh = BoxMesh.new()
+	wall.scale = Vector3(50,50,1)
+	wall.position.z = -4
+	root.add_child(wall)
+	for phase in ["static","follow","pass"]:
+		for frame in 10:
+			if phase != "static":
+				car.position.x += 0.05
+			if phase == "follow":
+				cam.position.x += 0.05
+			await RenderingServer.frame_post_draw
+			if frame < 6:
+				continue
+			var rd := RenderingServer.get_rendering_device()
+			var buf := rd.texture_get_data(read.tex,0)
+			if buf.size() != 320*180*4:
+				print("missing velocity ",buf.size())
+				quit(8)
+				return
+			var x := int(cam.unproject_position(car.position).x*0.5)
+			print("VECTOR ",phase," ",x," car=",buf.decode_half((90*320+x)*4)*320," y=",buf.decode_half((90*320+x)*4+2)*180," wall=",buf.decode_half((90*320+50)*4)*320)
 	quit()

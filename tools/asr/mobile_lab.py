@@ -7,7 +7,7 @@ tools = Path(__file__).resolve().parent
 root = tools.parents[1]
 lab = root / ".toolchain/asr/lab"
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage", "rail-cost", "history"], default="probe", nargs="?")
+parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage", "rail-cost", "history", "follow"], default="probe", nargs="?")
 parser.add_argument("--cores", type=int, choices=range(1, 9), default=2)
 parser.add_argument("--ram", type=int, choices=range(2048, 8193, 512), default=None)
 parser.add_argument("--seconds", type=int, default=0)

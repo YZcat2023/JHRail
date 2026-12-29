@@ -866,9 +866,15 @@ func update(dt: float) -> void:
 		var pl := _chase_pos_look(tf)
 		var tp: Vector3 = pl[0]
 		var tl: Vector3 = pl[1]
-		var k := 1.0 - exp(-dt * 3.2)
-		_pos = _pos.lerp(tp, k)
-		_look = _look.lerp(tl, 1.0 - exp(-dt * 5.0))
+		# Android: keep the chase pose in train space. World-space lag
+		# moves the train in screen space even with no camera input.
+		if OS.has_feature("android"):
+			_pos = tp
+			_look = tl
+		else:
+			var k := 1.0 - exp(-dt * 3.2)
+			_pos = _pos.lerp(tp, k)
+			_look = _look.lerp(tl, 1.0 - exp(-dt * 5.0))
 		_pos.y = maxf(_pos.y, tf.origin.y + 3.4)
 		_apply_look(_pos, _look)
 	elif mode == Mode.CAB:

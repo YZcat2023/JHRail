@@ -137,6 +137,7 @@ if lab:
     changes[rd+"renderer_scene_render_rd.cpp"] = '#include "core/os/os.h"\n' + subprocess.check_output(["git","show","HEAD:"+rd+"renderer_scene_render_rd.cpp"],cwd=root).decode()
     edit("platform/windows/os_windows.cpp", "String OS_Windows::get_config_path() const {", """String OS_Windows::get_config_path() const {
     if (has_environment("JH_LAB_OUT")) return get_environment("JH_LAB_OUT");""")
+    edit(rd+"storage_rd/render_scene_buffers_rd.cpp","return get_color_usage_bits(p_resolve, p_msaa, p_storage);","return get_color_usage_bits(p_resolve, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;")
     # Enable command-line test packs only in the private lab runner.
     edit("main/main.cpp", '#include "main.h"', '#ifndef OVERRIDE_PATH_ENABLED\n#define OVERRIDE_PATH_ENABLED\n#endif\n#include "main.h"')
     edit(rd+"renderer_scene_render_rd.cpp", "RID color_texture = use_upscaled_texture ?", """if (use_upscaled_texture && scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
