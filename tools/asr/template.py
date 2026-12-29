@@ -17,6 +17,7 @@ with ZipFile(release) as src, ZipFile(target, "w") as dst:
         if info.filename.startswith("lib/") and not info.filename.startswith("lib/arm64-v8a/"):
             continue
         dst.writestr(info, replace[info.filename] if info.filename in replace else src.read(info))
+    dst.write(base/"asr/godot/thirdparty/swappy-frame-pacing/LICENSE", "assets/swappy_license.txt", ZIP_DEFLATED)
     dst.write(base/"asr/arm/LICENSES/MIT.txt", "assets/arm_asr_license.txt", ZIP_DEFLATED)
 with ZipFile(target) as apk:
     assert apk.testzip() is None

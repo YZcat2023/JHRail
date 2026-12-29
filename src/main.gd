@@ -160,6 +160,12 @@ var _probe_sky: Sky = null
 
 var _sim_accum := 0.0
 var _hud_visible := true
+var android_asr := false
+var frame_stats := false
+var _stats_label: Label
+var _stats_last_us := 0
+var _stats_sum_us := 0
+var _stats_times := PackedInt64Array()
 var _fps_accum := 0.0
 var _fps_frames := 0
 var _fps_measured := 0.0
@@ -178,6 +184,9 @@ var _blank_click_last_ms := 0
 
 func _ready() -> void:
 	_parse_args()
+	if OS.has_feature("android"):
+		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
+		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
 	quick_world = quick_start
 	# 插件管理使用真正的系统子窗口，不允许被嵌入主视口。
@@ -1273,8 +1282,72 @@ func set_fsr(enabled: bool) -> void:
 	_apply_upscaling()
 	JHRailPrefs.save_patch({"fsr": fsr_active})
 
+func asr_effective() -> bool:
+	return android_asr and render_scale < 1.0 and _asr_build()
+
+func set_android_asr(enabled: bool) -> void:
+	if not _asr_build():
+		return
+	android_asr = enabled
+	_apply_upscaling()
+	JHRailPrefs.save_patch({"android_asr": enabled})
+
+func set_frame_stats(enabled: bool) -> void:
+	if not OS.has_feature("android"):
+		return
+	_set_frame_overlay(enabled)
+	JHRailPrefs.save_patch({"frame_stats": enabled})
+
+func _set_frame_overlay(enabled: bool) -> void:
+	frame_stats = enabled
+	_stats_last_us = 0
+	_stats_sum_us = 0
+	_stats_times.clear()
+	if enabled and _stats_label == null:
+		var layer := CanvasLayer.new()
+		layer.name = "FrameStats"
+		layer.layer = 120
+		add_child(layer)
+		_stats_label = Label.new()
+		_stats_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_stats_label.add_theme_font_size_override("font_size", 15)
+		_stats_label.add_theme_constant_override("outline_size", 5)
+		_stats_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		layer.add_child(_stats_label)
+		_stats_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_stats_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_stats_label.position.y = 10
+	if _stats_label != null:
+		_stats_label.visible = enabled
+		_stats_label.text = "FPS …"
+
+func _sample_frame(now_us: int) -> void:
+	var elapsed := now_us - _stats_last_us
+	var first := _stats_last_us == 0
+	_stats_last_us = now_us
+	if first or elapsed <= 0:
+		return
+	_stats_times.append(elapsed)
+	_stats_sum_us += elapsed
+	if _stats_sum_us < 1000000:
+		return
+	_stats_times.sort()
+	var n := _stats_times.size()
+	var avg := float(_stats_sum_us) / n
+	var p95 := _stats_times[ceili(n * 0.95) - 1]
+	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
+	_stats_sum_us = 0
+	_stats_times.clear()
+
 func _asr_build() -> bool:
-	return OS.has_feature("android") and OS.has_feature("jh_arm_asr") and RenderingServer.get_current_rendering_method() == "mobile"
+	if not OS.has_feature("android") or not OS.has_feature("jh_arm_asr"):
+		return false
+	if RenderingServer.get_current_rendering_method() != "mobile" or RenderingServer.get_current_rendering_driver_name() != "vulkan":
+		return false
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null or not ClassDB.class_has_integer_constant("RenderingDevice", "SUPPORTS_HALF_FLOAT"):
+		return false
+	return rd.call("has_feature", ClassDB.class_get_integer_constant("RenderingDevice", "SUPPORTS_HALF_FLOAT")) == true
 
 func _apply_upscaling() -> void:
 	var vp := get_viewport()
@@ -1289,7 +1362,13 @@ func _apply_upscaling() -> void:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	if _asr_build():
 		# The dedicated Android template routes the temporal slot to Arm ASR.
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if render_scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if asr_effective() else Viewport.SCALING_3D_MODE_BILINEAR
+		if screen_trail != null:
+			screen_trail.set_trail(0 if asr_effective() else motion_persistence)
+		if asr_effective():
+			_apply_aa_mode("off")
+			vp.scaling_3d_scale = render_scale
+			return
 	_apply_aa_mode(aa_mode)
 	vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
 
@@ -1333,7 +1412,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
 
 func set_quality_aa(mode: String) -> void:
-	if dlss_active or fsr_active:
+	if dlss_active or fsr_active or asr_effective():
 		return
 	if mode == aa_mode or not QUALITY_AA_MODES.has(mode):
 		return
@@ -1375,7 +1454,7 @@ func set_post_effect(key: String, enabled: bool) -> void:
 
 func supports_persistence() -> bool:
 	# 手机端没有可写颜色附件，用场景深度重投影的全屏近似；桌面端走真正的快门合成器。
-	return supports_motion_blur() or (mobile_render and RenderingServer.get_rendering_device() != null)
+	return supports_motion_blur() or (mobile_render and not asr_effective() and RenderingServer.get_rendering_device() != null)
 
 func supports_motion_blur() -> bool:
 	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
@@ -1631,6 +1710,8 @@ func _hud_data() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	if frame_stats:
+		_sample_frame(Time.get_ticks_usec())
 	_apply_two_finger_motion()
 	var dt := minf(delta, 0.1)
 	_fps_accum += dt
@@ -1736,7 +1817,7 @@ func _process(delta: float) -> void:
 	if screen_trail == null and mobile_render and RenderingServer.get_rendering_device() != null:
 		screen_trail = ScreenTrail.new()
 		add_child(screen_trail)
-		screen_trail.set_trail(motion_persistence)
+		screen_trail.set_trail(0 if asr_effective() else motion_persistence)
 	if screen_trail != null:
 		# 模糊范围挂在列车模型的真实世界包围盒上：车体局部 X 半宽、Y 高度、Z 从车头到车尾。
 		var trail_tf := Transform3D.IDENTITY

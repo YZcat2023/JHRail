@@ -59,7 +59,7 @@ struct JhAsr {
         memdelete(job);
         ERR_FAIL_COND_MSG(result != FFXM_OK, vformat("ASR dispatch failed: %d", int(result)));
     }
-    void queue(RID color, RID depth, RID velocity, RID dst, Vector2 jitter, float near_z, float far_z, float fovy, float dt, bool cut) {
+    void queue(RID color, RID depth, RID velocity, RID reactive, RID dst, Vector2 jitter, float near_z, float far_z, float fovy, float dt, bool cut) {
         using namespace arm;
         RD *rd = RD::get_singleton();
         auto image = [rd](RID rid, Size2i size, FfxmSurfaceFormat format, FfxmResourceUsage usage, FfxmResourceStates state) {
@@ -78,6 +78,7 @@ struct JhAsr {
         d.color = image(color, input, FFXM_SURFACE_FORMAT_R16G16B16A16_FLOAT, FFXM_RESOURCE_USAGE_READ_ONLY, FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         d.depth = image(depth, input, FFXM_SURFACE_FORMAT_R32_FLOAT, FFXM_RESOURCE_USAGE_DEPTHTARGET, FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         d.motionVectors = image(velocity, input, FFXM_SURFACE_FORMAT_R16G16_FLOAT, FFXM_RESOURCE_USAGE_READ_ONLY, FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+        d.reactive = image(reactive, input, FFXM_SURFACE_FORMAT_R8_UNORM, FFXM_RESOURCE_USAGE_READ_ONLY, FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         d.output = image(dst, output, FFXM_SURFACE_FORMAT_R16G16B16A16_FLOAT, FFXM_RESOURCE_USAGE_RENDERTARGET, FFXM_RESOURCE_STATE_PIXEL_WRITE);
         d.renderSize = {uint32_t(input.x), uint32_t(input.y)};
         d.jitterOffset = {jitter.x, jitter.y};
@@ -93,9 +94,10 @@ struct JhAsr {
             { .rid = color, .usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
             { .rid = depth, .usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
             { .rid = velocity, .usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+            { .rid = reactive, .usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
             { .rid = dst, .usage = RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE },
         };
-        if (rd->driver_callback_add(dispatch, job, VectorView<RD::CallbackResource>(res, 4)) != OK) {
+        if (rd->driver_callback_add(dispatch, job, VectorView<RD::CallbackResource>(res, 5)) != OK) {
             memdelete(job);
             ERR_FAIL_MSG("Failed to queue ASR");
         }

@@ -1620,7 +1620,9 @@ func _quality_summary() -> String:
 	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
-	if bool(_quality_main_val("fsr_active", false)):
+	if bool(_quality_main_val("android_asr", false)) and sc_v < 1.0:
+		aa_m = "Arm ASR"
+	elif bool(_quality_main_val("fsr_active", false)):
 		aa_m = "FSR 2"
 		sc_v = 0.67
 	elif bool(_quality_main_val("dlss_active", false)):
@@ -1661,6 +1663,25 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn(String(preset_names[pid]), qp == pid, 92.0, _on_quality_preset.bind(pid))
 		b.name = "QualityPreset_" + pid
 		fp.add_child(b)
+	var asr_on := false
+	if OS.has_feature("android") and main_ref != null and main_ref.has_method("set_frame_stats"):
+		var mobile_tools := _quality_section(v, "移动端", "帧率统计每秒刷新。ASR 在低于 100% 时生效，暂停抗锯齿和视觉暂留。")
+		var stats_on := bool(_quality_main_val("frame_stats", false))
+		var stats := _quality_btn("帧率统计 · 开" if stats_on else "帧率统计 · 关", stats_on, 150.0, func():
+			main_ref.set_frame_stats(not stats_on)
+			_quality_after_change("帧率统计已关闭" if stats_on else "帧率统计已开启")
+		)
+		stats.name = "QualityFrameStats"
+		mobile_tools.add_child(stats)
+		if main_ref._asr_build():
+			var requested := bool(_quality_main_val("android_asr", false))
+			asr_on = main_ref.asr_effective()
+			var asr := _quality_btn("Arm ASR · 开" if requested else "Arm ASR · 关", requested, 150.0, func():
+				main_ref.set_android_asr(not requested)
+				_quality_after_change("ASR 已关闭" if requested else ("ASR 已请求" if main_ref.asr_effective() else "请选择低于 100% 的渲染缩放"))
+			)
+			asr.name = "QualityArmASR"
+			mobile_tools.add_child(asr)
 	var fsr_on := bool(_quality_main_val("fsr_active", false))
 	var active := bool(_quality_main_val("dlss_active", false)) or fsr_on
 	if not OS.has_feature("mobile") and not bool(_quality_main_val("mobile_render", false)):
@@ -1692,14 +1713,14 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		fsr.name = "QualityFSR"
 		fsr.disabled = not bool(_quality_main_val("fsr_available", false)) or selected
 		row.add_child(fsr)
-	if active:
+	if active or asr_on:
 		aa_m = ""
 	# 抗锯齿
 	var faa := _quality_section(v, "抗锯齿", "MSAA 平滑几何边缘，SMAA / FXAA 处理画面边缘，TAA 减少运动闪烁")
 	for mid in QUALITY_AA_LABELS:
 		var b := _quality_btn(QUALITY_AA_LABELS[mid], aa_m == mid, 92.0, _on_quality_aa.bind(mid))
 		b.name = "QualityAA_" + mid
-		b.disabled = active
+		b.disabled = active or asr_on
 		faa.add_child(b)
 	# 渲染缩放
 	var sc_v := float(_quality_main_val("render_scale", 1.0))

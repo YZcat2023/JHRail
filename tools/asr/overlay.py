@@ -34,15 +34,39 @@ edit(ss,'p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS_MULTIVIEW)', 'p
 edit(ss,'// SHADER_VERSION_MOTION_VECTORS_MULTIVIEW',r'''// SHADER_VERSION_MOTION_VECTORS_MULTIVIEW
                 shader_versions.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_RENDER_MOTION_VECTORS\n#define JH_ASR\n", default_enabled));''')
 gl = rd+'shaders/forward_mobile/scene_forward_mobile.glsl'
+edit('servers/rendering/rendering_device.cpp', 'BIND_ENUM_CONSTANT(SUPPORTS_METALFX_SPATIAL);', 'BIND_ENUM_CONSTANT(SUPPORTS_HALF_FLOAT);\n\tBIND_ENUM_CONSTANT(SUPPORTS_METALFX_SPATIAL);')
+edit(ss,'// Convert the specialization from the key to pipeline specialization constants.', '''if (p_pipeline_key.version == SHADER_VERSION_ASR) {
+        blend_state = RD::PipelineColorBlendState::create_disabled(2);
+    }
+    // Convert the specialization from the key to pipeline specialization constants.''')
+edit(gl,'layout(location = 0) out vec4 frag_color;', '''layout(location = 0) out vec4 frag_color;
+#ifdef JH_ASR
+layout(location = 1) out float asr_reactive;
+#endif''')
 edit(gl,'frag_color = vec4(ndc - prev_ndc, 0.0);','''#ifdef JH_ASR
     vec2 curr_uv = screen_position.xy / screen_position.w - scene_data.taa_jitter;
     vec2 prev_uv = prev_screen_position.xy / prev_screen_position.w - scene_data_block.prev_data.taa_jitter;
-    frag_color = vec4((prev_uv - curr_uv) * 0.5, 0.0, 0.0);
+    vec2 velocity = (prev_uv - curr_uv) * 0.5;
+    bool invalid = prev_screen_position.w <= 0.00001 || any(isnan(velocity)) || any(isinf(velocity));
+    frag_color = vec4(invalid ? vec2(0.0) : clamp(velocity, vec2(-1.0), vec2(1.0)), 0.0, 0.0);
+    // Keep static edges stable but reject stale samples on moving silhouettes.
+    asr_reactive = invalid ? 1.0 : 0.48 * smoothstep(0.5, 8.0, length(velocity * scene_data.viewport_size));
 #else
     frag_color = vec4(ndc - prev_ndc, 0.0);
 #endif''')
 edit(mobile+'render_forward_mobile.h','enum FramebufferConfigType {','void *asr_context = nullptr;\n\t\tenum FramebufferConfigType {')
 m = mobile+'render_forward_mobile.cpp'
+edit(m, 'textures.push_back(velocity_depth);', '''textures.push_back(velocity_depth);
+        if (asr_context) {
+            textures.push_back(render_buffers->get_texture(RB_SCOPE_MOBILE, "asr_reactive"));
+        }''')
+edit(m, 'pass.depth_attachment = 1;\n\t\tpasses.push_back(pass);\n\n\t\tuint32_t view_count = render_buffers->get_view_count();', '''pass.depth_attachment = 1;
+        if (asr_context) {
+            pass.color_attachments.push_back(2);
+        }
+        passes.push_back(pass);
+
+        uint32_t view_count = render_buffers->get_view_count();''')
 edit(m,'using namespace RendererSceneRenderImplementation;', '''using namespace RendererSceneRenderImplementation;
 #include "jh_asr.inc"''')
 edit(m,'RenderBufferDataForwardMobile::free_data() {','''RenderBufferDataForwardMobile::free_data() {
@@ -65,21 +89,39 @@ edit(m,'p_render_data->scene_data->directional_light_count = 0;', '''if (rb_data
             }
             rb_data->asr_context = ctx;
             rb->ensure_velocity();
+            rb->create_texture(RB_SCOPE_MOBILE, "asr_reactive", RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
             rb->create_texture(RB_SCOPE_MOBILE, "asr_depth", RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         }
         p_render_data->scene_data->calculate_motion_vectors = true;
     }
     p_render_data->scene_data->directional_light_count = 0;''')
+# The sky is absent from the opaque motion pass. For small rotations project
+# the center ray into the previous view. Discard history on larger turns.
+edit(m, 'mv_pass_clear.push_back(Color(0, 0, 0, 0));', '''Color sky_motion(0, 0, 0, 0);
+                if (rb_data->asr_context) {
+                    auto *scene = p_render_data->scene_data;
+                    Vector3 ray = scene->prev_cam_transform.basis.xform_inv(-scene->cam_transform.basis.get_column(2));
+                    if (ray.z < -0.99f) {
+                        Vector3 clip = scene->prev_cam_projection.xform(ray);
+                        sky_motion = Color(clip.x * 0.5f, -clip.y * 0.5f, 0, 0);
+                    }
+                }
+                mv_pass_clear.push_back(sky_motion);
+                if (rb_data->asr_context) {
+                    mv_pass_clear.push_back(Color(0.75f, 0, 0, 0));
+                }''')
 edit(m,'_render_buffers_post_process_and_tonemap(p_render_data, use_msaa);','''if (rb_data->asr_context) {
             rb->ensure_upscaled();
             auto *s = p_render_data->scene_data;
             const auto &proj = s->cam_projection;
             Vector2 jitter = s->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
             bool cut = s->cam_transform.origin.distance_to(s->prev_cam_transform.origin) > 15.0 ||
-                s->cam_transform.basis.get_column(2).dot(s->prev_cam_transform.basis.get_column(2)) < 0.8;
+                s->cam_transform.basis.get_column(2).dot(s->prev_cam_transform.basis.get_column(2)) < 0.99996f ||
+                s->cam_transform.basis.get_column(1).dot(s->prev_cam_transform.basis.get_column(1)) < 0.99996f ||
+                !Math::is_equal_approx(proj[1][1], s->prev_cam_projection[1][1]);
             static_cast<JhAsr *>(rb_data->asr_context)->queue(
                 rb->get_internal_texture(), rb->get_texture(RB_SCOPE_MOBILE, "asr_depth"),
-                rb->get_velocity_buffer(false), rb->get_upscaled_texture(), jitter,
+                rb->get_velocity_buffer(false), rb->get_texture(RB_SCOPE_MOBILE, "asr_reactive"), rb->get_upscaled_texture(), jitter,
                 s->z_near, s->z_far, Math::deg_to_rad(proj.get_fovy(proj.get_fov(), 1.0 / proj.get_aspect())), time_step, cut);
         }
         _render_buffers_post_process_and_tonemap(p_render_data, use_msaa);''')
