@@ -981,7 +981,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		_make_pill(flow, String(pair[1]), mode == key, _on_veg_tool.bind(key))
 	tip.add_child(JHRailEditorKit.make_label(fonts, _veg_tool_hint(mode), 12, JHRailEditorKit.COL_MUTED, false, true))
 
-	var stats := _make_section(parent, "已画内容", "手植树木、草区和禁植区都记录世界坐标；禁植过的区域永远不再自动长树。")
+	var stats := _make_section(parent, "已画内容", "禁植过的区域永远不再自动长树。")
 	var stat_lbl := JHRailEditorKit.make_label(fonts, _veg_stats_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
 	stat_lbl.name = "VegStats"
 	stats.add_child(stat_lbl)
@@ -997,7 +997,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 
 	# 只给当前刷子显示用得上的卡片：树刷只有树木，草刷只有草。
 	if kind == "tree":
-		var tree_sec := _make_section(parent, "树刷 / 单株" if mode == "tree_brush" else "单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。单株模式点击一次种一株。")
+		var tree_sec := _make_section(parent, "树刷" if mode == "tree_brush" else "单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。" if mode == "tree_brush" else "右键单击种下一株。")
 		var species_opts: Array = [{"id": "", "name": "不指定树种"}]
 		for e in _veg_tree_entries():
 			species_opts.append({"id": String(e["id"]), "name": String(e["display"])})
