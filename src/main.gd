@@ -49,6 +49,9 @@ var demo_house_density := -1.0
 var demo_fence := false
 var aa_mode := "msaa4"
 var render_scale := 1.0
+var dlss_active := false
+var dlss_available := false
+var dlss_requested := false
 var quality_post_ssao := true
 var quality_post_ssr := true
 var quality_post_glow := true
@@ -179,6 +182,13 @@ func _ready() -> void:
 	get_tree().root.gui_embed_subwindows = false
 	var profile := preload("res://src/core/render_profile.gd")
 	var lighting := String(args.get("lighting", "standard"))
+	if not mobile_render and not args.has("lighting"):
+		dlss_available = profile.supported("rtx", false)
+		dlss_requested = dlss_available and bool(_prefs.get("dlss", false))
+		if dlss_requested:
+			lighting = "rtx"
+	dlss_active = lighting == "rtx"
+	dlss_requested = dlss_active
 	if not profile.supported(lighting):
 		set_process(false)
 		set_physics_process(false)
@@ -1247,9 +1257,10 @@ func _save_quality_prefs() -> void:
 	})
 
 func _apply_quality_settings() -> void:
-	_apply_aa_mode(aa_mode)
+	if not dlss_active:
+		_apply_aa_mode(aa_mode)
 	var vp := get_viewport()
-	if vp != null:
+	if vp != null and not dlss_active:
 		vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
 	if weather != null:
 		weather.quality_ssao = quality_post_ssao
@@ -1289,6 +1300,8 @@ func apply_quality_preset(preset_id: String) -> void:
 		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
 
 func set_quality_aa(mode: String) -> void:
+	if dlss_active:
+		return
 	if mode == aa_mode or not QUALITY_AA_MODES.has(mode):
 		return
 	aa_mode = mode
@@ -1297,6 +1310,8 @@ func set_quality_aa(mode: String) -> void:
 	_save_quality_prefs()
 
 func set_render_scale(v: float) -> void:
+	if dlss_active:
+		return
 	render_scale = clampf(v, 0.5, 1.0)
 	quality_preset = "custom"
 	var vp := get_viewport()

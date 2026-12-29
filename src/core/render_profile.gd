@@ -5,16 +5,18 @@ static func mobile_geometry() -> bool:
 			or OS.get_cmdline_user_args().has("--mobile-render") or OS.get_cmdline_args().has("--mobile-render")
 
 # Resolve NVIDIA-only properties dynamically so standard Godot can still import this project.
-static func supported(profile: String) -> bool:
+static func supported(profile: String, report := true) -> bool:
 	if profile in ["standard", "enhanced"]:
 		return true
 	if profile != "rtx" or not ClassDB.class_has_method("Environment", "set_pathtracing_enabled") or not ClassDB.class_has_method("Viewport", "set_use_pathtracing") or not Engine.has_singleton("Streamline"):
-		push_error("[RTX] Requires NVIDIA-RTX/godot nvidia-pt-dlss with Streamline. No raster fallback.")
+		if report:
+			push_error("[RTX] Requires NVIDIA-RTX/godot nvidia-pt-dlss with Streamline. No raster fallback.")
 		return false
 	var sl := Engine.get_singleton("Streamline")
 	for feature in ["STREAMLINE_CAPABILITY_DLSS", "STREAMLINE_CAPABILITY_DLSS_RR"]:
 		if not ClassDB.class_has_integer_constant("Streamline", feature) or not sl.call("get_capability", ClassDB.class_get_integer_constant("Streamline", feature)):
-			push_error("[RTX] Missing capability: " + feature)
+			if report:
+				push_error("[RTX] Missing capability: " + feature)
 			return false
 	return true
 

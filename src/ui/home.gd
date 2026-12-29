@@ -1655,11 +1655,27 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn(String(preset_names[pid]), qp == pid, 92.0, _on_quality_preset.bind(pid))
 		b.name = "QualityPreset_" + pid
 		fp.add_child(b)
+	var active := bool(_quality_main_val("dlss_active", false))
+	if not OS.has_feature("mobile") and not bool(_quality_main_val("mobile_render", false)):
+		var toggle := CheckButton.new()
+		toggle.name = "QualityDLSS"
+		toggle.text = "DLSS"
+		toggle.disabled = not bool(_quality_main_val("dlss_available", false))
+		toggle.button_pressed = bool(_quality_main_val("dlss_requested", false))
+		toggle.toggled.connect(func(enabled: bool):
+			main_ref.dlss_requested = enabled
+			JHRailPrefs.save_patch({"dlss": enabled})
+			_quality_after_change("DLSS 设置已保存，重启后生效")
+		)
+		v.add_child(toggle)
+	if active:
+		aa_m = ""
 	# 抗锯齿
 	var faa := _quality_section(v, "抗锯齿", "MSAA 平滑几何边缘，SMAA / FXAA 处理画面边缘，TAA 减少运动闪烁")
 	for mid in QUALITY_AA_LABELS:
 		var b := _quality_btn(QUALITY_AA_LABELS[mid], aa_m == mid, 92.0, _on_quality_aa.bind(mid))
 		b.name = "QualityAA_" + mid
+		b.disabled = active
 		faa.add_child(b)
 	# 渲染缩放
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
@@ -1668,6 +1684,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var vv := float(sv[0])
 		var b := _quality_btn(String(sv[1]), absf(sc_v - vv) < 0.02, 92.0, _on_quality_scale.bind(vv))
 		b.name = "QualityScale_%d" % int(round(vv * 100.0))
+		b.disabled = active
 		fsc.add_child(b)
 	# 阴影质量
 	var sh_m := String(_quality_main_val("shadow_quality", "medium"))
