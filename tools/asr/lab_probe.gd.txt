@@ -13,7 +13,7 @@ func start():
 	if root.size.x > 640 or root.size.y > 360:
 		quit(3)
 		return
-	if OS.get_environment("JH_LAB_MODE") == "game":
+	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale"]:
 		var scene = load("res://main.tscn").instantiate()
 		root.add_child(scene)
 		current_scene = scene
@@ -22,6 +22,18 @@ func start():
 		scene._set_frame_overlay(true)
 		scene.set_motion_persistence(0)
 		root.msaa_3d = Viewport.MSAA_DISABLED
+		if OS.get_environment("JH_LAB_MODE") == "drive-scale":
+			for enabled in [false, true]:
+				for factor in [1.0, 0.85, 0.67, 0.5]:
+					# Windows lab cannot request Android-only ASR via OS.has_feature.
+					root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if enabled and factor < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+					scene.set_render_scale(factor)
+					print("DRIVE requested=", factor, " saved=", scene.render_scale, " viewport=", root.scaling_3d_scale, " ASR=", enabled)
+					for frame in 12:
+						await RenderingServer.frame_post_draw
+					print("DRIVE settled=", root.scaling_3d_scale, " mode=", root.scaling_3d_mode)
+			quit()
+			return
 		root.scaling_3d_scale = 0.67
 		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
 		print("LAB game ready")
@@ -54,6 +66,17 @@ func start():
 		root.add_child(bar)
 	root.msaa_3d = Viewport.MSAA_DISABLED
 	root.scaling_3d_scale = 0.67
+	if OS.get_environment("JH_LAB_MODE") == "scale":
+		env.glow_enabled = true
+		for enabled in [false, true]:
+			for factor in [0.5, 0.67, 0.85, 1.0]:
+				root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if enabled and factor < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+				root.scaling_3d_scale = factor
+				print("REQUEST ", enabled, " ", root.scaling_3d_scale)
+				for frame in 8:
+					await RenderingServer.frame_post_draw
+		quit()
+		return
 	var frames: Array[Image] = []
 	for mode in [Viewport.SCALING_3D_MODE_BILINEAR, Viewport.SCALING_3D_MODE_FSR2]:
 		root.scaling_3d_mode = mode

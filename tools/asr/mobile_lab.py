@@ -7,19 +7,20 @@ tools = Path(__file__).resolve().parent
 root = tools.parents[1]
 lab = root / ".toolchain/asr/lab"
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=["probe", "game", "control", "glow"], default="probe", nargs="?")
+parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale"], default="probe", nargs="?")
 parser.add_argument("--cores", type=int, choices=range(1, 9), default=2)
 parser.add_argument("--ram", type=int, choices=range(2048, 8193, 512), default=None)
 parser.add_argument("--seconds", type=int, default=0)
 args = parser.parse_args()
-args.ram = args.ram or (6144 if args.mode == "game" else 3072)
+args.ram = args.ram or (6144 if args.mode in ("game", "drive-scale") else 3072)
 out = Path("D:/TempFiles") / datetime.now().strftime("%Y%m%d-%H%M%S-%f-MobileLab")
 out.mkdir(parents=True)
 print("Lab:", out, flush=True)
 pack = out / "lab.zip"
 with zipfile.ZipFile(pack, "w") as z:
-    if args.mode == "game":
-        with zipfile.ZipFile(root / "build/android-0.4.1/JHRail.apk") as apk:
+    if args.mode in ("game", "drive-scale"):
+        package = "android-asr.6" if args.mode == "drive-scale" else "android-0.4.1"
+        with zipfile.ZipFile(root / "build" / package / "JHRail.apk") as apk:
             for info in apk.infolist():
                 if info.filename.startswith("assets/") and not info.is_dir():
                     z.writestr(info.filename[7:], apk.read(info))
@@ -58,5 +59,5 @@ cmd = [exe, "--main-pack", pack, "--resolution","640x360", "--windowed",
 with (out/"run.log").open("wb") as log:
     result = subprocess.run(cmd, cwd=out, env=env, stdout=log, stderr=log,
                             timeout=(args.seconds+240 if args.seconds else None))
-print((out/"run.log").read_text("utf8",errors="replace")[-1600:])
+print((out/"run.log").read_text("utf8",errors="replace")[-3400:])
 raise SystemExit(result.returncode)

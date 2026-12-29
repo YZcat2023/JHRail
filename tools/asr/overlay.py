@@ -162,6 +162,39 @@ edit(rd+"renderer_scene_render_rd.cpp", "Size2i source_size = rb->get_texture_sl
      """const bool temporal_glow = rb->has_upscaled_texture() && scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2;
                 Size2i source_size = temporal_glow ? rb->get_target_size() : rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_COLOR, 0);
                 source = temporal_glow ? rb->get_upscaled_texture(l) : rb->get_internal_texture(l);""")
+if lab:
+    edit(rd+"renderer_scene_render_rd.cpp", "copy_effects->gaussian_glow_downsample_raster(source, dest, luminance_multiplier, source_size,", """if (OS::get_singleton()->get_environment("JH_LAB_MODE") == "scale") {
+                    auto dims = [](RID tex) {
+                        auto fmt = RD::get_singleton()->texture_get_format(tex);
+                        return Size2i(fmt.width, fmt.height);
+                    };
+                    static RID previous;
+                    if (previous != source) {
+                        previous = source;
+                        print_line(vformat("SIZES mode=%d color=%s depth=%s velocity=%s glow_in=%s glow_first=%s tone_in=%s target=%s",
+                            int(scale_mode), dims(rb->get_internal_texture(l)), dims(rb->get_depth_texture(l)),
+                            temporal_glow ? dims(rb->get_velocity_buffer(false)) : Size2i(),
+                            dims(source), dims(dest), dims(color_texture), rb->get_target_size()));
+                    }
+                }
+                copy_effects->gaussian_glow_downsample_raster(source, dest, luminance_multiplier, source_size,""")
+if lab:
+    edit(m, "RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, load_color ?", """if (rb_data.is_valid() && !is_reflection_probe) {
+            static RID last_fb;
+            if (last_fb != framebuffer) {
+                last_fb = framebuffer;
+                auto dims = [](RID id) {
+                    auto fmt = RD::get_singleton()->texture_get_format(id);
+                    return Size2i(fmt.width, fmt.height);
+                };
+                print_line(vformat("DRAW target_id=%d mode=%d fb=%s color=%s depth=%s velocity=%s region=%s",
+                    rb->get_render_target().get_id(), int(rb->get_scaling_3d_mode()),
+                    RD::get_singleton()->framebuffer_get_size(framebuffer), dims(rb->get_internal_texture()),
+                    dims(rb->get_depth_texture(0)), rb_data->asr_context ? dims(rb->get_velocity_buffer(false)) : Size2i(),
+                    p_render_data->render_region));
+            }
+        }
+        RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, load_color ?""")
 if "--gentle" in sys.argv:
     # cos(8 degrees); retain the existing invalid-vector and camera cut guards.
     for file, old, new, count in [
