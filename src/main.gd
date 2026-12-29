@@ -166,6 +166,7 @@ var _stats_label: Label
 var _stats_last_us := 0
 var _stats_sum_us := 0
 var _stats_times := PackedInt64Array()
+var _fps_last_us := 0
 var _fps_accum := 0.0
 var _fps_frames := 0
 var _fps_measured := 0.0
@@ -1336,6 +1337,8 @@ func _sample_frame(now_us: int) -> void:
 	var avg := float(_stats_sum_us) / n
 	var p95 := _stats_times[ceili(n * 0.95) - 1]
 	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
+	if OS.has_feature("jh_fixed_pacing"):
+		_stats_label.text += "   CAP %d · SW %d" % [Engine.max_fps, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
 	_stats_sum_us = 0
 	_stats_times.clear()
 
@@ -1714,8 +1717,16 @@ func _process(delta: float) -> void:
 		_sample_frame(Time.get_ticks_usec())
 	_apply_two_finger_motion()
 	var dt := minf(delta, 0.1)
-	_fps_accum += dt
-	_fps_frames += 1
+	# Do not use the simulation's 100 ms clamp for Android statistics.
+	if OS.has_feature("android"):
+		var now_us := Time.get_ticks_usec()
+		if _fps_last_us > 0:
+			_fps_accum += (now_us - _fps_last_us) / 1000000.0
+			_fps_frames += 1
+		_fps_last_us = now_us
+	else:
+		_fps_accum += dt
+		_fps_frames += 1
 	if _fps_accum >= 0.5:
 		_fps_measured = float(_fps_frames) / _fps_accum
 		_fps_accum = 0.0

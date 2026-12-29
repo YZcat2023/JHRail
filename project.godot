@@ -20,6 +20,7 @@ boot_splash/show_image=true
 driver/enable_input=true
 
 [display]
+window/frame_pacing/android/swappy_mode.jh_fixed_pacing=0
 window/size/viewport_width=1600
 window/size/viewport_height=900
 window/size/window_width_override=1600
