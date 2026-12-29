@@ -130,8 +130,6 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	root.visible = true
 	open_state = true
 	set_process(true)
-	if main_ref != null and main_ref.get("cam_rig") is CameraRig:
-		main_ref.cam_rig.set_route_height_enabled(true)
 	_update_tabs()
 	_rebuild_panel()
 	_apply_water_visibility()
@@ -150,8 +148,6 @@ func close_editor() -> void:
 	root.visible = false
 	open_state = false
 	set_process(false)
-	if main_ref != null and main_ref.get("cam_rig") is CameraRig:
-		main_ref.cam_rig.set_route_height_enabled(false)
 	closed.emit()
 
 func _prepare_doc(from_doc: JHRailRouteDoc) -> void:
