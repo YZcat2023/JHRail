@@ -1,0 +1,73 @@
+extends SceneTree
+
+func _initialize():
+	call_deferred("start")
+
+func start():
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null or RenderingServer.get_current_rendering_method() != "mobile" or RenderingServer.get_current_rendering_driver_name() != "vulkan":
+		push_error("Mobile Vulkan unavailable")
+		quit(2)
+		return
+	print("LAB ", rd.get_device_name(), " ", root.size, " user=", OS.get_user_data_dir())
+	if root.size.x > 640 or root.size.y > 360:
+		quit(3)
+		return
+	if OS.get_environment("JH_LAB_MODE") == "game":
+		var scene = load("res://main.tscn").instantiate()
+		root.add_child(scene)
+		current_scene = scene
+		await process_frame
+		scene.home.close_home()
+		scene._set_frame_overlay(true)
+		scene.set_motion_persistence(0)
+		root.msaa_3d = Viewport.MSAA_DISABLED
+		root.scaling_3d_scale = 0.67
+		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		print("LAB game ready")
+		var seconds := OS.get_environment("JH_TIMEOUT").to_int()
+		if seconds > 0:
+			await create_timer(seconds).timeout
+			print("LAB game frames: ", scene._stats_label.text)
+			quit()
+		return
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.position.z = 4
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	camera.environment = env
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in 9:
+		var bar := MeshInstance3D.new()
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2(8, 0.014 + i * 0.004)
+		bar.mesh = mesh
+		bar.material_override = mat
+		bar.rotation.z = 0.12
+		bar.position.y = (i - 4) * 0.45
+		root.add_child(bar)
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	root.scaling_3d_scale = 0.67
+	var frames: Array[Image] = []
+	for mode in [Viewport.SCALING_3D_MODE_BILINEAR, Viewport.SCALING_3D_MODE_FSR2]:
+		root.scaling_3d_mode = mode
+		for i in 40:
+			await RenderingServer.frame_post_draw
+		var img := root.get_texture().get_image()
+		if img == null or img.get_width() != 640 or img.get_height() != 360:
+			quit(4)
+			return
+		img.convert(Image.FORMAT_RGB8)
+		frames.append(img)
+		img.save_png(OS.get_environment("JH_LAB_OUT") + "/mode%d.png" % mode)
+		print("LAB mode=", mode, " crc=", hash(img.get_data()))
+	var changes := 0
+	for y in 360:
+		for x in 640:
+			if absf(frames[0].get_pixel(x,y).r - frames[1].get_pixel(x,y).r) > 0.05:
+				changes += 1
+	print("LAB changed pixels=", changes)
+	quit(0 if changes > 100 else 5)

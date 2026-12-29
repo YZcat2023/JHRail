@@ -1,8 +1,11 @@
 # Applied only to the pinned Android checkout. Reject drift instead of guessing.
 from pathlib import Path
-import subprocess
+import subprocess, sys
 
 root = Path(__file__).resolve().parents[2] / ".toolchain/asr/godot"
+lab = "--lab" in sys.argv
+if lab:
+    root = root.with_name("lab")
 rd = "servers/rendering/renderer_rd/"
 mobile = rd + "forward_mobile/"
 changes = {}
@@ -130,8 +133,34 @@ edit('drivers/vulkan/rendering_device_driver_vulkan.h','virtual const Capabiliti
     virtual const Capabilities &get_capabilities() const override final;''')
 edit('platform/android/SCsub','lib = env_android.add_shared_library', '''env_android.Append(LIBS=[env_android.File("#../arm64/libarm_asr.a")])
 lib = env_android.add_shared_library''')
+if lab:
+    changes[rd+"renderer_scene_render_rd.cpp"] = '#include "core/os/os.h"\n' + subprocess.check_output(["git","show","HEAD:"+rd+"renderer_scene_render_rd.cpp"],cwd=root).decode()
+    edit("platform/windows/os_windows.cpp", "String OS_Windows::get_config_path() const {", """String OS_Windows::get_config_path() const {
+    if (has_environment("JH_LAB_OUT")) return get_environment("JH_LAB_OUT");""")
+    # Enable command-line test packs only in the private lab runner.
+    edit("main/main.cpp", '#include "main.h"', '#ifndef OVERRIDE_PATH_ENABLED\n#define OVERRIDE_PATH_ENABLED\n#endif\n#include "main.h"')
+    edit(rd+"renderer_scene_render_rd.cpp", "RID color_texture = use_upscaled_texture ?", """if (use_upscaled_texture && scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
+        static bool bypass = OS::get_singleton()->get_environment("JH_LAB_BYPASS") == "1";
+        if (bypass) use_upscaled_texture = false;
+        static bool printed = false;
+        if (!printed) {
+            print_line(bypass ? "LAB tonemap=INTERNAL" : "LAB tonemap=ASR");
+            printed = true;
+        }
+    }
+    RID color_texture = use_upscaled_texture ?""")
+    edit("platform/windows/SCsub", "    prog = env.add_program(", """    asr = env.Clone()
+    asr.disable_warnings()
+    asr.Append(CPPDEFINES=["FFXM_FSR", "FFXM_VKLOADER_VOLK", "NOMINMAX", "NDEBUG"])
+    asr.Prepend(CPPPATH=["#../arm64/include", "#thirdparty", "#thirdparty/vulkan/include"] + ["#../arm/"+x for x in ["", "include", "include/host", "include/gpu", "include/host/backends/vk", "src/components", "src/backends/shared", "src/backends/vk", "src/backends/shared/blob_accessors", "src/backends/shared/blob_accessors/prebuilt_shaders"]])
+    for unit in ["src/backends/shared/ffxm_shader_blobs", "src/backends/vk/ffxm_hash", "src/backends/vk/ffxm_vk", "src/components/fsr2/ffxm_fsr2", "src/shared/ffxm_assert", "src/shared/ffxm_object_management", "../arm64/ffxm_fsr2_shaderblobs"]:
+        sources += asr.Object("#bin/obj/asrlab/"+unit.split("/")[-1], "#../arm/"+unit+".cpp")
+    prog = env.add_program(""")
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:
         path.write_text(data, encoding="utf8", newline="\n")
 (root/mobile/'jh_asr.inc').write_bytes(Path(__file__).with_name('jh_asr.inc').read_bytes())
+if lab:
+    bridge = root/mobile/"jh_asr.inc"
+    bridge.write_text(bridge.read_text().replace(".rid = ", "").replace(", .usage = ", ", RD::CALLBACK_RESOURCE_TYPE_TEXTURE, "), newline="\n")
