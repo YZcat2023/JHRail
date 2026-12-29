@@ -38,6 +38,7 @@ static func configure(vp: Viewport, env: Environment, profile: String) -> bool:
 	vp.set("scaling_3d_mode", mode)
 	vp.scaling_3d_scale = 0.66
 	vp.set("use_pathtracing", true)
+	_prepare_rt_materials(vp)
 	env.set("pathtracing_samples_per_pixel", 1)
 	env.set("pathtracing_max_bounces", 2)
 	env.set("pathtracing_sky_shader_enabled", true)
@@ -49,6 +50,79 @@ static func configure(vp: Viewport, env: Environment, profile: String) -> bool:
 	print("[RTX] Requested PT 1 spp / 2 bounces, DLSS Quality + RR; scale=", vp.scaling_3d_scale)
 	verify_instances(vp)
 	return true
+
+static func _prepare_rt_materials(vp: Viewport) -> void:
+	var cache := {}
+	for node in vp.find_children("*", "GeometryInstance3D", true, false):
+		_rt_instance(node, cache)
+	vp.get_tree().node_added.connect(func(node: Node):
+		if node is GeometryInstance3D and node.get_viewport() == vp:
+			_rt_instance.call_deferred(node, cache)
+	)
+
+static func _rt_instance(node: Node, cache: Dictionary) -> void:
+	if not is_instance_valid(node):
+		return
+	var geom := node as GeometryInstance3D
+	var mesh: Mesh
+	if geom is MeshInstance3D:
+		mesh = geom.mesh
+	elif geom is MultiMeshInstance3D and geom.multimesh != null:
+		mesh = geom.multimesh.mesh
+	if mesh == null:
+		return
+	if geom.material_override:
+		geom.material_override = _rt_material(geom.material_override, cache)
+		return
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i)
+		if geom is MeshInstance3D:
+			mat = geom.get_active_material(i)
+		var compatible := _rt_material(mat, cache)
+		if compatible == mat:
+			continue
+		if geom is MeshInstance3D:
+			geom.set_surface_override_material(i, compatible)
+		elif mesh.get_surface_count() == 1:
+			geom.material_override = compatible
+
+static func _rt_material(mat: Material, cache: Dictionary) -> Material:
+	if mat == null:
+		return null
+	if cache.has(mat):
+		return cache[mat]
+	if mat is StandardMaterial3D and (mat.detail_enabled or mat.uv1_triplanar or mat.uv2_triplanar):
+		# The RT hit shader needs mesh UVs, not the raster triplanar varyings.
+		var ground := mat.duplicate() as StandardMaterial3D
+		ground.detail_enabled = false
+		ground.uv1_triplanar = false
+		ground.uv2_triplanar = false
+		ground.uv1_world_triplanar = false
+		ground.uv2_world_triplanar = false
+		ground.cull_mode = BaseMaterial3D.CULL_DISABLED
+		cache[mat] = ground
+		return ground
+	if mat is ShaderMaterial and mat.shader:
+		var path := String(mat.shader.resource_path).to_lower()
+		if "leaf" in path or "foliage" in path or "grass" in path or "leaves" in path:
+			var canopy := StandardMaterial3D.new()
+			canopy.cull_mode = BaseMaterial3D.CULL_DISABLED
+			canopy.albedo_color = Color("658442")
+			canopy.roughness = 0.9
+			for uniform in mat.shader.get_shader_uniform_list():
+				var key := String(uniform.name)
+				if "albedo" in key or "diffuse" in key or "leaf_texture" in key:
+					var value: Variant = mat.get_shader_parameter(key)
+					if value is Texture2D:
+						canopy.albedo_texture = value
+						canopy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+						canopy.alpha_scissor_threshold = 0.4
+					elif value is Color:
+						canopy.albedo_color = value
+			cache[mat] = canopy
+			return canopy
+	cache[mat] = mat
+	return mat
 
 static func verify_instances(vp: Viewport) -> void:
 	if not ClassDB.class_has_integer_constant("Viewport", "RENDER_INFO_RT_TLAS_INSTANCES"):
