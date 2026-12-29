@@ -13,7 +13,7 @@ func start():
 	if root.size.x > 640 or root.size.y > 360:
 		quit(3)
 		return
-	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale", "garage"]:
+	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale", "garage", "rail-cost"]:
 		var scene = load("res://main.tscn").instantiate()
 		root.add_child(scene)
 		current_scene = scene
@@ -22,6 +22,9 @@ func start():
 			await garage_test(scene)
 			return
 		scene.home.close_home()
+		if OS.get_environment("JH_LAB_MODE") == "rail-cost":
+			await rail_cost(scene)
+			return
 		scene._set_frame_overlay(true)
 		scene.set_motion_persistence(0)
 		root.msaa_3d = Viewport.MSAA_DISABLED
@@ -170,3 +173,36 @@ func garage_test(scene) -> void:
 
 func calls(v: Viewport) -> int:
 	return v.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+
+func rail_cost(scene) -> void:
+	scene.set_render_scale(0.5)
+	scene.set_quality_aa("off")
+	scene.set_shadow_quality("medium")
+	scene.set_motion_persistence(0)
+	var groups := {}
+	for parent in [scene.track_nodes.root, scene.scenery]:
+		for node in parent.find_children("*","MultiMeshInstance3D",true,false):
+			if not node.visible:
+				continue
+			var mm: MultiMesh = node.multimesh
+			var id := str(node.name).trim_prefix("MM_").trim_suffix("_LOD1")
+			var key := str(node.get_parent().name,"/",node.name)
+			if parent == scene.scenery:
+				key = str(scene.scenery.catalog.get(id,{}).get("category","?"),"/",node.name)
+			else:
+				key = key.split("/")[0]+"/"+str(node.name).rstrip("0123456789_")
+			var count := 0
+			for i in mm.mesh.get_surface_count():
+				var arr := mm.mesh.surface_get_arrays(i)
+				count += (arr[Mesh.ARRAY_INDEX].size() if arr[Mesh.ARRAY_INDEX] != null else arr[Mesh.ARRAY_VERTEX].size()) / 3
+			var row: Array = groups.get(key,[0,0,count,node.cast_shadow,node.visibility_range_begin,node.visibility_range_end])
+			row[0] += 1
+			row[1] += mm.instance_count
+			groups[key] = row
+	for key in groups:
+		print("COST ",key," ",groups[key])
+	for i in 14:
+		await RenderingServer.frame_post_draw
+	print("OCC ",root.use_occlusion_culling," proxies=",scene.find_children("*","OccluderInstance3D",true,false).size())
+	print("BENCH ",calls(root)," tris=", root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",root.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," camera=",root.get_camera_3d().global_transform)
+	quit()

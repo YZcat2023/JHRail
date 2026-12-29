@@ -748,6 +748,8 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 		var far := root.get_node_or_null(NodePath(String(node.name) + "_LOD1")) as MultiMeshInstance3D
 		if far != null:
 			_mask_batch(far, hidden, transforms, id, ci)
+	if root.has_node("MobileTreeCells"):
+		preload("res://src/core/mobile_rail_draw.gd").trees(root, load_distance)
 
 static func clear_indices(transforms: Array, manual_count: int, grid: Dictionary) -> PackedInt32Array:
 	var hidden := PackedInt32Array()
@@ -937,6 +939,9 @@ func set_load_distance(m: float) -> void:
 				else:
 					mmi.visibility_range_end = _far_lod_end()
 					mmi.visibility_range_end_margin = _lod_margin(60.0)
+		var cells := root.get_node_or_null("MobileTreeCells")
+		if cells != null:
+			preload("res://src/core/mobile_rail_draw.gd").tree_ranges(cells,load_distance)
 	update_streaming(_last_stream_s)
 
 func _build_litter_node(root: Node3D, xfs: Array, customs: Array) -> ShaderMaterial:

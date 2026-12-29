@@ -30,6 +30,7 @@ window/stretch/aspect="expand"
 window/handheld/orientation=4
 
 [rendering]
+occlusion_culling/use_occlusion_culling.jh_rail_cells=true
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true

@@ -273,6 +273,11 @@ func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	PropMeshFactory.register_snow_material(layer)
 
 func edit_patch(area: Rect2i) -> void:
+	if has_meta("mobile_proxy"):
+		var old = get_meta("mobile_proxy")
+		if is_instance_valid(old):
+			old.hide()
+		remove_meta("mobile_proxy")
 	if _arrays.is_empty() or area.size == Vector2i(TerrainField.COLS,TerrainField.ROWS):
 		rebuild(field)
 		return

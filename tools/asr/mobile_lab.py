@@ -7,19 +7,19 @@ tools = Path(__file__).resolve().parent
 root = tools.parents[1]
 lab = root / ".toolchain/asr/lab"
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage"], default="probe", nargs="?")
+parser.add_argument("mode", choices=["probe", "game", "control", "glow", "scale", "drive-scale", "garage", "rail-cost"], default="probe", nargs="?")
 parser.add_argument("--cores", type=int, choices=range(1, 9), default=2)
 parser.add_argument("--ram", type=int, choices=range(2048, 8193, 512), default=None)
 parser.add_argument("--seconds", type=int, default=0)
 args = parser.parse_args()
-args.ram = args.ram or (6144 if args.mode in ("game", "drive-scale", "garage") else 3072)
+args.ram = args.ram or (6144 if args.mode in ("game", "drive-scale", "garage", "rail-cost") else 3072)
 out = Path("D:/TempFiles") / datetime.now().strftime("%Y%m%d-%H%M%S-%f-MobileLab")
 out.mkdir(parents=True)
 print("Lab:", out, flush=True)
 pack = out / "lab.zip"
 with zipfile.ZipFile(pack, "w") as z:
-    if args.mode in ("game", "drive-scale", "garage"):
-        package = {"drive-scale": "android-asr.6", "garage": "android-asr.7"}.get(args.mode, "android-0.4.1")
+    if args.mode in ("game", "drive-scale", "garage", "rail-cost"):
+        package = {"drive-scale": "android-asr.6", "garage": "android-asr.7", "rail-cost": "android-asr.8"}.get(args.mode, "android-0.4.1")
         with zipfile.ZipFile(root / "build" / package / "JHRail.apk") as apk:
             for info in apk.infolist():
                 if info.filename.startswith("assets/") and not info.is_dir():

@@ -70,6 +70,10 @@ func mount(w) -> void:
 	w.add_child(slope)
 	w.track_nodes = {"root": data.rail.instantiate(), "materials": data.finish, "stats": data.stats}
 	w.add_child(w.track_nodes.root)
+	if w.mobile_render and OS.has_feature("jh_rail_cells"):
+		var draw := preload("res://src/core/mobile_rail_draw.gd").new()
+		w.track_nodes.root.add_child(draw)
+		draw.mount(w.track_nodes.root,ground)
 	w.tunnels = data.tunnels.instantiate()
 	w.add_child(w.tunnels)
 	w._ensure_city_system()
@@ -140,6 +144,9 @@ func bind_scenery(w) -> void:
 				_catalog_meshes[id] = true
 		gen.chunks.append(c)
 	gen._pending_catalog_rebuild = false
+	if w.mobile_render and OS.has_feature("jh_rail_cells"):
+		for chunk in gen.chunks:
+			preload("res://src/core/mobile_rail_draw.gd").trees(chunk.root,w.object_load_distance)
 	gen.set_load_distance(w.object_load_distance)
 	gen.update_streaming(w.train_sim.s)
 	for id in data.weather.lights:
