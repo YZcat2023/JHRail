@@ -22,8 +22,8 @@ var name_edit: LineEdit
 var id_edit: LineEdit
 var version_edit: LineEdit
 var author_edit: LineEdit
-var category_option: OptionButton
-var scenery_option: OptionButton
+var category_option: JHRailEditorKit.Choice
+var scenery_option: JHRailEditorKit.Choice
 var tags_edit: LineEdit
 var desc_edit: TextEdit
 var scale_edit: LineEdit
@@ -138,7 +138,7 @@ func _build_ui() -> void:
 	col_c.add_theme_constant_override("separation", 3)
 	row2.add_child(col_c)
 	col_c.add_child(_caption("插件库分类"))
-	category_option = OptionButton.new()
+	category_option = JHRailEditorKit.Choice.new()
 	category_option.custom_minimum_size = Vector2(0, 32)
 	for c in CATEGORIES:
 		category_option.add_item(c)
@@ -148,7 +148,7 @@ func _build_ui() -> void:
 	col_d.add_theme_constant_override("separation", 3)
 	row2.add_child(col_d)
 	col_d.add_child(_caption("景物类别（决定布点方式）"))
-	scenery_option = OptionButton.new()
+	scenery_option = JHRailEditorKit.Choice.new()
 	scenery_option.custom_minimum_size = Vector2(0, 32)
 	scenery_option.add_item("建筑 building")
 	scenery_option.add_item("树木 tree")

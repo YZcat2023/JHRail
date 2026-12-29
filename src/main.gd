@@ -2892,6 +2892,8 @@ func _sync_vegetation_paint_mode() -> void:
 		_flush_vegetation_keep_clear(true)
 
 func _route_view_contains(pos: Vector2) -> bool:
+	if get_tree().has_group("choice_overlay"):
+		return false
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
 	if route_editor.tree_picker != null and route_editor.tree_picker.get_global_rect().has_point(pos):

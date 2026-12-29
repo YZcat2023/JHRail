@@ -477,22 +477,11 @@ func _rebuild_panel() -> void:
 		"environment": _build_environment_panel(panel_content)
 	panel_scroll.set_deferred("scroll_vertical", 0)
 
-func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Callable, width: float = 168.0) -> OptionButton:
-	var ob := OptionButton.new()
+func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Callable, width: float = 168.0) -> JHRailEditorKit.Choice:
+	var ob := JHRailEditorKit.Choice.new()
 	ob.custom_minimum_size = Vector2(width, 32)
-	ob.focus_mode = Control.FOCUS_NONE
 	ob.add_theme_font_override("font", fonts.ui)
 	ob.add_theme_font_size_override("font_size", 13)
-	ob.add_theme_color_override("font_color", JHRailEditorKit.COL_TEXT)
-	ob.add_theme_color_override("font_hover_color", Color.WHITE)
-	ob.add_theme_stylebox_override("normal", JHRailEditorKit.flat_style(Color(1,1,1,0.065), Color(1,1,1,0.20), 10, 10.0, 5.0))
-	ob.add_theme_stylebox_override("hover", JHRailEditorKit.flat_style(Color(1,1,1,0.10), Color(0.80,0.91,1.0,0.52), 10, 10.0, 5.0))
-	ob.add_theme_stylebox_override("pressed", JHRailEditorKit.flat_style(Color(1,1,1,0.12), Color(0.80,0.91,1.0,0.72), 10, 10.0, 5.0))
-	var pop := ob.get_popup()
-	pop.add_theme_font_override("font", fonts.ui)
-	pop.add_theme_font_size_override("font_size", 13)
-	pop.add_theme_color_override("font_color", JHRailEditorKit.COL_TEXT)
-	pop.add_theme_stylebox_override("panel", JHRailEditorKit.flat_style(Color(0.035,0.05,0.078,0.97), Color(1,1,1,0.22), 12, 8.0, 8.0))
 	var sel_idx := 0
 	for i in options.size():
 		var o: Dictionary = options[i]
@@ -505,27 +494,9 @@ func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Calla
 	ob.item_selected.connect(func(idx: int): cb.call(String(ob.get_item_metadata(idx))))
 	if parent != null:
 		parent.add_child(ob)
-	if active_tab == "vegetation":
-		ob.fit_to_longest_item = false
-		ob.clip_text = true
-		ob.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ob.custom_minimum_size = Vector2(108, 36)
-		ob.add_theme_constant_override("arrow_margin", 10)
-		pop.transparent_bg = true
-		pop.transparent = true
-		pop.add_theme_stylebox_override("panel", JHRailEditorKit.flat_style(Color(0.115,0.13,0.15,0.98), Color(0.78,0.88,1,0.28), 10, 6, 6))
-		pop.add_theme_stylebox_override("hover", JHRailEditorKit.flat_style(Color(0.65,0.82,1,0.18), Color.TRANSPARENT, 7, 6, 4))
-		pop.add_theme_constant_override("v_separation", 14)
-		pop.add_theme_constant_override("h_separation", 9)
-		if options.size() <= 1:
-			ob.disabled = true
-			ob.add_theme_color_override("font_disabled_color", JHRailEditorKit.COL_MUTED)
-			ob.add_theme_stylebox_override("disabled", JHRailEditorKit.flat_style(Color(1,1,1,0.04), Color(1,1,1,0.12), 10, 12, 6))
-			ob.add_theme_icon_override("arrow", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8)))
-			if options.size() == 1 and ob.get_item_text(0) == "按单种":
-				ob.set_item_text(0, "暂无树组 · 按单种种植")
-				ob.tooltip_text = "可在下方「组编辑」中新建树组"
+	if options.size() == 1 and ob.text == "按单种":
+		ob.text = "暂无树组 · 按单种种植"
+		ob.tooltip_text = "可在组编辑中新建树组"
 	return ob
 
 func _make_pill(parent: Node, text_value: String, active: bool, cb: Callable) -> JHRailEditorKit.PillButton:

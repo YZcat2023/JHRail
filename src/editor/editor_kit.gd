@@ -510,3 +510,122 @@ class EditorTab extends Button:
 			accent_bar.visible = false
 			label.modulate = Color(1, 1, 1, 0.80)
 			icon_rect.modulate = Color(1, 1, 1, 0.78)
+
+class Choice extends Button:
+	signal item_selected(index: int)
+	var labels: Array[String] = []
+	var metadata := []
+	var overlay: CanvasLayer
+	var selected := -1:
+		set(value):
+			selected = value
+			text = labels[value] if value >= 0 and value < labels.size() else ""
+			tooltip_text = text
+
+	func _init() -> void:
+		clip_text = true
+		text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		alignment = HORIZONTAL_ALIGNMENT_LEFT
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for state in ["normal","hover","pressed","disabled","focus"]:
+			var hot: bool = state in ["hover","focus","pressed"]
+			var box := JHRailEditorKit.flat_style(Color(0.24,0.29,0.33,0.87) if hot else Color(0.15,0.18,0.2,0.8), Color(0.72,0.86,0.95,0.52 if hot else 0.18), 10,10,5)
+			box.content_margin_right = 30
+			add_theme_stylebox_override(state,box)
+		add_theme_color_override("font_color",Color("#edf3fa"))
+		add_theme_color_override("font_disabled_color",Color("#c1ccd4"))
+		pressed.connect(_open)
+		visibility_changed.connect(_close)
+		tree_exiting.connect(_close)
+
+	func add_item(label: String, _id := -1) -> void:
+		labels.append(label)
+		metadata.append(null)
+		if selected < 0:
+			selected = 0
+		disabled = labels.size() < 2
+
+	func set_item_metadata(i: int, value: Variant) -> void:
+		metadata[i] = value
+
+	func get_item_metadata(i: int) -> Variant:
+		return metadata[i]
+
+	func select(i: int) -> void:
+		selected = i
+
+	func _draw() -> void:
+		if not disabled:
+			var c := Vector2(size.x-16,size.y/2)
+			var h := -2.0 if is_instance_valid(overlay) else 2.0
+			draw_polyline(PackedVector2Array([c+Vector2(-4,-h),c+Vector2(0,h),c+Vector2(4,-h)]),Color("#c3d4e0"),1.7,true)
+
+	func _close() -> void:
+		if is_instance_valid(overlay):
+			overlay.hide()
+			overlay.queue_free()
+			overlay = null
+			queue_redraw()
+
+	func _input(event: InputEvent) -> void:
+		if is_instance_valid(overlay) and event.is_action_pressed("ui_cancel"):
+			_close()
+			get_viewport().set_input_as_handled()
+
+	func _choose(i: int) -> void:
+		selected = i
+		_close()
+		item_selected.emit(i)
+
+	func _open() -> void:
+		if disabled or is_instance_valid(overlay):
+			return
+		overlay = CanvasLayer.new()
+		overlay.layer = 120
+		overlay.add_to_group("choice_overlay")
+		add_child(overlay)
+		queue_redraw()
+		var shade := Button.new()
+		shade.flat = true
+		shade.focus_mode = Control.FOCUS_NONE
+		shade.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+		shade.pressed.connect(_close)
+		overlay.add_child(shade)
+		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var panel := PanelContainer.new()
+		var box := JHRailEditorKit.flat_style(Color("#20272efc"),Color(0.8,0.9,1,0.24),12,6,6)
+		box.shadow_color = Color(0,0,0,0.32)
+		box.shadow_size = 7
+		panel.add_theme_stylebox_override("panel",box)
+		overlay.add_child(panel)
+		var rect := get_global_rect()
+		var screen := get_viewport_rect().size
+		var below := screen.y-rect.end.y-12
+		var above := rect.position.y-12
+		var height := minf(296,minf(14+labels.size()*38,maxf(below,above)))
+		var width := minf(maxf(rect.size.x,205),screen.x-16)
+		panel.position = Vector2(clampf(rect.position.x,8,screen.x-width-8),rect.end.y+5 if below >= height else rect.position.y-height-5)
+		panel.size = Vector2(width,height)
+		var scroll := ScrollContainer.new()
+		JHRailEditorKit.style_scroll(scroll)
+		panel.add_child(scroll)
+		var rows := JHRailEditorKit.make_vbox(scroll,2)
+		for i in labels.size():
+			var row := Button.new()
+			row.text = labels[i]
+			row.tooltip_text = labels[i]
+			row.clip_text = true
+			row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			row.custom_minimum_size.y = 36
+			row.add_theme_font_override("font",get_theme_font("font"))
+			row.add_theme_font_size_override("font_size",get_theme_font_size("font_size"))
+			row.add_theme_color_override("font_color",Color("#eef6ff"))
+			row.add_theme_stylebox_override("normal",JHRailEditorKit.flat_style(Color("#485e70") if i==selected else Color.TRANSPARENT,Color.TRANSPARENT,8,10,4))
+			for state in ["hover","pressed","focus"]:
+				row.add_theme_stylebox_override(state,JHRailEditorKit.flat_style(Color("#435564"),Color("#93b2c9"),8,10,4))
+			row.pressed.connect(_choose.bind(i))
+			rows.add_child(row)
+			if i == selected:
+				row.grab_focus.call_deferred()
+				scroll.ensure_control_visible.call_deferred(row)
