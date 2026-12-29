@@ -93,7 +93,16 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 		visible = false
 		return
 
-	var cam_moving := travel.length() / dt >= MIN_LINEAR_SPEED or turn / dt >= MIN_ANGULAR_SPEED
+	# Cancel orbit displacement as well as view rotation; retain train travel.
+	if turn / dt >= MIN_ANGULAR_SPEED:
+		_last_pose.origin = pose.origin
+		if has_train and lock_train:
+			_last_pose.origin -= train_tf.origin - _last_train.origin
+		_held_pose = _last_pose
+		travel = pose.origin - _last_pose.origin
+	_last_pose.basis = pose.basis
+	_held_pose.basis = pose.basis
+	var cam_moving := travel.length() / dt >= MIN_LINEAR_SPEED
 	var train_rel_moving := false
 	if has_train:
 		var rel_now := pose.affine_inverse() * train_tf.origin

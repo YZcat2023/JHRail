@@ -201,6 +201,33 @@ func _run() -> void:
 	img = root.get_texture().get_image()
 	_check("环绕/追车时旋转相机不模糊车体", _nonbinary(img, 180, 280, 345) == 0,
 			"soft=%d" % _nonbinary(img, 180, 280, 345))
+	await _prepare(3.0, 22)
+	await _frame()
+	cam.rotate_y(0.04)
+	await _frame()
+	_check("原地转动视角不产生拖影", not trail.visible)
+	cam.rotation = Vector3.ZERO
+	# The white bar at x=2 projects at x=320. Probe both directions with
+	# the same current pose; the old pose is on opposite sides of the bar.
+	for direction in [-1.0, 1.0]:
+		await _prepare(2.0, 22)
+		var current := Transform3D(Basis.IDENTITY, Vector3(2, 0, -10))
+		var old := current
+		old.origin.x -= float(direction) * 0.3
+		var half := Vector3(0.32, 2, 0.2)
+		trail.advance(cam, DT, old, -half, half)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		trail.advance(cam, DT, current, -half, half)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		img = root.get_texture().get_image()
+		var left := 0.0
+		var right := 0.0
+		for y in range(160,200):
+			left += img.get_pixel(315,y).r
+			right += img.get_pixel(324,y).r
+		_check("车体向旧位置采样 %s" % direction, (right-left)*direction > 0.0, "left=%f right=%f" % [left,right])
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

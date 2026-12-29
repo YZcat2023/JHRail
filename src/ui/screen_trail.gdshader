@@ -49,9 +49,10 @@ vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 				return vec2(0.0);
 			}
 			// 自由视角：车体像素按车体上一帧位姿 + 上一帧相机重投影；相机不动车在跑时由车体自身运动产生拖影。
+			mask = -mask; // Body samples follow its previous pose; scenery keeps camera flow.
 			old_world = (prev_train * vec4(local, 1.0)).xyz;
 		}
-		if (mask <= 0.0001) {
+		if (abs(mask) <= 0.0001) {
 			return vec2(0.0);
 		}
 	}
@@ -84,7 +85,7 @@ void fragment() {
 			float probe_px = k == 0 ? 6.0 : (k == 1 ? 22.0 : 60.0);
 			vec2 cand = pixel_flow(SCREEN_UV + dir * probe_px * pixel_size, inv_proj, inv_view);
 			float cand_len = length(cand / pixel_size);
-			if (cand_len > best_len) {
+			if (cand_len > best_len && dot(cand, best) > 0.0) {
 				best = cand;
 				best_len = cand_len;
 			}
