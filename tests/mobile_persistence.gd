@@ -207,27 +207,29 @@ func _run() -> void:
 	await _frame()
 	_check("原地转动视角不产生拖影", not trail.visible)
 	cam.rotation = Vector3.ZERO
-	# The white bar at x=2 projects at x=320. Probe both directions with
-	# the same current pose; the old pose is on opposite sides of the bar.
+	# Two white bars at the same depth. Camera moves half as far as the train.
+	var train_bar := _box(Vector3(4,0,-10), Vector3(1.2,2,0.1),Color.WHITE)
+	_box(Vector3(0,0,-10), Vector3(1.2,2,0.1),Color.WHITE)
 	for direction in [-1.0, 1.0]:
-		await _prepare(2.0, 22)
-		var current := Transform3D(Basis.IDENTITY, Vector3(2, 0, -10))
-		var old := current
-		old.origin.x -= float(direction) * 0.3
-		var half := Vector3(0.32, 2, 0.2)
-		trail.advance(cam, DT, old, -half, half)
+		var dx := float(direction) * 0.3
+		await _prepare(2.0 - dx, 22)
+		var half := Vector3(0.65, 1.1, 0.2)
+		train_bar.position.x = 4.0 - 2.0 * dx
+		trail.advance(cam, DT, train_bar.global_transform, -half, half)
 		await process_frame
 		await RenderingServer.frame_post_draw
-		trail.advance(cam, DT, current, -half, half)
+		cam.position.x = 2.0
+		train_bar.position.x = 4.0
+		trail.advance(cam, DT, train_bar.global_transform, -half, half)
 		await process_frame
 		await RenderingServer.frame_post_draw
 		img = root.get_texture().get_image()
-		var left := 0.0
-		var right := 0.0
-		for y in range(160,200):
-			left += img.get_pixel(315,y).r
-			right += img.get_pixel(324,y).r
-		_check("车体向旧位置采样 %s" % direction, (right-left)*direction > 0.0, "left=%f right=%f" % [left,right])
+		for cx in [268,372]:
+			var skew := 0.0
+			for y in range(165,195):
+				skew += img.get_pixel(cx-12,y).r - img.get_pixel(cx+12,y).r
+			var expected := dx if cx == 372 else -dx
+			_check("同帧车体与景物反向 dx=%s x=%s" % [dx,cx], skew*expected > 0.1, "left-right=%f" % skew)
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

@@ -49,10 +49,9 @@ vec2 pixel_flow(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 				return vec2(0.0);
 			}
 			// 自由视角：车体像素按车体上一帧位姿 + 上一帧相机重投影；相机不动车在跑时由车体自身运动产生拖影。
-			mask = -mask; // Body samples follow its previous pose; scenery keeps camera flow.
 			old_world = (prev_train * vec4(local, 1.0)).xyz;
 		}
-		if (abs(mask) <= 0.0001) {
+		if (mask <= 0.0001) {
 			return vec2(0.0);
 		}
 	}
