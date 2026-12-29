@@ -1367,7 +1367,7 @@ func _apply_upscaling() -> void:
 		# The dedicated Android template routes the temporal slot to Arm ASR.
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if asr_effective() else Viewport.SCALING_3D_MODE_BILINEAR
 		if screen_trail != null:
-			screen_trail.set_trail(0 if asr_effective() else motion_persistence)
+			screen_trail.set_trail(motion_persistence)
 		if asr_effective():
 			_apply_aa_mode("off")
 			vp.scaling_3d_scale = render_scale
@@ -1457,7 +1457,7 @@ func set_post_effect(key: String, enabled: bool) -> void:
 
 func supports_persistence() -> bool:
 	# 手机端没有可写颜色附件，用场景深度重投影的全屏近似；桌面端走真正的快门合成器。
-	return supports_motion_blur() or (mobile_render and not asr_effective() and RenderingServer.get_rendering_device() != null)
+	return supports_motion_blur() or (mobile_render and RenderingServer.get_rendering_device() != null)
 
 func supports_motion_blur() -> bool:
 	return not mobile_render and RenderingServer.get_current_rendering_method() == "forward_plus" \
@@ -1828,7 +1828,7 @@ func _process(delta: float) -> void:
 	if screen_trail == null and mobile_render and RenderingServer.get_rendering_device() != null:
 		screen_trail = ScreenTrail.new()
 		add_child(screen_trail)
-		screen_trail.set_trail(0 if asr_effective() else motion_persistence)
+		screen_trail.set_trail(motion_persistence)
 	if screen_trail != null:
 		# 模糊范围挂在列车模型的真实世界包围盒上：车体局部 X 半宽、Y 高度、Z 从车头到车尾。
 		var trail_tf := Transform3D.IDENTITY

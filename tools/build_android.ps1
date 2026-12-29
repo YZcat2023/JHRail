@@ -77,7 +77,7 @@ if ($tplDir -eq $tplCandidates[1]) {
 $presetFile = Join-Path $root 'export_presets.cfg'
 if (-not (Test-Path -LiteralPath $presetFile)) { throw "缺少 export_presets.cfg" }
 
-$outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr.8" } else { Join-Path $root "build\android-0.4.1" }
+$outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr.9" } else { Join-Path $root "build\android-0.4.1" }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $log = Join-Path $outDir 'export.log'
 $importLog = Join-Path $outDir 'import.log'
@@ -182,7 +182,7 @@ if ($DeliverToDesktop) {
     $DeliverDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ('JHRail-Android-' + (Get-Date).ToString('MMdd'))
   }
   New-Item -ItemType Directory -Force -Path $DeliverDir | Out-Null
-  $dest = Join-Path $DeliverDir $(if ($Preset -eq "Android ASR") { "JHRail-android-0.4.1-asr.8.apk" } else { "JHRail-android-0.4.1.apk" })
+  $dest = Join-Path $DeliverDir $(if ($Preset -eq "Android ASR") { "JHRail-android-0.4.1-asr.9.apk" } else { "JHRail-android-0.4.1.apk" })
   Copy-Item -LiteralPath $outApk -Destination $dest -Force
   $destHash = Get-Sha256Hex $dest
   if ($destHash -ne $hash) { throw "Desktop 副本 SHA256 与导出 APK 不一致" }

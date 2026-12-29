@@ -1665,7 +1665,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		fp.add_child(b)
 	var asr_on := false
 	if OS.has_feature("android") and main_ref != null and main_ref.has_method("set_frame_stats"):
-		var mobile_tools := _quality_section(v, "移动端", "帧率统计每秒刷新。ASR 在低于 100% 时生效，暂停抗锯齿和视觉暂留。")
+		var mobile_tools := _quality_section(v, "移动端", "帧率统计每秒刷新。ASR 在低于 100% 时生效，接管抗锯齿，视觉暂留可独立调节。")
 		var stats_on := bool(_quality_main_val("frame_stats", false))
 		var stats := _quality_btn("帧率统计 · 开" if stats_on else "帧率统计 · 关", stats_on, 150.0, func():
 			main_ref.set_frame_stats(not stats_on)
