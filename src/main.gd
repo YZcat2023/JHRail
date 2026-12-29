@@ -184,13 +184,12 @@ func _ready() -> void:
 	get_tree().root.gui_embed_subwindows = false
 	var profile := preload("res://src/core/render_profile.gd")
 	var lighting := String(args.get("lighting", "standard"))
-	if not mobile_render and not args.has("lighting"):
-		dlss_available = profile.supported("rtx", false)
+	if not mobile_render and Engine.has_singleton("LatencyUpscaling") and RenderingServer.get_current_rendering_method() == "forward_plus":
+		var addon := Engine.get_singleton("LatencyUpscaling")
+		dlss_available = bool(addon.call("is_dlss_supported"))
 		dlss_requested = dlss_available and bool(_prefs.get("dlss", true))
-		if dlss_requested:
-			lighting = "rtx"
-	dlss_active = lighting == "rtx"
-	dlss_requested = dlss_active
+		addon.set("dlss_enabled", dlss_requested)
+	dlss_active = dlss_requested
 	fsr_available = not mobile_render and not dlss_active and RenderingServer.get_current_rendering_method() == "forward_plus"
 	fsr_active = fsr_available and bool(_prefs.get("fsr", false))
 	if not profile.supported(lighting):
@@ -1259,6 +1258,13 @@ func _save_quality_prefs() -> void:
 		"grass_preset": grass_preset, "farmland_quality": farmland_quality,
 		"object_load_distance": object_load_distance,
 	})
+
+func set_hybrid_rt(value: bool) -> void:
+	var effect := get_viewport().get_meta("jh_hybrid", null) as CompositorEffect
+	if effect == null:
+		return
+	effect.enabled = value
+	JHRailPrefs.save_patch({"rtx": value})
 
 func set_fsr(enabled: bool) -> void:
 	if not fsr_available or enabled == fsr_active:

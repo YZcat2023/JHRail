@@ -1676,6 +1676,15 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var row := _make_flow(8.0, 6.0)
 		v.add_child(row)
 		row.add_child(toggle)
+		var rt := get_viewport().get_meta("jh_hybrid", null) as CompositorEffect
+		var rt_on := rt != null and rt.enabled
+		var rtx := _quality_btn("RTX", rt_on, 92.0, func():
+			main_ref.set_hybrid_rt(not rt_on)
+			_quality_after_change("RTX 已关闭" if rt_on else "RTX 已开启")
+		)
+		rtx.name = "QualityRTX"
+		rtx.disabled = rt == null
+		row.add_child(rtx)
 		var fsr := _quality_btn("FSR 2", fsr_on, 92.0, func():
 			main_ref.set_fsr(not fsr_on)
 			_quality_after_change("FSR 2 已关闭" if fsr_on else "FSR 2 已开启")
