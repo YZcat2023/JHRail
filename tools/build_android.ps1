@@ -165,7 +165,7 @@ if ($DeliverToDesktop) {
     $DeliverDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ('JHRail-Android-' + (Get-Date).ToString('MMdd'))
   }
   New-Item -ItemType Directory -Force -Path $DeliverDir | Out-Null
-  $dest = Join-Path $DeliverDir 'JHRail-android-0.3.0.apk'
+  $dest = Join-Path $DeliverDir 'JHRail-android-0.4.0.apk'
   Copy-Item -LiteralPath $outApk -Destination $dest -Force
   $destHash = Get-Sha256Hex $dest
   if ($destHash -ne $hash) { throw "Desktop 副本 SHA256 与导出 APK 不一致" }

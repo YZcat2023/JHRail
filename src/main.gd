@@ -1744,6 +1744,7 @@ func _process(delta: float) -> void:
 		var trail_lock := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.CAB \
 				or cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.INTERIOR
 		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max, trail_lock)
+		screen_trail.protect_follow(cam_rig.cam, train_node if cam_rig.mode == CameraRig.Mode.CHASE else null)
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:
