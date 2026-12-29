@@ -13,7 +13,7 @@ func start():
 	if root.size.x > 640 or root.size.y > 360:
 		quit(3)
 		return
-	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale", "garage", "rail-cost"]:
+	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale", "garage", "strip", "rail-cost"]:
 		var scene = load("res://main.tscn").instantiate()
 		root.add_child(scene)
 		current_scene = scene
@@ -22,6 +22,9 @@ func start():
 			await garage_test(scene)
 			return
 		scene.home.close_home()
+		if OS.get_environment("JH_LAB_MODE") == "strip":
+			await strip_test(scene)
+			return
 		if OS.get_environment("JH_LAB_MODE") == "rail-cost":
 			await rail_cost(scene)
 			return
@@ -276,6 +279,9 @@ func follow_test(cam: Camera3D, mat: Material) -> void:
 	var read := VelocityRead.new()
 	cam.compositor = Compositor.new()
 	cam.compositor.compositor_effects = [read]
+	var trail = load("res://src/ui/screen_trail.gd").new()
+	root.add_child(trail)
+	trail.use_asr_velocity(cam,true)
 	root.scaling_3d_scale = 0.5
 	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
 	var car := MeshInstance3D.new()
@@ -293,10 +299,15 @@ func follow_test(cam: Camera3D, mat: Material) -> void:
 				car.position.x += 0.05
 			if phase == "follow":
 				cam.position.x += 0.05
+			trail.advance(cam,1.0/30.0,car.global_transform,-Vector3.ONE,Vector3.ONE,phase=="follow")
 			await RenderingServer.frame_post_draw
 			if frame < 6:
 				continue
 			var rd := RenderingServer.get_rendering_device()
+			if trail._tap.target.texture_rd_rid != read.tex or trail.visible != (phase != "static"):
+				print("FAILED tap ",phase," ",trail.visible)
+				quit(11)
+				return
 			var buf := rd.texture_get_data(read.tex,0)
 			if buf.size() != 320*180*4:
 				print("missing velocity ",buf.size())
@@ -304,4 +315,71 @@ func follow_test(cam: Camera3D, mat: Material) -> void:
 				return
 			var x := int(cam.unproject_position(car.position).x*0.5)
 			print("VECTOR ",phase," ",x," car=",buf.decode_half((90*320+x)*4)*320," y=",buf.decode_half((90*320+x)*4+2)*180," wall=",buf.decode_half((90*320+50)*4)*320)
+	trail.use_asr_velocity(cam,false)
+	quit()
+
+func strip_test(scene):
+	scene.set_render_scale(0.5)
+	scene.set_quality_aa("off")
+	scene.set_shadow_quality("medium")
+	scene.set_motion_persistence(0)
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	Engine.max_fps = 0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
+	for i in 50:
+		await RenderingServer.frame_post_draw
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	var cam := root.get_camera_3d()
+	var pose := cam.global_transform
+	var ground = scene.terrain.mesh_instance
+	var cells = ground.get_node_or_null("GroundCells")
+	if cells != null:
+		var actual := 0
+		for tile in cells.get_children():
+			actual += tile.mesh.surface_get_array_index_len(0)
+		print("TILES ",cells.get_child_count()," indices=",actual," original=",ground.mesh.surface_get_array_index_len(0))
+		if actual != ground.mesh.surface_get_array_index_len(0):
+			quit(10)
+			return
+	var groups := {"rail":[],"train":[],"plants":[],"terrain":[],"other":[]}
+	var lights := []
+	for l in scene.find_children("*","Light3D",true,false):
+		if l.shadow_enabled: lights.append(l)
+	for n in scene.find_children("*","GeometryInstance3D",true,false):
+		if not n.is_visible_in_tree(): continue
+		var path := str(n.get_path()).to_lower()
+		var key := "other"
+		if n == ground or ground.is_ancestor_of(n): key = "terrain"
+		elif scene.train_node.is_ancestor_of(n): key = "train"
+		elif scene.track_nodes.root.is_ancestor_of(n): key = "rail"
+		elif "tree" in path or "cosmo" in path or "grass" in path or "flora" in path or "bush" in path: key = "plants"
+		elif "terrain" in path: key = "terrain"
+		groups[key].append(n)
+	for key in groups: print("GROUP ",key," ",groups[key].size())
+	for temporal in [false,true]:
+		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if temporal else Viewport.SCALING_3D_MODE_BILINEAR
+		root.scaling_3d_scale = 0.5
+		for i in 100:
+			await RenderingServer.frame_post_draw
+		for label in ["full","rail","train","plants","terrain","other","shadow","empty","repeat"]:
+			var hidden := []
+			for key in groups:
+				if key == label or label == "empty": hidden.append_array(groups[key])
+			for n in hidden: n.hide()
+			for l in lights: l.shadow_enabled = label != "shadow"
+			var gpu := []
+			var times := []
+			var last := Time.get_ticks_usec()
+			for i in 64:
+				await RenderingServer.frame_post_draw
+				var now := Time.get_ticks_usec()
+				if i >= 24:
+					times.append((now-last)/1000.0)
+					gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
+				last = now
+			gpu.sort()
+			times.sort()
+			print("STRIP ",temporal," ",label," ms=",times[20]," gpu=",snappedf(gpu[20],0.01)," calls=",calls(root)," prim=",root.get_render_info(0,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",root.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," fixed=",cam.global_transform==pose)
+			for n in hidden: n.show()
 	quit()

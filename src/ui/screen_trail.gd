@@ -76,7 +76,7 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	var turn := _basis_angle(_last_pose.basis, pose.basis)
 	var cut := not _have_pose or cam.get_instance_id() != _last_camera \
 			or _last_tex_size != tex_f or _canvas_size != canvas_size \
-			or dt <= 0.0 or dt > 0.1 or absf(cam.fov - _last_fov) > 5.0 \
+			or dt <= 0.0 or dt > (0.25 if _tap != null else 0.1) or absf(cam.fov - _last_fov) > 5.0 \
 			or has_train != _last_had_train \
 			or travel.length() > maxf(3.0, dt * 150.0) or turn > deg_to_rad(50.0)
 	if cut:
@@ -135,6 +135,8 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	_have_pose = true
 	_last_train = train_tf
 	_last_had_train = has_train
+	if _tap != null:
+		active = moving and _tap.target.texture_rd_rid.is_valid()
 	visible = active
 	if not active:
 		_held_pose = pose
@@ -144,13 +146,16 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	# 拖影长度按 60fps 归一，帧率越高不会越短；档位越高拖得越长。
 	var fps_scale := clampf((1.0 / 60.0) / dt, 0.5, 2.0)
 	var gain := (GAIN_STRONG if trail_ms >= 22 else GAIN_SOFT) * fps_scale
-	material.set_shader_parameter(&"prev_view", prev_pose.affine_inverse())
-	material.set_shader_parameter(&"prev_focal", 1.0 / tan(deg_to_rad(prev_fov * 0.5)))
-	material.set_shader_parameter(&"prev_aspect", tex_f.x / tex_f.y)
 	material.set_shader_parameter(&"motion_gain", gain)
 	material.set_shader_parameter(&"max_shift_px", maxf(3.0, tex_f.y * MAX_SHIFT_FRAC))
 	material.set_shader_parameter(&"min_shift_px", MIN_SHIFT_PX)
 	material.set_shader_parameter(&"pixel_size", Vector2.ONE / tex_f)
+	if _tap != null:
+		quad.global_transform = pose
+		return
+	material.set_shader_parameter(&"prev_view", prev_pose.affine_inverse())
+	material.set_shader_parameter(&"prev_focal", 1.0 / tan(deg_to_rad(prev_fov * 0.5)))
+	material.set_shader_parameter(&"prev_aspect", tex_f.x / tex_f.y)
 	material.set_shader_parameter(&"use_train", 1.0 if has_train else 0.0)
 	if has_train:
 		material.set_shader_parameter(&"train_inv", train_tf.affine_inverse())
@@ -172,49 +177,50 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 		if has_train:
 			_held_train = _held_train.interpolate_with(train_tf, 1.0 - decay)
 
-# Project all eight corners independently per vehicle so curves do not
-# leave the rear coaches outside the head vehicle's straight bounding box.
-func protect_follow(cam: Camera3D, train: Node) -> void:
-	material.set_shader_parameter("protected_count", 0)
-	if not visible or train == null or cam == null:
-		return
-	var size := cam.get_viewport().get_visible_rect().size
-	var rects := PackedVector4Array()
-	rects.resize(64)
-	var count := 0
-	for i in train.vehicle_count():
-		var tf: Transform3D = train.vehicle_world_transform(i)
-		var box: AABB = train.vehicle_pick_bounds(i)
-		var half_length: float = train.vehicle_length(i) * 0.5 + 0.35
-		box = box.merge(AABB(Vector3(-2.2, -0.3, -half_length), Vector3(4.4, 8.5 if i == 0 else 5.8, half_length * 2.0)))
-		var lo := Vector2.INF
-		var hi := -Vector2.INF
-		var behind := 0
-		for j in 8:
-			var point := tf * box.get_endpoint(j)
-			if cam.is_position_behind(point):
-				behind += 1
-				continue
-			var uv := cam.unproject_position(point) / size
-			lo = lo.min(uv)
-			hi = hi.max(uv)
-		if behind == 8:
-			continue
-		if behind > 0:
-			lo = Vector2.ZERO
-			hi = Vector2.ONE
-		lo -= Vector2(3, 3) / size
-		hi += Vector2(3, 3) / size
-		if hi.x < 0 or hi.y < 0 or lo.x > 1 or lo.y > 1:
-			continue
-		if count == rects.size():
-			visible = false
-			return
-		rects[count] = Vector4(lo.x, lo.y, hi.x, hi.y)
-		count += 1
-	if count > 0:
-		material.set_shader_parameter("protected_rects", rects)
-		material.set_shader_parameter("protected_count", count)
+# Borrow the stable viewport texture, not a copy of previous-frame pixels.
+# Mobile writes this RID before opaque shading. Rebind only on buffer changes.
+class VelocityTap extends CompositorEffect:
+	var target := Texture2DRD.new()
+	func _init() -> void:
+		effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+	func _render_callback(_stage, data) -> void:
+		var rid: RID = data.get_render_scene_buffers().get_velocity_texture()
+		if rid.is_valid() and target.texture_rd_rid != rid:
+			target.texture_rd_rid = rid
+
+var _tap: VelocityTap
+var _camera: Camera3D
+var _original: Compositor
+var _attached: Compositor
+
+func use_asr_velocity(cam: Camera3D, enabled: bool) -> void:
+	if _tap != null and (not enabled or cam != _camera):
+		if is_instance_valid(_camera) and _camera.compositor == _attached:
+			_camera.compositor = _original
+		_camera = null
+		_attached = null
+		_original = null
+		_tap = null
+		material.set_shader_parameter("asr_velocity", null)
+		material.shader = SHADER
+		_have_pose = false
+	if enabled and cam != null and _tap == null:
+		_camera = cam
+		_original = cam.compositor
+		_attached = Compositor.new()
+		var effects: Array[CompositorEffect] = []
+		if _original != null:
+			effects.append_array(_original.compositor_effects)
+		_tap = VelocityTap.new()
+		effects.append(_tap)
+		_attached.compositor_effects = effects
+		cam.compositor = _attached
+		material.shader = preload("res://src/ui/screen_trail_asr.gdshader")
+		material.set_shader_parameter("asr_velocity", _tap.target)
+		_have_pose = false
+
+func _exit_tree() -> void:
+	use_asr_velocity(null,false)
 
 func _decay_tau() -> float:
 	return 0.035 + float(trail_ms) * 0.007

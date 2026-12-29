@@ -1843,10 +1843,9 @@ func _process(delta: float) -> void:
 		# 环绕/追车/车内锁定车体不参与暂留（旋转模型时车体保持锐利）；自由视角与路边视角照常按相对运动模糊车体。
 		var trail_lock := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.CAB \
 				or cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.INTERIOR
+		screen_trail.use_asr_velocity(cam_rig.cam, asr_effective() and motion_persistence > 0)
 		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max, trail_lock)
-		# Exterior followers only: an interior camera can be inside the projected box.
-		var exterior_follow := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.ORBIT
-		screen_trail.protect_follow(cam_rig.cam, train_node if exterior_follow else null)
+
 	if grass != null:
 		grass.update_motion_lod(weather.motion_speed_kmh(), dt)
 	if birds != null and is_instance_valid(birds) and cam_rig != null and cam_rig.cam != null:

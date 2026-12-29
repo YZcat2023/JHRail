@@ -136,6 +136,11 @@ func batches(rail: Node3D, snow: Array[MultiMeshInstance3D], wire: Material, coi
 # Rail head and web share the same longitudinal samples and bounds.
 static func sweeps(rail: Node3D) -> void:
 	var rails := ["RailTop_L","RailBody_L","RailTop_R","RailBody_R"]
+	# The two simplified shadow sweeps have three quads per segment.
+	# Give them the same longitudinal cut points as the colour meshes.
+	for id in ["Shadow_RailBody_L","Shadow_RailBody_R"]:
+		if rail.has_node(id):
+			rails.append(id)
 	for names in [rails,["Ballast"]]:
 		var bed: bool = names.size() == 1
 		var source := {}
@@ -151,7 +156,7 @@ static func sweeps(rail: Node3D) -> void:
 			var parts := []
 			for id in names:
 				var original := rail.get_node(id) as MeshInstance3D
-				var stride := 12 if bed else (4 if id.begins_with("RailTop") else 36)
+				var stride := 12 if bed or id.begins_with("Shadow_") else (4 if id.begins_with("RailTop") else 36)
 				var arrays: Array = source[id]
 				var local := []
 				local.resize(Mesh.ARRAY_MAX)

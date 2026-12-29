@@ -71,6 +71,9 @@ void fragment() {
 	levels.sweeps(rail)
 	_sync_snow()
 	_terrain_occluder(terrain)
+	var ground := terrain.mesh_instance
+	_tile_ground(ground)
+	ground.mesh.changed.connect(_tile_ground.bind(ground), CONNECT_DEFERRED)
 
 func _process(delta: float) -> void:
 	_elapsed += delta
@@ -276,3 +279,58 @@ static func tree_ranges(group: Node, distance: float) -> void:
 			item.visibility_range_end = minf(distance,150.0)
 		else:
 			Levels.ranges(item,item.custom_aabb,item.get_meta("rail_level"),Vector2(split,split*2.0),distance*(620.0/470.0))
+
+# Keep the source for paint/season edits and the occluder. Only tile meshes draw.
+# Partition actual indices, not a reconstructed grid: tunnel openings stay open.
+static func _tile_ground(source: MeshInstance3D) -> void:
+	if not is_instance_valid(source) or not source.is_inside_tree() or source.is_queued_for_deletion():
+		return
+	if source.has_meta("tile_frame") and source.get_meta("tile_frame") == Engine.get_process_frames():
+		return
+	source.set_meta("tile_frame",Engine.get_process_frames())
+	var group := source.get_node_or_null("GroundCells")
+	if group != null:
+		group.free()
+	group = Node3D.new()
+	group.name = "GroundCells"
+	source.add_child(group)
+	if not source.has_meta("original_layers"):
+		source.set_meta("original_layers",source.layers)
+		source.set_meta("original_shadow",source.cast_shadow)
+	source.layers = 0
+	source.cast_shadow = OFF
+	const SIDE := 25
+	const WIDTH := TerrainField.COLS
+	for surface in source.mesh.get_surface_count():
+		var arrays := source.mesh.surface_get_arrays(surface)
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var buckets := {}
+		for i in range(0,indices.size(),3):
+			var k := mini(indices[i],mini(indices[i+1],indices[i+2]))
+			# The second triangle starts at the upper RIGHT vertex.
+			var left := mini(indices[i]%WIDTH,mini(indices[i+1]%WIDTH,indices[i+2]%WIDTH))
+			var start := ((k / WIDTH) / SIDE) * SIDE * WIDTH + (left / SIDE) * SIDE
+			var bucket: Array = buckets.get_or_add(start,[])
+			for j in 3:
+				var offset := indices[i+j]-start
+				bucket.append((offset / WIDTH)*(SIDE+1) + offset % WIDTH)
+		for start: int in buckets:
+			var part := []
+			part.resize(Mesh.ARRAY_MAX)
+			for slot in Mesh.ARRAY_INDEX:
+				if arrays[slot] == null: continue
+				var stride := 4 if slot == Mesh.ARRAY_TANGENT else 1
+				var values = arrays[slot].slice(0,0)
+				for row in SIDE+1:
+					var first := (start+row*WIDTH)*stride
+					values.append_array(arrays[slot].slice(first,first+(SIDE+1)*stride))
+				part[slot] = values
+			part[Mesh.ARRAY_INDEX] = PackedInt32Array(buckets[start])
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,part)
+			mesh.surface_set_material(0,source.get_active_material(surface))
+			var tile := MeshInstance3D.new()
+			tile.mesh = mesh
+			tile.layers = source.get_meta("original_layers")
+			tile.cast_shadow = source.get_meta("original_shadow")
+			group.add_child(tile)
