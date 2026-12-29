@@ -13,11 +13,14 @@ func start():
 	if root.size.x > 640 or root.size.y > 360:
 		quit(3)
 		return
-	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale"]:
+	if OS.get_environment("JH_LAB_MODE") in ["game", "drive-scale", "garage"]:
 		var scene = load("res://main.tscn").instantiate()
 		root.add_child(scene)
 		current_scene = scene
 		await process_frame
+		if OS.get_environment("JH_LAB_MODE") == "garage":
+			await garage_test(scene)
+			return
 		scene.home.close_home()
 		scene._set_frame_overlay(true)
 		scene.set_motion_persistence(0)
@@ -131,3 +134,29 @@ func glow_test(camera: Camera3D, env: Environment, mat: StandardMaterial3D) -> v
 	var peak := img.get_pixel(636, 120).r
 	print("LAB glow right=", right/100, " down=", down/100, " emitter=", peak)
 	quit(0 if peak > 0.5 and right < 5 and down < 5 else 6)
+
+func garage_test(scene) -> void:
+	scene.set_render_scale(0.5)
+	scene.set_quality_aa("off")
+	scene.home.show_page("vehicles")
+	for i in 10:
+		await RenderingServer.frame_post_draw
+	var gallery = scene.home.vehicle_gallery
+	var garage: SubViewport = gallery.view.viewport
+	var stopped := root.disable_3d
+	print("GARAGE enter stopped=", stopped, " scale=", garage.scaling_3d_scale, " msaa=", garage.msaa_3d)
+	for state in [false, true]:
+		root.disable_3d = state
+		print("GARAGE begin disabled=", state)
+		for i in 12:
+			garage.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+		print("GARAGE end disabled=", state, " root=", calls(root), " garage=", calls(garage))
+	scene.home.close_home()
+	for i in 5:
+		await RenderingServer.frame_post_draw
+	print("GARAGE exit disabled=", root.disable_3d, " root=", calls(root))
+	quit(0 if stopped and not root.disable_3d else 8)
+
+func calls(v: Viewport) -> int:
+	return v.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)

@@ -417,6 +417,13 @@ func _lighting() -> void:
 	_bulbs.emission = Color(LAMP)
 
 ## 当地钟点（含分秒）。黎明 05–07、黄昏 17–19：所有发光面、光源与雾共享同一连续相位。
+func apply_mobile_quality(shadows: bool, glow: bool) -> void:
+	_env.glow_enabled = glow
+	_env.glow_intensity = 0.48
+	if not shadows:
+		for light in find_children("*", "Light3D", true, false):
+			(light as Light3D).shadow_enabled = false
+
 func set_hour(hour: float) -> bool:
 	hour = fposmod(hour, 24.0)
 	var night := hour <= 5.0 or hour >= 19.0

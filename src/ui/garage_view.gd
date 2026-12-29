@@ -102,6 +102,17 @@ func setup(catalog: Array[VehicleSpec]) -> void:
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 
+func apply_mobile_quality(driving: Viewport, shadows: bool, glow: bool) -> void:
+	viewport.scaling_3d_scale = driving.scaling_3d_scale
+	viewport.scaling_3d_mode = driving.scaling_3d_mode
+	viewport.msaa_3d = driving.msaa_3d
+	viewport.screen_space_aa = driving.screen_space_aa
+	viewport.texture_mipmap_bias = driving.texture_mipmap_bias
+	viewport.mesh_lod_threshold = driving.mesh_lod_threshold
+	viewport.positional_shadow_atlas_size = driving.positional_shadow_atlas_size
+	hall.apply_mobile_quality(shadows, glow)
+	_redraw()
+
 func _sync_lighting() -> void:
 	var local := Time.get_time_dict_from_system()
 	_last_draw_second = -1
