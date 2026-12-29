@@ -1273,6 +1273,9 @@ func set_fsr(enabled: bool) -> void:
 	_apply_upscaling()
 	JHRailPrefs.save_patch({"fsr": fsr_active})
 
+func _asr_build() -> bool:
+	return OS.has_feature("android") and OS.has_feature("jh_arm_asr") and RenderingServer.get_current_rendering_method() == "mobile"
+
 func _apply_upscaling() -> void:
 	var vp := get_viewport()
 	if vp == null or dlss_active:
@@ -1284,6 +1287,9 @@ func _apply_upscaling() -> void:
 		return
 	if fsr_available and vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	if _asr_build():
+		# The dedicated Android template routes the temporal slot to Arm ASR.
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if render_scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
 	_apply_aa_mode(aa_mode)
 	vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
 
@@ -1342,7 +1348,9 @@ func set_render_scale(v: float) -> void:
 	render_scale = clampf(v, 0.5, 1.0)
 	quality_preset = "custom"
 	var vp := get_viewport()
-	if vp != null:
+	if _asr_build():
+		_apply_upscaling()
+	elif vp != null:
 		vp.scaling_3d_scale = render_scale
 	_save_quality_prefs()
 

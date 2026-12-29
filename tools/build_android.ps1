@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   将 JHRail 打包为 Android release APK（arm64-v8a，非 Gradle 构建，直接使用预编译模板）。
 .DESCRIPTION
@@ -77,7 +77,7 @@ if ($tplDir -eq $tplCandidates[1]) {
 $presetFile = Join-Path $root 'export_presets.cfg'
 if (-not (Test-Path -LiteralPath $presetFile)) { throw "缺少 export_presets.cfg" }
 
-$outDir = Join-Path $root 'build\android'
+$outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr" } else { Join-Path $root "build\android" }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $log = Join-Path $outDir 'export.log'
 $importLog = Join-Path $outDir 'import.log'
@@ -103,8 +103,25 @@ if (-not $SkipImport) {
 Write-Host "[2/4] 导出 Android release（preset: $Preset）..."
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-$exportOutput = & $godotExe --headless --path $root --export-release $Preset $outApk 2>&1
-$exportCode = $LASTEXITCODE
+$restoreSigning = @{}
+try {
+  if ($Preset -eq 'Android ASR') {
+    # Reuse the Android signing configuration without copying it into the ASR preset.
+    $options = ((Get-Content -Raw $presetFile) -split '\[preset\.1\.options\]')[1].Split('[')[0]
+    foreach ($item in @('PATH','USER','PASSWORD')) {
+      $key = "GODOT_ANDROID_KEYSTORE_RELEASE_$item"
+      $suffix = if ($item -eq 'PATH') { '' } else { "_$item".ToLowerInvariant() }
+      if (!$([Environment]::GetEnvironmentVariable($key)) -and $options -match "(?m)^keystore/release$suffix=`"([^`"]+)`"") {
+        $restoreSigning[$key] = $null
+        [Environment]::SetEnvironmentVariable($key,$Matches[1])
+      }
+    }
+  }
+  $exportOutput = & $godotExe --headless --path $root --export-release $Preset $outApk 2>&1
+  $exportCode = $LASTEXITCODE
+} finally {
+  foreach ($key in $restoreSigning.Keys) { [Environment]::SetEnvironmentVariable($key,$null) }
+}
 $ErrorActionPreference = $oldEap
 $exportOutput | Set-Content -LiteralPath $log -Encoding UTF8
 if ($exportCode -ne 0) {
@@ -165,7 +182,7 @@ if ($DeliverToDesktop) {
     $DeliverDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ('JHRail-Android-' + (Get-Date).ToString('MMdd'))
   }
   New-Item -ItemType Directory -Force -Path $DeliverDir | Out-Null
-  $dest = Join-Path $DeliverDir 'JHRail-android-0.4.0.apk'
+  $dest = Join-Path $DeliverDir $(if ($Preset -eq "Android ASR") { "JHRail-android-0.4.0-asr.1.apk" } else { "JHRail-android-0.4.0.apk" })
   Copy-Item -LiteralPath $outApk -Destination $dest -Force
   $destHash = Get-Sha256Hex $dest
   if ($destHash -ne $hash) { throw "Desktop 副本 SHA256 与导出 APK 不一致" }
