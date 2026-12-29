@@ -1337,7 +1337,7 @@ func _sample_frame(now_us: int) -> void:
 	var avg := float(_stats_sum_us) / n
 	var p95 := _stats_times[ceili(n * 0.95) - 1]
 	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
-	if OS.has_feature("jh_fixed_pacing"):
+	if OS.has_feature("jh_auto_pacing"):
 		_stats_label.text += "   CAP %d · SW %d" % [Engine.max_fps, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
 	_stats_sum_us = 0
 	_stats_times.clear()
