@@ -30,3 +30,5 @@
 ## 安装包命名与 Android 打包
 - 桌面交付目录：`JHRail-<版本号>-<MMdd>-<改动简述>`。安装包用小写平台名，示例：`JHRail-windows-0.3.0.exe`、`JHRail-android-0.3.0.apk`。版本随发布更新；Windows 外置 PCK 与 EXE 同名同目录。
 - Android 统一从项目根运行 `./tools/build_android.ps1 -DeliverToDesktop -DeliverDir "<桌面交付目录>"`。脚本会选用项目内 `.toolchain/appdata` 的模板与 SDK 配置；不要直接调用 Godot 导出 APK。交付前核对签名、包信息、桌面副本 SHA-256 和文件名。
+- Windows 桌面打包：优先使用项目脚本 `tools/build_windows.ps1`，采用官方 Godot 4.8 stable、Forward+ / Vulkan、适配 4.8 的 latency_upscaling（DLSS）及 True_Ray_Tracing（混合模式）。RTX 与 DLSS 独立开关，不默认改用全路径追踪分支。保留项目图标；交付 `JHRail-windows-<版本号>.exe`，外置资源包时用同名 .pck。
+- Windows 出包前核对 DLSS 扩展已注册、DLL 与构建类型匹配、NVIDIA 运行库和许可文件齐全，不能依赖临时目录。用桌面交付目录内的 EXE 直接启动验证，分别核对 DLSS 实际激活状态和混合光追派发，并检查驾驶场景地形、树冠和草地；未验证项明确标注。
