@@ -39,6 +39,50 @@ var _ring_mat: StandardMaterial3D
 var _fill: MeshInstance3D
 var _fill_mat: StandardMaterial3D
 var _stamps := 0
+var _cells := {}
+var _path := {}
+var _before := {}
+var _undo: Array[Dictionary] = []
+var _redo: Array[Dictionary] = []
+var _owner_doc
+const HISTORY_LIMIT := 10
+
+func _snapshot() -> Dictionary:
+	var state := {}
+	for key in ["trees", "grass", "keep_clear"]:
+		state[key] = doc.vegetation[key].duplicate(true)
+	return state
+
+func _begin_stroke() -> void:
+	if _owner_doc != doc:
+		_owner_doc = doc
+		_undo.clear()
+		_redo.clear()
+	_before = _snapshot()
+	_cells.clear()
+	_path.clear()
+
+func can_restore(redo: bool) -> bool:
+	return not stroke_active and doc == _owner_doc and not (_redo if redo else _undo).is_empty()
+
+func restore(redo: bool) -> bool:
+	if not can_restore(redo):
+		return false
+	var source := _redo if redo else _undo
+	var target := _undo if redo else _redo
+	target.append(_snapshot())
+	doc.vegetation.merge(source.pop_back(), true)
+	return true
+
+func _include_disc(at: Vector3) -> void:
+	var r := radius()
+	var center := Vector2(at.x, at.z)
+	for x in range(floori(at.x-r), ceili(at.x+r)):
+		for z in range(floori(at.z-r), ceili(at.z+r)):
+			var key := Vector2i(x,z)
+			if not _cells.has(key) and center.distance_squared_to(Vector2(x+0.5,z+0.5)) <= r*r:
+				_cells[key] = center
+
 
 func setup(p_field: TerrainField, p_track: TrackPath, p_catalog: Dictionary, p_layer: VegetationLayer, p_doc) -> void:
 	field = p_field
@@ -90,6 +134,7 @@ func set_active_on(on: bool) -> void:
 	if _zone_outline != null:
 		_zone_outline.visible = on
 	if not on:
+		release()
 		hover_valid = false
 		stroke_active = false
 		if ring != null:
@@ -187,6 +232,7 @@ func press(screen_pos: Vector2) -> bool:
 		return false
 	if not pick(screen_pos):
 		return false
+	_begin_stroke()
 	stroke_active = true
 	_last_stamp_pos = Vector2(hover_pos.x, hover_pos.z)
 	_stamps = 0
@@ -203,19 +249,31 @@ func drag(screen_pos: Vector2) -> bool:
 	var p2 := Vector2(hover_pos.x, hover_pos.z)
 	var step := STAMP_MIN_STEP
 	var mode := String(tool().get("mode", "tree_brush"))
-	if mode == "erase" or mode == "keep_clear":
-		step = maxf(1.2, radius() * 0.45)
-	elif mode == "tree_single":
+	if mode == "tree_single":
 		return true
-	if p2.distance_to(_last_stamp_pos) >= step:
-		_last_stamp_pos = p2
-		_apply_at(hover_pos)
+	step = maxf(0.5, radius() * 0.35)
+	var distance := p2.distance_to(_last_stamp_pos)
+	while distance >= step:
+		_last_stamp_pos = _last_stamp_pos.move_toward(p2, step)
+		_apply_at(Vector3(_last_stamp_pos.x, hover_pos.y, _last_stamp_pos.y))
+		distance = p2.distance_to(_last_stamp_pos)
 	return true
 
 func release() -> void:
 	if not stroke_active:
 		return
-	# 松键不等于改动；具体改动已经在成功落笔时通知。
+	if not _cells.is_empty():
+		_paint_trees(Vector3.ZERO, false)
+	for at in _path.values():
+		_paint_grass(at)
+	_cells.clear()
+	_path.clear()
+	if not _before.is_empty() and _before != _snapshot():
+		_undo.append(_before)
+		if _undo.size() > HISTORY_LIMIT:
+			_undo.pop_front()
+		_redo.clear()
+	_before = {}
 	stroke_active = false
 
 func clear_hover() -> void:
@@ -230,11 +288,11 @@ func _apply_at(at: Vector3) -> void:
 	_stamps += 1
 	match mode:
 		"tree_brush":
-			_paint_trees(at, false)
+			_include_disc(at)
 		"tree_single":
 			_plant_single(at)
 		"grass_brush":
-			_paint_grass(at)
+			_path[Vector2i((Vector2(at.x, at.z) / (radius() * 0.2)).round())] = at
 		"keep_clear":
 			_paint_keep_clear(at)
 		"erase":
@@ -302,27 +360,22 @@ func _paint_trees(at: Vector3, single: bool) -> void:
 	var gid := String(t.get("tree_group", ""))
 	var sid := String(t.get("tree_species", ""))
 	var dens := clampf(float(t.get("density", 0.3)), 0.0, 1.0)
-	var r := radius()
-	var area := PI * r * r
-	var count := 0
-	if single:
-		count = 1
-	else:
-		count = int(round(area * (0.0035 + 0.055 * dens)))
-		if count < 1:
-			count = 1
+	var count := maxi(1, roundi(_cells.size() * (0.0035 + 0.055 * dens)))
+	var candidates := _cells.keys()
 	if gid == "" and (sid == "" or not catalog.has(sid) or catalog[sid].get("_mesh") == null):
 		status.emit("树刷：请选择可用树种或树组")
 		return
 	var batch: Array[Dictionary] = []
-	var attempts := 0
-	var max_attempts := count * 6 + 8
-	while batch.size() < count and attempts < max_attempts:
-		attempts += 1
-		var ang := _rng.randf() * TAU
-		var rad := sqrt(_rng.randf()) * r
-		var x := at.x + cos(ang) * rad
-		var z := at.z + sin(ang) * rad
+	while batch.size() < count and not candidates.is_empty():
+		var idx := _rng.randi_range(0, candidates.size()-1)
+		var cell: Vector2i = candidates[idx]
+		candidates[idx] = candidates.back()
+		candidates.pop_back()
+		var x := cell.x + _rng.randf()
+		var z := cell.y + _rng.randf()
+		var center: Vector2 = _cells[cell]
+		if center.distance_squared_to(Vector2(x,z)) > radius()*radius():
+			continue
 		if not _valid_tree_spot(x, z):
 			continue
 		var pick := _pick_species("tree", gid, sid)

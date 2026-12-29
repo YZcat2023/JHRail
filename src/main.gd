@@ -2893,6 +2893,9 @@ func _sync_vegetation_paint_mode() -> void:
 func _route_view_contains(pos: Vector2) -> bool:
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
+	var history := route_editor.root.get_node_or_null("StrokeHistory") as Control
+	if history != null and history.get_global_rect().has_point(pos):
+		return false
 	return not route_editor.column.get_global_rect().has_point(pos)
 
 ## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。

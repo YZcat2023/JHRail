@@ -64,6 +64,7 @@ var free_pos := Vector3.ZERO
 var free_yaw := 0.0
 var free_pitch := 0.0
 var free_fov := BASE_FOV
+var terrain_zoom := true
 var free_agl := 1.8
 var _lift_steps := 0.0
 var _height_trim := 0.0
@@ -152,7 +153,10 @@ func _enter_free_state() -> void:
 	free_yaw = atan2(-fwd.x, -fwd.z)
 	free_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
 	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
-	_reset_free_height()
+	if terrain_zoom:
+		_reset_free_height()
+	else:
+		free_agl = free_pos.y - _free_ground_y(free_pos.x, free_pos.z)
 	mode = Mode.FREE
 	free_glide_active = false
 	free_shake_clock = 0.0
@@ -179,7 +183,8 @@ func _apply_free_pose() -> void:
 	if cam == null:
 		return
 	cam.fov = free_fov
-	free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
+	if terrain_zoom:
+		free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
 	free_pos = _push_out_of_train(free_pos)
 	_clamp_free_height()
 	var pos := free_pos
@@ -222,6 +227,10 @@ func free_drag(delta: Vector2) -> void:
 func free_zoom(steps: float) -> void:
 	_user_touch = 0.35
 	if mode != Mode.FREE:
+		return
+	if not terrain_zoom:
+		free_fov = clampf(free_fov * pow(0.90, steps), FREE_FOV_MIN, FREE_FOV_MAX)
+		cam.fov = free_fov
 		return
 	# Signed wheel travel from the widest lens; preserve fractional pinch steps.
 	var travel := _lift_steps + log(free_fov / FREE_FOV_MAX) / log(1.0 / 0.90) - steps
@@ -310,6 +319,10 @@ func free_move_height(amount: float) -> void:
 	if absf(amount) < 0.00001:
 		return
 	free_glide_active = false
+	if not terrain_zoom:
+		free_pos.y += amount
+		_apply_free_pose()
+		return
 	free_agl = clampf(free_agl + amount, FREE_MIN_AGL, 100.0)
 	_height_trim = free_agl - _free_base_height()
 	_apply_free_pose()

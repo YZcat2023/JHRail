@@ -46,6 +46,9 @@ var free_view: bool:
 
 ## 只替换场地约束。姿态、焦距、升降、射线落地和带缓动的飞行全部由线路相机执行。
 class GarageRig extends CameraRig:
+	func _init() -> void:
+		terrain_zoom = false
+
 	const MIN_POS := Vector3(-21.2, FREE_MIN_AGL, -40.65)
 	const MAX_POS := Vector3(21.2, 7.65, 40.65)
 	var solids: Array[AABB] = []

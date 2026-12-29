@@ -207,6 +207,26 @@ func _build_shell() -> void:
 	margin.add_theme_constant_override("margin_top", 14)
 	margin.add_theme_constant_override("margin_bottom", 14)
 	root.add_child(margin)
+	var history := HBoxContainer.new()
+	root.add_child(history)
+	history.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	history.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	history.offset_left = -158
+	history.offset_right = -14
+	history.offset_top = 14
+	history.offset_bottom = 50
+	history.name = "StrokeHistory"
+	history.add_theme_constant_override("separation", 8)
+	for redo in [false, true]:
+		var btn := Button.new()
+		btn.text = "重做" if redo else "撤销"
+		btn.tooltip_text = "Ctrl+Y" if redo else "Ctrl+Z"
+		btn.custom_minimum_size = Vector2(68, 36)
+		btn.add_theme_font_override("font", fonts.ui)
+		btn.add_theme_stylebox_override("normal", JHRailEditorKit.flat_style(Color(0.1,0.12,0.15,0.86), Color(1,1,1,0.25), 14, 8, 6))
+		btn.pressed.connect(_restore_stroke.bind(redo))
+		history.add_child(btn)
+		_history_buttons.append(btn)
 	var main_v := JHRailEditorKit.make_vbox(margin, 8)
 	main_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
@@ -359,7 +379,31 @@ func _on_preview_slider_drag_ended() -> void:
 	if _city_dirty:
 		_city_change_ms = now
 
+var _history_buttons: Array[Button] = []
+
+func _restore_stroke(redo: bool) -> void:
+	if main_ref == null:
+		return
+	var brush: VegetationBrush = main_ref.vegetation_brush
+	if brush != null and brush.doc == doc and brush.restore(redo):
+		main_ref._apply_vegetation_doc(doc, false)
+		_refresh_vegetation_stats()
+		_set_status("已重做一笔" if redo else "已撤销一笔")
+
+func _input(event: InputEvent) -> void:
+	if not open_state or not event is InputEventKey or not event.pressed or event.echo or not event.ctrl_pressed:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		return
+	if event.keycode in [KEY_Z, KEY_Y]:
+		_restore_stroke(event.keycode == KEY_Y)
+		get_viewport().set_input_as_handled()
+
 func _process(delta: float) -> void:
+	for i in _history_buttons.size():
+		var brush: VegetationBrush = main_ref.vegetation_brush if main_ref != null else null
+		_history_buttons[i].disabled = brush == null or brush.doc != doc or not brush.can_restore(i == 1)
 	if not open_state:
 		return
 	var now_ms := Time.get_ticks_msec()
