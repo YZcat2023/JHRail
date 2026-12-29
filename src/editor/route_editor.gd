@@ -544,7 +544,7 @@ func _slider_row(parent: Node, label_text: String, sl: JHRailEditorKit.GlassSlid
 	var v := JHRailEditorKit.make_vbox(parent, 4)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var head := JHRailEditorKit.make_hbox(v, 8)
-	var l := JHRailEditorKit.make_label(fonts, label_text, 12, JHRailEditorKit.COL_MUTED)
+	var l := JHRailEditorKit.make_label(fonts, label_text, 12, JHRailEditorKit.COL_MUTED, false, active_tab == "vegetation")
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(l)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -981,20 +981,6 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		_make_pill(flow, String(pair[1]), mode == key, _on_veg_tool.bind(key))
 	tip.add_child(JHRailEditorKit.make_label(fonts, _veg_tool_hint(mode), 12, JHRailEditorKit.COL_MUTED, false, true))
 
-	var stats := _make_section(parent, "已画内容", "禁植过的区域永远不再自动长树。")
-	var stat_lbl := JHRailEditorKit.make_label(fonts, _veg_stats_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
-	stat_lbl.name = "VegStats"
-	stats.add_child(stat_lbl)
-	var clr_row := JHRailEditorKit.make_hbox(stats, 8)
-	var btn_clear_paint: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_clear_paint.configure("清空手植树木/草区", "delete", 164, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
-	btn_clear_paint.pressed.connect(_on_veg_clear_painted)
-	clr_row.add_child(btn_clear_paint)
-	var btn_clear_clear: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	btn_clear_clear.configure("解除全部禁植区", "back", 144, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
-	btn_clear_clear.pressed.connect(_on_veg_clear_keep_clear)
-	clr_row.add_child(btn_clear_clear)
-
 	# 只给当前刷子显示用得上的卡片：树刷只有树木，草刷只有草。
 	if kind == "tree":
 		var tree_sec := _make_section(parent, "树刷" if mode == "tree_brush" else "单株", "选一个树种直接刷；或选一个自建树组，组内成员按丰度加权随机。" if mode == "tree_brush" else "右键单击种下一株。")
@@ -1057,14 +1043,16 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		if main_ref != null and main_ref.grass != null:
 			var gs: Dictionary = main_ref.grass.get_stats()
 			gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
-		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, false, true))
+		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, true, true))
 	elif mode == "keep_clear":
 		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，粉红色轮廓内禁止种植。")
 		_add_slider(kc, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
-		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时用上面的「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
+		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时到「橡皮」下选择「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
 	else:
 		var er := _make_section(parent, "橡皮", "右键拖动删除手植树木与草区，并把半径范围记成永久禁植区（自动散布也让开）。")
 		_add_slider(er, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+
+		_build_veg_stats(parent)
 
 	var groups_sec := _make_section(parent, "组编辑", _veg_group_scope_text(kind))
 	var new_row := JHRailEditorKit.make_hbox(groups_sec, 8)
@@ -1089,6 +1077,21 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 	for g in listed_groups:
 		_veg_group_row(groups_sec, g)
 
+
+func _build_veg_stats(parent: VBoxContainer) -> void:
+	var stats := _make_section(parent, "已画内容", "禁植过的区域永远不再自动长树。")
+	var stat_lbl := JHRailEditorKit.make_label(fonts, _veg_stats_text(), 13, JHRailEditorKit.COL_ACCENT, true, true, true)
+	stat_lbl.name = "VegStats"
+	stats.add_child(stat_lbl)
+	var clr_row := JHRailEditorKit.make_vbox(stats, 8)
+	var btn_clear_paint: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+	btn_clear_paint.configure("清空手植树木/草区", "delete", 164, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+	btn_clear_paint.pressed.connect(_on_veg_clear_painted)
+	clr_row.add_child(btn_clear_paint)
+	var btn_clear_clear: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
+	btn_clear_clear.configure("解除全部禁植区", "back", 144, 32, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
+	btn_clear_clear.pressed.connect(_on_veg_clear_keep_clear)
+	clr_row.add_child(btn_clear_clear)
 
 func _veg_tree_entries() -> Array:
 	var out: Array = []
@@ -1239,7 +1242,7 @@ func _veg_group_row(parent: Node, g: Dictionary) -> void:
 	var card := JHRailEditorKit.make_card(parent, 12.0, 8.0)
 	var v := JHRailEditorKit.make_vbox(card, 5)
 	var head := JHRailEditorKit.make_hbox(v, 8)
-	head.add_child(JHRailEditorKit.make_label(fonts, "%s · %s" % [String(g.get("name", gid)), String(VEG_GROUP_KIND_NAMES.get(kind, kind))], 13, JHRailEditorKit.COL_TEXT, true))
+	v.add_child(JHRailEditorKit.make_label(fonts, "%s · %s" % [String(g.get("name", gid)), String(VEG_GROUP_KIND_NAMES.get(kind, kind))], 13, JHRailEditorKit.COL_TEXT, true, true))
 	var cnt := JHRailEditorKit.make_label(fonts, "%d 个成员" % (g.get("members", []) as Array).size(), 11, JHRailEditorKit.COL_MUTED)
 	cnt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(cnt)
@@ -1261,13 +1264,12 @@ func _veg_group_row(parent: Node, g: Dictionary) -> void:
 				if String(e["id"]) == mid:
 					nm = String(e["display"])
 					break
-		var nl := JHRailEditorKit.make_label(fonts, nm, 12, JHRailEditorKit.COL_TEXT)
-		nl.custom_minimum_size = Vector2(132, 0)
+		var nl := JHRailEditorKit.make_label(fonts, nm, 12, JHRailEditorKit.COL_TEXT, false, true)
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(nl)
 		var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 5.0, 0.05, float(md.get("abundance", 1.0)))
 		sl.custom_minimum_size = Vector2(150, 28)
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(sl)
 		_bind_preview_slider(sl)
 		var vl := JHRailEditorKit.make_label(fonts, "%.2f" % float(md.get("abundance", 1.0)), 12, JHRailEditorKit.COL_ACCENT, true, false, true)
 		vl.custom_minimum_size = Vector2(56, 0)
@@ -1281,6 +1283,7 @@ func _veg_group_row(parent: Node, g: Dictionary) -> void:
 		rm.configure("移除", "close", 72, 28, JHRailEditorKit.LOOK_BTN, fonts, 11, 14)
 		rm.pressed.connect(_on_veg_member_remove.bind(gid, mid))
 		row.add_child(rm)
+		v.add_child(sl)
 	var add_row := JHRailEditorKit.make_hbox(v, 8)
 	add_row.add_child(JHRailEditorKit.make_label(fonts, "加入成员", 11, JHRailEditorKit.COL_MUTED))
 	var opts: Array = [{"id": "", "name": "选择成员"}]
