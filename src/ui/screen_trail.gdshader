@@ -75,13 +75,18 @@ void vertex() {
 	POSITION = vec4(VERTEX.xy, 0.5, 1.0);
 }
 
-void fragment() {
+bool protected_uv(vec2 uv) {
 	for (int i = 0; i < protected_count; i++) {
 		vec4 rect = protected_rects[i];
-		if (all(greaterThanEqual(SCREEN_UV, rect.xy)) && all(lessThanEqual(SCREEN_UV, rect.zw))) {
-			discard;
+		if (all(greaterThanEqual(uv, rect.xy)) && all(lessThanEqual(uv, rect.zw))) {
+			return true;
 		}
 	}
+	return false;
+}
+
+void fragment() {
+	if (protected_uv(SCREEN_UV)) discard;
 	mat4 inv_proj = INV_PROJECTION_MATRIX;
 	mat4 inv_view = INV_VIEW_MATRIX;
 	vec3 center_flow = pixel_flow(SCREEN_UV, inv_proj, inv_view);
@@ -113,6 +118,7 @@ void fragment() {
 			float w = 1.0 - u * 0.8;
 			vec2 p = clamp(SCREEN_UV + best * u, vec2(0.0), vec2(1.0));
 			// Never drag a train pixel along the scenery vector.
+			if (i > 0 && protected_uv(p)) break;
 			if (use_train > 0.5 && center_flow.z < 0.5 && i > 0 && pixel_flow(p, inv_proj, inv_view).z > 0.5) continue;
 			sum += texture(screen_tex, p).rgb * w;
 			weights += w;
