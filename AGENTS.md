@@ -32,3 +32,8 @@
 - Android 统一从项目根运行 `./tools/build_android.ps1 -DeliverToDesktop -DeliverDir "<桌面交付目录>"`。脚本会选用项目内 `.toolchain/appdata` 的模板与 SDK 配置；不要直接调用 Godot 导出 APK。交付前核对签名、包信息、桌面副本 SHA-256 和文件名。
 - Windows 桌面打包：优先使用项目脚本 `tools/build_windows.ps1`，采用官方 Godot 4.8 stable、Forward+ / Vulkan、适配 4.8 的 latency_upscaling（DLSS）及 True_Ray_Tracing（混合模式）。RTX 与 DLSS 独立开关，不默认改用全路径追踪分支。保留项目图标；交付 `JHRail-windows-<版本号>.exe`，外置资源包时用同名 .pck。
 - Windows 出包前核对 DLSS 扩展已注册、DLL 与构建类型匹配、NVIDIA 运行库和许可文件齐全，不能依赖临时目录。用桌面交付目录内的 EXE 直接启动验证，分别核对 DLSS 实际激活状态和混合光追派发，并检查驾驶场景地形、树冠和草地；未验证项明确标注。
+
+## 模型三级 LOD（2026-12-30 用户要求）
+- JHRail 制作的每个三维模型都必须具备 LOD0（近景）、LOD1（中景）、LOD2（远景）三档有效细节，包括程序生成、导入以及 MultiMesh 实例化的模型。已有模型缺档按未达标记录。
+- 三档要有实际的细节差异，按距离或屏幕占比切换。空间分批、遮挡剔除、仅投影代理、距离隐藏不计作 LOD 层级。
+- 验收时核对三档几何量和实际切换，检查轮廓、连续结构断裂及近远模重叠；未验证的部分明确标注。
