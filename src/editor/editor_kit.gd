@@ -607,6 +607,10 @@ class Choice extends Button:
 		JHRailEditorKit.style_scroll(scroll)
 		panel.add_child(scroll)
 		var rows := JHRailEditorKit.make_vbox(scroll,2)
+		var edges := Control.new()
+		edges.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(edges)
+		JHRailEditorKit.add_scroll_fades(edges,scroll.get_v_scroll_bar())
 		for i in labels.size():
 			var row := Button.new()
 			row.text = labels[i]
@@ -626,3 +630,32 @@ class Choice extends Button:
 			if i == selected:
 				row.grab_focus.call_deferred()
 				scroll.ensure_control_visible.call_deferred(row)
+
+static func add_scroll_fades(host: Control, bar: VScrollBar) -> void:
+	for top in [true,false]:
+		var edge := TextureRect.new()
+		edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		edge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		var ramp := GradientTexture2D.new()
+		ramp.width = 2
+		ramp.height = 48
+		ramp.fill_from = Vector2.ZERO
+		ramp.fill_to = Vector2.DOWN
+		ramp.gradient = Gradient.new()
+		ramp.gradient.colors = PackedColorArray([Color(0.065,0.083,0.105,0), Color(0.065,0.083,0.105,0.96)])
+		ramp.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+		edge.texture = ramp
+		edge.flip_v = top
+		host.add_child(edge)
+		edge.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
+		edge.offset_top = 0 if top else -28
+		edge.offset_bottom = 28 if top else 0
+		var sync := func():
+			var remaining := bar.value-bar.min_value if top else bar.max_value-bar.page-bar.value
+			edge.offset_right = -bar.size.x-2
+			edge.visible = remaining>0.5 and bar.max_value>bar.page
+			edge.modulate.a = smoothstep(0.0,24.0,remaining)
+		bar.changed.connect(sync)
+		bar.value_changed.connect(func(_v): sync.call())
+		host.resized.connect(sync)
+		sync.call()

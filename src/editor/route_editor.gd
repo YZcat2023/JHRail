@@ -211,12 +211,9 @@ func _build_shell() -> void:
 	history.name = "StrokeHistory"
 	history.add_theme_constant_override("separation", 8)
 	for redo in [false, true]:
-		var btn := Button.new()
-		btn.text = "重做" if redo else "撤销"
+		var btn := JHRailEditorKit.GlassIconButton.new()
+		btn.configure("重做" if redo else "撤销","",68,36,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,14)
 		btn.tooltip_text = "Ctrl+Y" if redo else "Ctrl+Z"
-		btn.custom_minimum_size = Vector2(68, 36)
-		btn.add_theme_font_override("font", fonts.ui)
-		btn.add_theme_stylebox_override("normal", JHRailEditorKit.flat_style(Color(0.1,0.12,0.15,0.86), Color(1,1,1,0.25), 14, 8, 6))
 		btn.pressed.connect(_restore_stroke.bind(redo))
 		history.add_child(btn)
 		_history_buttons.append(btn)
@@ -1071,7 +1068,7 @@ func _veg_tree_entries() -> Array:
 	var out: Array = []
 	for e in _catalog_entries():
 		var c := String(e["category"])
-		if c == "tree" or c == "bush" or c == "vegetation":
+		if c in ["tree","bush","vegetation"] and e.id != "rock":
 			out.append(e)
 	return out
 
@@ -1659,9 +1656,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 		for member in doc.vegetation_group(group_id).get("members", []):
 			excluded[member.id] = true
 	var entries := _veg_tree_entries()
-	tree_picker = PanelContainer.new()
-	root.add_child(tree_picker)
-	tree_picker.add_theme_stylebox_override("panel", JHRailEditorKit.flat_style(Color(0.071,0.09,0.105,0.97),Color(0.8,0.9,1,0.3),16,12,10))
+	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
 	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	tree_picker.offset_top = 58
 	tree_picker.offset_bottom = -10
@@ -1672,8 +1667,8 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	var title := JHRailEditorKit.make_label(fonts,"加入树组" if adding else "选择树种",15,JHRailEditorKit.COL_TEXT,true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
-	var close := Button.new()
-	close.text = "关闭"
+	var close := JHRailEditorKit.GlassIconButton.new()
+	close.configure("关闭","close",70,30,JHRailEditorKit.LOOK_BTN,fonts,12,14)
 	close.pressed.connect(_close_tree_picker)
 	header.add_child(close)
 	var side := clampf(minf(root.size.y-260,-tree_picker.offset_left-38),80,288)
@@ -1688,6 +1683,11 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	image.add_child(view)
 	image.texture = view.get_texture()
+	view.transparent_bg = true
+	var backdrop_card := JHRailEditorKit.make_card(image,0,0)
+	backdrop_card.show_behind_parent = true
+	backdrop_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop_card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var camera := Camera3D.new()
 	view.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -1712,17 +1712,27 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 	var list := ItemList.new()
 	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list.custom_minimum_size.y = 44
+	list.add_theme_stylebox_override("panel",JHRailEditorKit.flat_style(Color(0,0,0,0.12),Color(1,1,1,0.13),12,8,7))
+	for state in ["selected","selected_focus","hovered","hovered_selected","hovered_selected_focus"]:
+		list.add_theme_stylebox_override(state,JHRailEditorKit.flat_style(Color(0.75,0.87,1,0.18),Color(0.76,0.9,1,0.38),8,6,4))
+	list.add_theme_color_override("font_color",JHRailEditorKit.COL_TEXT)
 	list.add_theme_font_override("font",fonts.ui)
 	list.add_theme_font_size_override("font_size",14)
 	list.add_theme_constant_override("v_separation",10)
 	stack.add_child(list)
-	var confirm := Button.new()
-	confirm.text = "加入树组" if adding else "使用此树种"
+	var confirm := JHRailEditorKit.GlassIconButton.new()
+	confirm.configure("加入树组" if adding else "使用此树种","",0,34,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,13)
 	confirm.custom_minimum_size.y = 32
 	stack.add_child(confirm)
 	var preview := func(index: int):
 		var item: Dictionary = list.get_item_metadata(index)
 		model.mesh = item.def.get("_mesh") as Mesh
+		if model.mesh == null and item.def.get("builder") is Callable:
+			var build: Callable = item.def.builder
+			if build.is_valid():
+				model.mesh = build.call() as Mesh
+				if model.mesh != null:
+					item.def["_mesh"] = model.mesh
 		caption.text = item.display
 		confirm.disabled = model.mesh == null
 		if model.mesh != null:
@@ -1736,9 +1746,10 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 		view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var populate := func(query: String):
 		list.clear()
+		var term := query.strip_edges().to_lower()
 		var selected := 0
 		for entry in entries:
-			if excluded.has(entry.id) or not String(entry.search).contains(query.strip_edges().to_lower()):
+			if excluded.has(entry.id) or (not term.is_empty() and not String(entry.search).contains(term)):
 				continue
 			var index := list.add_item(entry.display)
 			list.set_item_metadata(index,entry)
@@ -1748,7 +1759,7 @@ func _open_tree_picker(current: String, group_id: String) -> void:
 			confirm.disabled = true
 			model.mesh = null
 			view.render_target_update_mode = SubViewport.UPDATE_ONCE
-			caption.text = "没有匹配的树种"
+			caption.text = "没有匹配的树种" if not term.is_empty() else ("没有可添加的树种" if adding else "树种目录为空")
 			return
 		list.select(selected)
 		list.ensure_current_is_visible()
