@@ -5,6 +5,7 @@ extends Node3D
 ##   tree_brush  —— 按所选树种或「组」（组内成员按丰度加权）在笔画范围内随机撒树/灌木；
 ##   tree_single —— 单击种下所选树种的单株；
 ##   grass_brush —— 按所选草种或「草组」画出草区（OpenGrass 按组生成独立草层）；
+##   keep_clear  —— 只把笔画范围记成禁植区（自动散布与画刷都不再进入），不动已长出的树；
 ##   erase       —— 删掉圆内手植树木与草区，并把坐标记成永久禁植区（自动散布也不再进这里）。
 ## 落点用相机射线与地形高度场求交，不依赖物理碰撞体；右键作画，左键与滚轮保留驾驶视角操作。
 
@@ -86,6 +87,8 @@ func _build_ring() -> void:
 
 func set_active_on(on: bool) -> void:
 	active = on
+	if _zone_outline != null:
+		_zone_outline.visible = on
 	if not on:
 		hover_valid = false
 		stroke_active = false
@@ -108,6 +111,8 @@ func _mode_color(mode: String) -> Color:
 			return Color(1.0, 0.82, 0.42, 0.95)
 		"grass_brush":
 			return Color(0.72, 0.92, 0.42, 0.95)
+		"keep_clear":
+			return ZONE_PINK
 		"erase":
 			return Color(1.0, 0.42, 0.38, 0.95)
 		_:
@@ -171,7 +176,7 @@ func _place_ring() -> void:
 	var mode := String(tool().get("mode", "tree_brush"))
 	var visual_r := r if mode != "tree_single" else 1.2
 	ring.visible = active and hover_valid
-	_fill.visible = active and hover_valid and mode != "tree_single"
+	_fill.visible = active and hover_valid and mode not in ["tree_single", "keep_clear"]
 	ring.position = hover_pos + Vector3(0.0, 0.10, 0.0)
 	ring.scale = Vector3(visual_r, visual_r, visual_r)
 	_fill.position = hover_pos + Vector3(0.0, 0.07, 0.0)
@@ -198,7 +203,7 @@ func drag(screen_pos: Vector2) -> bool:
 	var p2 := Vector2(hover_pos.x, hover_pos.z)
 	var step := STAMP_MIN_STEP
 	var mode := String(tool().get("mode", "tree_brush"))
-	if mode == "erase":
+	if mode == "erase" or mode == "keep_clear":
 		step = maxf(1.2, radius() * 0.45)
 	elif mode == "tree_single":
 		return true
@@ -230,6 +235,8 @@ func _apply_at(at: Vector3) -> void:
 			_plant_single(at)
 		"grass_brush":
 			_paint_grass(at)
+		"keep_clear":
+			_paint_keep_clear(at)
 		"erase":
 			_erase(at)
 
@@ -370,6 +377,23 @@ func _paint_grass(at: Vector3) -> void:
 	status.emit("草刷：%s 草区 @ (%.0f, %.0f) r=%.1f m" % [gid, at.x, at.z, r])
 	changed.emit("grass")
 
+## 禁植刷：只记禁植区，已长出来的手植树不动（要清树请用橡皮）。
+func _paint_keep_clear(at: Vector3) -> void:
+	var r := radius()
+	var clear: Array = doc.vegetation["keep_clear"]
+	for c in clear:
+		if not (c is Dictionary):
+			continue
+		var cd: Dictionary = c
+		if Vector2(float(cd.get("x", 0.0)) - at.x, float(cd.get("z", 0.0)) - at.z).length() <= maxf(r, float(cd.get("r", 0.0))) * 0.5:
+			return
+	clear.append({"x": at.x, "z": at.z, "r": r})
+	if clear.size() > KEEP_CLEAR_MAX:
+		clear.remove_at(0)
+	status.emit("禁植：禁植区 (%.0f, %.0f) r=%.1f m" % [at.x, at.z, r])
+	changed.emit("keep_clear")
+
+
 func _erase(at: Vector3) -> void:
 	var r := radius()
 	var removed_trees := 0
@@ -411,3 +435,91 @@ func stats() -> Dictionary:
 		"keep_clear": doc.keep_clear_areas().size(),
 		"mode": String(tool().get("mode", "tree_brush")),
 	}
+
+const ZONE_PINK := Color(1.0, 0.35, 0.65, 0.68)
+var _zone_outline: MeshInstance3D
+var _zone_hash := -1
+var _zone_field: TerrainField
+
+func _process(_delta: float) -> void:
+	if not active or field == null or doc == null:
+		return
+	var areas: Array = doc.keep_clear_areas()
+	var signature := hash(areas)
+	if signature == _zone_hash and field == _zone_field:
+		return
+	_zone_hash = signature
+	_zone_field = field
+	if _zone_outline == null:
+		_zone_outline = MeshInstance3D.new()
+		_zone_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = ZONE_PINK
+		_zone_outline.material_override = mat
+		add_child(_zone_outline)
+	var discs: Array[Vector3] = []
+	for area in areas:
+		if area is Dictionary and float(area.get("r", 0)) > 0:
+			discs.append(Vector3(area.x, area.z, area.r))
+	var vertices := PackedVector3Array()
+	for i in discs.size():
+		_zone_arcs(discs, i, vertices)
+	_zone_outline.mesh = null
+	if not vertices.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		var outline := ArrayMesh.new()
+		outline.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_zone_outline.mesh = outline
+
+# Subtract covered angular intervals before tessellating the exposed arcs.
+func _zone_arcs(discs: Array[Vector3], i: int, vertices: PackedVector3Array) -> void:
+	var disc := discs[i]
+	var center := Vector2(disc.x, disc.y)
+	var r := disc.z
+	var covered: Array[Vector2] = []
+	for j in discs.size():
+		if i == j:
+			continue
+		var other := discs[j]
+		var offset := Vector2(other.x, other.y) - center
+		var d := offset.length()
+		if d == 0 and other.z == r and j > i:
+			continue
+		if d + r <= other.z:
+			return
+		if d >= r + other.z or d + other.z <= r:
+			continue
+		var half_angle := acos(clampf((d*d + r*r - other.z*other.z) / (2.0*d*r), -1.0, 1.0))
+		var start := fposmod(offset.angle() - half_angle, TAU)
+		var stop := start + 2.0 * half_angle
+		covered.append(Vector2(start, stop))
+		if stop > TAU:
+			covered.append(Vector2(0, stop - TAU))
+	covered.sort()
+	var cursor := 0.0
+	covered.append(Vector2(TAU, TAU))
+	for interval in covered:
+		if interval.x > cursor:
+			_zone_strip(center, r, cursor, interval.x, vertices)
+		cursor = maxf(cursor, interval.y)
+
+func _zone_strip(center: Vector2, r: float, a: float, b: float, vertices: PackedVector3Array) -> void:
+	var steps := maxi(1, ceili((b-a) * maxf(12.0, r / 0.75)))
+	var width := clampf(r * 0.012, 0.065, 0.18)
+	var prev_l := Vector3.ZERO
+	var prev_r := Vector3.ZERO
+	for k in range(steps + 1):
+		var dir := Vector2.from_angle(lerpf(a, b, float(k) / steps))
+		var l := center + dir * (r - width)
+		var h := center + dir * (r + width)
+		var left := Vector3(l.x, field.height_at(l.x, l.y) + 0.12, l.y)
+		var right := Vector3(h.x, field.height_at(h.x, h.y) + 0.12, h.y)
+		if k > 0:
+			vertices.append_array(PackedVector3Array([prev_l, prev_r, left, left, prev_r, right]))
+		prev_l = left
+		prev_r = right
