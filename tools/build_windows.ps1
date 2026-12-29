@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  将 JHRail 打包为 Windows x86_64 release 单文件 JHRail.exe（PCK 已内嵌）。
+  将 JHRail 打包为 Windows x86_64 release 主程序与 DLSS 运行库（PCK 已内嵌）。
 .DESCRIPTION
   依赖：
   1. Godot 4.8.stable 编辑器/控制台程序（默认取项目根 godot_console.exe 或 WinGet Links）。
@@ -78,10 +78,14 @@ $outDir = Join-Path $root 'build\windows'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $log = Join-Path $outDir 'export.log'
 $importLog = Join-Path $outDir 'import.log'
-$outExe = Join-Path $outDir 'JHRail.exe'
-
-# 清理上次产物，避免切换内嵌/分离 PCK 后残留旧文件。
-foreach ($stale in @($outExe, (Join-Path $outDir 'JHRail.pck'))) { if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force } }
+$outExe = Join-Path $outDir 'JHRail-windows-0.3.0.exe'
+$addon = Join-Path $root 'addons/latency_upscaling'
+$manifest = Get-Content "$addon/nvidia_runtime.json" -Raw | ConvertFrom-Json
+$lock = Get-Content "$addon/nvidia_runtime.lock.json" -Raw | ConvertFrom-Json
+$dll = 'godot_latency_upscaling.windows.template_release.x86_64.dll'
+foreach ($item in $manifest.export_files) {
+  if ((Get-Sha256Hex "$addon/bin/nvidia/$item") -ne $lock.files.$item.sha256) { throw "Invalid NVIDIA file: $item" }
+}
 
 if (-not $SkipImport) {
   Write-Host "[1/3] 导入资源（--headless --import）..."
@@ -117,6 +121,17 @@ if (-not (Test-Path -LiteralPath $outExe)) {
   throw "导出命令结束但未生成 $outExe"
 }
 
+if (-not (Select-String -Quiet -SimpleMatch 'res://addons/latency_upscaling/latency_upscaling.gdextension' -Path "$root/.godot/extension_list.cfg")) { throw 'Missing DLSS registration' }
+if ((Get-Sha256Hex "$addon/bin/$dll") -ne (Get-Sha256Hex "$outDir/$dll")) { throw 'Missing or wrong DLSS release extension' }
+$runtime = Join-Path $outDir 'nvidia'
+New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+foreach ($item in $manifest.export_files) {
+  Copy-Item -LiteralPath "$addon/bin/nvidia/$item" -Destination $runtime -Force
+  if ((Get-Sha256Hex "$runtime/$item") -ne $lock.files.$item.sha256) { throw "Bad copy: $item" }
+}
+Copy-Item "$addon/LICENSE" "$outDir/DLSS-addon-LICENSE.txt" -Force
+Copy-Item "$addon/THIRD_PARTY_NOTICES.md" $outDir -Force
+Copy-Item "$root/addons/True_Ray_Tracing/LICENSE.txt" "$outDir/True_Ray_Tracing-LICENSE.txt" -Force
 Write-Host "[3/3] 输出文件："
 $files = Get-ChildItem -LiteralPath $outDir -File | Where-Object { $_.Extension -in '.exe', '.pck' } | Sort-Object Name
 $total = 0

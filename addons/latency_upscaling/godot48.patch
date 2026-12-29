@@ -1,0 +1,45 @@
+diff --git a/src/godot/bootstrap.cpp b/src/godot/bootstrap.cpp
+index 81e0c12..9a78b6b 100644
+--- a/src/godot/bootstrap.cpp
++++ b/src/godot/bootstrap.cpp
+@@ -326,9 +326,9 @@ void bootstrap_core() {
+ 	if (!settings.enabled) {
+ 		const auto it = g_state.resolved.source_of.find(keys::ENABLED);
+ 		g_state.hook_reason = "disabled by " + (it != g_state.resolved.source_of.end() ? it->second : std::string("settings"));
+-	} else if (major != 4 || minor != 7) {
++	} else if (major != 4 || (minor != 7 && minor != 8)) {
+ 		// The hook depends on 4.7 internals (volk's loader call, device-creation order).
+-		g_state.hook_reason = "Godot " + g_state.godot_version + " is not supported: this build targets Godot 4.7.x";
++		g_state.hook_reason = "Godot " + g_state.godot_version + " is not supported: this build targets Godot 4.7.x or 4.8.x";
+ 	} else if (g_state.late_load) {
+ 		g_state.hook_reason =
+ 				"the addon was loaded after the Vulkan device was created (added while the editor was running): restart the editor to activate it";
+diff --git a/src/godot/upscaler.cpp b/src/godot/upscaler.cpp
+index fb8bffa..e6fca56 100644
+--- a/src/godot/upscaler.cpp
++++ b/src/godot/upscaler.cpp
+@@ -4,6 +4,7 @@
+ #include "core/testing.h"
+ #include "dlss/dlss_feature.h"
+ #include "dlss/jitter.h"
++#include <godot_cpp/classes/engine.hpp>
+ #include "godot/bootstrap.h"
+ #include "godot/reference_upscaler_glsl.h"
+ #include "upscale/camera_constants.h"
+@@ -119,6 +120,7 @@ Ref<Compositor> world_environment_compositor(Window *root) {
+ // --- LatencyUpscalingEffect ----------------------------------------------------------------------
+ 
+ LatencyUpscalingEffect::LatencyUpscalingEffect() {
++	set_access_resolved_depth(true);
+ 	set_effect_callback_type(EFFECT_CALLBACK_TYPE_POST_TRANSPARENT);
+ 	set_needs_motion_vectors(true);
+ }
+@@ -1261,7 +1263,7 @@ void Upscaler::debug_readbacks(RenderSceneData *scene, RenderSceneBuffersRD *rb,
+ 		rd->buffer_get_data_async(ubo,
+ 				callable_mp(effect_.ptr(), &LatencyUpscalingEffect::on_ubo_readback)
+ 						.bind(jitter_x, jitter_y, static_cast<int64_t>(phase), static_cast<int64_t>(phase_count)),
+-				UBO_TAA_FRAME_COUNT_OFFSET, 12);
++				UBO_TAA_FRAME_COUNT_OFFSET + (static_cast<int>(godot::Engine::get_singleton()->get_version_info().get("minor", 0)) == 8 ? 16 : 0), 12);
+ 	}
+ 	const RID velocity = rb->get_velocity_texture();
+ 	if (!ensure_velocity_probe() || !velocity.is_valid() || !filled_velocity.is_valid()) {
