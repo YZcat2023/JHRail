@@ -1,4 +1,6 @@
-param([string]$Python = 'python3', [switch]$BuildEngine)
+param([string]$Python = 'python3', [switch]$BuildEngine, [switch]$Gentle)
+$profileArgs = @()
+if ($Gentle) { $profileArgs += "--gentle" }
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $base = "$root/.toolchain/asr"
@@ -54,13 +56,13 @@ if ($BuildEngine) {
     if ((Get-FileHash $zip).Hash -ne '2DD05484DE29A3040106658D6F95915778FD71ABC3261130EADA6090ED1C153D') { throw 'Swappy SHA256 mismatch' }
     tar.exe xf $zip -C "$godot/thirdparty/swappy-frame-pacing" arm64-v8a/libswappy_static.a armeabi-v7a/libswappy_static.a x86/libswappy_static.a x86_64/libswappy_static.a
     if ($LASTEXITCODE) { throw 'Swappy extraction failed' }
-    & $Python -B "$PSScriptRoot/overlay.py"
+    & $Python -B "$PSScriptRoot/overlay.py" @profileArgs
     if ($LASTEXITCODE) { throw "ASR overlay failed" }
     Push-Location $godot
     try {
         & $Python -B -m SCons platform=android target=template_release arch=arm64 swappy=yes production=no "-j$([Math]::Min(12,[Environment]::ProcessorCount))"
         if ($LASTEXITCODE) { throw 'Engine compile failed' }
-        & $Python -B "$PSScriptRoot/template.py"
+        & $Python -B "$PSScriptRoot/template.py" @profileArgs
         if ($LASTEXITCODE) { throw "Template assembly failed" }
     } finally { Pop-Location }
 }

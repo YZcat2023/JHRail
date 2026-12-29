@@ -156,6 +156,16 @@ if lab:
     for unit in ["src/backends/shared/ffxm_shader_blobs", "src/backends/vk/ffxm_hash", "src/backends/vk/ffxm_vk", "src/components/fsr2/ffxm_fsr2", "src/shared/ffxm_assert", "src/shared/ffxm_object_management", "../arm64/ffxm_fsr2_shaderblobs"]:
         sources += asr.Object("#bin/obj/asrlab/"+unit.split("/")[-1], "#../arm/"+unit+".cpp")
     prog = env.add_program(""")
+if "--gentle" in sys.argv:
+    # cos(8 degrees); retain the existing invalid-vector and camera cut guards.
+    for file, old, new, count in [
+        (m, "0.99996f", "0.99026807f", 2),
+        (m, "Color(0.75f, 0, 0, 0)", "Color(0.30f, 0, 0, 0)", 1),
+        (gl, "0.48 * smoothstep", "0.15 * smoothstep", 1),
+    ]:
+        if changes[file].count(old) != count:
+            raise RuntimeError("ASR profile mismatch: " + old)
+        changes[file] = changes[file].replace(old, new)
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

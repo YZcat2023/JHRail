@@ -1,11 +1,11 @@
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import hashlib
+import hashlib, sys
 
 base = Path(__file__).resolve().parents[2] / ".toolchain"
 release = base / "appdata/Godot/export_templates/4.8.stable/android_release.apk"
 libs = base / "asr/godot/platform/android/java/lib/libs/release/arm64-v8a"
-target = base / "asr/arm64/android_asr.apk"
+target = base / "asr/arm64" / ("android_gentle.apk" if "--gentle" in sys.argv else "android_asr.apk")
 replace = {"lib/arm64-v8a/"+name: (libs/name).read_bytes()
            for name in ("libgodot_android.so", "libc++_shared.so")}
 engine = replace["lib/arm64-v8a/libgodot_android.so"]
