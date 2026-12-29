@@ -1620,6 +1620,12 @@ func _quality_summary() -> String:
 	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	if bool(_quality_main_val("fsr_active", false)):
+		aa_m = "FSR 2"
+		sc_v = 0.67
+	elif bool(_quality_main_val("dlss_active", false)):
+		aa_m = "DLSS"
+		sc_v = 0.66
 	var sh_m := String(_quality_main_val("shadow_quality", "medium"))
 	var tx_m := String(_quality_main_val("texture_quality", "medium"))
 	var shadow_names := {"off": "关", "low": "低", "medium": "中", "high": "高"}
@@ -1655,7 +1661,8 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var b := _quality_btn(String(preset_names[pid]), qp == pid, 92.0, _on_quality_preset.bind(pid))
 		b.name = "QualityPreset_" + pid
 		fp.add_child(b)
-	var active := bool(_quality_main_val("dlss_active", false))
+	var fsr_on := bool(_quality_main_val("fsr_active", false))
+	var active := bool(_quality_main_val("dlss_active", false)) or fsr_on
 	if not OS.has_feature("mobile") and not bool(_quality_main_val("mobile_render", false)):
 		var selected := bool(_quality_main_val("dlss_requested", false))
 		var toggle := _quality_btn("DLSS", selected, 92.0, func():
@@ -1669,6 +1676,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var row := _make_flow(8.0, 6.0)
 		v.add_child(row)
 		row.add_child(toggle)
+		var fsr := _quality_btn("FSR 2", fsr_on, 92.0, func():
+			main_ref.set_fsr(not fsr_on)
+			_quality_after_change("FSR 2 已关闭" if fsr_on else "FSR 2 已开启")
+		)
+		fsr.name = "QualityFSR"
+		fsr.disabled = not bool(_quality_main_val("fsr_available", false)) or selected
+		row.add_child(fsr)
 	if active:
 		aa_m = ""
 	# 抗锯齿
@@ -1680,6 +1694,8 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		faa.add_child(b)
 	# 渲染缩放
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	if active:
+		sc_v = 0.67 if fsr_on else 0.66
 	var fsc := _quality_section(v, "渲染缩放", "降低 3D 内部渲染分辨率，再缩放回窗口")
 	for sv in [[0.5, "50%"], [0.67, "67%"], [0.85, "85%"], [1.0, "100%"]]:
 		var vv := float(sv[0])

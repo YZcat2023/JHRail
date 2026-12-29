@@ -52,6 +52,8 @@ var render_scale := 1.0
 var dlss_active := false
 var dlss_available := false
 var dlss_requested := false
+var fsr_available := false
+var fsr_active := false
 var quality_post_ssao := true
 var quality_post_ssr := true
 var quality_post_glow := true
@@ -189,6 +191,8 @@ func _ready() -> void:
 			lighting = "rtx"
 	dlss_active = lighting == "rtx"
 	dlss_requested = dlss_active
+	fsr_available = not mobile_render and not dlss_active and RenderingServer.get_current_rendering_method() == "forward_plus"
+	fsr_active = fsr_available and bool(_prefs.get("fsr", false))
 	if not profile.supported(lighting):
 		set_process(false)
 		set_physics_process(false)
@@ -1256,12 +1260,29 @@ func _save_quality_prefs() -> void:
 		"object_load_distance": object_load_distance,
 	})
 
-func _apply_quality_settings() -> void:
-	if not dlss_active:
-		_apply_aa_mode(aa_mode)
+func set_fsr(enabled: bool) -> void:
+	if not fsr_available or enabled == fsr_active:
+		return
+	fsr_active = enabled
+	_apply_upscaling()
+	JHRailPrefs.save_patch({"fsr": fsr_active})
+
+func _apply_upscaling() -> void:
 	var vp := get_viewport()
-	if vp != null and not dlss_active:
-		vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
+	if vp == null or dlss_active:
+		return
+	if fsr_active:
+		_apply_aa_mode("off")
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		vp.scaling_3d_scale = 0.67
+		return
+	if fsr_available and vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	_apply_aa_mode(aa_mode)
+	vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
+
+func _apply_quality_settings() -> void:
+	_apply_upscaling()
 	if weather != null:
 		weather.quality_ssao = quality_post_ssao
 		weather.quality_ssr = quality_post_ssr
@@ -1300,7 +1321,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
 
 func set_quality_aa(mode: String) -> void:
-	if dlss_active:
+	if dlss_active or fsr_active:
 		return
 	if mode == aa_mode or not QUALITY_AA_MODES.has(mode):
 		return
@@ -1310,7 +1331,7 @@ func set_quality_aa(mode: String) -> void:
 	_save_quality_prefs()
 
 func set_render_scale(v: float) -> void:
-	if dlss_active:
+	if dlss_active or fsr_active:
 		return
 	render_scale = clampf(v, 0.5, 1.0)
 	quality_preset = "custom"
