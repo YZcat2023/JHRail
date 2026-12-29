@@ -166,6 +166,14 @@ if "--gentle" in sys.argv:
         if changes[file].count(old) != count:
             raise RuntimeError("ASR profile mismatch: " + old)
         changes[file] = changes[file].replace(old, new)
+if "--control" in sys.argv:
+    # Retain teleport, first frame and stall guards, not ordinary lens changes.
+    start = changes[m].index(" > 15.0 ||", changes[m].index("bool cut = s->cam_transform"))
+    end = changes[m].index(";", start)
+    changes[m] = changes[m][:start] + " > 15.0" + changes[m][end:]
+    edit(m, "Color(0.75f, 0, 0, 0)", "Color(0, 0, 0, 0)")
+    edit(gl, "asr_reactive = invalid ? 1.0 : 0.48 * smoothstep(0.5, 8.0, length(velocity * scene_data.viewport_size));",
+         "asr_reactive = 0.0;")
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

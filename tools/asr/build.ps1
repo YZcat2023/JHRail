@@ -1,5 +1,7 @@
-param([string]$Python = 'python3', [switch]$BuildEngine, [switch]$Gentle)
+param([string]$Python = 'python3', [switch]$BuildEngine, [switch]$Gentle, [switch]$Control)
+if ($Gentle -and $Control) { throw "Choose one ASR profile" }
 $profileArgs = @()
+if ($Control) { $profileArgs += "--control" }
 if ($Gentle) { $profileArgs += "--gentle" }
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
