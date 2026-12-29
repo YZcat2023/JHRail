@@ -25,7 +25,6 @@ var _toggle: JHRailHomeWidgets.GlassButton
 var _specs := HBoxContainer.new()
 var _caption: Label
 var _notice: Label
-var _hint: Label
 var _clock: JHRailHomeWidgets.GlassButton
 var banner_path := "user://garage_banners.cfg"
 const BANNER_EXAMPLE := "人民至上  生命至上  安全第一    敬畏规章  执行标准  夯实基础"
@@ -51,7 +50,6 @@ func setup(home, catalog: Array[VehicleSpec]) -> void:
 	_build_controls()
 	_build_details()
 	_build_banner_editor()
-	view.mode_changed.connect(_update_hint)
 	view.clock_changed.connect(func(value: String): _clock.set_label_text(value))
 	view.crane_clicked.connect(_edit_banner)
 	view.parked_selected.connect(_select)
@@ -179,16 +177,6 @@ func _build_controls() -> void:
 	_notice = _text("", 18, INK, true)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_notice)
-	_hint = _text("", 13)
-	_update_hint()
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	add_child(_hint)
-
-func _update_hint() -> void:
-	var movement := "拖动环绕  /  滚轮缩放  /  空白处连点 4 下进入自由视角"
-	if view.free_view:
-		movement = "拖动环顾  /  滚轮缩放  /  ↑ ↓ 升降  /  点地面移动  /  点车或 Esc 返回环绕"
-	_hint.text = movement + "  /  G 快进  /  点黄色横梁编辑横幅"
 
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
@@ -327,8 +315,6 @@ func _layout() -> void:
 	var width := size.x - left - GAP
 	details.position = Vector2(left, size.y - GAP - 138)
 	details.size = Vector2(width, 138)
-	_hint.position = Vector2(left, details.position.y - 38)
-	_hint.size.x = width
 	_notice.position = Vector2(left, size.y * 0.41)
 	_notice.size.x = width
 	view.set_inset(left - GAP, 112 if sidebar.visible else 0)
@@ -337,7 +323,6 @@ func _toggle_panel() -> void:
 	search.release_focus()
 	sidebar.visible = not sidebar.visible
 	details.visible = sidebar.visible and selected != null
-	_hint.visible = sidebar.visible
 	_toggle.set_label_text("收起面板" if sidebar.visible else "展开面板")
 	_layout()
 

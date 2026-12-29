@@ -10,6 +10,7 @@ const PAGE_META := {
 	"vehicles": {"title": "车辆"},
 	"network": {"title": "联机", "subtitle": "接入中继：按住说话，对方列车实时在线路上行驶。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
+	"tutorial": {"title": "教程", "subtitle": "检修库的视角、快进与横幅编辑。"},
 }
 const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
 const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
@@ -42,6 +43,7 @@ var backdrop: ColorRect
 var backdrop_mat: ShaderMaterial
 var tiles: Dictionary = {}
 var gear_tile: JHRailHomeWidgets.HomeTile
+var tutorial_btn: JHRailHomeWidgets.GlassButton
 var page_panel: JHRailHomeWidgets.GlassPanel
 const VehicleGallery := preload("res://src/ui/vehicle_gallery.gd")
 const LoadTransition := preload("res://src/ui/load_transition.gd")
@@ -327,6 +329,25 @@ func _build_ui() -> void:
 	gear_tile.tooltip_text = "设置"
 	gear_tile.activated.connect(_on_gear_activated)
 	right.add_child(gear_tile)
+
+	# 教程入口：和设置齿轮同一顶栏、同高、同一份玻璃外观（LOOK_TILE_GEAR），圆角跟着齿轮走。
+	tutorial_btn = _make_glass_button("教程", "book", 112.0, 64.0, LOOK_TILE_GEAR, 15, 22, 14.0)
+	tutorial_btn.name = "HomeTutorial"
+	tutorial_btn.tooltip_text = "查看操作教程"
+	tutorial_btn.glass.set_radius(gear_tile.glass.base_radius)
+	gear_tile.resized.connect(func() -> void: tutorial_btn.glass.set_radius(gear_tile.glass.base_radius))
+	tutorial_btn.label.add_theme_color_override("font_color", Color(0.955, 0.972, 0.992, 0.95))
+	tutorial_btn.icon_view.set_icon("book", 22.0, Color(0.955, 0.972, 0.992, 0.95), 2.0)
+	tutorial_btn.anchor_left = 1.0
+	tutorial_btn.anchor_top = 0.0
+	tutorial_btn.anchor_right = 1.0
+	tutorial_btn.anchor_bottom = 0.0
+	tutorial_btn.offset_left = -64.0 - 10.0 - 112.0
+	tutorial_btn.offset_top = 12.0
+	tutorial_btn.offset_right = -74.0
+	tutorial_btn.offset_bottom = 76.0
+	tutorial_btn.pressed.connect(_on_tutorial_activated)
+	right.add_child(tutorial_btn)
 
 	page_panel = _make_card(LOOK_PANEL, 22.0, 20.0)
 	page_panel.name = "HomePagePanel"
@@ -621,6 +642,8 @@ func _build_page(preserve_scroll: bool = false) -> void:
 			_build_network_page(body)
 		"settings":
 			_build_settings_page(body)
+		"tutorial":
+			_build_tutorial_page(body)
 		_:
 			pass
 	if preserve_scroll and keep_scroll > 0:
@@ -674,6 +697,9 @@ func _open_plugin_window() -> void:
 func _on_gear_activated() -> void:
 	show_page("settings")
 
+func _on_tutorial_activated() -> void:
+	show_page("tutorial")
+
 func _update_nav_state() -> void:
 	for id in tiles.keys():
 		var t = tiles[id]
@@ -681,6 +707,8 @@ func _update_nav_state() -> void:
 			t.set_active(page == String(id))
 	if gear_tile != null and is_instance_valid(gear_tile):
 		gear_tile.set_active(page == "settings")
+	if tutorial_btn != null and is_instance_valid(tutorial_btn):
+		tutorial_btn.set_active(page == "tutorial")
 
 # ---------------- 首页背景与最近编组 ----------------
 
@@ -767,6 +795,44 @@ func _root_leave_showcase() -> void:
 	if main_ref.has_method("_after_camera_mode_change"):
 		main_ref._after_camera_mode_change(prev_mode)
 
+
+# ---------------- 操作教程页 ----------------
+
+## 检修库（首页「车辆」）的操作说明，原先是底部常驻提示条，现收进本页。
+const TUTORIAL_GARAGE_ROWS := [
+	{"action": "拖动环绕", "detail": "在检修库里按住鼠标左键拖动，绕展车旋转视角。"},
+	{"action": "滚轮缩放", "detail": "滚动鼠标滚轮，拉近或拉远展车。"},
+	{"action": "自由视角", "detail": "在空白处连点 4 下进入自由视角：按住左键拖动环顾，↑ / ↓ 升降，点地面移动，点车或 Esc 返回环绕。"},
+	{"action": "G 快进", "detail": "按 G 快进：在正常时间与 1200 倍快进之间切换，右上角时钟按钮同样有效。"},
+	{"action": "编辑横幅", "detail": "点黄色横梁编辑横幅：输入文字后保存（最多 48 字），文字会立即挂到横梁上。"},
+]
+
+func _build_tutorial_page(body: VBoxContainer) -> void:
+	var card := _make_card(LOOK_CARD, 18.0, 13.0)
+	card.name = "TutorialGarageCard"
+	body.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	card.add_child(v)
+	v.add_child(_make_label("检修库", 17, COL_TEXT, true))
+	v.add_child(_make_label("首页点「车辆」进入检修库。选好展车后，可以用下面的操作查看车辆、快进昼夜和编辑行车横幅。", 13, COL_MUTED, false, false, true))
+	for r in TUTORIAL_GARAGE_ROWS:
+		v.add_child(_build_tutorial_row(String(r["action"]), String(r["detail"])))
+
+func _build_tutorial_row(action: String, detail: String) -> JHRailHomeWidgets.GlassPanel:
+	var row_card := _make_card(LOOK_BLOCK, 14.0, 9.0)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row_card.add_child(row)
+	var key_label := _make_label(action, 14, COL_ACCENT, true)
+	key_label.custom_minimum_size = Vector2(132.0, 0.0)
+	key_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(key_label)
+	var text := _make_label(detail, 13, COL_TEXT, false, false, true)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(text)
+	return row_card
 
 # ---------------- 线路页 ----------------
 

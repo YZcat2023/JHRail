@@ -201,12 +201,35 @@ func _run() -> void:
 	home.setup()
 	home.open_home()
 	await process_frame
+	var tutorial_btn = home.find_child("HomeTutorial", true, false)
+	check(tutorial_btn != null and tutorial_btn.is_visible_in_tree(), "首页顶栏提供教程入口")
+	click(tutorial_btn)
+	await process_frame
+	check(home.current_page() == "tutorial" and home.page_panel.visible, "点教程入口打开教程页")
+	await process_frame
+	var gear = home.gear_tile
+	# 取静止尺寸（点击后的悬停缩放动画中 scale=1.022，不参与对齐比较）。
+	check(is_equal_approx(tutorial_btn.size.y, gear.size.y) and is_equal_approx(tutorial_btn.position.y, gear.position.y) and tutorial_btn.position.x + tutorial_btn.size.x < gear.position.x, "教程入口与设置齿轮同高对齐，高度 %.0f/%.0f" % [tutorial_btn.size.y, gear.size.y])
+	var tg = tutorial_btn.glass
+	check(tg.base_tint == gear.glass.base_tint and is_equal_approx(tg.base_border, gear.glass.base_border) and is_equal_approx(tg.base_sheen, gear.glass.base_sheen) and is_equal_approx(tg.base_refraction, gear.glass.base_refraction) and is_equal_approx(tg.base_radius, gear.glass.base_radius) and tg.mat.shader == gear.glass.mat.shader, "教程入口与设置齿轮同一玻璃颜色、折光与圆角（半径 %.1f/%.1f）" % [tg.base_radius, gear.glass.base_radius])
+	var tutorial_texts: Array[String] = []
+	for label in home.page_panel.find_children("*", "Label", true, false):
+		tutorial_texts.append((label as Label).text)
+	var tutorial_joined := "\n".join(PackedStringArray(tutorial_texts))
+	check(tutorial_joined.contains("空白处连点 4 下进入自由视角") and tutorial_joined.contains("G 快进") and tutorial_joined.contains("点黄色横梁编辑横幅") and tutorial_joined.contains("拖动环绕") and tutorial_joined.contains("滚轮缩放") and tutorial_joined.contains("↑ / ↓ 升降"), "教程收录检修库全部操作提示")
+	key(KEY_ESCAPE)
+	await process_frame
+	check(home.current_page() == "" and home.home_dock.visible, "Esc 从教程页返回首页")
 	home.tiles.vehicles.activated.emit()
 	for i in 4:
 		await process_frame
 	var page := home.vehicle_gallery
 	var view := page.view
 	check(home.current_page() == "vehicles" and not home.home_margin.visible, "车辆卡片独占首页")
+	var garage_texts: Array[String] = []
+	for label in page.find_children("*", "Label", true, false):
+		garage_texts.append((label as Label).text)
+	check(not "\n".join(PackedStringArray(garage_texts)).contains("点黄色横梁编辑横幅"), "检修库底部不再常驻操作提示")
 	var overlay = home.garage_transition
 	check(overlay != null and overlay.mode == "garage" and overlay.car_count() > 0, "进入车库先播扁平过场，并按图鉴车辆铺轨")
 	check(overlay == null or overlay.mouse_filter == Control.MOUSE_FILTER_IGNORE, "车库过场不拦截车库交互")

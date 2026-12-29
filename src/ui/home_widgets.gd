@@ -376,6 +376,18 @@ class IconView extends Control:
 					tip + Vector2(-0.56, -0.08) * u, tip,
 					tip + Vector2(0.02, -0.55) * u,
 				]), col, w, true)
+			"book":
+				# 打开的书：左右两页与中间书脊。
+				ci.draw_polyline(PackedVector2Array([
+					Vector2(c.x, c.y - u * 0.56),
+					Vector2(c.x - u * 0.70, c.y - u * 0.70),
+					Vector2(c.x - u * 0.70, c.y + u * 0.46),
+					Vector2(c.x, c.y + u * 0.62),
+					Vector2(c.x + u * 0.70, c.y + u * 0.46),
+					Vector2(c.x + u * 0.70, c.y - u * 0.70),
+					Vector2(c.x, c.y - u * 0.56),
+				]), col, w, true)
+				ci.draw_line(Vector2(c.x, c.y - u * 0.56), Vector2(c.x, c.y + u * 0.62), col, w, true)
 			"home":
 				ci.draw_polyline(PackedVector2Array([
 					Vector2(c.x - u * 0.74, c.y - u * 0.04),
