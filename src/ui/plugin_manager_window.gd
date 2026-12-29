@@ -3367,6 +3367,7 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		"model": "model.glb",
 		"scale": scale,
 		"scenery_category": scenery_cat,
+		"model_attributes": PluginAPI.model_attributes(data),
 		"managed": "jhr_plugin_manager",
 		"default_enabled": true,
 	}
@@ -3417,6 +3418,10 @@ func _save_plugin_edit(data: Dictionary) -> void:
 	manifest["tags"] = data.get("tags", [])
 	manifest["scale"] = float(data.get("scale", 1.0))
 	manifest["scenery_category"] = String(data.get("scenery_category", "building"))
+	if data.has("model_attributes"):
+		var attributes := PluginAPI.model_attributes(data)
+		changed = changed or attributes != PluginAPI.model_attributes(manifest)
+		manifest["model_attributes"] = attributes
 	var new_glb := String(data.get("glb_path", ""))
 	if new_glb != "":
 		if not FileAccess.file_exists(new_glb):
@@ -3508,6 +3513,7 @@ func _managed_script_text(pid: String, display_name: String, prop_id: String, sc
 		"\t\t\"display_name\": DISPLAY_NAME,",
 		"\t\t\"weight\": 1.0,",
 		"\t\t\"category\": SCENERY_CATEGORY,",
+		"\t\t\"model_attributes\": PluginAPI.model_attributes(manifest),",
 		"\t\t\"scale\": Vector2(SCALE, SCALE * 1.08),",
 		"\t\t\"shadow\": true,",
 		"\t})",

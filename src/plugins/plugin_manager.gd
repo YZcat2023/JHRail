@@ -381,6 +381,7 @@ func _public_record(id: String, r: Dictionary) -> Dictionary:
 		"entry": String(manifest.get("entry", "plugin.gd")),
 		"thumbnail": String(manifest.get("thumbnail", "")),
 		"preview_prop": String(manifest.get("preview_prop", "")),
+		"model_attributes": PluginAPI.model_attributes(manifest),
 		"category": String(manifest.get("category", "")),
 		"tags": (manifest.get("tags", []) as Array).duplicate() if manifest.get("tags", []) is Array else [],
 		"surface_group": String(manifest.get("surface_group", "")),

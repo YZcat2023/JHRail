@@ -3,6 +3,15 @@ extends RefCounted
 ## 插件可用的最小 API 表面：注册景物类型、读取天气/列车状态、写日志。
 ## 每个插件通过 on_enable 注册的内容在禁用时由管理器自动回收。
 
+const MODEL_ATTRIBUTES := {
+	"building": "建筑", "tree": "树木", "bush": "灌木", "rock": "岩石",
+	"near": "近景", "vehicle": "车辆", "signal": "信号",
+}
+
+static func model_attributes(source: Dictionary) -> Array:
+	var values = source.get("model_attributes", [])
+	return values.duplicate() if values is Array else []
+
 const SURFACE_KEYS := [
 	"surface_group", "normal_profile", "pbr_level", "normal_strength",
 	"normal_scale", "normal_uv_scale", "normal_world_space", "custom_normal",
@@ -44,6 +53,19 @@ func register_prop(id: String, def: Dictionary) -> bool:
 	if scenery == null:
 		return false
 	var d: Dictionary = def.duplicate(true)
+	# 单模型显式值（包括空数组）优先于插件默认值；布点仍只用 category。
+	var source := d if d.has("model_attributes") else current_manifest
+	if source.has("model_attributes"):
+		var attributes := model_attributes(source)
+		d["model_attributes"] = attributes
+		if not attributes.is_empty():
+			var aliases := PackedStringArray(d.get("aliases", d.get("tags", [])))
+			for key in attributes:
+				if MODEL_ATTRIBUTES.has(key):
+					for term in [key, MODEL_ATTRIBUTES[key]]:
+						if term not in aliases:
+							aliases.append(term)
+			d["aliases"] = Array(aliases)
 	if current_plugin_id != "":
 		var plugin_defaults: Dictionary = _surface_defaults.get(current_plugin_id, {})
 		for key in SURFACE_KEYS:

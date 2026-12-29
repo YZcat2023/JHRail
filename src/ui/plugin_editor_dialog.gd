@@ -24,6 +24,8 @@ var version_edit: LineEdit
 var author_edit: LineEdit
 var category_option: JHRailEditorKit.Choice
 var scenery_option: JHRailEditorKit.Choice
+var attribute_checks := {}
+var extra_attributes: Array = []
 var tags_edit: LineEdit
 var desc_edit: TextEdit
 var scale_edit: LineEdit
@@ -154,6 +156,16 @@ func _build_ui() -> void:
 	scenery_option.add_item("树木 tree")
 	scenery_option.add_item("近景 near")
 	col_d.add_child(scenery_option)
+	var attributes := HFlowContainer.new()
+	v.add_child(attributes)
+	attributes.add_child(_caption("模型属性（多选）"))
+	for key in PluginAPI.MODEL_ATTRIBUTES:
+		var check := CheckBox.new()
+		check.text = PluginAPI.MODEL_ATTRIBUTES[key]
+		for color in ["font_color", "font_pressed_color", "font_hover_color", "font_hover_pressed_color"]:
+			check.add_theme_color_override(color, Color(0.09, 0.15, 0.22))
+		attributes.add_child(check)
+		attribute_checks[key] = check
 	v.add_child(_caption("标签（逗号分隔，可留空）"))
 	tags_edit = _edit("建筑, 车站, 扩展")
 	v.add_child(tags_edit)
@@ -310,6 +322,23 @@ func _refresh_auto_id() -> void:
 	id_edit.text = JHRailJhrPackage.compute_plugin_id(cat, nm)
 
 
+func _set_attributes(values: Array) -> void:
+	extra_attributes.clear()
+	for key in attribute_checks:
+		attribute_checks[key].button_pressed = key in values
+	for key in values:
+		if not attribute_checks.has(key):
+			extra_attributes.append(key)
+
+
+func _selected_attributes() -> Array:
+	var values := extra_attributes.duplicate()
+	for key in attribute_checks:
+		if attribute_checks[key].button_pressed:
+			values.append(key)
+	return values
+
+
 func setup_create() -> void:
 	dialog_mode = MODE_CREATE
 	edit_key = ""
@@ -327,7 +356,8 @@ func setup_create() -> void:
 		category_option.item_selected.connect(_on_category_changed_for_id)
 	version_edit.text = "1.0.0"
 	author_edit.text = ""
-	category_option.selected = 0
+	category_option.selected = CATEGORIES.find("工具")
+	_set_attributes([])
 	scenery_option.selected = 0
 	tags_edit.text = ""
 	desc_edit.text = ""
@@ -358,6 +388,7 @@ func setup_edit(record: Dictionary) -> void:
 	var idx := CATEGORIES.find(cat)
 	category_option.selected = idx if idx >= 0 else max(CATEGORIES.find("工具"), 0)
 	var scenery_cat := String(manifest.get("scenery_category", "building"))
+	_set_attributes(PluginAPI.model_attributes(manifest))
 	var sidx := SCENERY_CATEGORIES.find(scenery_cat)
 	scenery_option.selected = sidx if sidx >= 0 else 0
 	var tags = record.get("tags", [])
@@ -443,6 +474,7 @@ func _on_ok() -> void:
 		"id": pid, "name": name, "version": version_edit.text.strip_edges(),
 		"author": author_edit.text.strip_edges(), "category": CATEGORIES[category_option.selected],
 		"scenery_category": SCENERY_CATEGORIES[scenery_option.selected],
+		"model_attributes": _selected_attributes(),
 		"tags": tags, "description": desc_edit.text.strip_edges(),
 		"glb_path": glb_path, "cover_path": cover_path, "scale": scale_value,
 	}
