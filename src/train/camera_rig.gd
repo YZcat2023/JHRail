@@ -65,6 +65,29 @@ var free_yaw := 0.0
 var free_pitch := 0.0
 var free_fov := BASE_FOV
 var free_agl := 6.0
+var route_height_enabled := false
+var _lift_steps := 0.0
+var _height_trim := 0.0
+const ROUTE_LIFT_STEPS := 16.0
+
+func set_route_height_enabled(enabled: bool) -> void:
+	if route_height_enabled == enabled:
+		return
+	route_height_enabled = enabled
+	if enabled and mode == Mode.FREE:
+		_reset_route_height()
+		_apply_free_pose()
+
+func _reset_route_height() -> void:
+	_lift_steps = 0.0
+	_height_trim = 0.0
+	free_fov = BASE_FOV
+	free_agl = 1.8
+
+func _route_base_height() -> float:
+	var t := _lift_steps / ROUTE_LIFT_STEPS
+	return lerpf(1.8, 100.0, t * t)
+
 # 自由视角点击地面后的平滑飞行 + 移动抖动
 var free_glide_active := false
 var free_glide_from := Vector3.ZERO
@@ -139,6 +162,8 @@ func _enter_free_state() -> void:
 	free_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), -FREE_LOOK_PITCH_LIMIT, FREE_LOOK_PITCH_LIMIT)
 	free_fov = clampf(cam.fov if cam != null else BASE_FOV, FREE_FOV_MIN, FREE_FOV_MAX)
 	free_agl = clampf(free_pos.y - _free_ground_y(free_pos.x, free_pos.z), FREE_MIN_AGL, 120.0)
+	if route_height_enabled:
+		_reset_route_height()
 	mode = Mode.FREE
 	free_glide_active = false
 	free_shake_clock = 0.0
@@ -165,6 +190,8 @@ func _apply_free_pose() -> void:
 	if cam == null:
 		return
 	cam.fov = free_fov
+	if route_height_enabled:
+		free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
 	free_pos = _push_out_of_train(free_pos)
 	_clamp_free_height()
 	var pos := free_pos
@@ -207,6 +234,14 @@ func free_drag(delta: Vector2) -> void:
 func free_zoom(steps: float) -> void:
 	_user_touch = 0.35
 	if mode != Mode.FREE:
+		return
+	if route_height_enabled:
+		# Signed wheel travel from the widest lens; preserve fractional pinch steps.
+		var travel := _lift_steps + log(free_fov / FREE_FOV_MAX) / log(1.0 / 0.90) - steps
+		_lift_steps = clampf(travel, 0.0, ROUTE_LIFT_STEPS)
+		free_fov = maxf(FREE_FOV_MIN, FREE_FOV_MAX * pow(0.90, maxf(-travel, 0.0)))
+		free_agl = clampf(_route_base_height() + _height_trim, FREE_MIN_AGL, 100.0)
+		_apply_free_pose()
 		return
 	free_fov = clampf(free_fov * pow(0.90, steps), FREE_FOV_MIN, FREE_FOV_MAX)
 	if cam != null:
@@ -293,6 +328,11 @@ func free_move_height(amount: float) -> void:
 		return
 	free_glide_active = false
 	var gy := _free_ground_y(free_pos.x, free_pos.z)
+	if route_height_enabled:
+		free_agl = clampf(free_agl + amount, FREE_MIN_AGL, 100.0)
+		_height_trim = free_agl - _route_base_height()
+		_apply_free_pose()
+		return
 	free_pos.y = clampf(free_pos.y + amount, gy + FREE_MIN_AGL, gy + 160.0)
 	free_pos = _push_out_of_train(free_pos)
 	free_agl = free_pos.y - gy
