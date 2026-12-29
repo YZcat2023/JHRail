@@ -205,9 +205,13 @@ func set_ground_type(id: String) -> void:
 	ground_type = nid
 	if field != null:
 		field.apply_terrain_params({"surface_type": nid})
-	season = int(season)
-	season_base_color = Color(0, 0, 0, 0)   # 强制下面按新地表重算
-	set_phenology(phenology.x, phenology.y, season)
+	# Changing the surface must not reclassify the current calendar season.
+	var green := season_base_color_for(WeatherModel.Season.SPRING if season==WeatherModel.Season.SPRING else WeatherModel.Season.SUMMER,ground_type)
+	season_base_color = season_base_color_w(phenology.x,phenology.y,ground_type,green)
+	if material != null:
+		_apply_ground_maps()
+		material.albedo_color = season_base_color
+	_refresh_season_colors()
 
 ## 基底色按「秋 / 冬」权重在草甸绿 → 枯黄 → 冷灰之间插值（非草甸地表保持自己的色板）。
 static func season_base_color_w(a: float, w: float, p_ground_type: String = "meadow",

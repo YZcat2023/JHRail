@@ -401,15 +401,17 @@ func _test_route_editor_ui() -> void:
 	# 地表类型切换
 	ed._on_tab_pressed("ground")
 	await process_frame
+	var initial_surface := String(ed.doc.ground.surface_type)
 	ed._on_ground_type_selected("saline")
-	ok(String(ed.doc.ground["surface_type"]) == "saline", "地表面板选择盐碱地写回文档")
+	ok(ed.surface_tool=="saline" and ed.doc.ground.surface_type==initial_surface,"选择盐碱地不覆盖全图")
 	ed._on_ground_type_selected("alpine")
-	ok(String(ed.doc.ground["surface_type"]) == "alpine", "地表面板选择高山写回文档")
+	ed.finish_water_path([[0,0,0],[10,0,0],[20,0,0]])
+	ok(ed.doc.ground.surface_type==initial_surface and ed.doc.ground.paint.back().id=="alpine" and ed.doc.ground.paint.back().path.size()==2,"高山画刷只写局部，直线只存两端")
 	# 水系三维预览真实交互
 	ed._on_tab_pressed("water")
 	await process_frame
 	ed.water_tool = "river"
-	ed.finish_water_path([[-14.0,8.0,1.0],[0.0,8.0,1.0]])
+	ed.finish_water_path([[-14.0,8.0,1.0],[-7.0,8.0,1.0],[0.0,8.0,1.0]])
 	ok(ed.doc.water.strokes.back().path.size()==2, "连续笔画对应一个河流水体")
 	ed.water_tool = "select"
 	ed.finish_water_path([[-14.0,8.0,1.0]])

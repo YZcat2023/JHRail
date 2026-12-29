@@ -427,7 +427,7 @@ func _process(delta: float) -> void:
 		markers.queue_redraw()
 	_sync_rail_markers()
 	for i in _history_buttons.size():
-		var brush: VegetationBrush = main_ref.vegetation_brush if main_ref != null else null
+		var brush: VegetationBrush = main_ref.get("vegetation_brush") if main_ref != null else null
 		_history_buttons[i].disabled = brush == null or brush.doc != doc or not brush.can_restore(i == 1)
 	if not open_state:
 		return
@@ -1691,7 +1691,7 @@ func finish_water_path(path: Array, box := false) -> void:
 	if active_tab=="ground" and surface_tool not in ["dig","raise"]:
 		if not doc.ground.has("paint"): doc.ground.paint = []
 		doc.ground.paint.append({"box":box,"id":surface_tool,"path":path,"radius":water_radius})
-		if main_ref!=null: main_ref.refresh_ground_paint()
+		if main_ref!=null and main_ref.has_method("refresh_ground_paint"): main_ref.refresh_ground_paint()
 		return
 	var kind := surface_tool if active_tab=="ground" else water_tool
 	if not doc.water.has("strokes"):

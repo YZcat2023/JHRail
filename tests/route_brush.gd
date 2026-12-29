@@ -138,7 +138,11 @@ func run() -> void:
 	main.route_editor._on_tab_pressed("ground")
 	await process_frame
 	await process_frame
-	check(not main._veg_mode_active and rig.mode == CameraRig.Mode.FREE,"其他线路标签保留自由机位")
+	check(main._veg_mode_active and brush.water_editor == main.route_editor and rig.mode == CameraRig.Mode.FREE,"地表页切换共用画刷且保留自由机位")
+	main.route_editor._on_tab_pressed("signal")
+	await process_frame
+	await process_frame
+	check(not main._veg_mode_active and rig.mode == CameraRig.Mode.FREE,"无画刷的信号页保留自由机位")
 	var yaw2 := rig.free_yaw
 	var blank := Vector2(1440,100)
 	check(rig.pick_vehicle_strict(blank) == -1,"环顾测试从空白处起拖")

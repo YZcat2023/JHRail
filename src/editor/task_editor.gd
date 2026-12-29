@@ -586,7 +586,6 @@ func _build_fleet_panel(parent: VBoxContainer) -> void:
 		_add_slider(srow, "初始里程 s", 0, maxf(L, 400.0), 10, float(t.get("start_s", 0.0)), "%.0f m", func(val: float): t["start_s"] = val; _validate_now())
 		_add_slider(srow, "初始速度", 0, 80, 5, float(t.get("start_speed_kmh", 0.0)), "%.0f km/h", func(val: float): t["start_speed_kmh"] = val)
 		if not is_player:
-			JHRailEditorKit.make_label(fonts, "AI 驾驶策略", 12, JHRailEditorKit.COL_ACCENT, true)
 			var arow := HFlowContainer.new()
 			arow.add_theme_constant_override("h_separation", 8)
 			v.add_child(arow)
@@ -597,7 +596,6 @@ func _build_fleet_panel(parent: VBoxContainer) -> void:
 			bm_box.add_child(JHRailEditorKit.make_label(fonts, "制动提前量", 12, JHRailEditorKit.COL_MUTED))
 			_make_dropdown(bm_box, JHRailTaskDoc.BRAKE_MARGINS, String(t.get("brake_margin", "medium")), func(val: String): t["brake_margin"] = val; _set_status("制动提前量已更新"), 110)
 			_add_slider(v, "AI 速度裕度", 0.5, 1.05, 0.01, float(t.get("speed_margin", 0.92)), "%.2f ×", func(val: float): t["speed_margin"] = val; _validate_now())
-			JHRailEditorKit.make_label(fonts, "AI 车行为：按时刻表发车/通过/停靠，遵守前方信号与限速，遇前车自动追踪减速；停放占轨时保持静止并占用所在闭塞分区。", 11, JHRailEditorKit.COL_FAINT, false, true)
 
 func _on_add_ai_train() -> void:
 	var tr := doc.add_ai_train(_track_length())
@@ -678,7 +676,6 @@ func _build_timetable_panel(parent: VBoxContainer) -> void:
 	ab.configure("新增时刻表行", "add", 154, 36, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	ab.pressed.connect(func(): doc.add_timetable_row(); _rebuild_panel())
 	add.add_child(ab)
-	JHRailEditorKit.make_label(fonts, "新增行默认类型为通过，请按需改成始发 / 停靠 / 终到并填写时间。", 11, JHRailEditorKit.COL_FAINT)
 
 # ---------------------------------------------------------------- 5. 环境（严格解耦）
 func _build_environment_panel(parent: VBoxContainer) -> void:
@@ -725,7 +722,6 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 		_set_status("环境已应用：%s · %d°C · %s · 积雪 %.0f cm" % [JHRailRouteDoc.SEASON_NAMES[doc.season], int(round(doc.temp_c)), doc.weather_name(), doc.snow_cm])
 	)
 	apply_row.add_child(apply_btn)
-	JHRailEditorKit.make_label(fonts, "只把环境组合交给世界预览，不会启动驾驶或试跑。", 11, JHRailEditorKit.COL_FAINT)
 
 func _preview_task_env() -> void:
 	if main_ref != null and main_ref.has_method("apply_editor_task_environment"):
