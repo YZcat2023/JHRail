@@ -138,25 +138,35 @@ func glow_test(camera: Camera3D, env: Environment, mat: StandardMaterial3D) -> v
 func garage_test(scene) -> void:
 	scene.set_render_scale(0.5)
 	scene.set_quality_aa("off")
-	scene.home.show_page("vehicles")
-	for i in 10:
-		await RenderingServer.frame_post_draw
-	var gallery = scene.home.vehicle_gallery
-	var garage: SubViewport = gallery.view.viewport
-	var stopped := root.disable_3d
-	print("GARAGE enter stopped=", stopped, " scale=", garage.scaling_3d_scale, " msaa=", garage.msaa_3d)
-	for state in [false, true]:
-		root.disable_3d = state
-		print("GARAGE begin disabled=", state)
-		for i in 12:
-			garage.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var ok := true
+	for quality in ["medium", "off"]:
+		scene.set_shadow_quality(quality)
+		scene.home.open_home()
+		scene.home.show_page("vehicles")
+		for i in 65:
 			await RenderingServer.frame_post_draw
-		print("GARAGE end disabled=", state, " root=", calls(root), " garage=", calls(garage))
-	scene.home.close_home()
-	for i in 5:
-		await RenderingServer.frame_post_draw
-	print("GARAGE exit disabled=", root.disable_3d, " root=", calls(root))
-	quit(0 if stopped and not root.disable_3d else 8)
+		var gallery = scene.home.vehicle_gallery
+		if not is_instance_valid(gallery):
+			print("GARAGE missing gallery")
+			quit(7)
+			return
+		var garage: SubViewport = gallery.view.viewport
+		var transition = scene.home.garage_transition
+		var covered: bool = is_instance_valid(transition) and transition.is_visible_in_tree()
+		var picture := garage.get_texture().get_image()
+		var distinct := {}
+		if picture != null and not picture.is_empty():
+			for y in range(0, picture.get_height(), 8):
+				for x in range(0, picture.get_width(), 8):
+					distinct[picture.get_pixel(x, y).to_rgba32()] = true
+		print("GARAGE quality=",quality," root_disabled=",root.disable_3d," root_calls=",calls(root)," scale=",garage.scaling_3d_scale," covered=",covered," colors=",distinct.size()," car=",is_instance_valid(gallery.view.display_car))
+		ok = ok and root.disable_3d and calls(root) == 0 and not covered and distinct.size() > 32 and is_instance_valid(gallery.view.display_car)
+		scene.home.close_home()
+		for i in 6:
+			await RenderingServer.frame_post_draw
+		print("GARAGE exit disabled=",root.disable_3d," root_calls=",calls(root))
+		ok = ok and not root.disable_3d and calls(root) > 0
+	quit(0 if ok else 8)
 
 func calls(v: Viewport) -> int:
 	return v.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
