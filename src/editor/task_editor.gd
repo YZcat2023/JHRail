@@ -1,6 +1,6 @@
 class_name JHRailTaskEditor
 extends CanvasLayer
-## 任务编辑器：与驾驶模式无关的任务配置界面。顶部更重磨砂 liquid_glass 书签 + 分类面板。
+## 任务编辑器：与驾驶模式无关的任务配置界面。左侧书签与分类面板。
 ## 任务 / 线路 / 车辆（玩家 + AI 列车）/ 时刻表 / 环境（季节·气温·天气·积雪独立）/ 目标 / 规则评分。
 
 signal closed
@@ -16,7 +16,7 @@ const TABS := [
 ]
 const TAB_SUBTITLES := {
 	"mission": "任务名称、编号、类型、难度与简报。任务只描述运营目标，不直接启动驾驶。",
-	"route": "选择任务引用的线路，并维护沿线检查点与里程。",
+	"route": "维护当前线路的检查点与里程。",
 	"fleet": "本务（玩家）列车与 AI 列车编组；AI 车遵循信号与时刻表，可设置策略、速度裕度与停放占轨。",
 	"timetable": "运营开始 / 结束时间、检查点与逐车次时刻表（始发、通过、停靠、终到）。",
 	"environment": "季节、气温、天气、积雪厚度、风速与时间流速。所有项独立保存，积雪不受天气限制。",
@@ -49,9 +49,8 @@ var status_label: Label
 var validation_label: Label
 var panel_scroll: ScrollContainer
 var panel_content: VBoxContainer
-var doc_title_label: Label
-var name_edit: LineEdit
-var id_edit: LineEdit
+var column: MarginContainer
+var backdrop: ColorRect
 var route_edit: Label
 
 func setup(p_main) -> void:
@@ -74,6 +73,8 @@ func _track_length() -> float:
 func open(tab_id: String = "", from_doc: JHRailTaskDoc = null) -> void:
 	if not root.visible:
 		_prepare_doc(from_doc)
+		if main_ref != null:
+			doc.route_id = String(main_ref.current_route_id)
 	active_tab = tab_id if tab_id != "" else "mission"
 	root.visible = true
 	open_state = true
@@ -110,116 +111,137 @@ func _build_shell() -> void:
 	root = Control.new()
 	root.name = "TaskEditorRoot"
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-	var backdrop := ColorRect.new()
+
+	# 左侧 1/4 侧栏：只占画面左边 25%，右侧留出三维场景。
+	backdrop = ColorRect.new()
+	backdrop.name = "TaskEditorColumnTint"
 	backdrop.color = Color(0.012, 0.020, 0.034, 0.34)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_right = 0.25
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_bottom = 1.0
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(backdrop)
+
 	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 26)
-	margin.add_theme_constant_override("margin_right", 26)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
+	column = margin
+	margin.name = "TaskEditorColumn"
+	margin.anchor_left = 0.0
+	margin.anchor_right = 0.25
+	margin.anchor_top = 0.0
+	margin.anchor_bottom = 1.0
+	margin.offset_left = 0.0
+	margin.offset_top = 0.0
+	margin.offset_right = 0.0
+	margin.offset_bottom = 0.0
+	margin.grow_horizontal = Control.GROW_DIRECTION_END
+	margin.custom_minimum_size = Vector2(392, 0)
+	margin.mouse_filter = Control.MOUSE_FILTER_STOP
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	root.add_child(margin)
-	var main_v := JHRailEditorKit.make_vbox(margin, 10)
+	var main_v := JHRailEditorKit.make_vbox(margin, 8)
 	main_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	var top := JHRailEditorKit.make_hbox(main_v, 12)
-	top.custom_minimum_size = Vector2(0, 52)
-	var brand := JHRailEditorKit.make_hbox(top, 9)
+	var top := JHRailEditorKit.make_hbox(main_v, 8)
+	top.custom_minimum_size = Vector2(0, 40)
+	var brand := JHRailEditorKit.make_hbox(top, 7)
 	brand.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	brand.add_child(JHRailEditorKit.make_icon("mission", 26))
+	brand.add_child(JHRailEditorKit.make_icon("mission", 22))
 	var brand_v := JHRailEditorKit.make_vbox(brand, 0)
 	brand_v.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	brand_v.add_child(JHRailEditorKit.make_label(fonts, "任务编辑", 18, JHRailEditorKit.COL_TEXT, true))
-	brand_v.add_child(JHRailEditorKit.make_label(fonts, "JHRail · SERVICE WORKSHOP", 10, JHRailEditorKit.COL_FAINT, false, false, true))
+	brand_v.add_child(JHRailEditorKit.make_label(fonts, "任务编辑", 16, JHRailEditorKit.COL_TEXT, true))
+	brand_v.add_child(JHRailEditorKit.make_label(fonts, "JHRail · TASK WORKSHOP", 9, JHRailEditorKit.COL_FAINT, false, false, true))
 	top.add_child(JHRailEditorKit.make_spacer())
-	var tabbar := JHRailEditorKit.make_tabbar(top)
-	for td in TABS:
-		var tab: JHRailEditorKit.EditorTab = JHRailEditorKit.EditorTab.new()
-		tab.configure(String(td["name"]), String(td["icon"]), fonts)
-		tab.pressed.connect(_on_tab_pressed.bind(String(td["id"])))
-		tabbar["host"].add_child(tab)
-		tab_buttons[String(td["id"])] = tab
-	top.add_child(JHRailEditorKit.make_spacer())
-	var actions := JHRailEditorKit.make_hbox(top, 8)
+	var actions := JHRailEditorKit.make_hbox(top, 6)
 	actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	save_btn.configure("保存任务", "save", 122, 42, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 13, 18)
+	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
 	actions.add_child(save_btn)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	back_btn.configure("返回", "back", 96, 42, JHRailEditorKit.LOOK_BTN, fonts, 13, 18)
+	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	back_btn.pressed.connect(close_editor)
 	actions.add_child(back_btn)
 
-	var doc_panel := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_DOC, 18, 10)
-	doc_panel.custom_minimum_size = Vector2(0, 62)
-	var doc_row := JHRailEditorKit.make_hbox(doc_panel, 12)
-	doc_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	doc_title_label = JHRailEditorKit.make_label(fonts, "未命名任务", 15, JHRailEditorKit.COL_TEXT, true)
-	doc_title_label.custom_minimum_size = Vector2(190, 0)
-	doc_row.add_child(doc_title_label)
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "任务编号", 11, JHRailEditorKit.COL_FAINT))
-	id_edit = JHRailEditorKit.make_line_edit(fonts, "", 150, 13, true)
-	id_edit.placeholder_text = "英文短编号"
-	id_edit.text_changed.connect(_on_id_changed)
-	doc_row.add_child(id_edit)
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "任务名称", 11, JHRailEditorKit.COL_FAINT))
-	name_edit = JHRailEditorKit.make_line_edit(fonts, "", 240, 14)
-	name_edit.text_changed.connect(_on_name_changed)
-	doc_row.add_child(name_edit)
-	doc_row.add_child(JHRailEditorKit.make_spacer())
-	doc_row.add_child(JHRailEditorKit.make_label(fonts, "引用线路", 11, JHRailEditorKit.COL_FAINT))
-	route_edit = JHRailEditorKit.make_label(fonts, "—", 14, JHRailEditorKit.COL_ACCENT, true)
-	doc_row.add_child(route_edit)
+	# 书签栏：窄栏里排成 4×2 网格，不再横向铺开。
+	var tabbar := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_TABBAR, 4.0, 4.0)
+	var tab_grid := GridContainer.new()
+	tab_grid.columns = 4
+	tab_grid.add_theme_constant_override("h_separation", 4)
+	tab_grid.add_theme_constant_override("v_separation", 4)
+	tab_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tabbar.add_child(tab_grid)
+	for td in TABS:
+		var tab: JHRailEditorKit.EditorTab = JHRailEditorKit.EditorTab.new()
+		tab.configure(String(td["name"]), String(td["icon"]), fonts)
+		tab.custom_minimum_size = Vector2(0, 36)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.pressed.connect(_on_tab_pressed.bind(String(td["id"])))
+		tab_grid.add_child(tab)
+		tab_buttons[String(td["id"])] = tab
 
+	route_edit = JHRailEditorKit.make_label(fonts, "", 13, JHRailEditorKit.COL_ACCENT, true)
+	route_edit.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	main_v.add_child(route_edit)
+	root.resized.connect(_apply_column_width)
+	_apply_column_width()
 	panel_glass_add(main_v)
 
 func panel_glass_add(main_v: VBoxContainer) -> void:
-	var g := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_PANEL, 22, 16)
-	g.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var panel_v := JHRailEditorKit.make_vbox(g, 10)
+	var panel_glass := JHRailEditorKit.make_glass_panel(main_v, JHRailEditorKit.LOOK_PANEL, 14, 10)
+	panel_glass.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var panel_v := JHRailEditorKit.make_vbox(panel_glass, 8)
 	panel_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var ph := JHRailEditorKit.make_hbox(panel_v, 12)
-	var ptv := JHRailEditorKit.make_vbox(ph, 1)
-	panel_title = JHRailEditorKit.make_label(fonts, "", 23, JHRailEditorKit.COL_TEXT, true)
-	panel_subtitle = JHRailEditorKit.make_label(fonts, "", 12, JHRailEditorKit.COL_MUTED, false, true)
-	ptv.add_child(panel_title)
-	ptv.add_child(panel_subtitle)
-	status_label = JHRailEditorKit.make_label(fonts, "任务草稿已载入", 12, JHRailEditorKit.COL_ACCENT)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	status_label.custom_minimum_size = Vector2(360, 0)
+	var ph := JHRailEditorKit.make_vbox(panel_v, 2)
+	panel_title = JHRailEditorKit.make_label(fonts, "", 19, JHRailEditorKit.COL_TEXT, true)
+	panel_subtitle = JHRailEditorKit.make_label(fonts, "", 11, JHRailEditorKit.COL_MUTED, false, true)
+	status_label = JHRailEditorKit.make_label(fonts, "任务草稿已载入", 11, JHRailEditorKit.COL_ACCENT, false, true)
+	ph.add_child(panel_title)
+	ph.add_child(panel_subtitle)
 	ph.add_child(status_label)
 	JHRailEditorKit.make_divider(panel_v)
 	panel_scroll = ScrollContainer.new()
 	panel_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel_scroll.custom_minimum_size = Vector2(0, 520)
+	panel_scroll.custom_minimum_size = Vector2(0, 80)
 	JHRailEditorKit.style_scroll(panel_scroll)
+	# 横向滚动打开：超宽内容自己滚动，不再把侧栏撑宽（宽度恒定）。
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	panel_v.add_child(panel_scroll)
-	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 12)
+	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 10)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var val_card := JHRailEditorKit.make_card(panel_v, 14.0, 8.0)
 	validation_label = JHRailEditorKit.make_label(fonts, "校验：—", 12, JHRailEditorKit.COL_MUTED, false, true)
 	val_card.add_child(validation_label)
 
-func _refresh_doc_bar() -> void:
-	if doc == null:
+func _apply_column_width() -> void:
+	if column == null or root == null:
 		return
+	var total := root.size.x
+	if total <= 0.0:
+		total = get_viewport().get_visible_rect().size.x
+	var w := clampf(total * 0.25, JHRailRouteEditor.COLUMN_MIN_WIDTH, JHRailRouteEditor.COLUMN_MAX_WIDTH)
+	for c in [column, backdrop]:
+		if c == null:
+			continue
+		var ctrl: Control = c
+		ctrl.anchor_left = 0.0
+		ctrl.anchor_right = 0.0
+		ctrl.offset_left = 0.0
+		ctrl.offset_right = w
+	column.custom_minimum_size = Vector2(0, 0)
+
+func _refresh_doc_bar() -> void:
 	var rid := String(doc.route_id)
 	var rinfo := JHCatalog.route_by_id(rid)
 	var rname := String(rinfo.get("name", rid))
-	doc_title_label.text = "%s · %s" % [doc.name if doc.name != "" else "未命名任务", doc.task_id]
-	route_edit.text = "%s · %s" % [rname, String(rinfo.get("code", rid))]
-	if id_edit.text != doc.task_id:
-		id_edit.text = doc.task_id
-	if name_edit.text != doc.name:
-		name_edit.text = doc.name
+	route_edit.text = "当前线路 · %s" % rname
+	route_edit.tooltip_text = rid
 
 func _set_status(text: String) -> void:
 	if status_label != null:
@@ -239,11 +261,9 @@ func _on_tab_pressed(tab_id: String) -> void:
 
 func _on_id_changed(v: String) -> void:
 	doc.task_id = v.strip_edges().to_lower().replace(" ", "_")
-	doc_title_label.text = "%s · %s" % [doc.name, doc.task_id]
 
 func _on_name_changed(v: String) -> void:
 	doc.name = v.strip_edges().substr(0, 40)
-	doc_title_label.text = "%s · %s" % [doc.name if doc.name != "" else "未命名任务", doc.task_id]
 
 func _on_save_pressed() -> void:
 	var issues := doc.validate(_track_length())
@@ -316,6 +336,7 @@ func _rebuild_panel() -> void:
 		"environment": _build_environment_panel(panel_content)
 		"objective": _build_objective_panel(panel_content)
 		"rules": _build_rules_panel(panel_content)
+	panel_scroll.set_deferred("scroll_horizontal", 0)
 	panel_scroll.set_deferred("scroll_vertical", 0)
 	_refresh_doc_bar()
 	_validate_now()
@@ -369,13 +390,13 @@ func _make_section(parent: Node, title: String, subtitle: String = "") -> VBoxCo
 func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, step_v: float, value: float, fmt: String, cb: Callable) -> Dictionary:
 	var row := JHRailEditorKit.make_hbox(parent, 10)
 	var l := JHRailEditorKit.make_label(fonts, label_text, 12, JHRailEditorKit.COL_MUTED)
-	l.custom_minimum_size = Vector2(132, 0)
+	l.custom_minimum_size = Vector2(76, 0)
 	row.add_child(l)
 	var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(min_v, max_v, step_v, value)
-	sl.custom_minimum_size = Vector2(220, 30)
+	sl.custom_minimum_size = Vector2(86, 30)
 	row.add_child(sl)
 	var vl := JHRailEditorKit.make_label(fonts, fmt % value, 13, JHRailEditorKit.COL_TEXT, true, false, true)
-	vl.custom_minimum_size = Vector2(108, 0)
+	vl.custom_minimum_size = Vector2(80, 0)
 	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(vl)
 	sl.value_changed.connect(func(v: float):
@@ -395,13 +416,12 @@ func _add_line_field(parent: Node, label_text: String, value: String, width: flo
 	vbox.add_child(le)
 	return le
 
-func _route_options() -> Array:
-	var out: Array = []
-	for r in JHCatalog.ROUTES:
-		out.append({"id": String(r["id"]), "name": "%s · %s" % [String(r.get("name", r["id"])), String(r.get("code", ""))]})
-	if out.is_empty():
-		out.append({"id": String(doc.route_id), "name": String(doc.route_id)})
-	return out
+func _flow(parent: Node, gap: int) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", gap)
+	flow.add_theme_constant_override("v_separation", 6)
+	parent.add_child(flow)
+	return flow
 
 func _train_options(include_empty: bool = false) -> Array:
 	var out: Array = []
@@ -424,7 +444,8 @@ func _cp_options(include_empty: bool = false) -> Array:
 # ---------------------------------------------------------------- 1. 任务
 func _build_mission_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent, "任务信息", "任务编号用于存档文件名；名称与简报显示在任务列表。")
-	var row := JHRailEditorKit.make_hbox(sec, 12)
+	var row := JHRailEditorKit.make_vbox(sec, 8)
+	_add_line_field(row, "任务编号", doc.task_id, 240, _on_id_changed, "英文短编号", true)
 	_add_line_field(row, "任务名称", doc.name, 260, _on_name_changed, "例如：清晨首班")
 	var type_ids := ""
 	for t in JHRailTaskDoc.TASK_TYPES:
@@ -436,13 +457,13 @@ func _build_mission_panel(parent: VBoxContainer) -> void:
 	var diff_box := JHRailEditorKit.make_vbox(row, 2)
 	diff_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	diff_box.add_child(JHRailEditorKit.make_label(fonts, "难度 1–5", 11, JHRailEditorKit.COL_FAINT))
-	var dh := JHRailEditorKit.make_hbox(diff_box, 6)
+	var dh := _flow(diff_box, 6)
 	for d in range(1, 6):
 		var dv := d
 		_make_pill(dh, "%d 星" % d, doc.difficulty == d, func(): doc.difficulty = dv; _rebuild_panel())
 
 	var brief := _make_section(parent, "任务描述", JHRailTaskDoc.Conditions.HELP)
-	var be := _add_line_field(brief, "描述", doc.description_source(), 780, doc.set_description, "填写行车说明和任务条件")
+	var be := _add_line_field(brief, "描述", doc.description_source(), 250, doc.set_description, "填写行车说明和任务条件")
 	be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var syntax := JHRailEditorKit.make_label(fonts, JHRailTaskDoc.Conditions.help_text(), 13, JHRailEditorKit.COL_MUTED, false, true)
 	syntax.hide()
@@ -480,14 +501,11 @@ func _build_mission_panel(parent: VBoxContainer) -> void:
 
 # ---------------------------------------------------------------- 2. 线路与检查点
 func _build_route_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent, "引用线路", "选择任务使用的线路；切换只改变引用，不覆盖已编辑的检查点与时刻表。")
-	var row := JHRailEditorKit.make_hbox(sec, 12)
-	row.add_child(JHRailEditorKit.make_label(fonts, "线路", 12, JHRailEditorKit.COL_MUTED))
-	_make_dropdown(row, _route_options(), doc.route_id, _on_route_selected, 330)
-	var rinfo := JHCatalog.route_by_id(doc.route_id)
-	var info_text := "线路全长 %.0f m · 最小曲线半径 %.0f m · 控制点 %d 个" % [_track_length(), main_ref.track.min_radius if main_ref != null and main_ref.track != null else 0.0, int(rinfo.get("points", 0))]
-	row.add_child(JHRailEditorKit.make_label(fonts, info_text, 12, JHRailEditorKit.COL_ACCENT, true, false, true))
-	sec.add_child(JHRailEditorKit.make_label(fonts, "说明：%s" % String(rinfo.get("tagline", rinfo.get("description", "自定义线路"))), 12, JHRailEditorKit.COL_MUTED, false, true))
+	var sec := _make_section(parent, "线路参数")
+	var info := "线路全长 %.0f m" % _track_length()
+	if main_ref != null and main_ref.track != null:
+		info += " · 最小曲线半径 %.0f m" % main_ref.track.min_radius
+	sec.add_child(JHRailEditorKit.make_label(fonts, info, 12, JHRailEditorKit.COL_ACCENT, false, true))
 
 	var cps := _make_section(parent, "检查点与里程", "至少 2 个检查点；里程 s 从 0（起点）到线路全长（一圈回到起点），按运行方向建议递增。")
 	var L := _track_length()
@@ -495,14 +513,16 @@ func _build_route_panel(parent: VBoxContainer) -> void:
 		var idx := i
 		var cp: Dictionary = doc.checkpoints[i]
 		var card := JHRailEditorKit.make_card(cps, 12.0, 8.0)
-		var ch := JHRailEditorKit.make_hbox(card, 10)
+		var cp_fields := JHRailEditorKit.make_vbox(card, 6)
+		var ch := JHRailEditorKit.make_hbox(cp_fields, 6)
 		ch.add_child(JHRailEditorKit.make_chip_label(fonts, "CP %d" % (i + 1), JHRailEditorKit.COL_ACCENT))
 		ch.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
-		var ne := JHRailEditorKit.make_line_edit(fonts, String(cp.get("name", "")), 190, 13)
+		var ne := JHRailEditorKit.make_line_edit(fonts, String(cp.get("name", "")), 136, 13)
 		ne.text_changed.connect(func(v: String): cp["name"] = v.strip_edges().substr(0, 24); _validate_now())
 		ch.add_child(ne)
+		ch = JHRailEditorKit.make_hbox(cp_fields, 6)
 		ch.add_child(JHRailEditorKit.make_label(fonts, "里程 s (m)", 12, JHRailEditorKit.COL_MUTED))
-		var se := JHRailEditorKit.make_line_edit(fonts, "%.0f" % float(cp.get("s_m", 0.0)), 100, 13, true)
+		var se := JHRailEditorKit.make_line_edit(fonts, "%.0f" % float(cp.get("s_m", 0.0)), 70, 13, true)
 		se.text_changed.connect(func(v: String):
 			if v.strip_edges().is_valid_float():
 				cp["s_m"] = clampf(float(v), 0.0, L)
@@ -519,12 +539,6 @@ func _build_route_panel(parent: VBoxContainer) -> void:
 	add_btn.configure("新增检查点", "add", 136, 36, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	add_btn.pressed.connect(_on_add_checkpoint)
 	add_row.add_child(add_btn)
-	JHRailEditorKit.make_label(fonts, "满线设站或新增会让站，可随后拖动/修改里程。", 11, JHRailEditorKit.COL_FAINT)
-
-func _on_route_selected(route_id: String) -> void:
-	doc.route_id = route_id
-	_set_status("任务引用线路 → %s" % route_id)
-	_rebuild_panel()
 
 func _on_add_checkpoint() -> void:
 	var L := _track_length()
@@ -534,7 +548,7 @@ func _on_add_checkpoint() -> void:
 # ---------------------------------------------------------------- 3. 车辆与 AI 列车
 func _build_fleet_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent, "编组总览", "玩家列车唯一；AI 列车最多 8 列，按时刻表与自动闭塞运行。AI 车与玩家车共享同一套信号与限速规则。")
-	var top := JHRailEditorKit.make_hbox(sec, 10)
+	var top := _flow(sec, 10)
 	top.add_child(JHRailEditorKit.make_label(fonts, "玩家 1 列 · AI %d / %d 列" % [doc.ai_trains().size(), JHRailTaskDoc.MAX_AI_TRAINS], 13, JHRailEditorKit.COL_ACCENT, true))
 	top.add_child(JHRailEditorKit.make_spacer())
 	var add_ai: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
@@ -551,7 +565,7 @@ func _build_fleet_panel(parent: VBoxContainer) -> void:
 		var is_player := String(t.get("role", "")) == "player"
 		var card := JHRailEditorKit.make_card(parent, 16.0, 12.0)
 		var v := JHRailEditorKit.make_vbox(card, 8)
-		var head := JHRailEditorKit.make_hbox(v, 10)
+		var head := _flow(v, 10)
 		head.add_child(JHRailEditorKit.make_chip_label(fonts, "本务 · 玩家列车" if is_player else "AI 列车", JHRailEditorKit.COL_GOOD if is_player else JHRailEditorKit.COL_ACCENT))
 		head.add_child(JHRailEditorKit.make_label(fonts, "车次", 12, JHRailEditorKit.COL_MUTED))
 		var ce := JHRailEditorKit.make_line_edit(fonts, String(t.get("code", "")), 120, 14, true)
@@ -604,7 +618,7 @@ func _on_add_ai_train() -> void:
 # ---------------------------------------------------------------- 4. 时刻表
 func _build_timetable_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent, "运营时段", "时间格式 HH:MM:SS（可加 +1 表示次日）。不限时开启后结束时间不参与超时校验。")
-	var row := JHRailEditorKit.make_hbox(sec, 12)
+	var row := _flow(sec, 12)
 	var s_edit := _add_line_field(row, "开始时间", JHRailTaskDoc.format_sec(doc.start_sec), 130, func(v: String):
 		var t := JHRailTaskDoc.parse_time(v)
 		if t >= 0.0:
@@ -667,7 +681,7 @@ func _build_timetable_panel(parent: VBoxContainer) -> void:
 		)
 		tolbox.add_child(te)
 		_make_pill(h, "删除", false, func(): doc.remove_timetable_row(idx); _rebuild_panel())
-	var add := JHRailEditorKit.make_hbox(tt, 8)
+	var add := _flow(tt, 8)
 	var ab: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	ab.configure("新增时刻表行", "add", 154, 36, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	ab.pressed.connect(func(): doc.add_timetable_row(); _rebuild_panel())
@@ -711,7 +725,7 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "气温：%d°C" % int(round(doc.temp_c)), JHRailEditorKit.COL_ACCENT))
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "天气：%s" % doc.weather_name(), JHRailEditorKit.COL_ACCENT))
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "积雪：%d cm（独立保持）" % int(round(doc.snow_cm)), JHRailEditorKit.COL_GOOD))
-	var apply_row := JHRailEditorKit.make_hbox(summary, 8)
+	var apply_row := _flow(summary, 8)
 	var apply_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	apply_btn.configure("应用到环境预览", "environment", 176, 38, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 13, 18)
 	apply_btn.pressed.connect(func():
@@ -738,7 +752,7 @@ func _build_objective_panel(parent: VBoxContainer) -> void:
 		var enabled := bool(o.get("enabled", true))
 		var card := JHRailEditorKit.make_card(sec, 14.0, 10.0)
 		var v := JHRailEditorKit.make_vbox(card, 6)
-		var head := JHRailEditorKit.make_hbox(v, 8)
+		var head := _flow(v, 8)
 		head.add_child(JHRailEditorKit.make_chip_label(fonts, doc.objective_title(String(o.get("type", ""))), JHRailEditorKit.COL_ACCENT))
 		var rows := doc.objective_lines(o)
 		var tint := JHRailTaskDoc.Conditions.BAN if not rows.is_empty() and rows[0].ban else JHRailTaskDoc.Conditions.MUST
@@ -842,7 +856,7 @@ func _build_rules_panel(parent: VBoxContainer) -> void:
 		elif lvl == "warn":
 			col = JHRailEditorKit.COL_ACCENT
 			tag = "提醒"
-		var ih := JHRailEditorKit.make_hbox(vs, 8)
+		var ih := _flow(vs, 8)
 		ih.add_child(JHRailEditorKit.make_chip_label(fonts, tag, col))
 		ih.add_child(JHRailEditorKit.make_label(fonts, String(it.get("text", "")), 12, col, false, true))
 
