@@ -50,6 +50,9 @@ var road_mask_query: Callable = Callable()
 
 var _height_tex: ImageTexture
 var _mask_tex: ImageTexture
+var _clear_base: Image
+var _clear_target: ImageTexture
+var _clear_signature := -1
 var _slope_tex: ImageTexture
 var _height_min := 0.0
 var _height_scale := 1.0
@@ -393,6 +396,7 @@ func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
 	painted_zones = zones if zones != null else []
 	painted_groups = groups if groups != null else []
 	painted_clear = clear if clear != null else []
+	_sync_clear_mask()
 	for layer in herb_layers.values():
 		layer.set_clear(painted_clear)
 	_rebuild_painted_grass()
@@ -411,6 +415,7 @@ func refresh_painted_masks(zones: Array, groups: Array, clear: Array, dirty: Dic
 		return
 	painted_zones = zones
 	painted_clear = clear
+	_sync_clear_mask()
 	if dirty.has("*"):
 		for layer in herb_layers.values():
 			layer.set_clear(clear)
@@ -992,7 +997,36 @@ func _rebuild_mask() -> void:
 	_slope_tex = ImageTexture.create_from_image(slope_img)
 	_bind_mask()
 
+func _sync_clear_mask() -> void:
+	if _mask_tex == null:
+		return
+	if _clear_target != _mask_tex:
+		_clear_target = _mask_tex
+		_clear_base = _mask_tex.get_image()
+		_clear_signature = hash([])
+	var signature := hash(painted_clear)
+	if signature == _clear_signature or _clear_base == null:
+		return
+	_mask_tex.update(_masked_grass_image())
+	_clear_signature = signature
+
+func _masked_grass_image() -> Image:
+	var img := _clear_base.duplicate() as Image
+	var scale := Vector2(img.get_size()) / MASK_RECT.size
+	for disc in painted_clear:
+		var center := (Vector2(disc.x,disc.z)-MASK_RECT.position)*scale
+		var radius := float(disc.r)*scale.x+0.7
+		for y in range(maxi(0,floori(center.y-radius)),mini(img.get_height(),ceili(center.y+radius))):
+			var dy := y+0.5-center.y
+			var dx := sqrt(maxf(0,radius*radius-dy*dy))
+			var start := maxi(0,ceili(center.x-dx-0.5))
+			var end := mini(img.get_width(),floori(center.x+dx-0.5)+1)
+			if end>start:
+				img.fill_rect(Rect2i(start,y,end-start,1),Color.BLACK)
+	return img
+
 func _bind_mask() -> void:
+	_sync_clear_mask()
 	_snow_dirty = true
 	_ensure_layer_nodes()
 	for node in _layer_nodes:
