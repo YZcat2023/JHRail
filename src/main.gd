@@ -324,7 +324,7 @@ func _parse_args() -> void:
 			_prefs["mobile_quality_v"] = 2
 			JHRailPrefs.save_patch({"mobile_quality_v": 2, "quality_aa": aa_mode, "shadow_quality": shadow_quality})
 
-## 进入驾驶的起始环境：7:50、云量 31%、风 70%、无雨无雪。
+## 进入驾驶的起始环境：7:50、云量 0%、风 70%、无雨无雪。
 ## 命令行显式给了 --time/--weather 时不覆盖，方便录片和测试指定现场。
 func _apply_start_environment() -> void:
 	if weather_model == null:
@@ -333,7 +333,7 @@ func _apply_start_environment() -> void:
 		weather_model.set_time(7.833333)
 	if not args.has("weather"):
 		weather_model.snap_to(WeatherModel.Type.PARTLY_CLOUDY)
-		weather_model.set_manual("cloud", 0.31)
+		weather_model.set_manual("cloud", 0.0)
 		weather_model.set_manual("wind", 0.70)
 		weather_model.set_manual("rain", 0.0)
 		weather_model.set_manual("snow", 0.0)
