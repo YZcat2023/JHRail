@@ -84,7 +84,34 @@ func _ready() -> void:
         add_child(pipe)
         hoses[end]=pipe
     preload("enamel.gd").add(self,options)
+    add_to_group("jh_board_hosts")
+    refresh_direction_board()
     update_finish()
+
+func refresh_direction_board()->void:
+    var old:=get_node_or_null("DirectionBoard")
+    if old:
+        remove_child(old)
+        old.queue_free()
+    if not Engine.has_meta("jh_direction_board"):return
+    var service=Engine.get_meta("jh_direction_board")
+    var image:Texture2D=service.texture(options)
+    if not image:return
+    var board:=Node3D.new()
+    board.name="DirectionBoard"
+    var material:=StandardMaterial3D.new()
+    material.albedo_texture=image
+    material.roughness=.34
+    var surface:=QuadMesh.new()
+    surface.size=Vector2(1.92,.24)
+    surface.material=material
+    for side in [-1,1]:
+        var plate:=MeshInstance3D.new()
+        plate.mesh=surface
+        plate.position=Vector3(1.562*side,1.951,0)
+        plate.rotation.y=side*PI*.5
+        board.add_child(plate)
+    add_child(board)
 
 func update_finish() -> void:
     var controls := Vector4(dust,streaks,rust,fade)

@@ -35,6 +35,9 @@ static func valid_train(t:String) -> bool:
 static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     var values:=DEFAULT.duplicate()
     values.merge(source,true)
+    var stations:=STATIONS.duplicate()
+    for k in ["origin","dest"]:
+        if not values[k] in stations:stations.append(values[k])
     var shade:=ColorRect.new()
     shade.name="CoachOptions"
     shade.color=Color(0.015,.04,.05,.79)
@@ -77,7 +80,7 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
         var input:Control
         if key in ["origin","dest","paint"]:
             var choice:=OptionButton.new()
-            for option in (PAINTS if key=="paint" else STATIONS):choice.add_item(option)
+            for option in (PAINTS if key=="paint" else stations):choice.add_item(option)
             input=choice
         elif values[key] is bool:
             input=CheckBox.new()
@@ -95,21 +98,40 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     var fill:=func(data:Dictionary):
         for key in fields:
             var f:Control=fields[key]
-            if f is OptionButton:f.select(int(data[key]) if key=="paint" else STATIONS.find(data[key]))
+            if f is OptionButton:f.select(int(data[key]) if key=="paint" else stations.find(data[key]))
             elif f is CheckBox:f.button_pressed=data[key]
             else:f.text=str(data[key])
         update.call()
     var collect:=func():
-        var data:={}
+        var data:=values.duplicate(true)
         for key in fields:
             var f:Control=fields[key]
-            if f is OptionButton:data[key]=f.selected if key=="paint" else STATIONS[f.selected]
+            if f is OptionButton:data[key]=f.selected if key=="paint" else stations[f.selected]
             elif f is CheckBox:data[key]=f.button_pressed
             else:data[key]=f.text.strip_edges().to_upper()
+        for k in ["origin","dest"]:
+            if data[k]!=values[k]:data.erase(k+"_en")
         return data
     fields.ac.toggled.connect(func(_v):update.call())
     fields.relay.toggled.connect(func(_v):update.call())
     fill.call(values)
+    if Engine.has_meta("jh_direction_board"):
+        var sign_edit:=Button.new()
+        sign_edit.text="方向牌  ·  编辑与导出"
+        stack.add_child(sign_edit)
+        sign_edit.pressed.connect(func():
+            if not Engine.has_meta("jh_direction_board"):return
+            var service=Engine.get_meta("jh_direction_board")
+            service.show_editor(shade,collect.call(),func(updated:Dictionary):
+                for k in ["origin","dest"]:
+                    if updated[k] not in stations:
+                        stations.append(updated[k])
+                        fields.origin.add_item(updated[k])
+                        fields.dest.add_item(updated[k])
+                values.merge(updated,true)
+                fill.call(values)
+            )
+        )
     var status:=Label.new()
     status.text="随机只改变车号、车厢号、涂装及设备"
     status.add_theme_font_size_override("font_size",13)

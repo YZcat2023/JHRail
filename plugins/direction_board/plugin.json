@@ -1,0 +1,10 @@
+{
+  "id": "direction_board",
+  "name": "铁路方向牌 · 搪瓷水牌",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "plugin.gd",
+  "category": "车辆与编组",
+  "default_enabled": true,
+  "description": "双语方向牌、车次及套跑标记。独立矢量制牌、实时预览、SVG / PNG 导出。"
+}

@@ -33,6 +33,10 @@ func view(i: int) -> void:
     cam.look_at(views[i][1])
 
 func start() -> void:
+    var service_path:String=get_script().resource_path.get_base_dir().path_join("direction_board/service.gd")
+    if ResourceLoader.exists(service_path) and not Engine.has_meta("jh_direction_board"):
+        var service=load(service_path).new()
+        service.start()
     var world := Node3D.new()
     root.add_child(world)
     var env := WorldEnvironment.new()

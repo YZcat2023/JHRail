@@ -24,9 +24,7 @@ static func draw_plate(text:String,background:String,ink:String)->ImageTexture:
 
 static func add(root:Node3D,opts:Dictionary)->void:
     var number:=("YZ22B " if opts.ac else "YZ22 ")+str(int(opts.serial))+" 硬座车"
-    var route:String=opts.origin+" — "+opts.dest+"  "+opts.train
-    if opts.relay:route+="/"+opts.next
-    for spec in [[number,"","#ffe285",1.467,.139,1.602,[9.28,-9.28]], [str(int(opts.order)),"#f9efd1","#922d20",.155,.117,3.243,[10.656,-10.656]], [route,"#eee8ce","#202d2b",2.04,.17,2.013,[0]], ["120km/h","","#fce482",.463,.087,1.283,[5.66,-5.66]]]:
+    for spec in [[number,"","#ffe285",1.467,.139,1.602,[9.28,-9.28]], [str(int(opts.order)),"#f9efd1","#922d20",.155,.117,3.243,[10.656,-10.656]], ["120km/h","","#fce482",.463,.087,1.283,[5.66,-5.66]]]:
         var material:=StandardMaterial3D.new()
         material.albedo_texture=draw_plate(spec[0],spec[1],spec[2])
         material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
