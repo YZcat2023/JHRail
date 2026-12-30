@@ -294,7 +294,9 @@ func _parse_args() -> void:
 	aa_mode = String(_prefs.get("quality_aa", "off")).to_lower()
 	if not QUALITY_AA_MODES.has(aa_mode):
 		aa_mode = "off"
-	render_scale = clampf(float(_prefs.get("render_scale", 0.5 if OS.has_feature("android") else 0.67)), 0.5, 1.0)
+	render_scale = clampf(float(_prefs.get("render_scale", 0.5 if OS.has_feature("android") else 0.67)), _min_render_scale(), 1.0)
+	if OS.has_feature("android") and is_equal_approx(render_scale, 0.85):
+		render_scale = 0.67
 	quality_post_ssao = bool(_prefs.get("post_ssao", false))
 	quality_post_ssr = bool(_prefs.get("post_ssr", false))
 	quality_post_glow = bool(_prefs.get("post_glow", true))
@@ -1376,7 +1378,7 @@ func _apply_upscaling() -> void:
 			vp.scaling_3d_scale = render_scale
 			return
 	_apply_aa_mode(aa_mode)
-	vp.scaling_3d_scale = clampf(render_scale, 0.5, 1.0)
+	vp.scaling_3d_scale = clampf(render_scale, _min_render_scale(), 1.0)
 
 func _apply_quality_settings() -> void:
 	_apply_upscaling()
@@ -1427,10 +1429,13 @@ func set_quality_aa(mode: String) -> void:
 	_apply_aa_mode(mode)
 	_save_quality_prefs()
 
+func _min_render_scale() -> float:
+	return 0.35 if OS.has_feature("android") else 0.5
+
 func set_render_scale(v: float) -> void:
 	if dlss_active or fsr_active:
 		return
-	render_scale = clampf(v, 0.5, 1.0)
+	render_scale = clampf(v, _min_render_scale(), 1.0)
 	quality_preset = "custom"
 	var vp := get_viewport()
 	if _asr_build():

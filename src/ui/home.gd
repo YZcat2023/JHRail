@@ -1727,7 +1727,12 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	if active:
 		sc_v = 0.67 if fsr_on else 0.66
 	var fsc := _quality_section(v, "渲染缩放", "降低 3D 内部渲染分辨率，再缩放回窗口")
-	for sv in [[0.5, "50%"], [0.67, "67%"], [0.85, "85%"], [1.0, "100%"]]:
+	var scales := [[0.5, "50%"], [0.67, "67%"], [1.0, "100%"]]
+	if OS.has_feature("android"):
+		scales.push_front([0.35, "35%"])
+	else:
+		scales.insert(2, [0.85, "85%"])
+	for sv in scales:
 		var vv := float(sv[0])
 		var b := _quality_btn(String(sv[1]), absf(sc_v - vv) < 0.02, 92.0, _on_quality_scale.bind(vv))
 		b.name = "QualityScale_%d" % int(round(vv * 100.0))

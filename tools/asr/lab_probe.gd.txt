@@ -84,7 +84,7 @@ func start():
 	if OS.get_environment("JH_LAB_MODE") == "scale":
 		env.glow_enabled = true
 		for enabled in [false, true]:
-			for factor in [0.5, 0.67, 0.85, 1.0]:
+			for factor in [0.35, 0.5, 0.67, 1.0]:
 				root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if enabled and factor < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
 				root.scaling_3d_scale = factor
 				print("REQUEST ", enabled, " ", root.scaling_3d_scale)
