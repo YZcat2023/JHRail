@@ -210,7 +210,7 @@ def build(L):
     path=[(s*(.47-.25*t),.92-.43*sin(pi*t),z+e*(.04+.44*t)) for t in np.linspace(0,1,18)]
     for a,b in zip(path,path[1:]):tube(3,a,b,.028,10)
  for x in (-1,1):
-  box(6,x,.96,0,.15,.24,21)
+  box(6,x,.975,0,.15,.15,21)
   for z in (-3,2):
    box(9,x,.68,z,.73,.59,1.85)
    if L<2:
@@ -221,30 +221,60 @@ def build(L):
  for e in (-1,1):
   center=e*8.5
   group='Bogie'+str(e)
+  def spring(x,z,bottom,top,r,wire):
+   if L:
+    tube(9,(x,bottom,z),(x,top,z),r+wire,10)
+    return
+   prev=None
+   for t in np.linspace(0,12*pi,97):
+    radial=np.array([cos(t),0,sin(t)])
+    c=np.array([x,bottom+wire+(top-bottom-2*wire)*t/(12*pi),z])+r*radial
+    section=[c+wire*(radial*cos(u)+np.array([0,sin(u),0])) for u in np.arange(8)*pi/4]
+    if prev is not None:bridge(9,prev,section)
+    prev=section
   for s in (-1,1):
-   box(6,s*1.04,.83,center,.21,.22,3.28)
-   box(9,s*1.04,.47,center,.27,.1,1.58)
-   for j in (-1,1):
-    z=center+j*1.142
-    box(9,s*1.04,.54,z,.28,.38,.42)
-    tube(9,(s*1.14,.457,z),(s*1.24,.457,z),.164)
+   x=s*1.115
+   # Tapered side beam and return flanges
+   stations=[(-1.72,.755,.835),(-1.49,.726,.879),(-.64,.727,.91),(0,.73,.983),(.64,.727,.91),(1.49,.726,.879),(1.72,.755,.835)]
+   sections=[[(x+dx,y,center+z) for dx,y in [(-.102,lo),(.102,lo),(.102,hi),(-.102,hi)]] for z,lo,hi in stations]
+   for u,v in zip(sections,sections[1:]):bridge(6,u,v)
+   for u in (sections[0],sections[-1]):face(6,*u)
+   box(6,x,.726,center,.238,.028,3.37)
+   box(9,x,.271,center,.37,.055,.77)
+   for k in (-1,1):
+    box(6,x,.494,center+k*.41,.13,.48,.052)
+    spring(x,center+k*.182,.3,.711,.132,.022)
+    z=center+k*1.142183
+    box(9,x,.457,z,.243,.26,.245)
+    tube(9,(s*1.19,.457,z),(s*1.312,.457,z),.142)
+    tube(9,(s*1.31,.457,z),(s*1.34,.457,z),.103)
+    for h in (-1,1):
+     q=z+h*.276
+     box(9,x,.687,q,.265,.05,.248)
+     box(9,x,.31,q,.24,.044,.24)
+     box(9,x,.311,z+h*.126,.19,.054,.25)
+     if L<2:spring(x,q,.33,.665,.088,.017)
+     if not L:
+      for d in (-1,1):
+       tube(7,(x+s*.075,.695,q+d*.082),(x+s*.075,.73,q+d*.082),.019,6)
     if not L:
      for t in np.arange(6)*pi/3:
-      y=.457+.12*sin(t)
-      p=z+.12*cos(t)
-      tube(7,(s*1.24,y,p),(s*1.268,y,p),.019,6)
+      y=.457+.117*sin(t)
+      q=z+.117*cos(t)
+      tube(7,(s*1.305,y,q),(s*1.335,y,q),.016,6)
    if L<2:
-    for dz in (-.52,-.17,.17,.52):
-     if L: tube(9,(s*1.06,.51,center+dz),(s*1.06,.76,center+dz),.116,9)
-     else:
-      path=[(s*1.06+.111*cos(t),.505+.25*t/(10*pi),center+dz+.111*sin(t)) for t in np.linspace(0,10*pi,101)]
-      for a,b in zip(path,path[1:]):tube(9,a,b,.019,8)
+    tube(9,(s*1.29,.27,center),(s*1.29,.617,center),.05)
+    tube(7,(s*1.29,.612,center),(s*1.29,.724,center),.026)
+    for y in (.279,.72):box(6,s*1.23,y,center,.26,.03,.134)
+  box(6,0,.828,center,2.14,.18,.32)
   for j in (-1,1):
-   z=center+j*1.142
+   z=center+j*1.142183
+   group="Bogie"+str(e)
+   tube(6,(-1.06,.92,z),(1.06,.92,z),.053,10)
    group='Axle'+str(e)+'_'+str(j)
    tube(6,(-1.11,.457,z),(1.11,.457,z),.094)
    for s in (-1,1):
-    for m,x1,x2,r in [(9,.69,.72,.482),(7,.72,.85,.457),(6,.85,.867,.385),(9,.865,.96,.153)]:
+    for m,x1,x2,r in [(9,.69,.72,.445),(7,.72,.85,.41367),(6,.85,.867,.369),(9,.865,.96,.153)]:
      tube(m,(s*x1,.457,z),(s*x2,.457,z),r,N*2)
  # Vertex colours: stable spatial masks independent of LOD.
  buf=bytearray()
@@ -292,6 +322,13 @@ def build(L):
    noise=.5+.25*np.sin(z*11+seed+x)+.25*np.sin(z*39+seed)
    mask=age*(.12+.62*dust+.26*noise) if m not in (5,7) else age*.04*noise
    colors=1-np.outer(mask,[.21,.35,.46])
+   pivot=np.zeros(3)
+   if name.startswith("Bogie"):pivot=[0,.045,int(name[5:])*8.5]
+   if name.startswith("Axle"):
+    e,j=map(int,name[4:].split("_"))
+    pivot=[0,.456823,e*8.5+j*1.142183]
+   g['nodes'][idx]['translation']=list(pivot)
+   pos=pos-pivot
    prim.append(dict(material=m,attributes=dict(POSITION=attr(pos),NORMAL=attr(np.repeat(normal/length[:,None],3,axis=0)),COLOR_0=attr(colors))))
  g['buffers']=[dict(byteLength=len(buf))]
  js=json.dumps(g,separators=(',',':')).encode()
