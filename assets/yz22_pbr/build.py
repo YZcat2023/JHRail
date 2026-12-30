@@ -99,7 +99,7 @@ def build(level):
    _,y,z=np.moveaxis(weights@pos,-1,0)
    rain=streak[np.clip(((z+13)*110).astype(int),0,2999)]
    dust=np.clip((1.95-y)*1.2,0,1)
-   stain=age*(.52*dust+.31*rain*np.clip(3.65-y,0,1)+.08*rng.random(y.shape))
+   stain=age*(.46*dust+.18*rain*np.clip(3.65-y,0,1)+.08*rng.random(y.shape))
    d=dirt[b:u,l:r]
    np.maximum(d,stain*(weights.min(-1)>=-.001),out=d)
  pixels[:,:,:3]=pixels[:,:,:3]*(1-dirt[:,:,None])+dirt[:,:,None]*[108,80,55]
@@ -107,6 +107,12 @@ def build(level):
  orm=np.full((h,w,3),255,np.uint8)
  orm[:,:,1]=np.clip(96+210*dirt,0,255)
  pm.update(roughnessFactor=1,metallicRoughnessTexture=texture(Image.fromarray(orm)))
+ # Brake dust settles on the running gear.
+ base=np.array(im)
+ grain=rng.random((h,w))
+ coating=age*(.19+.24*grain)[:,:,None]
+ base[:,:,:3]=base[:,:,:3]*(1-coating)+coating*[118,95,76]
+ g['materials'][frame]['pbrMetallicRoughness']['baseColorTexture']=texture(Image.fromarray(base))
  # Roof drip rails and paired entrance grab bars.
  verts=[]
  normals=[]
@@ -127,7 +133,18 @@ def build(level):
     for y in (1.31,2.42):
      rod([s*1.52,y,z],[s*1.595,y,z],.015,10)
  if verts:
-  g['meshes'][main['mesh']]['primitives'].append(dict(attributes=dict(POSITION=accessor(verts),NORMAL=accessor(normals)),material=trim))
+  def flush(material):
+   g['meshes'][main['mesh']]['primitives'].append(dict(attributes=dict(POSITION=accessor(verts),NORMAL=accessor(normals)),material=material))
+   verts.clear()
+   normals.clear()
+  flush(trim)
+  rib=mat('Pressed green enamel',0,.47)
+  g['materials'][rib]['pbrMetallicRoughness']['baseColorFactor']=[.021,.103,.054,1]
+  for side in (-1,1):
+   for height in (1.43,1.74,3.39):
+    rod([side*1.548,height,-10.45],[side*1.548,height,10.45],.017,8 if level==0 else 4)
+  flush(rib)
+
  g['buffers']=[dict(byteLength=len(buf))]
  js=json.dumps(g,separators=(',',':')).encode()
  js+=b' '*(-len(js)%4)
