@@ -29,7 +29,7 @@ if "--zero-test" in sys.argv:
     extra["assets/licenses/ZeroFG-NOTICE.txt"] = (
         "ZeroFG — frame generation for mobile GPUs\nhttps://github.com/ZeroFGLabs/ZeroFG\n"
         "Copyright 2026 hy300leosquizz and the ZeroFG contributors\n"
-        f"Version: 1.3.0 (commit {build_zero.pin})\nUsed under: Apache-2.0\nLocal changes: none\n"
+        f"Version: 1.3.0 (commit {build_zero.pin})\nUsed under: Apache-2.0\nLocal changes: JHRail adaptive low-rate deadline in inline_pacer.h\n"
     ).encode()
 elif b"jh_zero_present" in engine:
     raise RuntimeError("Refusing to place ZeroFG engine in non-ZeroFG template")

@@ -230,7 +230,8 @@ struct Presenter {
     PFN_vkGetPastPresentationTimingGOOGLE history{};
     PFN_vkGetRefreshCycleDurationGOOGLE refresh{};
     uint64_t period = 0, origin = 0, last_shown = 0, longest = 0, gap_sum = 0;
-    uint32_t capacity = 1, shown = 0, shown_synth = 0, gaps = 0, skipped = 0;
+    uint32_t capacity = 1, shown = 0, shown_synth = 0, gaps = 0;
+    uint32_t no_slot = 0, no_image = 0;
     struct Stamp { uint32_t id; uint64_t target; bool real; };
     std::array<Stamp,256> pending{};
     // Observe completion off the queue lock. Sampling it at the start of the
@@ -430,18 +431,24 @@ struct Presenter {
             sample.previous = false;
         }
         last = start;
-        const auto tick = meter.EffectiveNs(period);
+        // A game ticking every 4-5 refreshes is not a 12 Hz display.
+        // Keep actual scanout timestamps for phase alignment, not panel rate.
+        const auto tick = period ? period : meter.EffectiveNs(0);
         pacer.ObserveVsync(tick,meter.LastScanoutNs() ? meter.LastScanoutNs() : origin);
         const uint64_t due = std::max(now_ns(),issue + readiness.MarginNs(tick));
         // Reserve Godot's image for the real frame. A busy swapchain must
         // never make us present a synthetic frame instead of the real one.
         auto preview = pacer;
-        const auto requested = preview.PlanPair(issue,due,capacity);
+        const auto requested = preview.PlanPair(issue,due,multiplier);
+        const auto available = std::min(capacity,requested.count);
         std::array<uint32_t,4> indices{};
         uint32_t extra = 0;
         auto since = Clock::now();
-        for (; extra+1 < requested.count; ++extra) {
-            auto rc = vkAcquireNextImageKHR(dev,p.chain,1000000,acquired[extra],VK_NULL_HANDLE,&indices[extra]);
+        // Spend at most 4 ms total looking for spare images; the real one is reserved.
+        const uint64_t limit = now_ns() + 4000000;
+        for (; extra+1 < available; ++extra) {
+            const auto t = now_ns();
+            auto rc = vkAcquireNextImageKHR(dev,p.chain,t < limit ? limit-t : 0,acquired[extra],VK_NULL_HANDLE,&indices[extra]);
             if (rc == VK_TIMEOUT || rc == VK_NOT_READY) break;
             if (!success(rc)) {
                 p.result = rc;
@@ -453,7 +460,8 @@ struct Presenter {
         acquire_ms += elapsed_ms(since);
         const auto plan = pacer.PlanPair(issue,due,extra+1);
         if (plan.count != extra+1 || !plan.outputs[extra].real) throw std::runtime_error("pace plan");
-        skipped += plan.skipped;
+        no_slot += requested.skipped;
+        no_image += requested.count - plan.count;
         indices[extra] = p.present->pImageIndices[0];
         auto &cur = inputs[seq & 1].im;
         auto &prev = inputs[(seq+1) & 1].im;
@@ -520,20 +528,20 @@ struct Presenter {
         const auto end = Clock::now();
         const double elapsed = duration<double>(end-epoch).count();
         if (elapsed >= 1.0) {
-            char msg[240], scan[120];
+            char msg[256], scan[96];
             if (shown && gaps)
-                snprintf(scan,sizeof(scan),"回报 %u 帧（插 %u） 间隔均/峰 %.1f/%.1f ms",
+                snprintf(scan,sizeof(scan),"回报%u(插%u) 均/峰%.1f/%.1fms",
                          shown,shown_synth,gap_sum/1e6/gaps,longest/1e6);
             else snprintf(scan,sizeof(scan),"%s",history ? "等待显示回报" : "系统节奏 · 无显示回报");
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"×%u %u×%u 原 %.1f + 插 %.1f/s 跳过 %u\n%s · %s\n每组 %.1f ms 等GPU %.1f 取图 %.1f 呈现 %.1f",
-                     multiplier,size.width,size.height,frames/elapsed,generated/elapsed,skipped,scan,probe,
-                     group_ms/frames,fence_ms/frames,acquire_ms/frames,present_ms/frames);
+            snprintf(msg,sizeof(msg),"×%u %u×%u 原%.1f 插%.1f/s\n%s %s\n跳过 时隙%u 缓冲%u · 周期%.1fms\n完成P85 %.1f 预算%.1f 等待%.1f ms",
+                     multiplier,size.width,size.height,frames/elapsed,generated/elapsed,scan,probe,
+                     no_slot,no_image,tick/1e6,readiness.CompletionNs()/1e6,plan.latency_ns/1e6,fence_ms/frames);
             sample.copies = sample.valid = 0;
             report(msg);
-            frames = generated = skipped = shown = shown_synth = gaps = 0;
+            frames = generated = no_slot = no_image = shown = shown_synth = gaps = 0;
             longest = gap_sum = 0;
             group_ms = acquire_ms = present_ms = fence_ms = 0;
             epoch = end;
