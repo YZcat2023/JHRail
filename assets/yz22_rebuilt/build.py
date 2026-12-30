@@ -10,7 +10,10 @@ materials=[
  ('Enamel','24583e',0,.34),('Ivory','ead598',0,.42),('Roof','bebdab',.08,.62),
  ('Seal','242727',0,.82),('Sash','aba897',.64,.37),('Glass','56726f',0,.1),
  ('Chassis','363333',.35,.66),('Tread','939292',.84,.31),('Seat','244739',0,.39),
- ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67)]
+ ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67),
+ ('Bottle green cloth','16352b',0,.94),('Turned hem','102a21',0,.9),
+ ('Worn bridge steel','69594c',.4,.69),('Opal light','ffe9c4',0,.31),
+ ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57)]
 def build(L):
  parts={}
  N=[24,12,8][L]
@@ -201,8 +204,9 @@ def build(L):
     for k in (-1,1):box(6,s*(1.28+j*.095),1.055-j*.215,z+k*.397,.26,.21,.02)
   if L<2:
    group='Cabin'+str(s)
-   box(10,s*1.468,1.657,0,.019,.834,21.56)
+   box(24,s*1.468,1.657,0,.019,.834,21.56)
    box(10,s*1.468,3.29,0,.019,.56,21.56)
+   box(24,s*1.447,3.112,0,.023,.167,20.29)
    box(4,s*1.438,2.064,0,.074,.025,21.56)
    for j,(z,w) in enumerate(openings):
     box(13,s*1.46,2.99,z,.034,.04,w)
@@ -212,7 +216,7 @@ def build(L):
     a=z+w/2
     b=openings[j+1][0]-openings[j+1][1]/2
     mid=(a+b)/2
-    box(10,s*1.468,2.542,mid,.019,.936,b-a)
+    box(24,s*1.468,2.542,mid,.019,.936,b-a)
     if not L:
      for k in (-1,1):
       q=mid+k*.068
@@ -230,7 +234,10 @@ def build(L):
    width=1.22 if s==1 else .94
    x=s*(1.44-width/2)
    for z in centres:
-    pad(10,s*1.22,2.062,z,.45,.035,.37,.008)
+    pad(4,s*1.164,2.031,z,.534,.031,.397,.008)
+    pad(24,s*1.164,2.049,z,.52,.013,.386,.005)
+    tube(4,(s*1.049,1.25,z),(s*1.049,2.026,z),.017,9)
+    box(4,s*1.049,1.256,z,.087,.014,.074)
     for k in (-1,1):
      q=z+k*.475
      pad(8,x,1.68,q,width,.106,.51,.036)
@@ -243,6 +250,34 @@ def build(L):
        box(4,a,1.251,q,.078,.012,.071)
       tube(4,(x-width/2+.09,1.48,q),(x+width/2-.09,1.48,q),.013,8)
    group='Body'
+  # Fluted cloth, independent of the window glazing. The lower hem clears the table.
+  group='Curtains'+str(s)
+  for i,z in enumerate(centres):
+   if L<2:
+    tube(4,(s*1.401,3.021,z-.504),(s*1.401,3.021,z+.504),.009,8)
+    for side in (-1,1):box(4,s*1.43,3.021,z+side*.489,.066,.033,.024)
+   for side in (-1,1):
+    phase=seed*.57+i*3.13+s*1.14+side*.6
+    spread=.178+.025*sin(phase)
+    rows=[]
+    for v in ([0,.026,.29,.74,.975,1] if not L else [0,.55,1] if L==1 else [0,1]):
+     row=[]
+     for u in np.linspace(0,1,[25,10,3][L]):
+      wave=sin(2*pi*4*u+.27*sin(phase+3*v)+.25*v)
+      width=spread*(.84+.23*v+.036*sin(phase+5*v))
+      px=1.398+(.014+.007*v)*wave-.008*sin(pi*v)
+      py=3.012-v*.921+.006*v*wave
+      pz=z+side*(.485-width*u+.006*v*sin(phase+u*3))
+      row.append((s*px,py,pz))
+     rows.append(row)
+    for j,(u,v) in enumerate(zip(rows,rows[1:])):
+     for k in range(1,len(u)):
+      face(19 if not L and j in (0,len(rows)-2) else 18,u[k-1],u[k],v[k],v[k-1])
+    if not L:
+     for k in range(0,25,6):
+      px,py,pz=rows[0][k]
+      tube(12,(px,py-.007,pz),(s*1.401,3.029,pz),.005,6)
+  group='Body'
  # Cross-section stations trace the reference crown, shoulders and rolled eaves.
  group='Roof'
  profile=np.array([[0,4.291],[.192,4.286],[.578,4.237],[.865,4.181],
@@ -318,7 +353,64 @@ def build(L):
   for s in (-1,1):
    box(0,s*1.05,2.385,z-e*.038,1,2.37,.076)
   box(0,0,3.435,z-e*.038,1.1,.27,.076)
-  box(0,0,2.25,z-e*.18,1.1,2.1,.05)
+  group='Vestibule'+str(e)
+  # Open vestibule and the sliding partition at the passenger saloon.
+  box(9,0,1.221,e*11.978,1.102,.054,.577)
+  box(20,0,1.197,e*12.218,1.375,.121,.103)
+  box(20,0,3.415,e*12.21,1.373,.175,.083)
+  for side in (-1,1):
+   box(20,side*.604,2.304,e*12.209,.155,2.144,.081)
+   box(4,side*.521,2.292,e*12.171,.018,2.093,.075)
+   box(0,side*1.028,2.278,e*11.888,.432,1.956,.294)
+   box(15,side*1.028,3.264,e*11.888,.449,.025,.313)
+   if L<2:
+    box(20,side*1.028,1.315,e*11.893,.439,.042,.301)
+    box(0,side*1.028,2.281,e*12.041,.403,1.88,.017)
+    for y in (1.49,2.27,3.078):
+     tube(9,(side*1.239,y-.04,e*12.046),(side*1.239,y+.04,e*12.046),.014,8)
+    for y in (1.433,1.632):
+     tube(4,(side*.742,y,e*11.742),(side*.742,y,e*11.836),.04,10)
+    for y in (1.184,1.315,2.377,3.31):
+     tube(9,(side*.61,y,e*12.228),(side*.61,y,e*12.263),.016,6)
+    box(22,side*.979,2.398,e*10.25,.985,2.312,.071)
+    box(4,side*.48,2.314,e*10.25,.032,2.136,.088)
+    box(13,side*.459,2.3,e*10.253,.014,2.115,.102)
+    box(10,side*1.026,3.473,e*10.93,.901,.124,1.393)
+    box(9,side*.453,1.257,e*11.99,.024,.021,.509)
+  if L<2:
+   box(22,0,3.438,e*10.25,1.016,.223,.076)
+   box(10,0,3.522,e*10.97,1.31,.082,1.48)
+   box(4,0,3.35,e*10.303,1.011,.045,.04)
+   box(4,0,1.251,e*10.25,.99,.012,.125)
+   # Door parked to the side; the line of sight along the aisle remains open.
+   box(10,-e*.907,1.716,e*10.326,.912,.924,.064)
+   box(10,-e*.907,3.208,e*10.326,.912,.21,.064)
+   for k in (-1,1):box(10,e*(-.907+k*.402),2.64,e*10.326,.108,.926,.064)
+   box(5,-e*.907,2.64,e*10.326,.697,.926,.008)
+   box(4,-e*.907,1.369,e*10.366,.903,.223,.019)
+   box(4,-e*.523,2.282,e*10.366,.092,.243,.019)
+   tube(9,(-e*.523,2.302,e*10.376),(-e*.523,2.302,e*10.433),.024,10)
+   tube(4,(-e*.523,2.302,e*10.433),(-e*.454,2.413,e*10.433),.016,10)
+   for y in (1.46,1.877,2.294,2.711,3.128,3.732):
+    a,b=((-1.109,-.87) if y>3.4 else (-1.478,-1.273))
+    for px in (a,b):tube(9,(e*px,y,e*11.74),(e*px,y,e*11.93),.012,8)
+    tube(9,(e*a,y,e*11.93),(e*b,y,e*11.93),.014,8)
+   tube(9,(-e*1.413,.859,e*11.842),(e*.19,.859,e*11.842),.016,10)
+   for side in (-1,1):
+    tube(9,(side*.962,1.097,e*11.735),(side*.962,1.097,e*11.858),.049,10)
+    tube(3,(side*.962,1.097,e*11.856),(side*.962,1.097,e*11.861),.032,10)
+  if not L:
+   # Narrow, broken corrosion patches concentrated along the splash seam.
+   rng=np.random.default_rng(seed+e)
+   for side in (-1,1):
+    for x0,x1,y0,zz in [(.718,1.414,1.213,11.752),(.83,1.219,1.34,12.052)]:
+     for x in np.linspace(x0,x1,46):
+      if rng.random()>.84*age:continue
+      h=.011+rng.random()**3*.088
+      face(23,(side*x,y0,e*zz),(side*(x+.015),y0+h,e*zz),(side*(x+.03),y0+h*.26,e*zz),(side*(x+.032),y0,e*zz))
+   for x in np.linspace(-.422,.422,31):
+    tube(4,(x-.01,1.25,e*11.802),(x+.01,1.25,e*11.841),.003,5)
+  group='Body'
   for j in range([7,3,1][L]):
    depth=.44/[7,3,1][L]
    p=z+e*(j+.5)*depth
@@ -326,11 +418,36 @@ def build(L):
    for s in (-1,1):box(3,s*.605,2.31,p,w,2.31,depth)
    for y in (1.22,3.4):box(3,0,y,p,1.1,w,depth)
   box(9,0,.87,e*12,.22,.21,.8)
-  box(6,.05,.87,e*12.32,.36,.29,.17)
+  box(20,.065*e,.87,e*12.269,.213,.275,.203)
+  tube(9,(-.089*e,.722,e*12.319),(-.089*e,1.028,e*12.319),.085,12)
+  box(20,-.035*e,.864,e*12.366,.141,.246,.069)
+  if L<2:
+   tube(6,(-.093*e,.687,e*12.319),(-.093*e,.731,e*12.319),.046,10)
+   tube(20,(.097*e,.751,e*12.279),(.097*e,.528,e*12.244),.012,8)
+   tube(20,(.097*e,.528,e*12.244),(.475*e,.55,e*12.039),.012,8)
   if not L:
    for s in (-1,1):
     path=[(s*(.47-.25*t),.92-.43*sin(pi*t),z+e*(.04+.44*t)) for t in np.linspace(0,1,18)]
     for a,b in zip(path,path[1:]):tube(3,a,b,.028,10)
+ group='SaloonLights'
+ if L<2:
+  box(10,0,4.055,0,.52,.065,20.49)
+  for k in range(-6,7):
+   z=k*1.594
+   box(9,0,3.991,z,.311,.074,.483)
+   box(4,0,3.955,z,.268,.04,.433)
+   box(21,0,3.925,z,.221,.065,.381)
+   if not L:
+    tube(4,(0,3.971,z+.722),(0,4.04,z+.722),.096,16)
+    tube(10,(0,3.96,z+.722),(0,3.973,z+.722),.072,16)
+    for side in (-1,1):
+     box(4,side*.246,4.019,z,.016,.018,1.594)
+     box(10,side*.862,3.978,z,.24,.044,.322)
+     for j in range(-3,4):box(6,side*.862,3.953,z+.037*j,.159,.01,.014)
+  if not L:
+   for end in (-1,1):
+    box(10,0,3.477,10.953*end,.29,.036,.327)
+    box(21,0,3.44,10.953*end,.199,.05,.255)
  # Underframe: keep the long daylight gap between the bogies.
  group='Underframe'
  for x in (-.82,.82):
@@ -410,6 +527,30 @@ def build(L):
      if not L:
       for d in (-1,1):
        tube(7,(x+s*.075,.695,q+d*.082),(x+s*.075,.73,q+d*.082),.019,6)
+    if L<2:
+     # Separate the projecting speed drive from the closed four-lug axle cover.
+     if k==e and s==e:
+      tube(6,(s*1.33,.457,z),(s*1.396,.457,z),.162,N)
+      tube(4,(s*1.394,.457,z),(s*1.417,.457,z),.137,N)
+      tube(9,(s*1.415,.457,z),(s*1.46,.457,z),.094,N)
+      tube(7,(s*1.458,.457,z),(s*1.476,.457,z),.05,8)
+     else:
+      for dy in (-.106,.106):
+       for dz in (-.105,.105):
+        tube(9,(s*1.276,.457+dy,z+dz),(s*1.339,.457+dy,z+dz),.036,10)
+        tube(20,(s*1.337,.457+dy,z+dz),(s*1.351,.457+dy,z+dz),.019,6)
+     for sign in (-1,1):
+      p=z+sign*.482
+      tube(6,(s*.946,.71,p),(s*.946,.281,p-sign*.037),.03,9)
+      box(9,s*.808,.432,p-sign*.018,.147,.225,.053)
+      tube(9,(s*.793,.69,p),(s*1.057,.69,p),.05,10)
+      if not L:
+       tube(20,(s*.91,.29,p),(s*.997,.29,p),.051,12)
+       tube(7,(s*.995,.29,p),(s*1.023,.29,p),.021,6)
+    if not L:
+     for dz in (k*.405,):
+      tube(9,(s*1.227,.236,center+dz),(s*1.307,.236,center+dz),.059,12)
+      tube(7,(s*1.302,.236,center+dz),(s*1.321,.236,center+dz),.029,8)
     if not L:
      for t in np.arange(6)*pi/3:
       y=.457+.117*sin(t)
@@ -425,16 +566,27 @@ def build(L):
    group="Bogie"+str(e)
    tube(6,(-1.06,.92,z),(1.06,.92,z),.053,10)
    group='Axle'+str(e)+'_'+str(j)
-   tube(6,(-1.11,.457,z),(1.11,.457,z),.094)
+   tube(6,(-1.11,.456823,z),(1.11,.456823,z),.094)
    for s in (-1,1):
     for m,x1,x2,r in [(9,.69,.72,.445),(7,.72,.85,.41367),(6,.85,.867,.369),(9,.865,.96,.153)]:
-     tube(m,(s*x1,.457,z),(s*x2,.457,z),r,N*2)
+     tube(m,(s*x1,.456823,z),(s*x2,.456823,z),r,N*2)
+   # Rotating wheel-web witness marks. Axle boxes remain on the bogie.
+   if L<2:
+    for side in (-1,1):
+     for k in range(5):
+      t=k*2*pi/5
+      yy=.456823+.293*sin(t)
+      zz=z+.293*cos(t)
+      tube(3,(side*.865,yy,zz),(side*.871,yy,zz),.036,10)
+      tube(20,(side*.869,yy,zz),(side*.874,yy,zz),.022,8)
+     box(4,side*.871,.778,z,.006,.079,.023)
  # Vertex colours: stable spatial masks independent of LOD.
  buf=bytearray()
  g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[])],nodes=[],meshes=[],materials=[],accessors=[],bufferViews=[])
  for name,color,metal,rough in materials:
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.47 if name=='Glass' else 1]
   g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name=='Glass' else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  def attr(a):
   a=np.asarray(a,'<f4')
   assert np.isfinite(a).all()
@@ -479,6 +631,14 @@ def build(L):
      for vz in row:
       mask+=age*.59*np.exp(-((x-vx)**2+(z-vz)**2)/.057)
    colors=1-np.outer(mask,[.21,.35,.46])
+   if m in (18,19):
+    colors*=np.clip(.79+.15*np.sin(130*(abs(x)-1.398))+.055*np.sin(57*z+seed),.48,1)[:,None]
+   if m==24:
+    colors*=np.clip(.9+.06*np.sin(130*y+4*np.sin(7*z))+.035*np.cos(40*z+x),.75,1)[:,None]
+   if name.startswith(('Vestibule','Bogie')) and m in (0,6,9,20):
+    grime=np.clip(1.74-y,0,1) * (noise+.35)
+    colors*=1-np.outer(age*grime,[.04,.29,.51])
+   colors=np.clip(colors,0,1)
    pivot=np.zeros(3)
    if name.startswith("Bogie"):pivot=[0,.045,int(name[5:])*8.5]
    if name.startswith("Axle"):
@@ -487,6 +647,21 @@ def build(L):
    g['nodes'][idx]['translation']=list(pivot)
    pos=pos-pivot
    prim.append(dict(material=m,attributes=dict(POSITION=attr(pos),NORMAL=attr(np.repeat(normal/length[:,None],3,axis=0)),COLOR_0=attr(colors))))
+ # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
+ def keydata(values,kind):
+  array=np.asarray(values,'<f4')
+  idx=len(g['accessors'])
+  g['bufferViews'].append(dict(buffer=0,byteOffset=len(buf),byteLength=array.nbytes))
+  spec=dict(bufferView=idx,componentType=5126,count=len(array),type=kind)
+  if kind=='SCALAR':spec.update(min=[0.],max=[1.])
+  g['accessors'].append(spec)
+  buf.extend(array.tobytes())
+  return idx
+ times=keydata(np.arange(17)/16,'SCALAR')
+ turns=keydata([(sin(pi*t/16),0,0,cos(pi*t/16)) for t in range(17)],'VEC4')
+ channels=[dict(sampler=0,target=dict(node=i,path='rotation')) for i,n in enumerate(g['nodes']) if n['name'].startswith('Axle')]
+ assert len(channels)==4
+ g['animations']=[dict(name='WheelRoll_loop',samplers=[dict(input=times,output=turns,interpolation='LINEAR')],channels=channels)]
  g['buffers']=[dict(byteLength=len(buf))]
  js=json.dumps(g,separators=(',',':')).encode()
  js+=b' '*(-len(js)%4)
