@@ -1,0 +1,62 @@
+extends SceneTree
+func _initialize()->void:
+    call_deferred("run")
+func run()->void:
+    var factory=preload("res://assets/yz22_rebuilt/factory.gd")
+    var settings=preload("res://assets/yz22_rebuilt/settings.gd")
+    var registry=preload("res://src/train/vehicle_registry.gd")
+    var spec=registry.build("yz22")
+    assert(spec!=null and spec.id=="yz22" and not spec.used_fallback)
+    print("REGISTERED ",spec.display_name)
+    var gallery=load("res://src/ui/vehicle_gallery.gd")
+    var editor=load("res://src/editor/route_editor.gd")
+    var main=load("res://src/main.gd")
+    assert(gallery.can_instantiate() and editor.can_instantiate() and main.can_instantiate())
+    var a=factory.create({})
+    root.add_child(a)
+    var b=factory.create({"ac":true,"open":true,"paint":2})
+    root.add_child(b)
+    b.position.z=24.85
+    a.link_end(1,b)
+    b.link_end(-1,a)
+    for n in 12:
+        for car in [a,b]:
+            car._process(.1)
+            for hose in car.hoses.values():hose._process(.1)
+    assert(a.axles.size()==12 and a.rotors.size()==27 and a.leaves.size()==12)
+    assert(b.leaves[0].rotation.y>1.54)
+    assert(a.pulleys.size()==3 and b.pulleys.is_empty())
+    b.rotation.y=.03
+    for car in [a,b]:
+        for hose in car.hoses.values():hose._process(.05)
+    assert(a.hoses[1].to_global(a.hoses[1].tip).distance_to(b.hoses[-1].to_global(b.hoses[-1].tip))<.0001)
+    print("gap ",a.hoses[1].to_global(a.hoses[1].tip).distance_to(b.hoses[-1].to_global(b.hoses[-1].tip)))
+    print(a.axles.size()," ",a.leaves.size()," ",b.leaves[0].rotation.y," ",a.rotors.size()," ",a.pulleys.size())
+    print(a.get_node("Near").find_child("Body",true,false).mesh.surface_get_material(0).resource_name)
+    for car in [a,b]:
+        for end in [-1,1]:
+            car.link_end(end,null)
+            car.hoses[end]._process(1.)
+            assert(abs(car.hoses[end].tip.y-.288)<.0001)
+    print("UNCOUPLED")
+    var box:=Control.new()
+    root.add_child(box)
+    box.size=Vector2(640,360)
+    settings.show_on(box,{},func(v):print("saved ",v))
+    for n in box.find_children("*","Button",true,false):
+        if n.text in ["随机配置","应用"]:n.pressed.emit()
+    var tv:=TrailerVisual.new()
+    root.add_child(tv)
+    var other=registry.build("yz22")
+    var pair:=Consist.new().add(spec).add(other)
+    tv.setup(null,pair,true)
+    var front:=tv.get_vehicle_node(0)
+    var rear:=tv.get_vehicle_node(1)
+    assert(front.hoses[1].target==rear and rear.hoses[-1].target==front)
+    tv.retain_prefix(Consist.new().add(spec))
+    assert(front.hoses[1].target==null)
+    var mixed:=Consist.new().add(PoweredVehicle.new()).add(other)
+    tv.setup(null,mixed,false)
+    assert(tv.get_vehicle_node(1).hoses[-1].target!=null)
+    print("YZ22 TEST COMPLETE")
+    quit()

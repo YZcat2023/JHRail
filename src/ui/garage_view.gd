@@ -192,7 +192,7 @@ func present(spec: VehicleSpec) -> bool:
 	if spec != null:
 		var car: Node3D
 		var box: AABB
-		if _parked.has(spec):
+		if _parked.has(spec) and spec.id != "yz22":
 			# 同款车只复制静态节点，共享网格和灯罩材质，不重复导入 GLB。
 			car = _parked[spec].car.duplicate(0)
 			box = _parked[spec].bounds

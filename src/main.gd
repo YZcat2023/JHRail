@@ -4459,6 +4459,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 	if doc != null and track != null:
 		for rec in doc.scenery.get("vehicles",[]):
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
+			if rec.id == "yz22": key.append(JSON.stringify(rec.get("coach_options",{})))
 			if _static_cars.has(key): continue
 			var car: Node3D = pending.get(key)
 			if is_instance_valid(car):
@@ -4466,6 +4467,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 			else:
 				var spec := VehicleRegistry.build(rec.id)
 				if spec == null or spec.used_fallback: continue
+				if rec.id == "yz22" and rec.has("coach_options"): spec.raw["coach_options"] = rec.coach_options.duplicate(true)
 				car = Node3D.new()
 				var stage := Node3D.new()
 				car.add_child(stage)

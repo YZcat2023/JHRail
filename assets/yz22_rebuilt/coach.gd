@@ -13,12 +13,49 @@ var last_point: Vector3
 var phase := 0.0
 var previous := Vector4(-1,-1,-1,-1)
 var previous_seed := -1
+var options:Dictionary=preload("settings.gd").DEFAULT.duplicate()
+var leaves:Array[Node3D]=[]
+var rotors:Array[Node3D]=[]
+var pulley:Node3D
+var pulleys:Array[Node3D]=[]
+var hoses:Dictionary={}
+var open_amount:=0.0
+
+func link_end(end:int,other:Node3D,offset:=11.82)->void:
+    hoses[end].target=other
+    hoses[end].offset=offset
+
+func configure_part(item:MeshInstance3D)->void:
+    var key:=String(item.name)
+    if key.begins_with("Leaf"):leaves.append(item)
+    if key.begins_with("Rotor"):
+        rotors.append(item)
+        item.visible=options.fans
+    if key=="Fans":item.visible=options.fans
+    if key.begins_with("Dynamo"):
+        item.visible=options.dynamo and not options.ac
+        if key=="DynamoWheel":pulleys.append(item)
+    if key in ["HangingPipe","FactorySigns"]:item.visible=false
+    if key.begins_with("Sash"):
+        var original:=int(key.get_slice("_",1))
+        var rng:=RandomNumberGenerator.new()
+        rng.seed=int(options.serial)*31+int(key.get_slice("_",0).trim_prefix("Sash"))
+        var lift:int=original if int(options.serial)==471025 else [0,0,0,85,185,285,328][rng.randi_range(0,6)]
+        item.position.y=(lift-original)*.001
+
+func tint(src:StandardMaterial3D)->Color:
+    var palette:Array=[["24583e","f2d454"],["1f4936","ead598"],["e5d6bd","861928"],["286657","f7da67"]][int(options.paint)]
+    var paint:=src.resource_name.get_slice(" | ",0)
+    if paint in ["Enamel","Door paint"]:return Color(palette[0])
+    if paint=="Ivory":return Color(palette[1])
+    return src.albedo_color
 
 func _ready() -> void:
     last_point = global_position
     var cache := {}
     for part in find_children("*","MeshInstance3D",true,false):
         var item := part as MeshInstance3D
+        configure_part(item)
         if item.name.begins_with("Axle"):
             axles.append(item)
         for i in item.mesh.get_surface_count():
@@ -29,11 +66,11 @@ func _ready() -> void:
             if body_part.begins_with("Cabin") or body_part.begins_with("Curtains") or body_part.begins_with("SaloonLights"):
                 continue
             var metal := body_part.begins_with("Bogie") or body_part.begins_with("Axle") or body_part.begins_with("Equipment") or body_part.begins_with("Underframe") or body_part.begins_with("Reservoir")
-            var key := str(src.get_instance_id()) + str(metal)
+            var key := str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle"))
             if not cache.has(key):
                 var mat := ShaderMaterial.new()
                 mat.shader = SURFACE
-                mat.set_shader_parameter("base",src.albedo_color)
+                mat.set_shader_parameter("base",tint(src))
                 mat.set_shader_parameter("metal",src.metallic)
                 mat.set_shader_parameter("rough",src.roughness)
                 mat.set_shader_parameter("gear",metal)
@@ -41,6 +78,12 @@ func _ready() -> void:
                 finishes.append(mat)
                 cache[key] = mat
             item.set_surface_override_material(i,cache[key])
+    for end in [-1,1]:
+        var pipe:=preload("train_pipe.gd").new()
+        pipe.setup(end)
+        add_child(pipe)
+        hoses[end]=pipe
+    preload("enamel.gd").add(self,options)
     update_finish()
 
 func update_finish() -> void:
@@ -57,11 +100,20 @@ func roll(distance_m: float) -> void:
     phase = fposmod(phase + distance_m/RADIUS, TAU)
     for wheel in axles:
         wheel.rotation.x = phase
+    for wheel in pulleys:wheel.rotation.x=phase
 
 func _process(_delta: float) -> void:
+    open_amount=move_toward(open_amount,1. if options.open else 0.,_delta*1.15)
+    for leaf in leaves:
+        var s:=1 if leaf.name.begins_with("LeafR") else -1
+        var e:=1 if leaf.name.ends_with("A") else -1
+        leaf.rotation.y=s*e*1.558*smoothstep(0.,1.,open_amount)
+    if options.fans and $Near.visible:
+        for rotor in rotors:
+            if rotor.is_visible_in_tree():rotor.rotate_object_local(Vector3(-.304,.95267,0).normalized(),_delta*8.)
     var movement := global_position-last_point
     last_point = global_position
-    if not movement.is_zero_approx():
+    if movement.length_squared()<=25 and not movement.is_zero_approx():
         roll(movement.dot(global_basis.z.normalized()))
     update_finish()
     var camera := get_viewport().get_camera_3d()

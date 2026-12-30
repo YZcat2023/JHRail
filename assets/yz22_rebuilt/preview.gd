@@ -9,7 +9,22 @@ var views := [
     [Vector3(3.36,.54,9.56),Vector3(1,.51,9.25)],
     [Vector3(5,2.5,12.9),Vector3(0,2.15,10.37)],
     [Vector3(-.45,2.42,.77),Vector3(1.43,2.58,.77)],
-    [Vector3(0,2.45,11.05),Vector3(0,2.56,1)]]
+    [Vector3(0,2.45,11.05),Vector3(0,2.56,1)],
+    [Vector3(4.8,2.31,10.87),Vector3(0,2.12,10.95)],
+    [Vector3(.26,2.86,.942),Vector3(.045,3.716,.382)],
+    [Vector3(4,2.22,0),Vector3(0,2,0)],
+    [Vector3(8,8,9),Vector3(0,3.58,7.24)]]
+var holder:Node3D
+var ui:Control
+func switch_car(data:Dictionary)->void:
+    if car:
+        holder.remove_child(car)
+        car.queue_free()
+    car=preload("factory.gd").create(data)
+    holder.add_child(car)
+
+func edit()->void:
+    preload("settings.gd").show_on(ui,car.options,switch_car)
 func _initialize() -> void:
     call_deferred("start")
 
@@ -37,20 +52,8 @@ func start() -> void:
     cam.fov=51
     world.add_child(cam)
     view(0)
-    car=DRIVE.new()
-    for i in 3:
-        var doc := GLTFDocument.new()
-        var state := GLTFState.new()
-        var err := doc.append_from_file(get_script().resource_path.get_base_dir().path_join("Coach%d.glb"%i),state)
-        if err!=OK:
-            push_error("Coach load failed %d"%err)
-            quit(1)
-            return
-        var model := doc.generate_scene(state)
-        model.name=["Near","Medium","Far"][i]
-        model.visible=i==0
-        car.add_child(model)
-    world.add_child(car)
+    holder=world
+    switch_car(preload("settings.gd").DEFAULT)
     print("AXLES=",car.axles.size()," FINISHES=",car.finishes.size())
     if car.axles.size()!=12 or car.finishes.is_empty():
         quit(2)
@@ -78,19 +81,26 @@ func start() -> void:
         print("LOD, forward and reverse checks passed")
         quit()
         return
+    ui=Control.new()
+    root.add_child(ui)
+    ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     var panel := PanelContainer.new()
-    root.add_child(panel)
+    ui.add_child(panel)
     var column := VBoxContainer.new()
     panel.add_child(column)
     var buttons := HBoxContainer.new()
     column.add_child(buttons)
-    for i in 4:
+    var settings_button:=Button.new()
+    settings_button.text="配置"
+    settings_button.pressed.connect(edit)
+    buttons.add_child(settings_button)
+    for i in 8:
         var button := Button.new()
-        button.text=["轮对","车端","窗帘","客室"][i]
+        button.text=["轮对","车端","窗帘","客室","侧门","吊扇","水牌","车顶"][i]
         button.pressed.connect(view.bind(i))
         buttons.add_child(button)
     var pause := Button.new()
-    pause.text="暂停 / 继续"
+    pause.text="暂停/转"
     pause.pressed.connect(toggle)
     buttons.add_child(pause)
     var reverse := Button.new()

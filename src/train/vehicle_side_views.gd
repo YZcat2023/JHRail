@@ -119,6 +119,12 @@ static func _collect(n: Node, parent: Transform3D, stage: Node3D, boxes: Array[A
 
 # 侧视图和检修库共用网格副本。SS1 在检修库用行车时的部件剔除、轮缘定位和灯罩。
 static func build_meshes(v: VehicleSpec, stage: Node3D, garage := false) -> AABB:
+	if v.id == "yz22":
+		var options: Dictionary = v.raw.get("coach_options", preload("res://assets/yz22_rebuilt/settings.gd").saved())
+		var coach := preload("res://assets/yz22_rebuilt/factory.gd").create(options)
+		if coach == null: return AABB()
+		stage.add_child(coach)
+		return AABB(Vector3(-1.63, 0, -12.41), Vector3(3.26, 4.78 if options.get("ac", false) else 4.45, 24.82))
 	var ss1 := v.model_path == TrainNode.LOCO_SCENE_PATH
 	var boxes: Array[AABB] = []
 	if garage and ss1:

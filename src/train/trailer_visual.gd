@@ -31,6 +31,36 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 		add_child(node)
 		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null, "bogies": _collect_bogies(node), "wheels": _collect_wheels(node)})
 	sync_to_track(0.0)
+	_link_air_lines()
+
+# Only neighbours in this consist are coupled; nearby static rolling stock is unrelated.
+func _link_air_lines() -> void:
+	for it in _items:
+		var car: Node3D = it.node
+		if not car.has_method("link_end"): continue
+		for end in [-1,1]:
+			var index: int = int(it.index) + int(end)
+			var neighbour := get_vehicle_node(index)
+			if index < 0 or index >= consist.vehicles.size():
+				car.link_end(end,null)
+				continue
+			if neighbour != null and neighbour.has_method("link_end"):
+				car.link_end(end,neighbour)
+				continue
+			var half := consist.vehicles[index].length_m*.5
+			if neighbour == null:
+				neighbour = Node3D.new()
+				neighbour.name = "LeadPipePivot"
+				add_child(neighbour)
+				neighbour.global_transform = track.sample_transform(_last_head_s) if track != null else Transform3D.IDENTITY
+			car.link_end(end,neighbour,half)
+			var pipe := preload("res://assets/yz22_rebuilt/train_pipe.gd").new()
+			pipe.name = "MatingPipe"
+			pipe.setup(-end)
+			pipe.position.z = -end*(half-11.82)
+			pipe.target = car
+			pipe.offset = 11.82
+			neighbour.add_child(pipe)
 
 ## 主列车解挂后截短到前缀编组：保留仍在运行的车辆节点，释放被解挂的后部节点。
 func retain_prefix(new_consist: Consist) -> void:
@@ -45,6 +75,11 @@ func retain_prefix(new_consist: Consist) -> void:
 			if node != null and is_instance_valid(node):
 				node.queue_free()
 	_items = kept
+	for it in _items:
+		if int(it.index) == keep-1:
+			if it.node.has_method("link_end"): it.node.link_end(1,null)
+			for part in it.node.get_children():
+				if part.name.begins_with("MatingPipe") and part.direction == 1: part.queue_free()
 
 func trailer_count() -> int:
 	return _items.size()
@@ -58,6 +93,8 @@ func sync_to_track(head_s: float) -> void:
 		if absf(ds) <= 5.0:
 			_roll_distance += ds
 	_last_head_s = head_s
+	var lead := get_node_or_null("LeadPipePivot") as Node3D
+	if lead != null: lead.global_transform = track.sample_transform(head_s)
 	for it in _items:
 		var s: float = head_s - float(it["behind"])
 		var node := it["node"] as Node3D
@@ -179,6 +216,13 @@ func _box(root: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: fl
 	return mi
 
 func _build_car(v: VehicleSpec) -> Node3D:
+	if v.id == "yz22":
+		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
+		if not v.raw.has("coach_options"): v.raw["coach_options"] = settings.randomize_record(settings.saved())
+		var config: Dictionary = v.raw.coach_options.duplicate(true)
+		config.open = false
+		if consist != null and settings.valid_train(consist.train_number): config.train = consist.train_number
+		return preload("res://assets/yz22_rebuilt/factory.gd").create(config)
 	var root := Node3D.new()
 	root.name = "Trailer_" + v.id
 	var L := v.length_m
@@ -251,6 +295,7 @@ func set_interior_active(vehicle_index: int) -> void:
 		if node == null:
 			continue
 		var active := int(it.get("index", -1)) == vehicle_index
+		if node.has_method("link_end"): continue
 		var ext := node.get_node_or_null("Exterior") as Node3D
 		if ext != null:
 			ext.visible = not active

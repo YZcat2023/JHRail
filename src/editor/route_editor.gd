@@ -1942,6 +1942,22 @@ const VehicleMeshes := preload("res://src/train/vehicle_side_views.gd")
 var _vehicle_id := ""
 var _vehicle_reverse := false
 var _vehicle_erase := false
+var _yz22_template: Dictionary = {}
+const CoachSettings := preload("res://assets/yz22_rebuilt/settings.gd")
+
+func _edit_yz22(index: int) -> void:
+	if root.has_node("CoachOptions"): return
+	var cars: Array = doc.scenery.get("vehicles",[])
+	var initial := _yz22_template if not _yz22_template.is_empty() else CoachSettings.saved()
+	if index >= 0: initial = cars[index].get("coach_options",initial)
+	CoachSettings.show_on(root, initial, func(data: Dictionary):
+		if index < 0:
+			_yz22_template = data.duplicate(true)
+		else:
+			cars[index]["coach_options"] = data.duplicate(true)
+			main_ref.sync_static_vehicles(doc)
+		_rebuild_panel()
+	)
 
 func _build_vehicle_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent,"静态车辆","右键点击轨道放置，移除时点击车辆中心。")
@@ -1959,6 +1975,13 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_rebuild_panel()
 	)
 	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % doc.scenery.get("vehicles",[]).size(),13,JHRailEditorKit.COL_TEXT))
+	if _vehicle_id == "yz22":
+		_make_pill(sec, "单车配置 · 新放置", false, _edit_yz22.bind(-1))
+	var cars: Array = doc.scenery.get("vehicles",[])
+	for i in cars.size():
+		if cars[i].id == "yz22":
+			var info: Dictionary = cars[i].get("coach_options",CoachSettings.DEFAULT)
+			_make_pill(sec,"配置 %d · %s %d" % [i+1,"YZ22B" if info.ac else "YZ22",int(info.serial)],false,_edit_yz22.bind(i))
 	if not is_instance_valid(tree_picker):
 		_open_tree_picker(_vehicle_id,"",false,true)
 
@@ -1986,6 +2009,13 @@ func _vehicle_stroke(p: Array) -> void:
 		for car in cars:
 			if Vector2(car.x-center.x,car.z-center.z).length() < 0.1: return
 		cars.append({"id":_vehicle_id,"x":center.x,"z":center.z,"reverse":_vehicle_reverse})
+		if _vehicle_id == "yz22":
+			var values := _yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
+			var used := {}
+			for other in cars:
+				if other.has("coach_options"): used[int(other.coach_options.serial)] = true
+			while used.has(int(values.serial)): values.serial = randi_range(300000,499999)
+			cars.back()["coach_options"] = values
 	doc.scenery.vehicles = cars
 	main_ref.sync_static_vehicles(doc)
 	_rebuild_panel()

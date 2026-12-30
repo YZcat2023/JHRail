@@ -22,6 +22,7 @@ var _count: Label
 var _empty: Label
 var _list_scroll := ScrollContainer.new()
 var _toggle: JHRailHomeWidgets.GlassButton
+var _coach_settings: JHRailHomeWidgets.GlassButton
 var _specs := HBoxContainer.new()
 var _caption: Label
 var _notice: Label
@@ -176,6 +177,10 @@ func _build_controls() -> void:
 	_clock.name = "GarageClock"
 	_clock.tooltip_text = "G  切换正常时间 / 1200 倍快进"
 	bar.add_child(_clock)
+	_coach_settings = _button("单车配置", 116, 48, _edit_coach)
+	_coach_settings.name = "YZ22Options"
+	_coach_settings.visible = false
+	bar.add_child(_coach_settings)
 	_toggle = _button("收起面板", 116, 48, _toggle_panel)
 	_toggle.name = "TogglePanel"
 	bar.add_child(_toggle)
@@ -189,7 +194,29 @@ func _build_controls() -> void:
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_notice)
 
+func _edit_coach() -> void:
+	if selected == null or selected.id != "yz22" or has_node("CoachOptions"): return
+	var settings := preload("res://assets/yz22_rebuilt/settings.gd")
+	var current := selected
+	settings.show_on(self, current.raw.get("coach_options",settings.saved()), func(data:Dictionary):
+		var cfg := ConfigFile.new()
+		cfg.set_value("garage","car",data)
+		if cfg.save("user://yz22.cfg") != OK:
+			_notice.text = "车辆配置保存失败"
+			return
+		current.raw["coach_options"] = data.duplicate(true)
+		current.display_name = "22型客车 %s %d" % ["YZ22B" if data.ac else "YZ22",data.serial]
+		_rows[current].set_label_text(current.display_name)
+		selected = null
+		_select(current)
+	)
+
 func _input(event: InputEvent) -> void:
+	if has_node("CoachOptions"):
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			get_node("CoachOptions").queue_free()
+			get_viewport().set_input_as_handled()
+		return
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.keycode == KEY_ESCAPE:
@@ -390,6 +417,7 @@ func _select(spec: VehicleSpec) -> void:
 	if spec == selected and spec != null:
 		return
 	selected = spec
+	_coach_settings.visible = spec != null and spec.id == "yz22"
 	for key in _rows:
 		_highlight(_rows[key], spec == key)
 	var loaded := view.present(spec)
