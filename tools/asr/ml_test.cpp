@@ -32,6 +32,19 @@ void check(int code, const char *label) {
 }
 #define VK_OK(call) check((call), #call)
 
+// Test-only probe exception. Never change the reported vendor or the SDK result.
+// A second reason bit (e.g. missing optical flow) must still block that effect.
+constexpr bool qualcomm_vendor_only(uint32_t vendor, int rc, FfxApiPrerequisiteResult r) {
+    return vendor == 0x5143u && rc == FFX_API_RETURN_OK &&
+           r.support == FFX_API_PREREQUISITE_SUPPORT_UNSUPPORTED &&
+           r.reasons == FFX_API_PREREQUISITE_REASON_DEVICE_UNSUPPORTED;
+}
+static_assert(qualcomm_vendor_only(0x5143, 0, {0, 2}));
+static_assert(!qualcomm_vendor_only(0x5143, 0, {0, 2 | 16}));
+static_assert(!qualcomm_vendor_only(0x5143, 1, {0, 2}));
+static_assert(!qualcomm_vendor_only(0x13b5, 0, {0, 2}));
+static_assert(!qualcomm_vendor_only(0x5143, 0, {0, 0}));
+
 struct Device {
     VkInstance instance{};
     VkPhysicalDevice gpu{};
@@ -68,6 +81,8 @@ struct Device {
         std::vector<VkPhysicalDevice> devices(n);
         VK_OK(vkEnumeratePhysicalDevices(instance, &n, devices.data()));
         gpu = devices.front();
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(gpu, &props);
         ffxQueryBackendVKPrerequisitesDesc query{};
         query.header.type = FFX_API_QUERY_DESC_TYPE_BACKEND_VK_PREREQUISITES;
         query.vkInstance = instance;
@@ -79,6 +94,10 @@ struct Device {
             desc.header = {kind, &query.header};
             desc.pOutResult = &r;
             int rc = ffxQuery(nullptr, &desc.header);
+            if (qualcomm_vendor_only(props.vendorID, rc, r)) {
+                results += string(name) + ((mask & bit) ? " 厂商限制=2，仅实测放行  " : " 未选  ");
+                return;
+            }
             results += string(name) + (rc ? " SDK错误=" + to_string(rc) :
                 r.support == 1 ? " SDK通过" : (r.support ? " SDK部分=" : " SDK不支持=") + to_string(r.reasons)) + "  ";
             if (rc || !r.support) mask &= ~bit;
