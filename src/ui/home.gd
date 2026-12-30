@@ -1990,7 +1990,8 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _neural_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"Arm 神经图形","仅检测和保存意向，未运行 AI 模型")
+	var ml_test := OS.has_feature("jh_ml_test") and OS.has_method("jh_ml_test")
+	var row := _quality_section(v,"Arm 神经图形","选择项目后手动离屏实测，不接管游戏画面" if ml_test else "仅检测和保存意向，未运行 AI 模型")
 	if OS.has_feature("jh_ml_test"):
 		var state := OS.get_environment("JH_ML_LAYERS")
 		var states := {"active":"Graph + Tensor 已加载（不是模型运行）","not_found":"未发现两层","missing_tensor":"缺 Tensor","missing_graph":"缺 Graph","old_api":"Vulkan 实例低于 1.3"}
@@ -1999,15 +2000,36 @@ func _neural_panel(v: VBoxContainer) -> void:
 	for entry in [["arm_nss","NSS 超分"],["arm_nfru","NFRU 插帧"]]:
 		var key := String(entry[0])
 		var title := String(entry[1])
-		var requested := bool(prefs.get(key,false))
-		var button := _quality_btn(title + (" · 已请求" if requested else " · 关"), requested, 176, func():
+		var requested := bool(prefs.get(key,ml_test))
+		var button := _quality_btn(title + ((" · 已选" if ml_test else " · 已请求") if requested else " · 关"), requested, 176, func():
 			var patch := {}
 			patch[key] = not requested
 			JHRailPrefs.save_patch(patch)
-			_quality_after_change(title + " 偏好已保存，未启用模型")
+			_quality_after_change(title + (" 实测选择已保存" if ml_test else " 偏好已保存，未启用模型"))
 		)
 		button.name = key
 		row.add_child(button)
 	var sdk := OS.get_version_alias().get_slice("SDK ",1).get_slice(" ",0).to_int()
 	var status := _neural_status(OS.get_environment("JH_ARM_NG_PROBE"),sdk)
-	v.add_child(_make_label(RenderingServer.get_video_adapter_name()+" · API "+str(sdk)+"\n"+status,13,COL_TEXT,false,false,true))
+	v.add_child(_make_label(RenderingServer.get_video_adapter_name()+" · API "+str(sdk)+("\n原生要求：" if ml_test else "\n")+status,13,COL_TEXT,false,false,true))
+	if not ml_test:
+		return
+	var mask := int(bool(prefs.get("arm_nss",true))) + 2 * int(bool(prefs.get("arm_nfru",true)))
+	var result := _make_label("",14,COL_TEXT,true,false,true)
+	v.add_child(result)
+	var poll := Timer.new()
+	poll.wait_time = 0.5
+	result.add_child(poll)
+	var refresh := func(mode: int):
+		var message := str(OS.call("jh_ml_test",mode))
+		result.text = message if not message.is_empty() else ("首次编译可能较慢，每次启动可测一轮。" if mask else "请先选择 NSS 或 NFRU。")
+		if "测试结束" in message:
+			poll.stop()
+	poll.timeout.connect(refresh.bind(0))
+	poll.start()
+	refresh.call(0)
+	var run := _quality_btn("离屏实测",false,150,func():
+		refresh.call(mask)
+	)
+	run.name = "ArmMLRun"
+	row.add_child(run)

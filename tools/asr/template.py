@@ -18,6 +18,17 @@ if "--ml-test" in sys.argv:
     if b"JH_ML_LAYERS" not in engine or "--control" not in sys.argv:
         raise RuntimeError("ML test requires the instrumented test engine")
     target = base / "asr/arm64/android_ml_test.apk"
+    import build_ml
+    if b"jh_ml_test" not in engine:
+        raise RuntimeError("Missing ML self-test binding")
+    build_ml.build()
+    for path in (build_ml.lib, build_ml.out):
+        extra["lib/arm64-v8a/" + path.name] = path.read_bytes()
+    extra["assets/licenses/Arm_NG_SDK.txt"] = (build_ml.sdk/"LICENSES/MIT.txt").read_bytes()
+    extra["assets/licenses/Arm_models.txt"] = (
+        "Arm NSS 1.0.1 and NFRU 2.0.0 - Arm AI Model Community License v1.0 (PRE-1154)\n"
+        "https://huggingface.co/Arm/neural-frame-rate-upscaling/blob/main/Arm_AI_Model_Community_License_v1_0_PRE-1154.pdf\n"
+    ).encode()
     for layer in ("Graph", "Tensor"):
         name = f"libVkLayer_{layer}.so"
         blob = (base/"asr/mb"/layer.lower()/name).read_bytes()

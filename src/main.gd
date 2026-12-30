@@ -186,7 +186,7 @@ var _blank_click_last_ms := 0
 func _ready() -> void:
 	_parse_args()
 	if OS.has_feature("android"):
-		android_asr = _asr_build() and bool(_prefs.get("android_asr", true))
+		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
 	quick_world = quick_start
