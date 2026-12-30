@@ -225,6 +225,10 @@ if not lab:
     driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
     anchor = "VkResult err = vkCreateDevice(physical_device, &create_info,"
     edit(driver, anchor, Path(__file__).with_name("neural_probe.inc").read_text(encoding="utf8") + "\n        " + anchor)
+ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
+if not lab and "--ml-test" not in sys.argv and "--zero-test" not in sys.argv:
+    if any(s in (root/ctx).read_text(encoding="utf8") for s in ("JH_ZERO_API", "JH_ML_LAYERS")):
+        changes[ctx] = subprocess.check_output(["git", "show", "HEAD:"+ctx], cwd=root).decode()
 if "--ml-test" in sys.argv:
     assert not lab and "--control" in sys.argv
     ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
@@ -243,7 +247,11 @@ if "--ml-test" in sys.argv:
     anchor = "void OS::_bind_methods() {"
     edit(bind, anchor, Path(__file__).with_name("ml_bind.inc").read_text(encoding="utf8") +
          anchor + '\n    ClassDB::bind_static_method("OS", D_METHOD("jh_ml_test", "mask"), &jh_ml_test);')
-elif not lab and "jh_ml_test" in (root/bind).read_text(encoding="utf8"):
+elif "--zero-test" in sys.argv:
+    assert not lab and "--control" in sys.argv
+    import zero_overlay
+    zero_overlay.apply(edit, root)
+elif not lab and any(s in (root/bind).read_text(encoding="utf8") for s in ("jh_ml_test", "jh_zerofg")):
     changes[bind] = subprocess.check_output(["git", "show", "HEAD:"+bind], cwd=root).decode()
 for name, data in changes.items():
     path = root/name

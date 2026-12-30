@@ -1344,6 +1344,10 @@ func _sample_frame(now_us: int) -> void:
 	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
 	if OS.has_feature("jh_auto_pacing"):
 		_stats_label.text += "   CAP %d · SW %d" % [Engine.max_fps, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
+	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
+		var fg := str(OS.call("jh_zerofg",-1))
+		if fg != "0|关":
+			_stats_label.text += "\nZeroFG " + (fg.get_slice("|",1) if "|" in fg else fg)
 	_stats_sum_us = 0
 	_stats_times.clear()
 

@@ -1,0 +1,40 @@
+"""Build the pinned ZeroFG core and JHRail's Android-only presentation bridge."""
+from pathlib import Path
+import os
+import subprocess as sp
+import sys
+
+here = Path(__file__).resolve().parent
+base = here.parents[1] / ".toolchain/asr"
+src = base / "ZeroFG"
+pin = "3103dd4a2ade73c3128c6431c5c07c92577fe9c3"
+out = base / "arm64/libjh_zerofg.so"
+ndk = base.parent / "android-sdk/ndk" / os.getenv("JH_NDK_VERSION", "29.0.14206865")
+cmake = base / "mltools/cmake/data/bin/cmake.exe"
+ninja = base / "mltools/bin/ninja.exe"
+headers = base / "Vulkan-Headers/include"
+obj = base / "zero-arm64"
+
+
+def build(core_only=False):
+    if sp.check_output(["git", "-C", src, "rev-parse", "HEAD"], text=True).strip() != pin:
+        raise RuntimeError("Expected ZeroFGLabs/ZeroFG at " + pin)
+    sp.run([cmake, "-S", src, "-B", obj, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja.as_posix()}",
+            f"-DCMAKE_TOOLCHAIN_FILE={ndk.as_posix()}/build/cmake/android.toolchain.cmake",
+            "-DCMAKE_BUILD_TYPE=Release", "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-33",
+            "-DANDROID_STL=c++_shared", "-DZEROFG_PREBUILT_SHADERS=ON", "-DZEROFG_DF_DIRECT_RGBA8=ON",
+            f"-DZEROFG_VULKAN_HEADERS_DIR={headers.as_posix()}",
+            f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}"], check=True)
+    sp.run([ninja, "-C", obj, "zerofg"], check=True)
+    if core_only:
+        return
+    cc = ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe"
+    sp.run([cc, "--target=aarch64-linux-android33", "-std=c++20", "-O3", "-shared", "-fPIC",
+            "-fvisibility=hidden", "-Wall", "-Wextra", "-Wno-missing-field-initializers",
+            "-Wl,--no-undefined,-z,max-page-size=16384,-soname,libjh_zerofg.so",
+            "-I", headers, "-I", src / "include", here / "zero_present.cpp", obj / "libzerofg.a",
+            "-lvulkan", "-llog", "-o", out], check=True)
+
+
+if __name__ == "__main__":
+    build("--core-only" in sys.argv)

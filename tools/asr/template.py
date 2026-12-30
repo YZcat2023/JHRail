@@ -10,10 +10,29 @@ replace = {"lib/arm64-v8a/"+name: (libs/name).read_bytes()
            for name in ("libgodot_android.so", "libc++_shared.so")}
 if "--ml-test" in sys.argv and "--ml-engine" in sys.argv:
     replace["lib/arm64-v8a/libgodot_android.so"] = Path(sys.argv[sys.argv.index("--ml-engine")+1]).read_bytes()
+if "--zero-test" in sys.argv and "--zero-engine" in sys.argv:
+    replace["lib/arm64-v8a/libgodot_android.so"] = Path(sys.argv[sys.argv.index("--zero-engine")+1]).read_bytes()
 engine = replace["lib/arm64-v8a/libgodot_android.so"]
 if b"JHRail Arm ASR: Vulkan dispatch OK" not in engine:
     raise RuntimeError("Missing ASR code in engine")
 extra = {}
+if "--zero-test" in sys.argv:
+    if "--ml-test" in sys.argv or "--control" not in sys.argv or b"JH_ML_LAYERS" in engine:
+        raise RuntimeError("ZeroFG requires a separate Android control engine without ML emulation")
+    if not all(marker in engine for marker in (b"jh_zero_present", b"jh_zero_control", b"JH_ZERO_DEVICE")):
+        raise RuntimeError("Missing ZeroFG driver hooks")
+    import build_zero
+    build_zero.build()
+    target = base / "asr/arm64/android_zero_test.apk"
+    extra["lib/arm64-v8a/" + build_zero.out.name] = build_zero.out.read_bytes()
+    extra["assets/licenses/ZeroFG-Apache-2.0.txt"] = (build_zero.src/"LICENSE").read_bytes()
+    extra["assets/licenses/ZeroFG-NOTICE.txt"] = (
+        "ZeroFG — frame generation for mobile GPUs\nhttps://github.com/ZeroFGLabs/ZeroFG\n"
+        "Copyright 2026 hy300leosquizz and the ZeroFG contributors\n"
+        f"Version: 1.3.0 (commit {build_zero.pin})\nUsed under: Apache-2.0\nLocal changes: none\n"
+    ).encode()
+elif b"jh_zero_present" in engine:
+    raise RuntimeError("Refusing to place ZeroFG engine in non-ZeroFG template")
 if "--ml-test" in sys.argv:
     if b"JH_ML_LAYERS" not in engine or "--control" not in sys.argv:
         raise RuntimeError("ML test requires the instrumented test engine")

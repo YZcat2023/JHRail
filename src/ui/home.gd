@@ -1673,7 +1673,10 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		)
 		stats.name = "QualityFrameStats"
 		mobile_tools.add_child(stats)
-		_neural_panel(v)
+		if OS.has_feature("jh_zero_test"):
+			_zero_panel(v)
+		else:
+			_neural_panel(v)
 		if main_ref._asr_build():
 			var requested := bool(_quality_main_val("android_asr", false))
 			asr_on = main_ref.asr_effective()
@@ -1988,6 +1991,33 @@ static func _neural_status(report: String, sdk: int) -> String:
 	var common := "初筛通过" if missing.is_empty() else "未通过"
 	var flow := common if fields[2] == "yes" else ("缺少光流" if fields[2] == "no" else "未确认")
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
+
+func _zero_panel(v: VBoxContainer) -> void:
+	var row := _quality_section(v,"ZeroFG 1.3 · 实验","原帧保持原尺寸，插帧最长边 960。首次开启需编译着色器，重启后关闭。")
+	if not OS.has_method("jh_zerofg"):
+		row.add_child(_make_label("未加载 ZeroFG 引擎接口",14,COL_TEXT))
+		return
+	var state := str(OS.call("jh_zerofg",-1))
+	var enabled := state.begins_with("1|")
+	var toggle := _quality_btn("ZeroFG ×2 · 开" if enabled else "ZeroFG ×2 · 关",enabled,188,func():
+		OS.call("jh_zerofg",0 if enabled else 1)
+		_quality_after_change("ZeroFG 已请求关闭" if enabled else "ZeroFG 正在启动")
+	)
+	toggle.name = "ZeroFG2x"
+	row.add_child(toggle)
+	var result := _make_label(state.get_slice("|",1) if "|" in state else state,14,COL_TEXT,true,false,true)
+	v.add_child(result)
+	var poll := Timer.new()
+	poll.wait_time = 0.5
+	result.add_child(poll)
+	poll.timeout.connect(func():
+		var live := str(OS.call("jh_zerofg",-1))
+		result.text = live.get_slice("|",1) if "|" in live else live
+		if live.begins_with("0|") and enabled:
+			poll.stop()
+			_quality_after_change(result.text)
+	)
+	poll.start()
 
 func _neural_panel(v: VBoxContainer) -> void:
 	var ml_test := OS.has_feature("jh_ml_test") and OS.has_method("jh_ml_test")
