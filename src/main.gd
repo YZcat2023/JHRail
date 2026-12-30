@@ -186,7 +186,7 @@ var _blank_click_last_ms := 0
 func _ready() -> void:
 	_parse_args()
 	if OS.has_feature("android"):
-		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
+		android_asr = _asr_build() and bool(_prefs.get("android_asr", true))
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
 	quick_world = quick_start
@@ -294,7 +294,7 @@ func _parse_args() -> void:
 	aa_mode = String(_prefs.get("quality_aa", "off")).to_lower()
 	if not QUALITY_AA_MODES.has(aa_mode):
 		aa_mode = "off"
-	render_scale = clampf(float(_prefs.get("render_scale", 0.67)), 0.5, 1.0)
+	render_scale = clampf(float(_prefs.get("render_scale", 0.5 if OS.has_feature("android") else 0.67)), 0.5, 1.0)
 	quality_post_ssao = bool(_prefs.get("post_ssao", false))
 	quality_post_ssr = bool(_prefs.get("post_ssr", false))
 	quality_post_glow = bool(_prefs.get("post_glow", true))
@@ -313,6 +313,8 @@ func _parse_args() -> void:
 		texture_quality = "low"
 	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
 	quality_preset = String(_prefs.get("quality_preset", "low"))
+	if OS.has_feature("android") and quality_preset == "low" and is_equal_approx(render_scale,0.67):
+		render_scale = 0.5
 	mobile_render = preload("res://src/core/render_profile.gd").mobile_geometry()
 	if mobile_render:
 		quality_post_volfog = false
@@ -1396,7 +1398,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		return
 	quality_preset = preset_id
 	aa_mode = String(p["aa"])
-	render_scale = float(p["scale"])
+	render_scale = 0.5 if OS.has_feature("android") and preset_id == "low" else float(p["scale"])
 	quality_post_ssao = bool(p["ssao"])
 	quality_post_ssr = bool(p["ssr"])
 	quality_post_glow = bool(p["glow"])

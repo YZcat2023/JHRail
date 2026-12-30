@@ -19,7 +19,7 @@ print("Lab:", out, flush=True)
 pack = out / "lab.zip"
 with zipfile.ZipFile(pack, "w") as z:
     if args.mode in ("game", "drive-scale", "garage", "strip", "rail-cost"):
-        package = {"strip": "android-0.4.3", "drive-scale": "android-asr.6", "garage": "android-asr.7", "rail-cost": "android-asr.10"}.get(args.mode, "android-0.4.3")
+        package = {"strip": "android-0.4.4", "drive-scale": "android-asr.6", "garage": "android-asr.7", "rail-cost": "android-asr.10"}.get(args.mode, "android-0.4.4")
         with zipfile.ZipFile(root / "build" / package / "JHRail.apk") as apk:
             for info in apk.infolist():
                 if info.filename.startswith("assets/") and not info.is_dir():

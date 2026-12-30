@@ -550,7 +550,7 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tools := _make_section(stack,"端点编辑","右键双击空地创建独立端点；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
+	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
@@ -2192,6 +2192,8 @@ var surface_tool := "meadow"
 var _drag_point := -1
 var _drag_world := Vector2.ZERO
 var _drag_origin := Vector2.ZERO
+var _drag_height := TrackPath.BASE_Y
+var _drag_button := MOUSE_BUTTON_RIGHT
 
 func _marker_position(cam: Camera3D, p: Vector2) -> Vector2:
 	var world := Vector3(p.x,TrackPath.BASE_Y+0.45,p.y)
@@ -2283,22 +2285,34 @@ func _sync_rail_markers() -> void:
 func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	if event is InputEventMouseMotion and _drag_point==-1:
 		return false
-	if event is InputEventMouseButton and event.button_index!=MOUSE_BUTTON_RIGHT:
-		return false
+	# A marker owns the drag, not the half of the screen it sits in.
+	if event is InputEventMouseButton:
+		if _drag_point != -1 and event.button_index != _drag_button:
+			return false
+		if event.button_index != MOUSE_BUTTON_RIGHT:
+			if rail_tool != "move" or event.button_index != MOUSE_BUTTON_LEFT:
+				return false
+			if not event.pressed and _drag_point == -1:
+				return false
 	var pos := event.position
 	var pixel := pos+_drag_origin if _drag_point!=-1 else pos
-	var hit = Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(cam.project_ray_origin(pixel),cam.project_ray_normal(pixel))
+	var hit = Plane(Vector3.UP,_drag_height if _drag_point != -1 else TrackPath.BASE_Y).intersects_ray(cam.project_ray_origin(pixel),cam.project_ray_normal(pixel))
 	if event is InputEventMouseButton and event.pressed:
 		var nearest := -1
 		var best := INF
+		var radius := 8.0
+		if rail_tool == "move" and OS.has_feature("mobile"):
+			radius = clampf(cam.get_viewport().get_visible_rect().size.y * 0.035,24.0,56.0)
 		for id in doc.rail_ids():
 			var tip := _marker_world(id)
 			if cam.is_position_behind(tip): continue
 			var height := cam.unproject_position(tip).distance_to(cam.unproject_position(tip+cam.global_basis.y*0.88))
 			var distance := pos.distance_to(cam.unproject_position(tip+cam.global_basis.y*0.49))
-			if distance < maxf(8,height*0.65) and distance < best:
+			if distance < maxf(radius,height*0.65) and distance < best:
 				best = distance
 				nearest = id
+		if nearest == -1 and event.button_index == MOUSE_BUTTON_LEFT:
+			return false
 		if rail_tool=="add":
 			if nearest!=-1:
 				_last_empty = -1000
@@ -2350,7 +2364,9 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			else:
 				_drag_point = nearest
 				_drag_world = doc.rail_pos(nearest)
-				_drag_origin = cam.unproject_position(Vector3(_drag_world.x,TrackPath.BASE_Y,_drag_world.y))-pos
+				_drag_button = event.button_index
+				_drag_height = _marker_world(nearest).y
+				_drag_origin = cam.unproject_position(Vector3(_drag_world.x,_drag_height,_drag_world.y))-pos
 		return true
 	if _drag_point!=-1:
 		if hit!=null:
