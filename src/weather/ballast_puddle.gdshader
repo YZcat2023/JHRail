@@ -23,6 +23,10 @@ void vertex() {
 
 void fragment() {
 	float dist = distance(world_pos, cam_pos);
+#if CURRENT_RENDERER == RENDERER_MOBILE
+	// The original distance fade is already zero here.
+	if (dist >= 165.0 || standing_water <= 0.003 || snow_cover >= 0.16) { discard; }
+#endif
 	vec2 p = world_pos.xz;
 	float support = smoothstep(0.72, 0.96, support_uv2.y)
 		* smoothstep(0.08, 0.20, support_uv2.x)

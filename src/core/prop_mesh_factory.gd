@@ -147,6 +147,33 @@ static func register_mud_material(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("mud_wetness", _mud_wetness)
 	_mud_materials.append(weakref(mat))
 
+# Dry mobile surfaces bypass only the water pass; preserve later runoff/beads.
+static var _wet_parents := {}
+static var _wet_active := true
+static var _wet_dirty := false
+
+static func _track_film(parent: Material, film: ShaderMaterial) -> void:
+	if OS.has_feature("mobile"):
+		_wet_parents[film] = weakref(parent)
+		_wet_dirty = true
+
+static func _sync_film(active: bool) -> void:
+	if active == _wet_active and not _wet_dirty:
+		return
+	_wet_active = active
+	_wet_dirty = false
+	for film in _wet_parents.keys():
+		var parent := _wet_parents[film].get_ref() as Material
+		if parent == null:
+			_wet_parents.erase(film)
+			continue
+		if not active and parent.next_pass == film:
+			parent.next_pass = film.next_pass
+			film.next_pass = null
+		elif active and parent.next_pass != film and not _chain_has_shader(parent.next_pass, "surface_puddle.gdshader"):
+			film.next_pass = parent.next_pass
+			parent.next_pass = film
+
 static var _surface_wet_mats: Array[ShaderMaterial] = []
 
 # Retain dry values once so repeated updates do not compound the tint.
@@ -412,6 +439,7 @@ static func attach_surface_wet_after(sm: Material, road_surface := false, beads 
 	wm.set_shader_parameter("mobile_shell", mobile_shell)
 	wm.next_pass = sm.next_pass
 	sm.next_pass = wm
+	_track_film(sm, wm)
 	_surface_wet_mats.append(wm)
 
 ## 车辆外蒙皮/拖车专用附着小雨滴层：挂在湿膜之后、近景流水之前，不改模型网格与 UV。
@@ -540,6 +568,8 @@ static func _claim_pass_for_mesh(mi: MeshInstance3D, surface: int, suffix: Strin
 							e[1] = dup
 				elif suffix == "vehicle_rain_beads.gdshader":
 					_surface_wet_mats.append(dup)
+					if dup.shader.resource_path.ends_with("surface_puddle.gdshader"):
+						_track_film(prev, dup)
 					_vehicle_bead_mats.append(dup)
 					_set_vehicle_frame_on(dup)
 				return dup
@@ -638,6 +668,8 @@ static func set_surface_wet(wet: float, standing: float, rain_now: float, snow: 
 	var sc := clampf(snow, 0.0, 1.0)
 	var t := maxf(time_s, 0.0)
 	var alive: Array[ShaderMaterial] = []
+	if OS.has_feature("mobile"):
+		_sync_film(w > 0.002 or sw > 0.002 or ra > 0.0)
 	_mud_wetness = maxf(w,ra)
 	for i in range(_mud_materials.size()-1,-1,-1):
 		var mud := _mud_materials[i].get_ref() as ShaderMaterial
