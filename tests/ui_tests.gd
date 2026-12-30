@@ -193,12 +193,13 @@ func _test_hud_and_mods() -> void:
 	hud.set_overlay_visible(false)
 	ok(hud._menu_buttons["weather_panel"].label.text.contains("环境调节") and hud._menu_buttons["weather_panel"].label.text.contains(hud.key_bindings.key_name("weather_panel")), "驾驶菜单环境调节按钮显示当前天气面板快捷键 (%s)" % hud._menu_buttons["weather_panel"].label.text)
 	var home_reqs: Array = []
+	hud.quality_requested.connect(func(): home_reqs.append("quality"))
 	hud.home_page_requested.connect(func(pid: String) -> void: home_reqs.append(pid))
 	hud.toggle_menu()
-	hud._menu_buttons["shortcuts"].pressed.emit()
+	hud._menu_buttons["quality"].pressed.emit()
 	hud.toggle_menu()
 	hud._menu_buttons["home"].pressed.emit()
-	ok(home_reqs.size() == 2 and String(home_reqs[0]) == "settings" and String(home_reqs[1]) == "", "菜单“快捷键设置/返回首页”发出首页页面请求")
+	ok(home_reqs.size() == 2 and String(home_reqs[0]) == "quality" and String(home_reqs[1]) == "", "驾驶画质与返回首页分别发出独立请求")
 	hud.toggle_menu()
 	var esc_menu := InputEventKey.new()
 	esc_menu.keycode = KEY_ESCAPE
@@ -957,14 +958,20 @@ func _test_main_integration() -> void:
 	ok(main.key_bindings.keycode("horn") == KEY_F and main.key_bindings.keycode("camera_cycle") == KEY_C and main.key_bindings.keycode("hud_toggle") == KEY_H and main.home.notice.contains("默认"), "设置页恢复默认可一次还原全部键位并刷新提示")
 	main.home.close_home()
 	await process_frame
-	# 驾驶 HUD 菜单：液态玻璃弹出菜单直达首页设置与返回首页
+	# 驾驶 HUD 菜单：独立画质面板不经过首页展示机位
 	main.hud.toggle_menu()
 	await process_frame
 	ok(main.hud.is_menu_open() and main.hud.menu_panel.visible, "主场景驾驶中可弹出液态玻璃菜单")
-	main.hud._menu_buttons["shortcuts"].pressed.emit()
+	var before_quality := [main.cam_rig.mode, main.cam_rig.orbit_dist, main.cam_rig.orbit_yaw, main.cam_rig.orbit_pitch]
+	main.hud._menu_buttons["quality"].pressed.emit()
 	await process_frame
-	ok(main.home.is_open() and main.home.current_page() == "settings" and not main.hud.is_menu_open(), "驾驶菜单“快捷键设置”打开毛玻璃设置页")
-	main.home.close_home()
+	ok(not main.home.is_open() and main.hud.quality_open and not main.hud.is_menu_open(), "驾驶菜单只打开画质浮层")
+	main.home._quality_after_change("画质")
+	await process_frame
+	var quality_layer: Node = main.home.get_node("DriveQuality")
+	ok(quality_layer.find_child("QualitySettingsCard",true,false) != null and quality_layer.find_child("PageBackHome",true,false) == null, "刷新后仅有画质卡")
+	quality_layer.find_child("CloseDriveQuality",true,false).pressed.emit()
+	ok(not main.hud.quality_open and not main.home.is_open() and before_quality == [main.cam_rig.mode, main.cam_rig.orbit_dist, main.cam_rig.orbit_yaw, main.cam_rig.orbit_pitch], "返回驾驶不重置相机")
 	main.hud.toggle_menu()
 	main.hud._menu_buttons["weather_panel"].pressed.emit()
 	await process_frame

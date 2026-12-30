@@ -8,7 +8,6 @@ var include_first := false
 var _items: Array = []
 var _last_head_s := NAN
 var _roll_distance := 0.0
-const LOCO_LENGTH := 21.5
 const COUPLER_GAP := 1.35
 
 ## include_first=false：第一辆车交由 TrainNode 的机车模型显示（主列车）；
@@ -234,8 +233,9 @@ func _build_car(v: VehicleSpec) -> Node3D:
 				axle_index += 1
 		car_bogie_index += 1
 	# 车钩
-	_box(ext, Vector3(0.25, 0.25, 0.95), Vector3(0, 0.95, L * 0.5 + 0.15), Color(0.12, 0.12, 0.13), 0.6, 0.6)
-	_box(ext, Vector3(0.25, 0.25, 0.95), Vector3(0, 0.95, -L * 0.5 - 0.15), Color(0.12, 0.12, 0.13), 0.6, 0.6)
+	var hook_center := (L + Consist.VEHICLE_GAP_M - 0.95) * 0.5
+	for end in [-1.0, 1.0]:
+		_box(ext, Vector3(0.25, 0.25, 0.95), Vector3(0, Consist.COUPLER_Y, end * hook_center), Color(0.12, 0.12, 0.13), 0.6, 0.6)
 	return root
 
 func get_vehicle_node(vehicle_index: int) -> Node3D:

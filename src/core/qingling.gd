@@ -71,7 +71,7 @@ func advance(sim: TrainSim, dt: float) -> void:
 	if t < RAMP: d = CRUISE*t*t/(2*RAMP)
 	if remain < RAMP: d = run-CRUISE*remain*remain/(2*RAMP)
 	ai_s = line.length*0.97-d
-	down_signals.refresh_occupancy(line.length-ai_s,21.5)
+	down_signals.refresh_occupancy(line.length-ai_s,TrainNode.TARGET_LOCO_LENGTH)
 	stream(sim.s)
 
 func stream(s: float) -> void:

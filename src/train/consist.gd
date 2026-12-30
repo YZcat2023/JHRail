@@ -3,6 +3,7 @@ extends RefCounted
 ## 列车编组：可动车辆（PoweredVehicle）+ 拖车（TrailerVehicle）列表。
 ## 只有可动车辆产生牵引力；拖车只能被牵引（可多节，动力分散列车也可多辆可动车辆）。
 
+const COUPLER_Y := 0.88
 const VEHICLE_GAP_M := 1.35
 const DEFAULT_TRAIN_NUMBER := "559"
 

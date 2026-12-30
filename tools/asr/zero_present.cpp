@@ -32,6 +32,13 @@ constexpr auto present = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto general = VK_IMAGE_LAYOUT_GENERAL;
 std::atomic<int> wanted{0};
+std::atomic<unsigned> resume_epoch{0};
+std::atomic<int> resume_factor{0};
+std::atomic<bool> suspended{false};
+std::atomic<bool> device_lost{false};
+unsigned applied_epoch = 0;
+jh_zero::ForegroundCheck recovery;
+std::atomic<unsigned> recovery_state{0};
 std::atomic<bool> adaptive_refresh{false};
 uint64_t now_ns() {
     timespec ts{};
@@ -241,6 +248,8 @@ struct Presenter {
     jh_zero::Worker<Batch> display_worker;
     jh_zero::RefreshBudget budget;
     std::atomic<unsigned> generated{0}, submitted{0};
+    std::atomic<bool> presented_synth{false};
+    std::atomic<unsigned> eligible_groups{0};
     std::atomic<int> present_error{0};
     std::atomic<uint64_t> gpu_wait_us{0};
     unsigned limited = 0;
@@ -290,10 +299,11 @@ struct Presenter {
             // Acquire can see an Android resize before present does. Rebuild
             // the swapchain, not the user's preference. The display worker
             // owns reporting for errors propagated from the prior batch.
-            if (call.result == VK_ERROR_OUT_OF_DATE_KHR) {
+            if (call.result == VK_ERROR_OUT_OF_DATE_KHR || call.result == VK_ERROR_SURFACE_LOST_KHR) {
                 report("等待新交换链");
-                return call.result;
+                return VK_ERROR_OUT_OF_DATE_KHR;
             }
+            if (call.result == VK_ERROR_DEVICE_LOST) device_lost.store(true);
             if (int rc = present_error.load()) return rc;
             wanted.store(0);
             report(string("已停 · ") + e.what());
@@ -497,13 +507,17 @@ struct Presenter {
             display_worker.allow_next_acquire();
             for (unsigned i=0; i<plan.count; ++i) {
                 show(call,batch.indices[i],plan.outputs[i]);
-                if (!plan.outputs[i].real) ++submitted;
+                if (!plan.outputs[i].real) {
+                    ++submitted;
+                    presented_synth.store(true);
+                }
             }
             return VK_SUCCESS;
         } catch (const std::exception &e) {
             int rc = call.result == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_DATE_KHR;
             present_error.store(rc);
-            if (call.result != VK_ERROR_OUT_OF_DATE_KHR) {
+            if (call.result == VK_ERROR_DEVICE_LOST) device_lost.store(true);
+            if (call.result != VK_ERROR_OUT_OF_DATE_KHR && call.result != VK_ERROR_SURFACE_LOST_KHR) {
                 wanted.store(0);
                 report(string("呈现停止 · ") + e.what());
             }
@@ -552,6 +566,7 @@ struct Presenter {
         if (pair) limited += multiplier-requested;
         const auto available = std::min(capacity,requested);
         if (pair) ++groups;
+        if (requested > 1) ++eligible_groups;
         std::array<uint32_t,4> indices{};
         uint32_t extra = 0;
         // Spend at most 4 ms total looking for spare images; the real one is reserved.
@@ -669,11 +684,16 @@ struct Presenter {
 
 // Setup, teardown and presentation are serialized by Godot's render thread.
 JhZeroCall surface{};
+// Android may register the replacement before retiring the previous surface.
+// Select by the chain being presented, not by creation order.
+std::vector<JhZeroCall> registered;
+unsigned observed_groups = 0;
 jh_zero::Startup startup;
 std::unique_ptr<Presenter> active;
 bool paced = false;
 void stop(JhZeroCall &p) {
     active.reset();
+    observed_groups = 0;
     if (paced && p.pace) p.pace(surface.device,surface.chain,p.refresh,1);
     paced = false;
 }
@@ -685,17 +705,42 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
         return p->result != VK_SUCCESS;
     }
     if (!p->present) {
-        if (p->device && !surface.chain) surface = *p;
-        else if (!p->device && surface.chain == p->chain) {
-            active.reset(); surface = {}; paced = false; startup = {};
+        auto same = [p](const JhZeroCall &s) { return s.chain == p->chain; };
+        registered.erase(std::remove_if(registered.begin(),registered.end(),same),registered.end());
+        if (p->device) registered.push_back(*p);
+        else if (surface.chain == p->chain) {
+            active.reset(); surface = {}; paced = false; startup = {}; observed_groups = 0;
         }
         return false;
     }
-    if (p->chain != surface.chain) return false;
-    const unsigned target = wanted.load();
+    if (p->chain != surface.chain) {
+        auto it = std::find_if(registered.begin(),registered.end(),
+                [p](const JhZeroCall &s) { return s.chain == p->chain; });
+        if (it == registered.end()) return false;
+        if (active) stop(*p);
+        surface = *it;
+        startup = {};
+        observed_groups = 0;
+    }
+    // Only the render thread owns Vulkan resources. Drain the old workers
+    // before acknowledging resume, including when Android kept the surface.
+    const auto epoch = resume_epoch.load();
+    if (epoch != applied_epoch) {
+        if (active) stop(*p);
+        applied_epoch = epoch;
+        // An old worker can report surface loss while we drain. Apply the
+        // latest preference after that worker has exited, not before.
+        if (!suspended.load() && !device_lost.load()) wanted.store(resume_factor.load());
+        startup = {};
+        recovery.begin(!suspended.load() && wanted.load() > 0 && !device_lost.load());
+        recovery_state.store(recovery.checking ? 1 : 0);
+    }
+    const unsigned target = suspended.load() || device_lost.load() ? 0 : wanted.load();
     if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
+        recovery.begin(false);
+        recovery_state.store(0);
         startup = {};
         return false;
     }
@@ -704,6 +749,19 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
         if (active) stop(*p);
         report("非标准呈现路径");
         return false;
+    }
+    if (active && recovery.checking) {
+        const auto groups = active->eligible_groups.load();
+        const bool retry = recovery.observe(active->presented_synth.load(), groups != observed_groups);
+        observed_groups = groups;
+        if (retry) {
+            stop(*p);
+            startup = {};
+            recovery_state.store(2);
+            __android_log_print(ANDROID_LOG_WARN,"JHRailZeroFG","resume: no synthetic present; rearming once");
+        } else if (!recovery.checking) {
+            recovery_state.store(recovery.failed ? 3 : 4);
+        }
     }
     try {
         if (!active) {
@@ -733,6 +791,21 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
     }
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
+    if (mode == 120) {
+        suspended.store(true);
+        resume_epoch.fetch_add(1);
+        return;
+    }
+    if (mode == 122 || mode == 123 || mode == 124 || mode == 121) {
+        if (!device_lost.load()) {
+            resume_factor.store(mode == 121 ? 0 : mode-120);
+            wanted.store(resume_factor.load());
+            report(mode == 121 ? "关" : "回前台 · 等待视口");
+        }
+        suspended.store(false);
+        resume_epoch.fetch_add(1);
+        return;
+    }
     if (mode == -3) {
         snprintf(out,n,"%u",adaptive_refresh.load() ? 1u : 0u);
         return;
@@ -740,8 +813,12 @@ extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,
     if (mode == 110 || mode == 111) adaptive_refresh.store(mode == 111);
     if (mode == 0 || (mode >= 2 && mode <= 4)) {
         report(mode ? "等待渲染" : "关");
+        resume_factor.store(mode);
         wanted.store(mode);
+        recovery_state.store(0);
     }
     std::lock_guard guard(status_lock);
-    snprintf(out,n,"%d|%s",int(wanted.load()),status.c_str());
+    static constexpr const char *phases[] = {""," · 复检中"," · 重建复检"," · 未见插帧提交"," · 已恢复提交"};
+    snprintf(out,n,"%d|%s%s",int(wanted.load()),status.c_str(),
+             wanted.load() ? phases[recovery_state.load()] : "");
 }

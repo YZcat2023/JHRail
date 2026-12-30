@@ -51,6 +51,10 @@ var vehicle_gallery: VehicleGallery
 var garage_transition: JHRailLoadTransition
 var home_margin: MarginContainer
 var page_host: VBoxContainer
+var _drive_quality: Control
+var _drive_scroll: ScrollContainer
+var _drive_body: VBoxContainer
+var _back_quit := true
 var tile_center: CenterContainer
 var tile_grid: GridContainer
 var _group_yaw := deg_to_rad(16.0)
@@ -102,6 +106,7 @@ func current_page() -> String:
 	return page
 
 func open_home() -> void:
+	close_drive_quality()
 	if _is_open:
 		refresh_state()
 		return
@@ -197,6 +202,11 @@ func _dismiss_garage_transition() -> void:
 	garage_transition = null
 
 func _input(event: InputEvent) -> void:
+	if _drive_quality != null:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			close_drive_quality()
+			get_viewport().set_input_as_handled()
+		return
 	if not _is_open:
 		return
 	if event is InputEventKey:
@@ -1639,6 +1649,60 @@ func _quality_summary() -> String:
 	var post_summary := "全开" if post_bits.size() == 4 else ("全关" if post_bits.is_empty() else " · ".join(PackedStringArray(post_bits)))
 	return "当前预设：%s · 抗锯齿 %s · 渲染缩放 %d%% · 阴影 %s · 贴图 %s · 后处理 %s" % [String(preset_names.get(qp, "自定义")), String(QUALITY_AA_LABELS.get(aa_m, aa_m)), int(round(sc_v * 100.0)), String(shadow_names.get(sh_m, sh_m)), String(texture_names.get(tx_m, tx_m)), post_summary]
 
+# Separate sibling of the hidden home root. Never run showcase/enter-driving
+# code here: both can change the player camera and the HUD visibility.
+func open_drive_quality() -> void:
+	if _drive_quality != null or _is_open:
+		return
+	main_ref.hud.quality_open = true
+	_back_quit = get_tree().quit_on_go_back
+	get_tree().quit_on_go_back = false
+	_drive_quality = Control.new()
+	_drive_quality.name = "DriveQuality"
+	_drive_quality.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_drive_quality)
+	_drive_quality.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := _make_card(LOOK_CARD, 12, 10)
+	_drive_quality.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	panel.offset_right = -12
+	panel.offset_top = 12
+	panel.offset_bottom = -12
+	var resize := func():
+		panel.offset_left = -minf(680.0, _drive_quality.size.x - 12.0)
+	_drive_quality.resized.connect(resize)
+	resize.call()
+	var v := VBoxContainer.new()
+	panel.add_child(v)
+	var close_btn := _make_glass_button("返回驾驶", "", 124.0, 42.0, LOOK_BTN_PRIMARY, 14, 18, 12.0, true)
+	close_btn.name = "CloseDriveQuality"
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close_btn.pressed.connect(close_drive_quality)
+	v.add_child(close_btn)
+	_drive_scroll = ScrollContainer.new()
+	_drive_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_drive_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_drive_scroll)
+	_drive_body = VBoxContainer.new()
+	_drive_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drive_scroll.add_child(_drive_body)
+	_build_quality_card(_drive_body)
+
+func close_drive_quality() -> void:
+	if _drive_quality == null:
+		return
+	get_tree().quit_on_go_back = _back_quit
+	main_ref.hud.quality_open = false
+	remove_child(_drive_quality)
+	_drive_quality.queue_free()
+	_drive_quality = null
+	_drive_scroll = null
+	_drive_body = null
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and _drive_quality != null:
+		close_drive_quality.call_deferred()
+
 func _build_quality_card(body: VBoxContainer) -> void:
 	var card := _make_card(LOOK_CARD, 18.0, 13.0)
 	card.name = "QualitySettingsCard"
@@ -1701,7 +1765,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var row := _make_flow(8.0, 6.0)
 		v.add_child(row)
 		row.add_child(toggle)
-		var rt := get_viewport().get_meta("jh_hybrid", null) as CompositorEffect
+		var rt := get_viewport().get_meta("jh_hybrid") as CompositorEffect if get_viewport().has_meta("jh_hybrid") else null
 		var rt_on := rt != null and rt.enabled
 		var rtx := _quality_btn("RTX", rt_on, 92.0, func():
 			main_ref.set_hybrid_rt(not rt_on)
@@ -1797,8 +1861,16 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	v.add_child(_make_label("改动即时生效并保存；草地与农田跟随全局 LOD，不再单独调节。", 12, COL_MUTED, false, false, true))
 
 func _quality_after_change(msg: String) -> void:
-	notice = msg
-	_build_page(true)
+	if _drive_quality != null:
+		var offset := _drive_scroll.scroll_vertical
+		for child in _drive_body.get_children():
+			_drive_body.remove_child(child)
+			child.queue_free()
+		_build_quality_card(_drive_body)
+		_drive_scroll.set_deferred("scroll_vertical", offset)
+	else:
+		notice = msg
+		_build_page(true)
 	if main_ref != null and main_ref.hud != null:
 		main_ref.hud.show_toast(msg, "info")
 
@@ -1812,6 +1884,9 @@ func _on_quality_aa(mode: String) -> void:
 	if main_ref == null or not main_ref.has_method("set_quality_aa") or mode == main_ref.aa_mode:
 		return
 	main_ref.set_quality_aa(mode)
+	if _drive_quality != null:
+		_quality_after_change("抗锯齿：%s" % QUALITY_AA_LABELS[mode])
+		return
 	# Keep the scroll container and shortcut controls alive while the renderer switches.
 	var card := page_host.find_child("QualitySettingsCard", true, false)
 	var summary := card.find_child("QualitySummary", true, false) as Label

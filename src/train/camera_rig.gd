@@ -9,7 +9,7 @@ extends Node3D
 
 enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE }
 const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角", "自由视角"]
-const MOTOR_HALF_LEN := 10.75
+const MOTOR_HALF_LEN := TrainNode.TARGET_LOCO_LENGTH * 0.5
 const CAB_EYE_HEIGHT := 3.45
 const BASE_FOV := 62.0
 const HOLD_SECONDS := 1.2
@@ -31,7 +31,7 @@ const FREE_DRAG_THRESHOLD := 2.0
 const FREE_LOOK_PITCH_LIMIT := 1.45
 const FREE_FOV_MIN := 28.0
 const FREE_FOV_MAX := 75.0
-const COUPLER_HOVER_HEIGHT := 1.0
+const COUPLER_HOVER_HEIGHT := Consist.COUPLER_Y
 const COUPLER_HOVER_HALF := Vector3(1.15, 0.85, 0.95)
 const COUPLER_HOVER_MIN_PX := 18.0
 const COUPLER_HOVER_MAX_PX := 110.0
@@ -755,7 +755,7 @@ func _train_frame() -> Transform3D:
 	return train_node.global_transform if train_node != null else Transform3D.IDENTITY
 
 func _tail_behind() -> float:
-	return train_node.get_tail_behind_m() if train_node != null else 10.75
+	return train_node.get_tail_behind_m() if train_node != null else MOTOR_HALF_LEN
 
 func _chase_pos_look(tf: Transform3D) -> Array:
 	var back := maxf(26.0, _tail_behind() + 15.0)
@@ -824,7 +824,7 @@ func _snap() -> void:
 	elif mode == Mode.CAB:
 		# 车头前端的“司机室前窗”机位：GLB 车体没有可用的驾驶室内饰，旧机位落在空心车壳里，
 		# 会看到车厢内壁挡住视野。放到机车鼻端前方 0.4 m、略高于车鼻，得到干净的前向线路视野。
-		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (MOTOR_HALF_LEN + 0.42)
+		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (_vehicle_length(0) * 0.5 + 0.42)
 		_look = tf.origin + tf.basis.y * 2.20 - tf.basis.x * 0.48 - tf.basis.z * 58.0
 	else:
 		_lineside_s = fposmod(train_node.sim.s + _lineside_ahead(), track.length)
@@ -901,7 +901,7 @@ func update(dt: float) -> void:
 			_pos.y = maxf(_pos.y, tf.origin.y + 3.4)
 		_apply_look(_pos, _look)
 	elif mode == Mode.CAB:
-		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (MOTOR_HALF_LEN + 0.42)
+		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (_vehicle_length(0) * 0.5 + 0.42)
 		_look = tf.origin + tf.basis.y * 2.20 - tf.basis.x * 0.48 - tf.basis.z * 58.0
 		_apply_look(_pos, _look)
 	else:

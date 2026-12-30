@@ -951,6 +951,7 @@ func _build_ui() -> void:
 	hud.signal_quick_test_requested.connect(_on_signal_quick_test_requested)
 	hud.signal_trip_ack_requested.connect(_ack_signal_trip_requested)
 	hud.home_page_requested.connect(_on_home_page_requested)
+	hud.quality_requested.connect(_on_drive_quality)
 	hud.plugin_window_requested.connect(open_plugin_manager_window)
 	gui_mods = JHRailGuiModManager.new()
 	gui_mods.name = "GuiModManager"
@@ -972,6 +973,15 @@ func _build_ui() -> void:
 	hud.update_hud(_hud_data())
 	_setup_home()
 	_setup_editors()
+
+func _on_drive_quality() -> void:
+	if home == null or home.is_open():
+		return
+	_reset_camera_pointer()
+	_touch_points.clear()
+	_touch_previous.clear()
+	_clear_coupler_hover()
+	home.open_drive_quality()
 
 func _on_home_page_requested(page_id: String) -> void:
 	if page_id == "plugins":
@@ -2042,6 +2052,8 @@ func _route_touch(event: InputEvent) -> bool:
 	return false
 
 func _input(event: InputEvent) -> void:
+	if hud != null and hud.quality_open:
+		return
 	if OS.has_feature("mobile") and (_route_finger >= 0 or (route_editor != null and route_editor.is_open())) and _route_touch(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2115,7 +2127,21 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		_mouse_screen_pos = (event as InputEventMouseMotion).position
 
+var _zero_background := false
+
 func _notification(what: int) -> void:
+	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and is_node_ready() and OS.has_method("jh_zerofg"):
+		if what == NOTIFICATION_APPLICATION_PAUSED and not _zero_background:
+			_zero_background = true
+			OS.call("jh_zerofg",120)
+		elif what == NOTIFICATION_APPLICATION_RESUMED and _zero_background:
+			_zero_background = false
+			# The driving panel may have changed these after _ready().
+			var prefs := JHRailPrefs.load_data()
+			var factor := int(prefs.get("zero_factor",2))
+			if factor not in [2,3,4]:
+				factor = 2
+			OS.call("jh_zerofg",120+factor if bool(prefs.get("zero_enabled",true)) else 121)
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_camera_pointer()
 		_finish_brush_stroke()
@@ -2165,6 +2191,8 @@ func _reset_camera_pointer() -> void:
 		cam_rig.cancel_hold()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if hud != null and hud.quality_open:
+		return
 	if capture_mode:
 		return
 	if _editor_open():

@@ -224,11 +224,14 @@ func _initialize() -> void:
 		train.free()
 		quit()
 		return
+	# Match the calibrated bogie offsets. The two moving collectors remain
+	# independent at every distance, like the lights.
+	train._setup_plugin_parts()
 	var batches := {}
 	var shadow := Batch.new()
 	var scale_m := train.model_root.scale.x
 	for node: MeshInstance3D in train.loco_model.find_children("*","MeshInstance3D",true,false):
-		if not node.visible or node.mesh == null or String(node.name).begins_with("light_"):
+		if not node.visible or node.mesh == null or String(node.name).begins_with("light_") or String(node.name).begins_with("pantograph_"):
 			continue
 		var xf := train.model_root.transform.affine_inverse() * train._node_transform_in_train(node)
 		var size := (xf * node.get_aabb()).size * scale_m

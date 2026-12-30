@@ -82,6 +82,27 @@ public:
     ~Worker() { drain(); }
 };
 
+// One foreground check per lifecycle event. Confirm a *synthetic* present,
+// not merely a successful initialization. No repeated retries on failure.
+struct ForegroundCheck {
+    unsigned frames = 0, retries = 0;
+    bool checking = false, failed = false;
+    void begin(bool enabled) {
+        *this = {};
+        checking = enabled;
+    }
+    bool observe(bool presented, bool eligible) {
+        if (!checking) return false;
+        if (presented) { checking = false; return false; }
+        if (!eligible || ++frames < 12) return false;
+        frames = 0;
+        if (!retries) { ++retries; return true; }
+        checking = false;
+        failed = true;
+        return false;
+    }
+};
+
 struct Extent { uint32_t width, height; };
 
 // Render-thread only. A request persists across surface recreation; a

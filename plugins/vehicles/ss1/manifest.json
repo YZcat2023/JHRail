@@ -13,7 +13,7 @@
       "model_name": "SS1",
       "cargo": "电力机车",
       "summary": "韶山一型电力机车基础型，可由任意变体继承。",
-      "length_m": 21.5,
+      "length_m": 19.4,
       "mass_t": 138.0,
       "max_speed_kmh": 90.0,
       "traction": {

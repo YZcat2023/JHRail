@@ -5,7 +5,14 @@ extends Node3D
 
 const LOCO_SCENE_PATH := "res://assets/models/ss1/ss1_r24.glb"
 const MOBILE_LOD0_PATH := "res://assets/models/ss1/ss1_mobile_lod0.scn"
-const TARGET_LOCO_LENGTH := 21.5
+# 编组的车体基准，不含外伸车钩；间距由 Consist 另计。
+const TARGET_LOCO_LENGTH := 19.4
+# R24 在 0.16 比例下，轮缘比轨头上方的滚动踏面低约 29 mm。
+const SS1_FLANGE_DEPTH := 0.029
+const SS1_ROLL_RADIUS := 0.491
+const SS1_WIRE_Y := preload("res://src/core/catenary.gd").HEIGHT
+var _collectors: Array[Dictionary] = []
+var _raised_end := 0
 const SS1_HULL_PREFIX := "SS1 | 连续外蒙皮"
 const SS1_BOGIE_PAINT := ["构架", "每轴外罩", "轴箱、均衡梁", "端盖、悬挂件", "簧圈", "管路与拉杆"]
 const PLUGIN_PART_PREFIXES := ["bogey_", "wheel_", "wiper_", "pantograph_", "light_s_", "light_m_", "light_l_"]
@@ -76,7 +83,7 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	add_child(trailer_visual)
 	trailer_visual.setup(track, sim.consist)
 	# 全局参数化凹凸：给没有自定义法线的车体材质叠加 vehicle_gentle；必须在雪层 next_pass 之前。
-	# SS1 GLB 的顶点仍以原始 121m 模型单位保存，整体由 model_root 缩放到 21.5m；
+	# SS1 GLB 的顶点仍以原始 121m 模型单位保存，整体由 model_root 缩放到 19.4m；
 	# 三平面 UV 在物体空间计算，因此机车需按 model_root 缩放补偿，才能和程序化拖车保持同样的世界凹凸密度。
 	var vehicle_def := {"surface_group": "vehicle"}
 	var loco_def: Dictionary = vehicle_def.duplicate()
@@ -152,7 +159,7 @@ func _setup_mobile_ss1() -> void:
 	# 切远景只改 LOD0 的绘制层，不隐藏动画骨架、子灯和车内视角的父节点。
 	for part: MeshInstance3D in loco_model.find_children("*", "MeshInstance3D", true, false):
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if part.visible and not String(part.name).begins_with("light_") and not _has_same_plugin_prefix_ancestor(part, "light_"):
+		if part.visible and not String(part.name).begins_with("pantograph_") and not String(part.name).begins_with("light_") and not _has_same_plugin_prefix_ancestor(part, "light_"):
 			_ss1_near_layers[part] = part.layers
 	var shadow := MeshInstance3D.new()
 	shadow.name = "SS1Shadow"
@@ -351,12 +358,24 @@ func _load_model(bake_source := false) -> void:
 		hull.size = loco_model.get_meta("source_hull")
 	var along_x := hull.size.x >= hull.size.z
 	var raw_len := hull.size.x if along_x else hull.size.z
-	var sc := target_length / maxf(raw_len, 0.001)
+	var shell_length := TARGET_LOCO_LENGTH if scene_path == LOCO_SCENE_PATH else target_length
+	var sc := shell_length / maxf(raw_len, 0.001)
 	model_root.rotation = Vector3(0.0, PI * 0.5, 0.0) if along_x else Vector3.ZERO
 	model_root.scale = Vector3.ONE * sc
 	var center := hull.position + hull.size * 0.5
-	# 最低点取轮对踏面：轮缘落在轨顶 y=0，车身被抬到正确高度。
+	# 保留烘焙资产的公共原点；近模、远模和投影代理统一从轮缘基准移至踏面基准。
+	if scene_path == LOCO_SCENE_PATH:
+		model_root.position.y = -SS1_FLANGE_DEPTH
 	loco_model.position = loco_model.get_meta("source_origin") if baked else Vector3(-center.x, -min_y, -center.z)
+	if not baked and scene_path == LOCO_SCENE_PATH:
+		# Align each coupler with the consist gap midpoint, not the cab skin.
+		# Mobile packs these into StaticParts, so apply exactly once before baking.
+		for hook: MeshInstance3D in loco_model.find_children("R11 车钩*","MeshInstance3D",true,false):
+			var box: AABB = _node_transform_in_train(hook) * hook.get_aabb()
+			var end := signf(box.get_center().z)
+			var outer := box.end.z if end > 0.0 else box.position.z
+			var offset := Vector3(0.0, Consist.COUPLER_Y - box.get_center().y, end * (shell_length + Consist.VEHICLE_GAP_M) * 0.5 - outer)
+			hook.position += _node_transform_in_train(hook.get_parent()).basis.inverse() * offset
 	model_loaded = true
 	model_info = {
 		"loaded": true, "raw_size": union.size, "hull_size": hull.size, "scale": sc,
@@ -927,6 +946,13 @@ func _setup_plugin_parts() -> void:
 	for n in model_root.find_children("bogey*", "Node3D", true, false):
 		if not (n as Node3D).visible:
 			continue
+		if model_info.get("model_path") == LOCO_SCENE_PATH:
+			# The r24 pivots are in model X; centre the bogie and its three axles.
+			var bogie := n as Node3D
+			bogie.position.x = signf(bogie.position.x) * 5.2 / model_root.scale.x
+			for axle: Node3D in bogie.find_children("wheel_*","Node3D",false,false):
+				var slot := clampi(roundi(axle.position.x * model_root.scale.x / 2.3),-1,1)
+				axle.position.x = slot * 2.3 / model_root.scale.x
 		var btr := _node_transform_in_train(n as Node3D)
 		# 车辆本地 -Z 是车头：沿 +s 的偏移等于 -z。
 		_bogie_pivots.append({"node": n, "offset": -btr.origin.z, "rest_y": (n as Node3D).rotation.y})
@@ -938,11 +964,37 @@ func _setup_plugin_parts() -> void:
 		if raw_r <= 0.001:
 			raw_r = maxf(aabb.size.z * 0.5, 0.1)
 		var radius := maxf(raw_r * absf(model_root.scale.x), 0.05)
+		if model_info.get("model_path") == LOCO_SCENE_PATH:
+			radius = SS1_ROLL_RADIUS
 		_wheel_rolls.append({"node": n as Node3D, "radius": radius, "rest_z": (n as Node3D).rotation.z})
+	_collectors.clear()
+	_raised_end = 0
+	if model_info.get("model_path") == LOCO_SCENE_PATH:
+		for part: MeshInstance3D in loco_model.find_children("pantograph_*","MeshInstance3D",true,false):
+			var tr := _node_transform_in_train(part)
+			var bb := part.get_aabb()
+			var base_y := tr.origin.y + tr.basis.y.y * bb.position.y
+			# R24 stores each folded collector as one mesh, not an articulated rig.
+			# Anchor its feet and align the collector's upper surface with the wire.
+			var raised := part.transform
+			raised.basis.y *= (SS1_WIRE_Y - base_y) / (tr.basis.y.y * bb.size.y)
+			raised.origin += (part.transform.basis.y - raised.basis.y) * bb.position.y
+			_collectors.append({"mesh":part,"rest":part.transform,"raised":raised,"end":signi(roundi(tr.origin.z))})
+		_sync_collectors()
 	if spec != null:
 		for cfg in spec.animations:
 			if cfg is Dictionary:
 				_register_animation(cfg as Dictionary)
+
+func _sync_collectors() -> void:
+	if _collectors.is_empty() or sim == null:
+		return
+	var rear := sim.travel_sign if sim.pantograph_up else 0
+	if rear == _raised_end:
+		return
+	_raised_end = rear
+	for item in _collectors:
+		item.mesh.transform = item.raised if rear == item.end else item.rest
 
 func _register_animation(cfg: Dictionary) -> void:
 	var typ := String(cfg.get("type", "simple")).to_lower()
@@ -1320,7 +1372,7 @@ func set_headlight(energy: float, mist_factor: float = 0.0, beam_scatter: float 
 		spot.light_volumetric_fog_energy = beam_scatter * scale
 
 func get_tail_behind_m() -> float:
-	return sim.tail_behind_first_m() if sim != null else 10.75
+	return sim.tail_behind_first_m() if sim != null else TARGET_LOCO_LENGTH * 0.5
 
 func set_track(p_track: TrackPath) -> void:
 	# 切换线路时同时更新车头与 TrailerVisual 的轨道引用，避免拖车仍按旧线形摆放。
@@ -1351,6 +1403,7 @@ func _sync_bogie_yaw(s: float) -> void:
 ## 不传时退回物理里程，供切换线路、恢复存档这类一次性摆车使用。
 ## 渲染里程只影响外观，sim.s 仍是物理与信号系统的唯一依据。
 func sync_to_track(s_override: float = NAN) -> void:
+	_sync_collectors()
 	if not _white_lenses.is_empty() and sim.travel_sign != _lamp_sign:
 		_aim_ss1_lights()
 	if track == null or sim == null:

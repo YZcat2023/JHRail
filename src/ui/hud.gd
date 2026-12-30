@@ -14,6 +14,8 @@ signal signal_trip_ack_requested
 signal touch_drive_toggled(enabled: bool)
 signal theme_refreshed
 signal home_page_requested(page_id: String)
+signal quality_requested
+var quality_open := false
 signal plugin_window_requested
 signal pause_toggle_requested
 
@@ -231,6 +233,8 @@ func get_ui_slot_names() -> Array:
 	return ["hud_decor", "sidebar_decor", "overlay_decor", "route_extra", "vehicle_extra", "plugins_extra"]
 
 func _input(event: InputEvent) -> void:
+	if quality_open:
+		return
 	if not (event is InputEventKey):
 		return
 	var ke := event as InputEventKey
@@ -269,7 +273,7 @@ func _process(delta: float) -> void:
 			toast_panel.visible = false
 
 func is_overlay_open() -> bool:
-	return _menu_open or (overlay != null and overlay.visible and root != null and root.visible) or (weather_panel != null and weather_panel.visible)
+	return quality_open or _menu_open or (overlay != null and overlay.visible and root != null and root.visible) or (weather_panel != null and weather_panel.visible)
 
 func set_root_visible(v: bool) -> void:
 	if root != null:
@@ -834,7 +838,7 @@ func _build_hud_menu() -> void:
 	_add_menu_item(menu_v, "control_center", "控制中心", "gear", true)
 	_add_menu_item(menu_v, "weather_panel", "环境调节", "env", false)
 	_add_menu_item(menu_v, "pause", "暂停", "pause", false)
-	_add_menu_item(menu_v, "shortcuts", "快捷键设置", "menu", false)
+	_add_menu_item(menu_v, "quality", "画质设置", "menu", false)
 	_add_menu_item(menu_v, "home", "返回首页   F8", "home", false)
 	_refresh_menu_labels()
 	menu_panel.call_deferred("reset_size")
@@ -894,8 +898,10 @@ func _on_menu_item_pressed(id: String) -> void:
 			toggle_weather_panel()
 		"pause":
 			pause_toggle_requested.emit()
-		"shortcuts":
-			home_page_requested.emit("settings")
+		"quality":
+			set_weather_panel_visible(false)
+			_release_touch_actions()
+			quality_requested.emit()
 		"home":
 			home_page_requested.emit("")
 

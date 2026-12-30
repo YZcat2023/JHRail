@@ -14,6 +14,20 @@ int main() {
     static_assert(landscape.width == 1200 && landscape.height == 540);
     static_assert(rotated.width == 540 && rotated.height == 1200);
     static_assert(odd.width == 912 && odd.height == 429);
+    ForegroundCheck recovery;
+    for (int pass=0;pass<100;++pass) {
+        recovery.begin(false);
+        for (int i=0;i<30;++i) assert(!recovery.observe(false,true));
+        recovery.begin(true);
+        for (int i=0;i<60;++i) assert(!recovery.observe(false,false));
+        for (int i=0;i<11;++i) assert(!recovery.observe(false,true));
+        assert(recovery.observe(false,true));
+        assert(!recovery.observe(true,true) && !recovery.failed && !recovery.checking);
+        recovery.begin(true);
+        for (int i=1;i<=100;++i) assert(recovery.observe(false,true)==(i==12));
+        assert(recovery.failed && recovery.retries==1);
+    }
+    puts("ZeroFG: 100 foreground cycles, opt-out, adaptive suppression and one-shot retry passed");
     Startup startup;
     assert(!startup.ready(2,{0,0}));
     assert(!startup.ready(2,{32,48}));

@@ -765,7 +765,7 @@ func _test_train() -> void:
 	var mc := mixed_sim.classification()
 	ok(int(mc["motored_count"]) == 1 and int(mc["trailer_count"]) == 3 and int(mc["vehicle_count"]) == 4, "动力学分类计数: 可动 1 + 拖车 3")
 	ok(String(mc["train_number"]) == "559" and String(mc["train_number_label"]) == "559次", "动力学分类快照保留编组车次 559次")
-	ok(approx(float(mc["total_mass_t"]), 282.0, 0.01) and mixed_sim.train_length_m > 100.0, "编组总重 %.0f t、列车长 %.1f m" % [float(mc["total_mass_t"]), mixed_sim.train_length_m])
+	ok(approx(float(mc["total_mass_t"]), 282.0, 0.01) and approx(mixed_sim.train_length_m, 99.95, 0.001), "编组总重 %.0f t、列车长 %.1f m" % [float(mc["total_mass_t"]), mixed_sim.train_length_m])
 	ok(approx(float(mc["trailer_mass_t"]), 144.0, 0.01) and approx(float(mc["motored_mass_t"]), 138.0, 0.01), "可动/拖车质量分开统计 %.0f + %.0f t" % [float(mc["motored_mass_t"]), float(mc["trailer_mass_t"])])
 	mixed_sim.throttle = 1.0
 	for i in 120:
@@ -786,7 +786,7 @@ func _test_train() -> void:
 	brake_solo.update(0.05)
 	ok(mixed_sim.last_brake > brake_solo.last_brake, "拖车参与制动: 编组 %.0f kN > 单机 %.0f kN" % [mixed_sim.last_brake / 1000.0, brake_solo.last_brake / 1000.0])
 	var offsets := mixed_sim.placement_offsets()
-	ok(offsets.size() == 4 and approx(float(offsets[1]), 24.85, 0.01) and float(offsets[3]) > float(offsets[2]), "拖车沿车尾依次排布 offsets=%s" % str(offsets))
+	ok(offsets.size() == 4 and approx(float(offsets[1]), 23.8, 0.001) and approx(float(offsets[3]), 77.5, 0.001) and float(offsets[3]) > float(offsets[2]), "拖车沿车尾依次排布 offsets=%s" % str(offsets))
 	var ramp := TrainSim.new()
 	ramp.throttle = 1.0
 	ramp.update(0.05)
@@ -848,8 +848,8 @@ func _test_vehicle_plugins() -> void:
 	ok(JHCatalog.vehicle_label().begins_with("韶山一型电力机车 SS1 ") and not JHCatalog.vehicle_label().contains("-") and JHCatalog.vehicle_number().length() == 4, "机车全名按「韶山一型电力机车 SS1 车号」书写：空格分隔、无连字符、四位车号")
 	ok(v.bogey_specified and v.bogey_nodes.size() == 2 and v.bogey_nodes[0] == "bogey_A" and v.bogey_nodes[1] == "bogey_B", "变体省略 bogey 时继承基型转向架清单")
 	ok(v.interior_file.ends_with("interior_cab.json") and v.eye_local_overridden and v.orbit_anchor_overridden and v.pick_bounds_overridden, "变体省略 interior_file 时继承基型车内视角文件")
-	ok(v.eye_local.distance_to(Vector3(0.0, 2.62, -8.70)) < 0.001 and v.orbit_anchor.distance_to(Vector3(0.0, 2.0, 0.0)) < 0.001, "eye_local / orbit_anchor 解析正确 %s %s" % [str(v.eye_local), str(v.orbit_anchor)])
-	ok(v.pick_bounds.position.distance_to(Vector3(-1.75, 0.05, -10.75)) < 0.001 and v.pick_bounds.size.distance_to(Vector3(3.5, 4.0, 21.5)) < 0.001, "pick_bounds AABB 解析正确 %s" % str(v.pick_bounds))
+	ok(v.eye_local.distance_to(Vector3(0.0, 2.62, -7.65)) < 0.001 and v.orbit_anchor.distance_to(Vector3(0.0, 2.0, 0.0)) < 0.001, "eye_local / orbit_anchor 解析正确 %s %s" % [str(v.eye_local), str(v.orbit_anchor)])
+	ok(v.pick_bounds.position.distance_to(Vector3(-1.66, -0.03, -9.70)) < 0.001 and v.pick_bounds.size.distance_to(Vector3(3.32, 4.78, 19.4)) < 0.001, "pick_bounds AABB 解析正确 %s" % str(v.pick_bounds))
 	ok(v.speed_unit == "km/h" and approx(v.max_speed_kmh(), 90.0, 0.01) and approx(v.mass_kg, 138000.0, 0.1), "非美国车辆默认 km/h，物理量 SI 存储；SS1 最高 90 km/h")
 	ok(ResourceLoader.exists(v.engine_sound_path) and ResourceLoader.exists(v.horn_sound_path) and v.animations.size() == 1, "SS1 插件带引擎/喇叭音频与雨刷雨量驱动动画")
 	var smoke_manifest := {
