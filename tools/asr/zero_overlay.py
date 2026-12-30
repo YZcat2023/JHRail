@@ -27,7 +27,7 @@ static String jh_zerofg(int mode) {
     using Fn = void (*)(int, char *, size_t);
     static auto control = lib ? reinterpret_cast<Fn>(dlsym(lib, "jh_zero_control")) : nullptr;
     if (!control) return "ZeroFG: load error";
-    char buffer[256] = {};
+    char buffer[384] = {};
     control(mode, buffer, sizeof(buffer));
     return String::utf8(buffer);
 }
@@ -38,6 +38,7 @@ void OS::_bind_methods() {
 #include "zero_api.h"
 #include <atomic>
 static std::atomic<uint64_t> jh_size{0};
+static std::atomic<uint32_t> jh_priority_family{UINT32_MAX};
 void jh_zero_main_extent(int w, int h) {
     uint64_t packed = (uint64_t(w) << 32) | uint32_t(h);
     if (jh_size.exchange(packed) != packed)
@@ -46,7 +47,7 @@ void jh_zero_main_extent(int w, int h) {
 #include <dlfcn.h>
 static bool jh_zero(JhZeroCall &call) {
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v4")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v5")) : nullptr;
     return fn && fn(&call);
 }
 static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
@@ -73,7 +74,16 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     """ + anchor)
     anchor = "_register_requested_device_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true);"
     edit(driver, anchor, anchor + """
-    _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);""")
+    _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);
+    if (getenv("JH_ZERO_API")) {
+        VkPhysicalDeviceProperties jh_props{};
+        vkGetPhysicalDeviceProperties(physical_device, &jh_props);
+        if (jh_props.apiVersion >= VK_API_VERSION_1_3) {
+            _register_requested_device_extension(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME, false);
+        }
+    }""")
+    anchor = "VkResult err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);"
+    edit(driver, anchor, Path(__file__).with_name("zero_priority.inc").read_text(encoding="utf8"))
     anchor = "uint32_t desired_swapchain_images = MAX(p_desired_framebuffer_count, surface_capabilities.minImageCount);"
     edit(driver, anchor, anchor + """
     // Three generated frames and one following real can overlap. Godot clamps this to maxImageCount.
@@ -125,6 +135,7 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
             jh.chain = swapchains[0];
             jh.queue = device_queue.queue;
             jh.family = command_queue->queue_family;
+            jh.high_priority = jh.family == jh_priority_family.load();
             const uint64_t dims = jh_size.load();
             jh.internal = {uint32_t(dims >> 32), uint32_t(dims)};
             jh.queue_mutex = &device_queue.submit_mutex;

@@ -13,6 +13,26 @@ inline Plan phases(unsigned extra) {
     return plan;
 }
 
+// Integrate refresh credit: a 24 fps game on 60 Hz should alternate
+// two and three output slots instead of selecting a constant 2x or 3x.
+struct RefreshBudget {
+    uint64_t previous = 0, credit = 0, period = 0;
+    unsigned grant(uint64_t issue,uint64_t tick,unsigned maximum) {
+        if (!previous || issue <= previous || issue-previous >= 250000000ull ||
+                !tick || tick > 50000000ull || tick < 1000000ull || tick != period) {
+            previous = issue;
+            credit = tick/2;
+            period = tick;
+            return 1;
+        }
+        credit += issue-previous;
+        previous = issue;
+        const auto slots = credit/tick;
+        credit %= tick;
+        return unsigned(std::clamp<uint64_t>(slots,1,maximum));
+    }
+};
+
 struct ReadyClock {
     uint64_t previous = 0, cadence = 0, last_target = 0;
     // The fence has actually signalled. Never give all phases the same stale
@@ -32,10 +52,7 @@ struct ReadyClock {
         if (scanout && first >= scanout)
             first += (period - (first-scanout)%period)%period;
         if (last_target) first = std::max(first,last_target + period);
-        // Do not compound stale plans indefinitely at a high game rate.
-        if (first > done + period*plan.count + 2000000ull) {
-            first = done + period;
-        }
+        // Keep timestamps monotonic; RefreshBudget bounds generated outputs.
         const uint64_t span = std::clamp<uint64_t>((cadence + period/2)/period,
                                                    plan.count, std::max<uint64_t>(plan.count,100000000ull/period));
         for (unsigned i=0; i<plan.count; ++i) {

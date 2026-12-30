@@ -191,6 +191,7 @@ func _ready() -> void:
 			var factor := int(_prefs.get("zero_factor",2))
 			if factor not in [2,3,4]:
 				factor = 2
+			OS.call("jh_zerofg",101 if bool(_prefs.get("zero_sgsr",false)) else 100)
 			OS.call("jh_zerofg",factor if bool(_prefs.get("zero_enabled",true)) else 0)
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
@@ -1354,7 +1355,8 @@ func _sample_frame(now_us: int) -> void:
 	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
 		var fg := str(OS.call("jh_zerofg",-1))
 		if fg != "0|关":
-			_stats_label.text += "\nAI 插帧 " + (fg.get_slice("|",1) if "|" in fg else fg)
+			var label := "SGSR " if fg.begins_with("0|") else "AI 插帧 "
+			_stats_label.text += "\n" + label + (fg.get_slice("|",1) if "|" in fg else fg)
 	_stats_sum_us = 0
 	_stats_times.clear()
 

@@ -58,6 +58,10 @@ public:
         spare = true;
         cv.notify_all();
     }
+    int idle() {
+        std::unique_lock lock(mutex);
+        return wait(lock,[this]{return !busy;});
+    }
     int before_acquire() {
         std::unique_lock lock(mutex);
         return wait(lock,[this]{return !busy || spare;});

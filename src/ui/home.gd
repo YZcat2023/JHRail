@@ -1993,7 +1993,7 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"AI 插帧","ZeroFG 光流插帧，跟随 3D 渲染尺寸。倍率为目标上限。")
+	var row := _quality_section(v,"AI 插帧","独立计算与呈现线程。倍率为上限，按屏幕刷新率分配插帧。")
 	if not OS.has_method("jh_zerofg"):
 		row.add_child(_make_label("未加载插帧接口",14,COL_TEXT))
 		return
@@ -2021,6 +2021,15 @@ func _zero_panel(v: VBoxContainer) -> void:
 		)
 		button.name = "ZeroFG%dx" % factor
 		row.add_child(button)
+	var sr := _quality_section(v,"SGSR 空间超分","高通 SGSR v1 边缘重建，可独立开启。低于 100% 时适合对比，原帧与插帧共用。")
+	var sr_on := str(OS.call("jh_zerofg",-2)) == "1"
+	var sr_button := _quality_btn("SGSR · 开" if sr_on else "SGSR · 关",sr_on,148,func():
+		OS.call("jh_zerofg",100 if sr_on else 101)
+		JHRailPrefs.save_patch({"zero_sgsr":not sr_on})
+		_quality_after_change("SGSR 已关闭" if sr_on else "SGSR 已开启")
+	)
+	sr_button.name = "ZeroSGSR"
+	sr.add_child(sr_button)
 	var result := _make_label(state.get_slice("|",1) if "|" in state else state,14,COL_TEXT,true,false,true)
 	v.add_child(result)
 	var poll := Timer.new()
@@ -2029,7 +2038,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 	poll.timeout.connect(func():
 		var live := str(OS.call("jh_zerofg",-1))
 		result.text = live.get_slice("|",1) if "|" in live else live
-		if live.begins_with("0|") and current != 0:
+		if (live.begins_with("0|") and current != 0) or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
 			poll.stop()
 			_quality_after_change(result.text)
 	)

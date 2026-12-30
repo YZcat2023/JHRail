@@ -25,4 +25,5 @@ struct JhZeroCall {
     void *queue_mutex;
     void (*queue_lock)(void *, bool);
     bool before_acquire;
+    bool high_priority;
 };

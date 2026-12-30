@@ -51,6 +51,29 @@ int main() {
         worker.drain();
         assert(count==200);
     }
+    // Simulate compute -> display handoff. No batch may overtake a real
+    // frame, even when display releases the GPU resources early.
+    Worker<int> compute, display;
+    int lastShown = 0;
+    display.start([&](int &v) {
+        assert(v == ++lastShown);
+        display.allow_next_acquire();
+        std::this_thread::yield();
+        return 0;
+    });
+    compute.start([&](int &v) {
+        assert(!display.before_acquire());
+        assert(!display.idle());
+        assert(!display.enqueue(v));
+        compute.allow_next_acquire();
+        return 0;
+    });
+    for (int i=1; i<=5000; ++i) {
+        assert(!compute.before_acquire());
+        assert(!compute.enqueue(i));
+    }
+    compute.drain(); display.drain();
+    assert(lastShown == 5000);
     Worker<int> failed;
     failed.start([](int&){return -99;});
     assert(!failed.enqueue(1));

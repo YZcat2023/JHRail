@@ -32,6 +32,7 @@ constexpr auto present = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto general = VK_IMAGE_LAYOUT_GENERAL;
 std::atomic<int> wanted{0};
+std::atomic<bool> use_sgsr{false};
 uint64_t now_ns() {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC,&ts);
@@ -214,6 +215,13 @@ struct Job {
     uint32_t index = 0;
     uint64_t issue = 0;
 };
+struct Batch {
+    JhZeroCall call{};
+    jh_zero::Plan plan{};
+    std::array<uint32_t,4> indices{};
+    uint64_t tick = 0, scanout = 0;
+    bool reset = false;
+};
 struct QueueLock {
     const JhZeroCall &call;
     explicit QueueLock(const JhZeroCall &p) : call(p) { call.queue_lock(call.queue_mutex,true); }
@@ -230,16 +238,17 @@ struct Presenter {
     uint32_t acquisition_limit = 0;
     JhZeroCall owner{};
     jh_zero::Worker<Job> worker;
-    unsigned submitted = 0;
+    jh_zero::Worker<Batch> display_worker;
+    jh_zero::RefreshBudget budget;
+    std::atomic<unsigned> generated{0}, submitted{0};
+    std::atomic<int> present_error{0};
+    std::atomic<uint64_t> gpu_wait_us{0};
+    unsigned limited = 0;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     const unsigned multiplier;
     jh_zero::ReadyClock clock;
     explicit Presenter(unsigned value) : multiplier(value) {}
-    double group_ms = 0, acquire_ms = 0, present_ms = 0, fence_ms = 0;
-    static double elapsed_ms(Clock::time_point t) {
-        return duration<double,std::milli>(Clock::now()-t).count();
-    }
     VkFence finished{};
     VkSemaphore acquired[3]{};
     std::vector<VkSemaphore> ready;
@@ -248,11 +257,10 @@ struct Presenter {
     std::unique_ptr<zerofg::Interpolator> fg;
     Clock::time_point last{}, epoch{};
     uint64_t seq = 0;
-    unsigned frames = 0, generated = 0;
+    unsigned frames = 0;
     Resolve resolve;
     Samples sample;
     zerofg::RefreshMeter meter;
-    zerofg::InlineReadiness readiness;
     PFN_vkGetPastPresentationTimingGOOGLE history{};
     PFN_vkGetRefreshCycleDurationGOOGLE refresh{};
     uint64_t period = 0, last_shown = 0, longest = 0, gap_sum = 0;
@@ -260,8 +268,8 @@ struct Presenter {
     uint32_t no_image = 0, attempts = 0, groups = 0;
     struct Stamp { uint32_t id; bool real; };
     std::array<Stamp,256> pending{};
-    // All timing, history and ZeroFG resources are accessed on the worker only
-    // between start() and drain(). A failed job is retired via Godot's resize path.
+    // The generation thread owns the recording resources. The present thread
+    // owns the clock and holds image indices until the group is presented.
     int execute(Job &job) noexcept {
         auto &call = job.call;
         VkResult result = VK_SUCCESS;
@@ -277,6 +285,7 @@ struct Presenter {
             frame(call,job.issue);
             return VK_SUCCESS;
         } catch (const std::exception &e) {
+            use_sgsr.store(false);
             wanted.store(0);
             report(string("已停 · ") + e.what());
             __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
@@ -325,6 +334,7 @@ struct Presenter {
     ~Presenter() {
         if (!dev) return;
         worker.drain();
+        display_worker.drain();
         if (queue) {
             QueueLock lock(owner);
             vkQueueWaitIdle(queue);
@@ -369,10 +379,12 @@ struct Presenter {
         caps.synchronization2_enabled = caps.shader_storage_image_extended_formats_enabled = true;
         caps.shader_float16_supported = caps.shader_float16_enabled = s.fp16;
         zerofg::Status code{};
-        fg = zerofg::Interpolator::Create(info,&code);
-        check(int(code),"Create");
-        if (!fg) throw std::runtime_error("null engine");
-        check(int(fg->Resize(size.width,size.height,s.format,rgba)),"Resize");
+        if (multiplier > 1) {
+            fg = zerofg::Interpolator::Create(info,&code);
+            check(int(code),"Create");
+            if (!fg) throw std::runtime_error("null engine");
+            check(int(fg->Resize(size.width,size.height,s.format,rgba)),"Resize");
+        }
         VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pool_info.queueFamilyIndex = p.family;
         CHECK(vkCreateCommandPool(dev,&pool_info,nullptr,&pool));
@@ -400,7 +412,7 @@ struct Presenter {
         }
         acquisition_limit = n > s.minimum_images ? n - s.minimum_images + 1 : 1;
         capacity = std::min(acquisition_limit,multiplier);
-        if (capacity < 2) throw std::runtime_error("无额外交换图像");
+        if (capacity < 2 && multiplier > 1) throw std::runtime_error("无额外交换图像");
         if (s.display_timing) {
             history = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
                 vkGetDeviceProcAddr(dev,"vkGetPastPresentationTimingGOOGLE"));
@@ -409,10 +421,14 @@ struct Presenter {
             if (!refresh || !s.direct) history = nullptr;
         }
         surface_direct = s.direct;
-        resolve.init(s,size,images,multiplier-1);
+        resolve.init(s,size,images,multiplier);
         sample.init(s);
         period = p.refresh;
         epoch = Clock::now();
+        display_worker.start([this](Batch &batch) {
+            pthread_setname_np(pthread_self(),"JHRail-Present");
+            return present_batch(batch);
+        });
         worker.start([this](Job &job) {
             pthread_setname_np(pthread_self(),"JHRail-ZeroFG");
             return execute(job);
@@ -436,30 +452,75 @@ struct Presenter {
             info.pNext = &schedule;
             submit = surface_direct;
         }
-        const auto start = Clock::now();
         {
             QueueLock lock(p);
             p.result = submit(queue,&info);
         }
-        present_ms += elapsed_ms(start);
         if (!success(p.result)) throw std::runtime_error("present=" + to_string(p.result));
         if (info.pResults && !success(info.pResults[0])) {
             p.result = info.pResults[0];
             throw std::runtime_error("surface=" + to_string(p.result));
         }
     }
+    // Presentation has no borrowed Godot stack pointers and owns scheduling.
+    // The fence protects GPU resources, not the subsequent WSI present calls.
+    int present_batch(Batch &batch) noexcept {
+        auto &call = batch.call;
+        VkResult result = VK_SUCCESS;
+        VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        info.swapchainCount = 1;
+        info.pSwapchains = &call.chain;
+        info.pResults = &result;
+        call.present = &info;
+        try {
+            const auto start = now_ns();
+            call.result = vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX);
+            check(int(call.result),"completion");
+            const auto done = now_ns();
+            generated.fetch_add(batch.plan.count-1);
+            gpu_wait_us.fetch_add((done-start)/1000);
+            auto &plan = batch.plan;
+            if (batch.reset) clock = {};
+            if (history) clock.stamp(plan,done,batch.tick,batch.scanout);
+            // This event permits reuse of command buffers and descriptor
+            // sets. Per-image present semaphores remain owned by WSI.
+            display_worker.allow_next_acquire();
+            for (unsigned i=0; i<plan.count; ++i) {
+                show(call,batch.indices[i],plan.outputs[i]);
+                if (!plan.outputs[i].real) ++submitted;
+            }
+            return VK_SUCCESS;
+        } catch (const std::exception &e) {
+            int rc = call.result == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_DATE_KHR;
+            present_error.store(rc);
+            if (call.result != VK_ERROR_OUT_OF_DATE_KHR) {
+                use_sgsr.store(false);
+                wanted.store(0);
+                report(string("呈现停止 · ") + e.what());
+            }
+            return rc;
+        }
+    }
+    int before_acquire() {
+        int rc = worker.before_acquire();
+        return rc ? rc : present_error.load();
+    }
     PFN_vkQueuePresentKHR surface_direct{};
     void frame(JhZeroCall &p,uint64_t issue) {
         if (queue != p.queue) throw std::runtime_error("queue changed");
         const auto start = Clock::now();
+        // Prior group may still be presenting. Wait only until its fence
+        // before touching the single set of recording resources.
+        check(display_worker.before_acquire(),"previous GPU completion");
         sample.consume();
         CHECK(vkResetCommandPool(dev,pool,0));
+        // Query display history without racing presentation on this chain.
+        check(display_worker.idle(),"previous presentation");
         poll(p);
         const bool pair = seq && start-last < milliseconds(250);
         if (!pair) {
             seq += 2;
-            clock = {};
-            readiness.Reset();
+            budget = {};
             meter.Reset();
             last_shown = 0;
             pending.fill({});
@@ -469,12 +530,14 @@ struct Presenter {
         // A game ticking every 4-5 refreshes is not a 12 Hz display.
         // Keep actual scanout timestamps for phase alignment, not panel rate.
         const auto tick = period ? period : meter.EffectiveNs(0);
-        const unsigned requested = pair ? multiplier : 1u;
+        const bool sr = use_sgsr.load(std::memory_order_relaxed);
+        const unsigned allowed = budget.grant(issue,tick,multiplier);
+        const unsigned requested = pair ? (tick ? allowed : multiplier) : 1u;
+        if (pair) limited += multiplier-requested;
         const auto available = std::min(capacity,requested);
         if (pair) ++groups;
         std::array<uint32_t,4> indices{};
         uint32_t extra = 0;
-        auto since = Clock::now();
         // Spend at most 4 ms total looking for spare images; the real one is reserved.
         const uint64_t limit = now_ns() + 4000000;
         for (; extra+1 < available; ++extra) {
@@ -487,7 +550,6 @@ struct Presenter {
                 throw std::runtime_error("acquire=" + to_string(rc));
             }
         }
-        acquire_ms += elapsed_ms(since);
         auto plan = jh_zero::phases(extra);
         if (plan.count != extra+1 || !plan.outputs[extra].real) throw std::runtime_error("pace plan");
         no_image += requested - plan.count;
@@ -506,20 +568,27 @@ struct Presenter {
         if (same) copy(cmd,real,cur.image,size);
         else blit(cmd,real,display,cur.image,size);
         resolve.save(cmd,real,bank);
-        sample.record(cmd,real,0);
         transition(cmd,cur.image,dst,sampled);
-        transition(cmd,real,src,present);
-        for (uint32_t slot = 0; slot < extra; ++slot) {
+        // The render pass discards the acquired destination only after its
+        // full-resolution reference has been saved above.
+        transition(cmd,real,src,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        for (uint32_t slot = 0; slot < plan.count; ++slot) {
+            const bool is_real = slot == extra;
             auto screen = images.at(indices[slot]);
-            auto &out = synthetic[slot].im;
-            transition(cmd,out.image,discard,general);
-            check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
-            transition(cmd,out.image,general,sampled);
-            resolve.draw(cmd,slot,indices[slot],bank,prev.view,cur.view,out.view);
+            VkImageView source = cur.view;
+            if (!is_real) {
+                auto &out = synthetic[slot].im;
+                transition(cmd,out.image,discard,general);
+                check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
+                transition(cmd,out.image,general,sampled);
+                source = out.view;
+            }
+            if (!is_real) transition(cmd,screen,discard,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            resolve.draw(cmd,slot,indices[slot],bank,prev.view,cur.view,source,is_real,pair,sr);
             constexpr auto drawn = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             if (sample.pixels) {
                 transition(cmd,screen,drawn,src);
-                sample.record(cmd,screen,slot+1);
+                sample.record(cmd,screen,is_real ? 0 : slot+1);
                 transition(cmd,screen,src,present);
             } else transition(cmd,screen,drawn,present);
         }
@@ -548,28 +617,16 @@ struct Presenter {
             p.result = vkQueueSubmit(queue,1,&sub,finished);
             check(int(p.result),"submit");
         }
-        // Allow the next real to start before this group reaches the display.
-        // If no slot is spare, release the gate after the first successful present.
+        Batch batch{p,plan,indices,tick,meter.LastScanoutNs(),!pair};
+        batch.call.present = nullptr;
+        check(display_worker.enqueue(std::move(batch)),"display handoff");
         if (plan.count < acquisition_limit) worker.allow_next_acquire();
-        auto wait_start = Clock::now();
-        p.result = vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX);
-        check(int(p.result),"completion");
-        const auto done = now_ns();
-        readiness.ObserveCompleted(issue,done);
-        fence_ms += elapsed_ms(wait_start);
-        if (history) clock.stamp(plan,done,tick,meter.LastScanoutNs());
-        generated += extra;
-        for (uint32_t i=0; i<plan.count; ++i) {
-            show(p,indices[i],plan.outputs[i]);
-            if (!i && plan.count == acquisition_limit) worker.allow_next_acquire();
-            if (!plan.outputs[i].real) ++submitted;
-        }
+        else check(display_worker.idle(),"swapchain capacity");
         ++frames;
-        group_ms += elapsed_ms(start);
         const auto end = Clock::now();
         const double elapsed = duration<double>(end-epoch).count();
         if (elapsed >= 1.0) {
-            char msg[256], scan[96];
+            char msg[360], scan[96];
             if (shown && gaps)
                 snprintf(scan,sizeof(scan),"回报%u(插%u) 均/峰%.1f/%.1fms",
                          shown,shown_synth,gap_sum/1e6/gaps,longest/1e6);
@@ -577,17 +634,16 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u\n%s %s\n主等%.1f GPU等%.1fms 申请%u",
+            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u 限%u\n%s %s\n主等%.1f GPU等%.1fms %.0fHz %s %s",
                      multiplier,internal.width,internal.height,size.width,size.height,
-                     frames/elapsed,generated/elapsed,submitted/elapsed,no_image,scan,probe,
-                     worker.take_wait_ms()/frames,fence_ms/frames,attempts);
-            submitted = 0;
-            groups = attempts = 0;
+                     frames/elapsed,generated.exchange(0)/elapsed,submitted.exchange(0)/elapsed,no_image,limited,scan,probe,
+                     worker.take_wait_ms()/frames,gpu_wait_us.exchange(0)/1000./frames,tick ? 1e9/tick : 0.,
+                     p.high_priority ? "HIGH":"NORMAL",sr ? "SGSR":"");
+            groups = attempts = limited = 0;
             sample.copies = sample.valid = 0;
             report(msg);
-            frames = generated = no_image = shown = shown_synth = gaps = 0;
+            frames = no_image = shown = shown_synth = gaps = 0;
             longest = gap_sum = 0;
-            group_ms = acquire_ms = present_ms = fence_ms = 0;
             epoch = end;
         }
     }
@@ -603,10 +659,10 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v5(JhZeroCall *p) {
     if (p->before_acquire) {
         if (!active || p->chain != surface.chain) return false;
-        p->result = static_cast<VkResult>(active->worker.before_acquire());
+        p->result = static_cast<VkResult>(active->before_acquire());
         return p->result != VK_SUCCESS;
     }
     if (!p->present) {
@@ -617,7 +673,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZero
         return false;
     }
     if (p->chain != surface.chain) return false;
-    const unsigned target = wanted.load();
+    const unsigned target = std::max(wanted.load(), use_sgsr.load() ? 1 : 0);
     if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
@@ -647,6 +703,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZero
         if (p->present->pResults) p->present->pResults[0] = p->result;
         return true;
     } catch (const std::exception &e) {
+        use_sgsr.store(false);
         wanted.store(0);
         stop(*p);
         report(string("已停 · ") + e.what());
@@ -655,8 +712,16 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZero
     }
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
+    if (mode == -2) {
+        snprintf(out,n,"%u",use_sgsr.load() ? 1u : 0u);
+        return;
+    }
+    if (mode == 100 || mode == 101) {
+        use_sgsr.store(mode == 101);
+        if (!wanted.load()) report(mode == 101 ? "SGSR" : "关");
+    }
     if (mode == 0 || (mode >= 2 && mode <= 4)) {
-        report(mode ? "等待渲染" : "关");
+        report(mode ? "等待渲染" : (use_sgsr.load() ? "SGSR" : "关"));
         wanted.store(mode);
     }
     std::lock_guard guard(status_lock);

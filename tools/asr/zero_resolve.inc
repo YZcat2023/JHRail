@@ -1,4 +1,4 @@
-// Final pass for generated images only. Endpoint textures retain the actual
+// Shared final pass for real and generated images. Endpoint textures retain the actual
 // swapchain pixel grid, independent of the 3D render scale and orientation.
 #include "resolve_spv.h"
 
@@ -13,7 +13,7 @@ struct Resolve {
     VkSampler sampler{};
     VkBuffer bias{};
     VkDeviceMemory memory{};
-    VkDescriptorSet sets[3]{};
+    VkDescriptorSet sets[4]{};
     VkShaderModule modules[3]{};
     std::vector<VkImageView> views;
     std::vector<VkFramebuffer> fb;
@@ -81,18 +81,20 @@ struct Resolve {
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pc.maxSets = slots; pc.poolSizeCount = 2; pc.pPoolSizes = sizes;
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
-        VkDescriptorSetLayout layouts[] = {bindings,bindings,bindings};
+        VkDescriptorSetLayout layouts[] = {bindings,bindings,bindings,bindings};
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool=pool; ai.descriptorSetCount=slots; ai.pSetLayouts=layouts;
         CHECK(vkAllocateDescriptorSets(dev,&ai,sets));
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        VkPushConstantRange options{VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)};
+        lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&options;
         lc.setLayoutCount=1; lc.pSetLayouts=layouts;
         CHECK(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkAttachmentDescription att{};
         att.format=s.format; att.samples=VK_SAMPLE_COUNT_1_BIT;
         att.loadOp=att.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att.storeOp=VK_ATTACHMENT_STORE_OP_STORE; att.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        att.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+        att.initialLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         att.finalLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         VkAttachmentReference ref{0,att.finalLayout};
         VkSubpassDescription sub{};
@@ -147,8 +149,10 @@ struct Resolve {
         transition(cmd,dst_image,dst,sampled);
     }
     void draw(VkCommandBuffer cmd,unsigned slot,unsigned screen,unsigned bank,
-              VkImageView a,VkImageView b,VkImageView m) {
+              VkImageView a,VkImageView b,VkImageView m,bool real,bool have_pair,bool sgsr) {
         if (!native) { a=refs[bank^1].im.view; b=refs[bank].im.view; }
+        if (!have_pair) a=b;
+        uint32_t options=(real ? 1u : 0u) | (sgsr ? 2u : 0u);
         const auto set=sets[slot];
         VkDescriptorImageInfo reads[]={{sampler,a,sampled},{sampler,b,sampled},{sampler,m,sampled}};
         VkDescriptorBufferInfo ssbo{bias,slot*stride,16};
@@ -162,18 +166,21 @@ struct Resolve {
             else w.pImageInfo=&reads[i];
         }
         vkUpdateDescriptorSets(dev,4,writes,0,nullptr);
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,compute);
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
-        vkCmdDispatch(cmd,1,1,1);
-        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        mb.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT; mb.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                             0,1,&mb,0,nullptr,0,nullptr);
+        if (!real) {
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,compute);
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
+            vkCmdDispatch(cmd,1,1,1);
+            VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            mb.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT; mb.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0,1,&mb,0,nullptr,0,nullptr);
+        }
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         begin.renderPass=pass; begin.framebuffer=fb.at(screen); begin.renderArea.extent=display;
         vkCmdBeginRenderPass(cmd,&begin,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,graphics);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(options),&options);
         vkCmdDraw(cmd,3,1,0,0);
         vkCmdEndRenderPass(cmd);
     }

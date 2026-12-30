@@ -19,10 +19,11 @@ extra = {}
 if "--zero-test" in sys.argv:
     if "--ml-test" in sys.argv or "--control" not in sys.argv or b"JH_ML_LAYERS" in engine:
         raise RuntimeError("ZeroFG requires a separate Android control engine without ML emulation")
-    if not all(marker in engine for marker in (b"jh_zero_present_v4", b"jh_zero_control", b"JH_ZERO_DEVICE")):
+    if not all(marker in engine for marker in (b"jh_zero_present_v5", b"jh_zero_control", b"JH_ZERO_DEVICE")):
         raise RuntimeError("Missing ZeroFG driver hooks")
     import build_zero
     build_zero.build()
+    extra["assets/licenses/SGSR-LICENSE.txt"] = Path(__file__).with_name("SGSR-LICENSE.txt").read_bytes()
     target = base / "asr/arm64/android_zero_test.apk"
     extra["lib/arm64-v8a/" + build_zero.out.name] = build_zero.out.read_bytes()
     extra["assets/licenses/ZeroFG-Apache-2.0.txt"] = (build_zero.src/"LICENSE").read_bytes()
