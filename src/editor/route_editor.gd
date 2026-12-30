@@ -952,6 +952,39 @@ var prop_index := -1
 var prop_first := Vector2.INF
 var prop_snap := true
 
+func _add_prop_control(box: VBoxContainer, key: String, title: String, low: float, high: float, increment: float, fmt: String, apply_value: Callable) -> void:
+	var row := JHRailEditorKit.make_hbox(box,4)
+	var label := JHRailEditorKit.make_label(fonts,title,13,JHRailEditorKit.COL_TEXT)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var edit := JHRailEditorKit.make_line_edit(fonts,"",72,13)
+	edit.select_all_on_focus = true
+	edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+	row.add_child(edit)
+	var slider := HSlider.new()
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = increment
+	box.add_child(slider)
+	box.set_meta(key, [slider,edit,fmt])
+	slider.value_changed.connect(func(v: float):
+		edit.text = fmt % v
+		apply_value.call(v)
+		_update_prop()
+	)
+	edit.text_submitted.connect(func(_text): edit.release_focus())
+	edit.focus_exited.connect(func():
+		var raw := edit.text.strip_edges()
+		if raw.is_valid_float() and is_finite(raw.to_float()):
+			slider.value = raw.to_float()
+		edit.text = fmt % slider.value
+	)
+
+func _sync_prop_control(box: VBoxContainer, key: String, value: float) -> void:
+	var fields: Array = box.get_meta(key)
+	fields[0].set_value_no_signal(value)
+	fields[1].text = fields[2] % value
+
 func _build_scenery_panel(parent: VBoxContainer) -> void:
 	var sec_prop := _make_section(parent,"景物放置","右键点地放置。围墙可拖出一段，或依次点起点和终点。")
 	var bar := HFlowContainer.new()
@@ -993,14 +1026,10 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 					prop_tool = key
 					_rebuild_panel()
 				)
-		_add_slider(sec_prop,"旋转",-180,180,1,prop_rotation,"%.0f°",func(v: float):
-			prop_rotation = v
-			_update_prop()
-		)
-		_add_slider(sec_prop,"Z 高度",-20,50,0.05,prop_height,"%.2f 米",func(v: float):
-			prop_height = v
-			_update_prop()
-		)
+	var controls: VBoxContainer = tree_picker.get_meta("prop_controls")
+	controls.visible = prop_tool not in ["erase","restore"]
+	_sync_prop_control(controls,"Rotation",prop_rotation)
+	_sync_prop_control(controls,"Height",prop_height)
 	var prop_density := _make_section(parent, "沿线景物密度")
 	_add_slider(prop_density, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
 	_add_slider(prop_density, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
@@ -2065,7 +2094,7 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 	close.visible = not props
 	if props:
 		tree_picker.offset_left = -clampf((root.size.x-column.size.x)*0.36,174,300)
-	var side := clampf(minf(root.size.y-260,-tree_picker.offset_left-38),80,288)
+	var side := clampf(minf(root.size.y-(396 if props else 260),-tree_picker.offset_left-38),80,288)
 	var image := TextureRect.new()
 	image.custom_minimum_size = Vector2(side,side)
 	image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -2100,6 +2129,11 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 	caption.clip_text = true
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(caption)
+	if props:
+		var controls := JHRailEditorKit.make_vbox(stack,3)
+		tree_picker.set_meta("prop_controls",controls)
+		_add_prop_control(controls,"Rotation","旋转 (°)",-180,180,1,"%.0f",func(v: float): prop_rotation = v)
+		_add_prop_control(controls,"Height","Z 高度 (米)",-20,50,0.05,"%.2f",func(v: float): prop_height = v)
 	var search := JHRailEditorKit.make_line_edit(fonts,"",100,13)
 	search.placeholder_text = "搜索名称、别名或标签"
 	stack.add_child(search)
