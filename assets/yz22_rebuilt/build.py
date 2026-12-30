@@ -9,8 +9,8 @@ seed=int(sys.argv[2]) if len(sys.argv)>2 else 30880
 materials=[
  ('Enamel','24583e',0,.34),('Ivory','ead598',0,.42),('Roof','bebdab',.08,.62),
  ('Seal','242727',0,.82),('Sash','aba897',.64,.37),('Glass','56726f',0,.1),
- ('Chassis','363333',.35,.66),('Tread','939292',.84,.31),('Seat','435943',0,.73),
- ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65)]
+ ('Chassis','363333',.35,.66),('Tread','939292',.84,.31),('Seat','244739',0,.39),
+ ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44)]
 def build(L):
  parts={}
  N=[24,12,8][L]
@@ -20,6 +20,18 @@ def build(L):
   v.extend([a,b,c])
   if d is not None:v.extend([a,c,d])
  def box(m,x,y,z,w,h,l):
+  # Split the end faces into narrow strips before rounding.
+  if group=='Body' and y>1.1 and abs(z)+l/2>11.74 and abs(x)+w/2>1.54:
+   if l>.16:
+    e=np.sign(z)
+    box(m,x,y,z-e*.06,w,h,l-.12)
+    for j in range(6):box(m,x,y,z+e*(l/2-.11+.02*j),w,h,.02)
+    return
+   if w>.16:
+    e=np.sign(x)
+    box(m,x-e*.06,y,z,w-.12,h,l)
+    for j in range(6):box(m,x+e*(w/2-.11+.02*j),y,z,.02,h,l)
+    return
   a=[(x+i*w/2,y+j*h/2,z+k*l/2) for k in (-1,1) for j in (-1,1) for i in (-1,1)]
   for f in [(0,2,3,1),(4,5,7,6),(0,4,6,2),(1,3,7,5),(0,1,5,4),(2,6,7,3)]:
    face(m,*(a[i] for i in f))
@@ -41,6 +53,19 @@ def build(L):
   return [(x,y+j*(h/2-r)+r*sin(t),z+i*(w/2-r)+r*cos(t))
    for k,(i,j) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)])
    for t in np.linspace(k*pi/2,(k+1)*pi/2,[8,4,2][L])]
+ def pad(m,x,y,z,w,h,l,r):
+  # Rounded rectangular cross sections swept over both rolled edges.
+  sections=[]
+  for side in (-1,1):
+   for t in np.linspace(0,pi/2,4 if not L else 2):
+    a=t if side>0 else pi/2-t
+    d=r*(1-cos(a))
+    rr=r+.008-d
+    sections.append([(x+b,y+c,z+side*(l/2-r+r*sin(a))) for _,c,b in ring(0,0,0,w-2*d,h-2*d,rr)])
+  for a,b in zip(sections,sections[1:]):bridge(m,a,b)
+  for end in (0,-1):
+   q=sections[end]
+   for i in range(len(q)):face(m,(x,y,q[i][2]),q[i-1],q[i])
  def window(s,z,w,door=False):
   y=2.64
   def outline(x,d):
@@ -64,7 +89,7 @@ def build(L):
     box(3,s*1.54,2.575,z,.01,.012,w-.09)
     box(4,s*1.546,2.59,z,.022,.031,.11)
  box(6,0,1.11,0,3.04,.18,23.5)
- box(10,0,1.22,0,2.99,.05,23.42)
+ box(11,0,1.22,0,2.99,.05,23.42)
  for s in (-1,1):
   for low,hi,m in [(1.11,2,0),(2,2.1,1),(3.18,3.245,0),(3.245,3.295,1),(3.295,3.57,0)]:
    box(m,s*1.514,(low+hi)/2,0,.072,hi-low,21.1)
@@ -99,17 +124,65 @@ def build(L):
     tube(4,(s*1.59,2.04,z+.26),(s*1.59,2.04,z+.4),.018)
     tube(4,(s*1.54,2.04,z+.36),(s*1.59,2.04,z+.36),.024)
   if L<2:
-   for j in range(26):
-    z=(j-12.5)*.79
-    box(8,s*.93,1.68,z,1.05,.13,.64)
-    box(8,s*.93,2.03,z+(-1)**j*.295,1.05,.67,.075)
-    box(9,s*.93,1.43,z,.07,.4,.11)
+   group='Cabin'+str(s)
+   box(10,s*1.468,1.67,0,.019,.86,21.1)
+   box(10,s*1.468,3.375,0,.019,.39,21.1)
+   box(4,s*1.438,2.09,0,.074,.025,21.1)
+   for j in range(15):
+    z=(j-7)*1.395
+    w=.78 if j in (0,14) else 1.1
+    box(13,s*1.46,3.16,z,.034,.04,w)
+    box(4,s*1.466,2.61,z,.03,.05,w)
+    for k in (-1,1):
+     box(4,s*1.465,2.64,z+k*(w/2-.022),.026,1.08,.044)
+    if j==14:continue
+    a=z+w/2
+    b=z+1.395-(.39 if j==13 else .55)
+    mid=(a+b)/2
+    box(10,s*1.468,2.64,mid,.019,1.08,b-a)
+    if not L:
+     for k in (-1,1):
+      q=mid+k*.068
+      box(12,s*1.45,2.885,q,.018,.122,.026)
+      for height,reach,rise in [(2.91,.103,.078),(2.868,.065,.018)]:
+       path=[(s*(1.45-reach*sin(t)),height+rise*(1-cos(t))-.021*sin(2*t),q) for t in np.linspace(0,pi/2,8)]
+       for u,v in zip(path,path[1:]):tube(12,u,v,.007,6)
+     box(4,s*1.44,3.326,mid,.032,.216,.032)
+     box(4,s*1.19,3.32,mid,.52,.032,.035)
+     tube(4,(s*1.44,3.23,mid),(s*1.29,3.32,mid),.015,8)
+   if not L:
+    for k in range(8):
+     x=s*(.948+k*.066)
+     tube(4,(x,3.35,-9.81),(x,3.35,9.81),.011,10)
+   width=1.22 if s==1 else .94
+   x=s*(1.44-width/2)
+   for j in range(13):
+    z=(j-6)*1.395
+    pad(10,s*1.22,2.062,z,.45,.035,.37,.008)
+    for k in (-1,1):
+     q=z+k*.388
+     pad(8,x,1.68,q,width,.106,.51,.036)
+     pad(8,x,2.116,z+k*.639,width,.934,.107,.04)
+     box(4,x,1.604,q,width-.04,.046,.456)
+     if not L:
+      for dx in (-1,1):
+       a=x+dx*(width/2-.09)
+       tube(4,(a,1.248,q),(a,1.587,q),.016,8)
+       box(4,a,1.251,q,.078,.012,.071)
+      tube(4,(x-width/2+.09,1.48,q),(x+width/2-.09,1.48,q),.013,8)
+   group='Body'
  # Elliptical rolling roof, closed ends and raised seam bands.
  def arc(z,r=0):
   return [((1.55+r)*cos(t),3.57+(.68+r)*sin(t),z) for t in np.linspace(0,pi,[81,33,15][L])]
  def shell(a,b):
   for i in range(1,len(a)):face(2,a[i-1],a[i],b[i],b[i-1])
- shell(arc(-11.75),arc(11.75))
+ stations=[-11.75,-11.72,-11.69,-11.66,-11.63,11.63,11.66,11.69,11.72,11.75]
+ for a,b in zip(stations,stations[1:]):shell(arc(a),arc(b))
+ if L<2:
+  def lining(z):
+   return [(1.46*cos(t),3.56+.55*sin(t),z) for t in np.linspace(0,pi,37)]
+  a,b=lining(-10.55),lining(10.55)
+  for i in range(1,len(a)):face(10,a[i-1],a[i],b[i],b[i-1])
  if not L:
   for z in np.arange(-10.5,11,1.5):shell(arc(z-.013,.007),arc(z+.013,.007))
  for z in np.linspace(-10,10,11):
@@ -201,7 +274,19 @@ def build(L):
    length=np.linalg.norm(normal,axis=1)
    assert length.min()>1e-10
    total+=len(tri)
-   pos=tri.reshape(-1,3)
+   pos=tri.reshape(-1,3).copy()
+   # Map the end pillars and roof perimeter onto a 120 mm corner fillet.
+   if name=='Body':
+    u=np.abs(pos[:,0])-1.43
+    v=np.abs(pos[:,2])-11.63
+    sel=(u>0)&(v>0)&(pos[:,1]>=1.1)
+    scale=np.maximum(u[sel],v[sel])/np.hypot(u[sel],v[sel])
+    for axis,offset in [(0,u),(2,v)]:
+     pos[sel,axis]+=np.sign(pos[sel,axis])*offset[sel]*(scale-1)
+    t=pos.reshape(-1,3,3)
+    normal=np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0])
+    length=np.linalg.norm(normal,axis=1)
+    assert length.min()>1e-10
    x,y,z=pos.T
    dust=np.clip((2.15-y)*.63,0,1)
    noise=.5+.25*np.sin(z*11+seed+x)+.25*np.sin(z*39+seed)
