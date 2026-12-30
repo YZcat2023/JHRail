@@ -80,16 +80,35 @@ if (-not (Test-Path -LiteralPath $presetFile)) { throw "缺少 export_presets.cf
 # 版本号一律从 export_presets.cfg 对应预设里取，避免脚本内写死导致包名与文件名对不上。
 # version/name 落在 [preset.N.options] 段里，所以按行扫描并沿用当前 preset 的名字。
 $verName = ''
+$features = ''
+$tplRel = ''
 $curPreset = ''
 foreach ($line in Get-Content -LiteralPath $presetFile) {
   if ($line -match '^\[preset\.\d+\]') { $curPreset = ''; continue }
   if ($line -match '^name="([^"]+)"') { $curPreset = $Matches[1]; continue }
-  if ($curPreset -eq $Preset -and -not $verName -and $line -match '^version/name="([^"]+)"') {
-    $verName = $Matches[1]
-  }
+  if ($curPreset -ne $Preset) { continue }
+  if (-not $verName -and $line -match '^version/name="([^"]+)"') { $verName = $Matches[1] }
+  if (-not $features -and $line -match '^custom_features="([^"]*)"') { $features = $Matches[1] }
+  if (-not $tplRel -and $line -match '^custom_template/release="([^"]*)"') { $tplRel = $Matches[1] }
 }
 if (-not $verName) { throw "export_presets.cfg 里找不到预设 $Preset 的 version/name" }
 Write-Host "      预设版本：$verName"
+
+# SGSR/ZeroFG 只在专门编译过的 Android 模板里存在（jh_zero_test + libjh_zerofg.so）。
+# 预设声明了 jh_zero_test 却指向没有 ZeroFG 引擎的模板时直接失败，避免又出无 SGSR 的包。
+if ($features -match 'jh_zero_test') {
+  if (-not $tplRel) { throw "预设 $Preset 已声明 jh_zero_test，但没有 custom_template/release" }
+  $tplPath = if ($tplRel.StartsWith('res://')) { Join-Path $root ($tplRel.Substring(6) -replace '/', '\') } else { $tplRel }
+  if (-not (Test-Path -LiteralPath $tplPath)) { throw "找不到 Android 导出模板：$tplPath" }
+  $tplBytes = [System.IO.File]::ReadAllBytes($tplPath)
+  $tplAscii = [System.Text.Encoding]::GetEncoding(28591).GetString($tplBytes)
+  if (-not $tplAscii.Contains('libjh_zerofg.so')) {
+    throw "模板 $tplPath 里没有 libjh_zerofg.so，这个包将缺少 SGSR/ZeroFG；请先用 tools/asr/template.py --zero-test 生成 android_zero_test.apk"
+  }
+  Write-Host "      SGSR/ZeroFG 引擎模板：$tplRel"
+} else {
+  Write-Warning "预设 $Preset 未启用 jh_zero_test：这个包不会有 SGSR/ZeroFG"
+}
 
 $outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr.30" } else { Join-Path $root ("build\android-" + $verName) }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
