@@ -187,6 +187,11 @@ func _ready() -> void:
 	_parse_args()
 	if OS.has_feature("android"):
 		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
+		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
+			var factor := int(_prefs.get("zero_factor",2))
+			if factor not in [2,3,4]:
+				factor = 2
+			OS.call("jh_zerofg",factor if bool(_prefs.get("zero_enabled",true)) else 0)
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
 	quick_world = quick_start
@@ -294,7 +299,7 @@ func _parse_args() -> void:
 	aa_mode = String(_prefs.get("quality_aa", "off")).to_lower()
 	if not QUALITY_AA_MODES.has(aa_mode):
 		aa_mode = "off"
-	render_scale = clampf(float(_prefs.get("render_scale", 0.5 if OS.has_feature("android") else 0.67)), _min_render_scale(), 1.0)
+	render_scale = clampf(float(_prefs.get("render_scale", 0.67)), _min_render_scale(), 1.0)
 	if OS.has_feature("android") and is_equal_approx(render_scale, 0.85):
 		render_scale = 0.67
 	quality_post_ssao = bool(_prefs.get("post_ssao", false))
@@ -315,8 +320,9 @@ func _parse_args() -> void:
 		texture_quality = "low"
 	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
 	quality_preset = String(_prefs.get("quality_preset", "low"))
-	if OS.has_feature("android") and quality_preset == "low" and is_equal_approx(render_scale,0.67):
-		render_scale = 0.5
+	# Earlier Android low presets stored 50%. Manual scale edits use "custom".
+	if OS.has_feature("android") and quality_preset == "low" and is_equal_approx(render_scale, 0.5):
+		render_scale = float(QUALITY_PRESETS["low"]["scale"])
 	mobile_render = preload("res://src/core/render_profile.gd").mobile_geometry()
 	if mobile_render:
 		quality_post_volfog = false
@@ -1348,7 +1354,7 @@ func _sample_frame(now_us: int) -> void:
 	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
 		var fg := str(OS.call("jh_zerofg",-1))
 		if fg != "0|关":
-			_stats_label.text += "\nZeroFG " + (fg.get_slice("|",1) if "|" in fg else fg)
+			_stats_label.text += "\nAI 插帧 " + (fg.get_slice("|",1) if "|" in fg else fg)
 	_stats_sum_us = 0
 	_stats_times.clear()
 
@@ -1405,7 +1411,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		return
 	quality_preset = preset_id
 	aa_mode = String(p["aa"])
-	render_scale = 0.5 if OS.has_feature("android") and preset_id == "low" else float(p["scale"])
+	render_scale = float(p["scale"])
 	quality_post_ssao = bool(p["ssao"])
 	quality_post_ssr = bool(p["ssr"])
 	quality_post_glow = bool(p["glow"])

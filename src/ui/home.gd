@@ -1993,19 +1993,31 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","独立插帧线程，跟随 3D 内部尺寸。实到按完成时间显示，预测提前规划时隙。重启后关闭。")
+	var row := _quality_section(v,"AI 插帧","ZeroFG 光流插帧，跟随 3D 渲染尺寸。倍率为目标上限。")
 	if not OS.has_method("jh_zerofg"):
-		row.add_child(_make_label("未加载 ZeroFG 引擎接口",14,COL_TEXT))
+		row.add_child(_make_label("未加载插帧接口",14,COL_TEXT))
 		return
 	var state := str(OS.call("jh_zerofg",-1))
 	var current := state.get_slice("|",0).to_int()
-	for factor: int in [0,2,4,12,14]:
-		var caption := "关" if factor == 0 else ("实到 ×%d" if factor < 10 else "预测 ×%d") % (factor % 10)
-		var button := _quality_btn(caption,current == factor,112,func():
+	var selected := int(JHRailPrefs.load_data().get("zero_factor",2))
+	if selected not in [2,3,4]:
+		selected = 2
+	var enabled := current > 0
+	var toggle := _quality_btn("已开启" if enabled else "已关闭",enabled,122,func():
+		OS.call("jh_zerofg",0 if enabled else selected)
+		JHRailPrefs.save_patch({"zero_enabled":not enabled})
+		_quality_after_change("AI 插帧已关闭" if enabled else "AI 插帧 ×%d" % selected)
+	)
+	toggle.name = "ZeroFGEnable"
+	row.add_child(toggle)
+	for factor: int in [2,3,4]:
+		var caption := "×%d" % factor
+		var button := _quality_btn(caption,selected == factor,86,func():
 			if current == factor:
 				return
 			OS.call("jh_zerofg",factor)
-			_quality_after_change("ZeroFG · " + caption)
+			JHRailPrefs.save_patch({"zero_factor":factor,"zero_enabled":true})
+			_quality_after_change("AI 插帧 " + caption)
 		)
 		button.name = "ZeroFG%dx" % factor
 		row.add_child(button)

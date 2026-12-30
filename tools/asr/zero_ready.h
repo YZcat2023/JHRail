@@ -1,7 +1,7 @@
 #pragma once
 #include <zerofg/inline_pacer.h>
 
-// Diagnostic alternative to predicting GPU completion before recording.
+// Schedule only completed GPU work.
 // A group owns exactly one real image, plus the extra images already acquired.
 namespace jh_zero {
 using Plan = zerofg::InlinePacer::Plan;

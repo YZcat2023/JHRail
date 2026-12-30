@@ -122,6 +122,8 @@ void copy(VkCommandBuffer cmd,VkImage a,VkImage b,VkExtent2D size) {
 // Compare a few one-pixel scan lines, not whole images. All inputs are
 // sampled in the same swapchain format after conversion. No disk I/O and
 // no extra GPU wait; consume only after the existing group fence.
+#include "zero_resolve.inc"
+
 struct Samples {
     VkBuffer buffer{};
     VkDeviceMemory memory{};
@@ -231,10 +233,9 @@ struct Presenter {
     unsigned submitted = 0;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
-    const unsigned mode, multiplier;
-    const bool actual;
+    const unsigned multiplier;
     jh_zero::ReadyClock clock;
-    explicit Presenter(unsigned value) : mode(value), multiplier(value % 10), actual(value < 10) {}
+    explicit Presenter(unsigned value) : multiplier(value) {}
     double group_ms = 0, acquire_ms = 0, present_ms = 0, fence_ms = 0;
     static double elapsed_ms(Clock::time_point t) {
         return duration<double,std::milli>(Clock::now()-t).count();
@@ -248,16 +249,16 @@ struct Presenter {
     Clock::time_point last{}, epoch{};
     uint64_t seq = 0;
     unsigned frames = 0, generated = 0;
+    Resolve resolve;
     Samples sample;
-    zerofg::InlinePacer pacer;
     zerofg::RefreshMeter meter;
     zerofg::InlineReadiness readiness;
     PFN_vkGetPastPresentationTimingGOOGLE history{};
     PFN_vkGetRefreshCycleDurationGOOGLE refresh{};
-    uint64_t period = 0, origin = 0, last_shown = 0, longest = 0, gap_sum = 0;
+    uint64_t period = 0, last_shown = 0, longest = 0, gap_sum = 0;
     uint32_t capacity = 1, shown = 0, shown_synth = 0, gaps = 0;
-    uint32_t no_slot = 0, no_image = 0, attempts = 0, groups = 0;
-    struct Stamp { uint32_t id; uint64_t target; bool real; };
+    uint32_t no_image = 0, attempts = 0, groups = 0;
+    struct Stamp { uint32_t id; bool real; };
     std::array<Stamp,256> pending{};
     // All timing, history and ZeroFG resources are accessed on the worker only
     // between start() and drain(). A failed job is retired via Godot's resize path.
@@ -317,7 +318,6 @@ struct Presenter {
             last_shown = e.actualPresentTime;
             meter.ObserveScanout(last_shown);
             if (!stamp.real) ++shown_synth;
-            else if (!actual) pacer.ObserveRealShown(stamp.target,last_shown);
             ++shown;
             stamp.id = 0;
         }
@@ -331,6 +331,7 @@ struct Presenter {
         }
         if (pool) vkDestroyCommandPool(dev,pool,nullptr);
         fg.reset();
+        resolve.destroy();
         sample.destroy(dev);
         for (auto &in : inputs) in.destroy(dev);
         for (auto &out : synthetic) out.destroy(dev);
@@ -339,6 +340,12 @@ struct Presenter {
         if (finished) vkDestroyFence(dev,finished,nullptr);
     }
     void init(const JhZeroCall &s, const JhZeroCall &p) {
+        uint32_t families = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(s.gpu,&families,nullptr);
+        std::vector<VkQueueFamilyProperties> queues(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(s.gpu,&families,queues.data());
+        if (p.family >= families || !(queues[p.family].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+            throw std::runtime_error("graphics queue required");
         if (!s.supported) throw std::runtime_error("Vulkan 1.3 / sync2 / storage / transfer");
         owner = p; owner.present = nullptr;
         dev = s.device; queue = p.queue;
@@ -352,7 +359,7 @@ struct Presenter {
         };
         require(s.format,VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
                          VK_FORMAT_FEATURE_BLIT_DST_BIT);
-        require(rgba,VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+        require(rgba,VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                      VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
         zerofg::CreateInfo info{};
         info.vulkan = {s.instance,s.gpu,dev,vkGetInstanceProcAddr};
@@ -388,7 +395,7 @@ struct Presenter {
             in.im.layout = sampled;
         }
         for (unsigned i = 0; i < multiplier - 1; ++i) {
-            synthetic[i].create(s,size,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
+            synthetic[i].create(s,size,rgba,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
             synthetic[i].im.layout = general;
         }
         acquisition_limit = n > s.minimum_images ? n - s.minimum_images + 1 : 1;
@@ -402,10 +409,9 @@ struct Presenter {
             if (!refresh || !s.direct) history = nullptr;
         }
         surface_direct = s.direct;
+        resolve.init(s,size,images,multiplier-1);
         sample.init(s);
         period = p.refresh;
-        pacer.SetMultiplier(multiplier);
-        origin = now_ns();
         epoch = Clock::now();
         worker.start([this](Job &job) {
             pthread_setname_np(pthread_self(),"JHRail-ZeroFG");
@@ -423,7 +429,7 @@ struct Presenter {
             // One owner for timestamps. Don't let Swappy insert a second schedule.
             time.presentID = ++next_id;
             time.desiredPresentTime = output.present_ns;
-            pending[time.presentID % pending.size()] = {time.presentID,output.present_ns,output.real};
+            pending[time.presentID % pending.size()] = {time.presentID,output.real};
             schedule.pNext = info.pNext;
             schedule.swapchainCount = 1;
             schedule.pTimes = &time;
@@ -453,10 +459,8 @@ struct Presenter {
         if (!pair) {
             seq += 2;
             clock = {};
-            pacer.Reset();
             readiness.Reset();
             meter.Reset();
-            origin = issue;
             last_shown = 0;
             pending.fill({});
             sample.previous = false;
@@ -465,15 +469,7 @@ struct Presenter {
         // A game ticking every 4-5 refreshes is not a 12 Hz display.
         // Keep actual scanout timestamps for phase alignment, not panel rate.
         const auto tick = period ? period : meter.EffectiveNs(0);
-        pacer.ObserveVsync(tick,meter.LastScanoutNs() ? meter.LastScanoutNs() : origin);
-        const uint64_t due = std::max(now_ns(),issue + readiness.MarginNs(tick));
-        // Reserve Godot's image for the real frame. A busy swapchain must
-        // never make us present a synthetic frame instead of the real one.
-        auto preview = pacer;
-        // In ready mode the prediction is a shadow counter only. Even if it
-        // would reject every phase, request images for each continuous pair.
-        const auto prediction = preview.PlanPair(issue,due,multiplier);
-        const unsigned requested = !pair ? 1u : (actual ? multiplier : prediction.count);
+        const unsigned requested = pair ? multiplier : 1u;
         const auto available = std::min(capacity,requested);
         if (pair) ++groups;
         std::array<uint32_t,4> indices{};
@@ -492,13 +488,12 @@ struct Presenter {
             }
         }
         acquire_ms += elapsed_ms(since);
-        auto plan = actual ? jh_zero::phases(extra) : pacer.PlanPair(issue,due,extra+1);
-        if (actual) pacer = preview;
+        auto plan = jh_zero::phases(extra);
         if (plan.count != extra+1 || !plan.outputs[extra].real) throw std::runtime_error("pace plan");
-        no_slot += prediction.skipped;
         no_image += requested - plan.count;
         indices[extra] = p.present->pImageIndices[0];
-        auto &cur = inputs[seq & 1].im;
+        const unsigned bank = seq & 1;
+        auto &cur = inputs[bank].im;
         auto &prev = inputs[(seq+1) & 1].im;
         cur.sequence = ++seq;
         auto real = images.at(indices[extra]);
@@ -510,6 +505,7 @@ struct Presenter {
         const bool same = display.width == size.width && display.height == size.height;
         if (same) copy(cmd,real,cur.image,size);
         else blit(cmd,real,display,cur.image,size);
+        resolve.save(cmd,real,bank);
         sample.record(cmd,real,0);
         transition(cmd,cur.image,dst,sampled);
         transition(cmd,real,src,present);
@@ -518,15 +514,14 @@ struct Presenter {
             auto &out = synthetic[slot].im;
             transition(cmd,out.image,discard,general);
             check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
-            transition(cmd,out.image,general,src);
-            transition(cmd,screen,discard,dst);
-            if (same && cur.format == out.format) copy(cmd,out.image,screen,size);
-            else blit(cmd,out.image,size,screen,display);
+            transition(cmd,out.image,general,sampled);
+            resolve.draw(cmd,slot,indices[slot],bank,prev.view,cur.view,out.view);
+            constexpr auto drawn = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             if (sample.pixels) {
-                transition(cmd,screen,dst,src);
+                transition(cmd,screen,drawn,src);
                 sample.record(cmd,screen,slot+1);
                 transition(cmd,screen,src,present);
-            } else transition(cmd,screen,dst,present);
+            } else transition(cmd,screen,drawn,present);
         }
         if (sample.pixels) {
             VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -562,7 +557,7 @@ struct Presenter {
         const auto done = now_ns();
         readiness.ObserveCompleted(issue,done);
         fence_ms += elapsed_ms(wait_start);
-        if (actual && history) clock.stamp(plan,done,tick,meter.LastScanoutNs());
+        if (history) clock.stamp(plan,done,tick,meter.LastScanoutNs());
         generated += extra;
         for (uint32_t i=0; i<plan.count; ++i) {
             show(p,indices[i],plan.outputs[i]);
@@ -582,15 +577,15 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"%s×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u 跳%u\n%s %s\n主等%.1f GPU等%.1fms 申请%u",
-                     actual ? "实到" : "预测",multiplier,internal.width,internal.height,size.width,size.height,
-                     frames/elapsed,generated/elapsed,submitted/elapsed,no_image,actual ? 0u : no_slot,scan,probe,
+            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u\n%s %s\n主等%.1f GPU等%.1fms 申请%u",
+                     multiplier,internal.width,internal.height,size.width,size.height,
+                     frames/elapsed,generated/elapsed,submitted/elapsed,no_image,scan,probe,
                      worker.take_wait_ms()/frames,fence_ms/frames,attempts);
             submitted = 0;
             groups = attempts = 0;
             sample.copies = sample.valid = 0;
             report(msg);
-            frames = generated = no_slot = no_image = shown = shown_synth = gaps = 0;
+            frames = generated = no_image = shown = shown_synth = gaps = 0;
             longest = gap_sum = 0;
             group_ms = acquire_ms = present_ms = fence_ms = 0;
             epoch = end;
@@ -623,7 +618,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZero
     }
     if (p->chain != surface.chain) return false;
     const unsigned target = wanted.load();
-    if (active && (active->mode != target || active->internal.width != p->internal.width ||
+    if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
         return false;
@@ -660,7 +655,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZero
     }
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
-    if (mode == 0 || mode == 2 || mode == 4 || mode == 12 || mode == 14) {
+    if (mode == 0 || (mode >= 2 && mode <= 4)) {
         report(mode ? "等待渲染" : "关");
         wanted.store(mode);
     }
