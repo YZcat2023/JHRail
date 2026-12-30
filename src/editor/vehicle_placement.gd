@@ -6,13 +6,79 @@ const MAGNET:=9.0
 const STORE:="user://editor/vehicle_sets.json"
 static var lengths:Dictionary={}
 
+## 记录里的 id 可能带大小写或空格（旧线路存档），统一归一化后再查车长，
+## 否则会返回 0 让点击命中、选组和删除全部失效。
+static func normalized_id(rec:Dictionary)->String:
+    return str(rec.get("id","")).strip_edges().to_lower()
+
 static func size_of(rec:Dictionary)->float:
-    var key:=str(rec.id)
+    var key:=normalized_id(rec)
+    if key=="":return 0.
     if not lengths.has(key):
         var spec:=VehicleRegistry.build(key)
-        if spec==null or spec.id!=key or spec.used_fallback:return 0.
+        if spec==null or spec.used_fallback:return 0.
+        if str(spec.id).strip_edges().to_lower()!=key:return 0.
         lengths[key]=spec.length_m
     return float(lengths[key])
+
+## 返回包含第 picked 辆车的整组索引（前端到列尾）。
+static func group_indices(rail:TrackPath,cars:Array,picked:int)->Array:
+    if picked<0 or picked>=cars.size():return []
+    for group in groups(rail,cars):
+        var out:=[]
+        for row in group:
+            out.append(int(row.i))
+        if out.has(picked):
+            out.sort()
+            return out
+    return [picked]
+
+## 把整组车沿轨道平移到 at（组中点落点），保留组内顺序与车钩间距。
+static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictionary:
+    if indices.is_empty():return {"error":"先点击要移动的车"}
+    var rows:=[]
+    for i in indices:
+        var span:=size_of(cars[i])
+        if span<=0:return {"error":"车辆未安装："+str(cars[i].get("id",""))}
+        rows.append({"i":i,"s":station(rail,cars[i]),"length":span})
+    rows.sort_custom(func(a,b):return a.s>b.s)
+    var front:float=rows[0].s
+    var rear:float=rows[-1].s
+    var length:=rail.at_distance(front-rear)
+    var center:=rail.at_distance(front-length*.5)
+    if length+GAP>rail.length:return {"error":"这组车比轨道还长"}
+    if not rail.curve.closed and (at-length*.5<0. or at+length*.5>rail.length):
+        return {"error":"超出轨道端点"}
+    var shift:=delta(rail,at,center)
+    var moved:={}
+    for row in rows:
+        var s:=rail.at_distance(float(row.s)+shift)
+        for j in cars.size():
+            if indices.has(j):continue
+            var other:=size_of(cars[j])
+            if other<=0:continue
+            if absf(delta(rail,s,station(rail,cars[j])))<float(row.length)*.5+other*.5+GAP-.02:
+                return {"error":"目标位置已被占用"}
+        moved[int(row.i)]=s
+    var result:=cars.duplicate(true)
+    for i in moved.keys():
+        var s:float=float(moved[i])
+        var c:=rail.sample_transform(s).origin
+        result[i]["rail_s"]=s
+        result[i]["x"]=c.x
+        result[i]["z"]=c.z
+    return {"cars":result}
+
+## 找到轨道里程 at 处最近的车（删除用），返回 [下标, 中心距]。
+static func nearest(rail:TrackPath,cars:Array,at:float)->Array:
+    var best:=-1
+    var best_d:=INF
+    for i in cars.size():
+        var d:=absf(delta(rail,at,station(rail,cars[i])))
+        if d<best_d:
+            best_d=d
+            best=i
+    return [best,best_d]
 
 static func delta(rail:TrackPath,x:float,y:float)->float:
     return wrapf(x-y,-rail.length*.5,rail.length*.5) if rail.curve.closed else x-y

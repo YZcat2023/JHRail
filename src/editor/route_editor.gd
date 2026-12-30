@@ -23,7 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "左键单击轨道放车，靠近车端自动吸附；拖动仅调整视角。",
+	"vehicles": "左键单击轨道放车，靠近车端自动吸附；移动模式先点车再点目标；拖动仅调整视角。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -1940,7 +1940,7 @@ func _city_area_list() -> Array:
 const VehicleMeshes := preload("res://src/train/vehicle_side_views.gd")
 var _vehicle_id := ""
 var _vehicle_reverse := false
-var _vehicle_erase := false
+var _vehicle_mode := "place"   # place=放置 / move=移动 / erase=移除
 var _yz22_template: Dictionary = {}
 const CoachSettings := preload("res://assets/yz22_rebuilt/settings.gd")
 
@@ -1959,14 +1959,18 @@ func _edit_yz22(index: int) -> void:
 	)
 
 func _build_vehicle_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent,"车辆与编组","单击轨道放置；点击车身中心选组，点击车端加挂。")
+	var sec := _make_section(parent,"车辆与编组",_vehicle_hint())
 	var row := JHRailEditorKit.make_hbox(sec,5)
-	_make_pill(row,"放置",not _vehicle_erase,func():
-		_vehicle_erase = false
+	_make_pill(row,"放置",_vehicle_mode=="place",func():
+		_vehicle_mode = "place"
 		_rebuild_panel()
 	)
-	_make_pill(row,"移除",_vehicle_erase,func():
-		_vehicle_erase = true
+	_make_pill(row,"移动",_vehicle_mode=="move",func():
+		_vehicle_mode = "move"
+		_rebuild_panel()
+	)
+	_make_pill(row,"移除",_vehicle_mode=="erase",func():
+		_vehicle_mode = "erase"
 		_rebuild_panel()
 	)
 	_make_pill(row,"反向",_vehicle_reverse,func():
@@ -1991,7 +1995,7 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		if catalog[key]==_saved_set:current=key
 	_make_dropdown(sets,opts,current,func(key:String):
 		_saved_set=catalog.get(key,[]).duplicate(true)
-		_vehicle_erase=false
+		_vehicle_mode="place"
 		_rebuild_panel()
 	)
 	if _vehicle_id == "yz22" and _saved_set.is_empty():
@@ -2041,52 +2045,107 @@ func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 		guess=point
 	place_vehicle(guess)
 
+func _vehicle_hint()->String:
+	match _vehicle_mode:
+		"move":return "点击一辆车选中整组，再点击轨道目标位置整组移动。"
+		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
+	return "单击轨道放置；点击车身中心选组，点击车端加挂。"
+
+## 删除/移动用的命中：按车长放宽，并且始终取最近的一辆，
+## 避免车宽、相机俯角或旧存档里 id 大小写不同导致点不中。
+func _vehicle_hit(rail:TrackPath,cars:Array,at:float,scale:=.5,pad:=.6)->int:
+	var hit:=-1
+	var best:=INF
+	for i in cars.size():
+		var span:=Yard.size_of(cars[i])
+		var limit:=span*scale+pad if span>0. else 2.0
+		var d:=absf(Yard.delta(rail,at,Yard.station(rail,cars[i])))
+		if d<limit and d-span*.5<best:
+			best=d-span*.5
+			hit=i
+	return hit
+
+func _vehicle_group(cars:Array)->Array:
+	return Yard.group_indices(main_ref.track,cars,_picked_car) if main_ref!=null and main_ref.track!=null else []
+
 func place_vehicle(point:Vector3)->void:
 	var rail:TrackPath=main_ref.track
 	if rail==null:return
 	var at:=Yard.station(rail,{"x":point.x,"z":point.z})
 	var p:=rail.sample_transform(at).origin
-	if Vector2(p.x-point.x,p.z-point.z).length()>1.85:
-		_set_status("请点击轨道")
+	var reach:=1.85 if _vehicle_mode=="place" else 3.2
+	if Vector2(p.x-point.x,p.z-point.z).length()>reach:
+		_set_status("请点击轨道" if _vehicle_mode=="place" else "请点击车辆或轨道")
 		return
 	var cars:Array=doc.scenery.get("vehicles",[])
-	var hit:=-1
-	for i in cars.size():
-		var dist:=absf(Yard.delta(rail,at,Yard.station(rail,cars[i])))
-		if dist<Yard.size_of(cars[i])*(.5 if _vehicle_erase else .3):
-			hit=i
-			break
-	if _vehicle_erase:
-		if hit<0:return
+	if _vehicle_mode=="erase":
+		var hit:=_vehicle_hit(rail,cars,at)
+		if hit<0:
+			var near:=Yard.nearest(rail,cars,at)
+			var index:=int(near[0])
+			if index<0:
+				_set_status("轨道上还没有车")
+			else:
+				var gap:=float(near[1])-Yard.size_of(cars[index])*.5
+				_set_status("这里没有车（距最近车头 %.1f 米）"%maxf(gap,0.))
+			return
 		cars.remove_at(hit)
 		_picked_car=mini(hit,cars.size()-1)
-	elif hit>=0:
+		doc.scenery.vehicles=cars
+		main_ref.sync_static_vehicles(doc)
+		_checkpoint()
+		_rebuild_panel()
+		_set_status("已删除 1 辆")
+		return
+	if _vehicle_mode=="move":
+		var group:=_vehicle_group(cars)
+		var hit_group:=_vehicle_hit(rail,cars,at)
+		# 点到别的车组：改选它；点到空轨道：把当前选中的整组移过去。
+		if hit_group>=0 and not group.has(hit_group):
+			_picked_car=hit_group
+			_rebuild_panel()
+			_set_status("已选中 %d 辆，点击轨道目标位置移动"%Yard.group_indices(rail,cars,hit_group).size())
+			return
+		if group.is_empty():
+			_set_status("先点击要移动的车")
+			return
+		var moved:=Yard.move_set(rail,cars,group,at)
+		if moved.has("error"):
+			_set_status(moved.error)
+			return
+		doc.scenery.vehicles=moved.cars
+		main_ref.sync_static_vehicles(doc)
+		_checkpoint()
+		_rebuild_panel()
+		_set_status("已移动 %d 辆"%group.size())
+		return
+	var hit:=_vehicle_hit(rail,cars,at,.3,0.)
+	if hit>=0:
 		_picked_car=hit
 		_rebuild_panel()
 		_set_status("已选中该车所在编组")
 		return
-	else:
-		var batch:=_saved_set.duplicate(true)
-		if batch.is_empty():
-			if _vehicle_id.is_empty():return
-			var rec:={"id":_vehicle_id,"reverse":_vehicle_reverse}
-			if _vehicle_id=="yz22":
-				rec.coach_options=_yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
-			batch.append(rec)
-		elif _vehicle_reverse:
-			batch.reverse()
-			for car in batch:car.reverse=not car.reverse
-		var result:=Yard.place(rail,cars,batch,at)
-		if result.has("error"):
-			_set_status(result.error)
-			return
-		cars.append_array(result.cars)
-		_picked_car=cars.size()-1
-		_set_status(("已吸附 · " if result.joined else "已放置 · ")+str(batch.size())+" 辆")
+	var batch:=_saved_set.duplicate(true)
+	if batch.is_empty():
+		if _vehicle_id.is_empty():return
+		var rec:={"id":_vehicle_id,"reverse":_vehicle_reverse}
+		if _vehicle_id=="yz22":
+			rec.coach_options=_yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
+		batch.append(rec)
+	elif _vehicle_reverse:
+		batch.reverse()
+		for car in batch:car.reverse=not car.reverse
+	var result:=Yard.place(rail,cars,batch,at)
+	if result.has("error"):
+		_set_status(result.error)
+		return
+	cars.append_array(result.cars)
+	_picked_car=cars.size()-1
 	doc.scenery.vehicles=cars
 	main_ref.sync_static_vehicles(doc)
 	_checkpoint()
 	_rebuild_panel()
+	_set_status(("已吸附 · " if result.joined else "已放置 · ")+str(batch.size())+" 辆")
 
 func _build_city_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
@@ -2391,7 +2450,7 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 			if model.get_meta("available",false):
 				_vehicle_id = list.get_item_metadata(index).id
 				_saved_set.clear()
-				_vehicle_erase = false
+				_vehicle_mode = "place"
 				_rebuild_panel()
 			return
 		if model.mesh == null: return
