@@ -253,6 +253,11 @@ elif "--zero-test" in sys.argv:
     zero_overlay.apply(edit, root)
 elif not lab and any(s in (root/bind).read_text(encoding="utf8") for s in ("jh_ml_test", "jh_zerofg")):
     changes[bind] = subprocess.check_output(["git", "show", "HEAD:"+bind], cwd=root).decode()
+if "--zero-test" not in sys.argv and not lab:
+    for relative in ("effects/copy_effects.cpp", "shaders/effects/copy_to_fb.glsl"):
+        name = rd + relative
+        if "jh_sgsr_copy" in (root/name).read_text(encoding="utf8") or "sgsr1(" in (root/name).read_text(encoding="utf8"):
+            changes[name] = subprocess.check_output(["git", "show", "HEAD:"+name], cwd=root).decode()
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

@@ -32,7 +32,7 @@ constexpr auto present = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto general = VK_IMAGE_LAYOUT_GENERAL;
 std::atomic<int> wanted{0};
-std::atomic<bool> use_sgsr{false};
+std::atomic<bool> adaptive_refresh{false};
 uint64_t now_ns() {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC,&ts);
@@ -244,6 +244,8 @@ struct Presenter {
     std::atomic<int> present_error{0};
     std::atomic<uint64_t> gpu_wait_us{0};
     unsigned limited = 0;
+    bool adaptive = false;
+    uint64_t last_issue = 0;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     const unsigned multiplier;
@@ -285,7 +287,6 @@ struct Presenter {
             frame(call,job.issue);
             return VK_SUCCESS;
         } catch (const std::exception &e) {
-            use_sgsr.store(false);
             wanted.store(0);
             report(string("已停 · ") + e.what());
             __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
@@ -303,9 +304,10 @@ struct Presenter {
         return static_cast<VkResult>(worker.enqueue(std::move(next)));
     }
     void poll(const JhZeroCall &p) {
+        period = p.refresh;
         if (!history) return;
         VkRefreshCycleDurationGOOGLE cycle{};
-        if (refresh(dev,p.chain,&cycle) == VK_SUCCESS && cycle.refreshDuration)
+        if (refresh(dev,p.chain,&cycle) == VK_SUCCESS)
             period = cycle.refreshDuration;
         uint32_t n = 0;
         if (history(dev,p.chain,&n,nullptr) != VK_SUCCESS || !n) return;
@@ -494,7 +496,6 @@ struct Presenter {
             int rc = call.result == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_DATE_KHR;
             present_error.store(rc);
             if (call.result != VK_ERROR_OUT_OF_DATE_KHR) {
-                use_sgsr.store(false);
                 wanted.store(0);
                 report(string("呈现停止 · ") + e.what());
             }
@@ -529,10 +530,17 @@ struct Presenter {
         last = start;
         // A game ticking every 4-5 refreshes is not a 12 Hz display.
         // Keep actual scanout timestamps for phase alignment, not panel rate.
-        const auto tick = period ? period : meter.EffectiveNs(0);
-        const bool sr = use_sgsr.load(std::memory_order_relaxed);
-        const unsigned allowed = budget.grant(issue,tick,multiplier);
-        const unsigned requested = pair ? (tick ? allowed : multiplier) : 1u;
+        const auto tick = jh_zero::valid_period(period) ? period : 0;
+        const bool sr = p.sgsr;
+        const bool adapt = adaptive_refresh.load(std::memory_order_relaxed);
+        if (adaptive != adapt) {
+            adaptive = adapt;
+            groups = attempts = limited = no_image = 0;
+            budget = {};
+        }
+        const auto interval = last_issue && issue > last_issue ? issue-last_issue : 0;
+        last_issue = issue;
+        const unsigned requested = budget.request(issue,tick,multiplier,pair,adaptive);
         if (pair) limited += multiplier-requested;
         const auto available = std::min(capacity,requested);
         if (pair) ++groups;
@@ -634,11 +642,13 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u 限%u\n%s %s\n主等%.1f GPU等%.1fms %.0fHz %s %s",
+            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s\n配%u 申%u 缺%u 限%u 自适应%s\n原间隔%.1f 屏周期%.3fms\n%s %s\n主等%.1f GPU等%.1fms %s",
                      multiplier,internal.width,internal.height,size.width,size.height,
-                     frames/elapsed,generated.exchange(0)/elapsed,submitted.exchange(0)/elapsed,no_image,limited,scan,probe,
-                     worker.take_wait_ms()/frames,gpu_wait_us.exchange(0)/1000./frames,tick ? 1e9/tick : 0.,
-                     p.high_priority ? "HIGH":"NORMAL",sr ? "SGSR":"");
+                     frames/elapsed,generated.exchange(0)/elapsed,submitted.exchange(0)/elapsed,
+                     groups,attempts,no_image,limited,adaptive ? (tick ? "开":"无周期"):"关",
+                     interval/1e6,period/1e6,scan,probe,
+                     worker.take_wait_ms()/frames,gpu_wait_us.exchange(0)/1000./frames,
+                     p.high_priority ? "HIGH":"NORMAL");
             groups = attempts = limited = 0;
             sample.copies = sample.valid = 0;
             report(msg);
@@ -659,7 +669,7 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v5(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZeroCall *p) {
     if (p->before_acquire) {
         if (!active || p->chain != surface.chain) return false;
         p->result = static_cast<VkResult>(active->before_acquire());
@@ -673,7 +683,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v5(JhZero
         return false;
     }
     if (p->chain != surface.chain) return false;
-    const unsigned target = std::max(wanted.load(), use_sgsr.load() ? 1 : 0);
+    const unsigned target = wanted.load();
     if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
@@ -703,7 +713,6 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v5(JhZero
         if (p->present->pResults) p->present->pResults[0] = p->result;
         return true;
     } catch (const std::exception &e) {
-        use_sgsr.store(false);
         wanted.store(0);
         stop(*p);
         report(string("已停 · ") + e.what());
@@ -712,16 +721,13 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v5(JhZero
     }
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
-    if (mode == -2) {
-        snprintf(out,n,"%u",use_sgsr.load() ? 1u : 0u);
+    if (mode == -3) {
+        snprintf(out,n,"%u",adaptive_refresh.load() ? 1u : 0u);
         return;
     }
-    if (mode == 100 || mode == 101) {
-        use_sgsr.store(mode == 101);
-        if (!wanted.load()) report(mode == 101 ? "SGSR" : "关");
-    }
+    if (mode == 110 || mode == 111) adaptive_refresh.store(mode == 111);
     if (mode == 0 || (mode >= 2 && mode <= 4)) {
-        report(mode ? "等待渲染" : (use_sgsr.load() ? "SGSR" : "关"));
+        report(mode ? "等待渲染" : "关");
         wanted.store(mode);
     }
     std::lock_guard guard(status_lock);

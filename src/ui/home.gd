@@ -1993,7 +1993,7 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"AI 插帧","独立计算与呈现线程。倍率为上限，按屏幕刷新率分配插帧。")
+	var row := _quality_section(v,"AI 插帧","默认按所选倍率申请插帧。开启刷新率自适应后，按屏幕可用刷新次数减少申请。")
 	if not OS.has_method("jh_zerofg"):
 		row.add_child(_make_label("未加载插帧接口",14,COL_TEXT))
 		return
@@ -2021,7 +2021,15 @@ func _zero_panel(v: VBoxContainer) -> void:
 		)
 		button.name = "ZeroFG%dx" % factor
 		row.add_child(button)
-	var sr := _quality_section(v,"SGSR 空间超分","高通 SGSR v1 边缘重建，可独立开启。低于 100% 时适合对比，原帧与插帧共用。")
+	var adaptive := str(OS.call("jh_zerofg",-3)) == "1"
+	var adapt := _quality_btn("刷新率自适应 · 开" if adaptive else "刷新率自适应 · 关",adaptive,194,func():
+		OS.call("jh_zerofg",110 if adaptive else 111)
+		JHRailPrefs.save_patch({"zero_adaptive":not adaptive})
+		_quality_after_change("按倍率申请插帧" if adaptive else "按刷新率分配插帧")
+	)
+	adapt.name = "ZeroFGAdaptive"
+	row.add_child(adapt)
+	var sr := _quality_section(v,"SGSR 空间超分","在界面合成前放大 3D 画面。请关闭 ASR 并选低于 100% 的渲染比例。可单独使用。")
 	var sr_on := str(OS.call("jh_zerofg",-2)) == "1"
 	var sr_button := _quality_btn("SGSR · 开" if sr_on else "SGSR · 关",sr_on,148,func():
 		OS.call("jh_zerofg",100 if sr_on else 101)
@@ -2030,14 +2038,20 @@ func _zero_panel(v: VBoxContainer) -> void:
 	)
 	sr_button.name = "ZeroSGSR"
 	sr.add_child(sr_button)
-	var result := _make_label(state.get_slice("|",1) if "|" in state else state,14,COL_TEXT,true,false,true)
+	var describe := func(value: String) -> String:
+		var status := value.get_slice("|",1) if "|" in value else value
+		var sizes := str(OS.call("jh_zerofg",-4))
+		if sizes == "SGSR: bypass":
+			sizes = "SGSR 未放大（检查渲染比例、ASR 和当前 3D 视口）"
+		return "AI 插帧 " + status + ("" if sizes.is_empty() else "\n" + sizes)
+	var result := _make_label(describe.call(state),14,COL_TEXT,true,false,true)
 	v.add_child(result)
 	var poll := Timer.new()
 	poll.wait_time = 0.5
 	result.add_child(poll)
 	poll.timeout.connect(func():
 		var live := str(OS.call("jh_zerofg",-1))
-		result.text = live.get_slice("|",1) if "|" in live else live
+		result.text = describe.call(live)
 		if (live.begins_with("0|") and current != 0) or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
 			poll.stop()
 			_quality_after_change(result.text)

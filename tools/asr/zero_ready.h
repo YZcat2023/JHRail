@@ -15,18 +15,29 @@ inline Plan phases(unsigned extra) {
 
 // Integrate refresh credit: a 24 fps game on 60 Hz should alternate
 // two and three output slots instead of selecting a constant 2x or 3x.
+inline bool valid_period(uint64_t tick) {
+    return tick >= 1000000ull && tick <= 50000000ull;
+}
+
 struct RefreshBudget {
     uint64_t previous = 0, credit = 0, period = 0;
-    unsigned grant(uint64_t issue,uint64_t tick,unsigned maximum) {
-        if (!previous || issue <= previous || issue-previous >= 250000000ull ||
-                !tick || tick > 50000000ull || tick < 1000000ull || tick != period) {
-            previous = issue;
+    unsigned request(uint64_t issue,uint64_t tick,unsigned maximum,bool pair,bool adaptive) {
+        if (!adaptive || !valid_period(tick)) {
+            *this = {};
+            return pair ? maximum : 1u;
+        }
+        const auto dt = issue > previous ? issue - previous : 0;
+        const bool restart = !pair || !previous || !dt || dt >= 250000000ull;
+        previous = issue;
+        // A fluctuating duration is not a new stream. On an actual rate
+        // change discard fractional credit, but still use this arrival.
+        if (restart || tick > period + period/50 || tick + period/50 < period) {
             credit = tick/2;
             period = tick;
-            return 1;
         }
-        credit += issue-previous;
-        previous = issue;
+        if (!pair) return 1;
+        if (restart) return maximum;
+        credit += dt;
         const auto slots = credit/tick;
         credit %= tick;
         return unsigned(std::clamp<uint64_t>(slots,1,maximum));
@@ -38,7 +49,7 @@ struct ReadyClock {
     // The fence has actually signalled. Never give all phases the same stale
     // target. Space a group over the measured cadence, quantized to refresh.
     void stamp(Plan &plan,uint64_t done,uint64_t period,uint64_t scanout) {
-        if (!period || period > 50000000ull) period = 0;
+        if (!valid_period(period)) period = 0;
         if (previous && done > previous && done-previous < 250000000ull) {
             auto dt = done-previous;
             cadence = cadence ? (3*cadence+dt)/4 : dt;
@@ -51,15 +62,17 @@ struct ReadyClock {
         uint64_t first = done + 2000000ull;
         if (scanout && first >= scanout)
             first += (period - (first-scanout)%period)%period;
-        if (last_target) first = std::max(first,last_target + period);
-        // Keep timestamps monotonic; RefreshBudget bounds generated outputs.
+        // FIFO orders the surplus when generation outruns scanout. Don't
+        // carry a full refresh of additional latency per surplus output.
+        if (last_target && last_target < first)
+            first = std::max(first,last_target + period);
         const uint64_t span = std::clamp<uint64_t>((cadence + period/2)/period,
                                                    plan.count, std::max<uint64_t>(plan.count,100000000ull/period));
         for (unsigned i=0; i<plan.count; ++i) {
             auto ticks = (span*i + plan.count/2)/plan.count;
-            plan.outputs[i].present_ns = first + ticks*period;
+            last_target = std::max<uint64_t>(last_target+1,first + ticks*period);
+            plan.outputs[i].present_ns = last_target;
         }
-        last_target = plan.outputs[plan.count-1].present_ns;
     }
 };
 } // namespace jh_zero
