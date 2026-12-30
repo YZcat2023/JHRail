@@ -136,7 +136,8 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	_last_train = train_tf
 	_last_had_train = has_train
 	if _tap != null:
-		active = moving and _tap.target.texture_rd_rid.is_valid()
+		active = moving and _tap.target.texture_rd_rid.is_valid() and _tap.mask.texture_rd_rid.is_valid()
+		material.set_shader_parameter("follow_train",lock_train)
 	visible = active
 	if not active:
 		_held_pose = pose
@@ -181,10 +182,17 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 # Mobile writes this RID before opaque shading. Rebind only on buffer changes.
 class VelocityTap extends CompositorEffect:
 	var target := Texture2DRD.new()
+	var mask := Texture2DRD.new()
 	func _init() -> void:
 		effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	func _render_callback(_stage, data) -> void:
-		var rid: RID = data.get_render_scene_buffers().get_velocity_texture()
+		var buffers = data.get_render_scene_buffers()
+		if not buffers.has_texture(&"mobile",&"asr_reactive"):
+			return
+		var tag: RID = buffers.get_texture(&"mobile",&"asr_reactive")
+		if tag.is_valid() and mask.texture_rd_rid != tag:
+			mask.texture_rd_rid = tag
+		var rid: RID = buffers.get_velocity_texture()
 		if rid.is_valid() and target.texture_rd_rid != rid:
 			target.texture_rd_rid = rid
 
@@ -201,6 +209,7 @@ func use_asr_velocity(cam: Camera3D, enabled: bool) -> void:
 		_attached = null
 		_original = null
 		_tap = null
+		material.set_shader_parameter("train_mask", null)
 		material.set_shader_parameter("asr_velocity", null)
 		material.shader = SHADER
 		_have_pose = false
@@ -217,6 +226,7 @@ func use_asr_velocity(cam: Camera3D, enabled: bool) -> void:
 		cam.compositor = _attached
 		material.shader = preload("res://src/ui/screen_trail_asr.gdshader")
 		material.set_shader_parameter("asr_velocity", _tap.target)
+		material.set_shader_parameter("train_mask", _tap.mask)
 		_have_pose = false
 
 func _exit_tree() -> void:

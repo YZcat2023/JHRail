@@ -128,9 +128,20 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	_add_lights()
 	if model_info.get("model_path") == LOCO_SCENE_PATH and preload("res://src/core/render_profile.gd").mobile_geometry():
 		_setup_mobile_ss1()
+	tag_mobile_train()
 	if not remote_silent:
 		_setup_audio()
 	sync_to_track()
+
+# Layer 20 marks actual opaque train fragments in the mobile ASR pass.
+func tag_mobile_train() -> void:
+	if not OS.has_feature("jh_arm_asr") or remote_silent:
+		return
+	for part: GeometryInstance3D in find_children("*","GeometryInstance3D",true,false):
+		if part.layers != 0:
+			part.set_layer_mask_value(20,true)
+		if _ss1_near_layers.has(part):
+			_ss1_near_layers[part] |= 1 << 19
 
 func _setup_mobile_ss1() -> void:
 	# 车顶雪盖独立于车壳；无雪时跳过整个网格，而非提交后再由片元 discard。

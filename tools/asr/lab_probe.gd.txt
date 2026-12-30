@@ -286,6 +286,7 @@ func follow_test(cam: Camera3D, mat: Material) -> void:
 	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
 	var car := MeshInstance3D.new()
 	car.mesh = BoxMesh.new()
+	car.set_layer_mask_value(20,true)
 	car.material_override = mat
 	root.add_child(car)
 	var wall := MeshInstance3D.new()
@@ -314,6 +315,11 @@ func follow_test(cam: Camera3D, mat: Material) -> void:
 				quit(8)
 				return
 			var x := int(cam.unproject_position(car.position).x*0.5)
+			var mask := rd.texture_get_data(trail._tap.mask.texture_rd_rid,0)
+			if mask.size() != 320*180 or mask[90*320+x] != 1 or mask[90*320+50] != 0:
+				print("FAILED train mask ",mask.size()," ",mask[90*320+x])
+				quit(14)
+				return
 			print("VECTOR ",phase," ",x," car=",buf.decode_half((90*320+x)*4)*320," y=",buf.decode_half((90*320+x)*4+2)*180," wall=",buf.decode_half((90*320+50)*4)*320)
 	trail.use_asr_velocity(cam,false)
 	quit()

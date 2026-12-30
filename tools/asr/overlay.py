@@ -137,6 +137,8 @@ if lab:
     changes[rd+"renderer_scene_render_rd.cpp"] = '#include "core/os/os.h"\n' + subprocess.check_output(["git","show","HEAD:"+rd+"renderer_scene_render_rd.cpp"],cwd=root).decode()
     edit("platform/windows/os_windows.cpp", "String OS_Windows::get_config_path() const {", """String OS_Windows::get_config_path() const {
     if (has_environment("JH_LAB_OUT")) return get_environment("JH_LAB_OUT");""")
+    tag = 'rb->create_texture(RB_SCOPE_MOBILE, "asr_reactive", RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);'
+    edit(m, tag, tag[:-2] + " | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT);")
     edit(rd+"storage_rd/render_scene_buffers_rd.cpp","return get_color_usage_bits(p_resolve, p_msaa, p_storage);","return get_color_usage_bits(p_resolve, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;")
     # Enable command-line test packs only in the private lab runner.
     edit("main/main.cpp", '#include "main.h"', '#ifndef OVERRIDE_PATH_ENABLED\n#define OVERRIDE_PATH_ENABLED\n#endif\n#include "main.h"')
@@ -216,7 +218,9 @@ if "--control" in sys.argv:
             asr->queue(""")
     edit(m, "Color(0.75f, 0, 0, 0)", "Color(0, 0, 0, 0)")
     edit(gl, "asr_reactive = invalid ? 1.0 : 0.48 * smoothstep(0.5, 8.0, length(velocity * scene_data.viewport_size));",
-         "asr_reactive = 0.0;")
+         # Reserve one R8 quantization step for visible train fragments.
+         # Do not overwrite velocity: ASR still needs real relative motion.
+         "asr_reactive = (instances.data[draw_call.instance_index].layer_mask & (1u << 19u)) != 0u ? (1.0 / 255.0) : 0.0;")
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

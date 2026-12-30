@@ -1100,6 +1100,7 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 		consist_preset = "solo" if not track.curve.closed else String(args.get("consist", "solo"))
 		train_sim.set_consist(Consist.single_ss1("单5700") if not track.curve.closed else Consist.by_preset(consist_preset))
 		train_node.trailer_visual.setup(track, train_sim.consist)
+		train_node.tag_mobile_train()
 		train_node._dress_trailer_visual(train_node.trailer_visual)
 		cam_rig.handle_consist_changed()
 	train_node.clear_detached_cuts()
@@ -1979,7 +1980,10 @@ func _route_touch(event: InputEvent) -> bool:
 				_route_origin = event.position
 				_route_finger = event.index
 				var edge := route_editor.column.get_global_rect().end.x
-				_route_right = _route_origin.x >= (edge + get_viewport().get_visible_rect().end.x) * 0.5
+				var right := get_viewport().get_visible_rect().end.x
+				if is_instance_valid(route_editor.tree_picker):
+					right = route_editor.tree_picker.get_global_rect().position.x
+				_route_right = _route_origin.x >= (edge + right) * 0.5
 				var focus := get_viewport().gui_get_focus_owner()
 				if focus != null:
 					focus.release_focus()
@@ -2104,7 +2108,12 @@ func _apply_two_finger_motion() -> void:
 	var prev_a: Vector2 = _touch_previous[ids[0]]
 	var prev_b: Vector2 = _touch_previous[ids[1]]
 	_touch_previous = _touch_points.duplicate()
-	if cam_rig == null or _driving_blocked():
+	if cam_rig == null:
+		return
+	if _route_camera_active():
+		if capture_mode or not (_route_view_contains(a) and _route_view_contains(b) and _route_view_contains(prev_a) and _route_view_contains(prev_b)):
+			return
+	elif _driving_blocked():
 		return
 	var dy_a := a.y - prev_a.y
 	var dy_b := b.y - prev_b.y

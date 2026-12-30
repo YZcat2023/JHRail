@@ -452,7 +452,8 @@ func _process(delta: float) -> void:
 			_preview_city()
 
 func _rebuild_panel() -> void:
-	_close_tree_picker()
+	if active_tab != "scenery" or not is_instance_valid(tree_picker) or not tree_picker.has_meta("prop_list"):
+		_close_tree_picker()
 	_coordinate_error = false
 	if doc == null:
 		return
@@ -955,7 +956,15 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	var sec_prop := _make_section(parent,"景物放置","右键点地放置。围墙可拖出一段，或依次点起点和终点。")
 	var bar := HFlowContainer.new()
 	sec_prop.add_child(bar)
-	_make_pill(bar,"选择景物",false,func(): _open_tree_picker(prop_id,"",true))
+	if not is_instance_valid(tree_picker):
+		_open_tree_picker(prop_id,"",true)
+	else:
+		var items: ItemList = tree_picker.get_meta("prop_list")
+		var selected := items.get_selected_items()
+		if selected.is_empty() or items.get_item_metadata(selected[0]).id != prop_id:
+			var query: LineEdit = tree_picker.get_meta("prop_search")
+			query.text = ""
+			query.text_changed.emit("")
 	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"],["restore","恢复自动景物"]]:
 		var key := String(pair[0])
 		_make_pill(bar,pair[1],prop_tool==key,func():
@@ -2028,6 +2037,9 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 	close.configure("关闭","close",70,30,JHRailEditorKit.LOOK_BTN,fonts,12,14)
 	close.pressed.connect(_close_tree_picker)
 	header.add_child(close)
+	close.visible = not props
+	if props:
+		tree_picker.offset_left = -clampf((root.size.x-column.size.x)*0.36,174,300)
 	var side := clampf(minf(root.size.y-260,-tree_picker.offset_left-38),80,288)
 	var image := TextureRect.new()
 	image.custom_minimum_size = Vector2(side,side)
@@ -2081,6 +2093,10 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 	confirm.configure("使用此景物" if props else ("加入树组" if adding else "使用此树种"),"",0,34,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,13)
 	confirm.custom_minimum_size.y = 32
 	stack.add_child(confirm)
+	confirm.visible = not props
+	if props:
+		tree_picker.set_meta("prop_list",list)
+		tree_picker.set_meta("prop_search",search)
 	var preview := func(index: int):
 		var item: Dictionary = list.get_item_metadata(index)
 		model.mesh = item.def.get("_mesh") as Mesh
@@ -2105,12 +2121,13 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 		list.clear()
 		var term := query.strip_edges().to_lower()
 		var selected := 0
+		var wanted := prop_id if props else current
 		for entry in entries:
 			if excluded.has(entry.id) or (not term.is_empty() and not String(entry.search).contains(term)):
 				continue
 			var index := list.add_item(entry.display)
 			list.set_item_metadata(index,entry)
-			if entry.id == current:
+			if entry.id == wanted:
 				selected = index
 		if list.item_count == 0:
 			confirm.disabled = true
@@ -2121,7 +2138,17 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 		list.select(selected)
 		list.ensure_current_is_visible()
 		preview.call(selected)
-	list.item_selected.connect(preview)
+		if props and not confirm.disabled:
+			var chosen := String(list.get_item_metadata(selected).id)
+			if term.is_empty() and prop_id.is_empty():
+				prop_id = chosen
+			elif chosen != prop_id:
+				_select_catalog_prop(chosen)
+	list.item_selected.connect(func(index: int):
+		preview.call(index)
+		if props and not confirm.disabled:
+			_select_catalog_prop(list.get_item_metadata(index).id)
+	)
 	search.text_changed.connect(populate)
 	confirm.pressed.connect(func():
 		var selected := list.get_selected_items()
@@ -2129,18 +2156,33 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 			return
 		var id := String(list.get_item_metadata(selected[0]).id)
 		if props:
-			prop_id = id
-			prop_index = -1
-			prop_tool = "place"
-			prop_first = Vector2.INF
-			prop_snap = true
-			_rebuild_panel()
+			_select_catalog_prop(id)
 		elif adding:
 			_on_veg_member_add(group_id,id)
 		else:
 			_on_veg_tree_species(id)
 	)
 	populate.call("")
+	# The newly inserted preview can miss UPDATE_ONCE before the panel
+	# has a size. Draw the live selection after layout, not a stale index.
+	_refresh_picker_after_layout(view,list,preview)
+
+func _select_catalog_prop(id: String) -> void:
+	prop_id = id
+	prop_index = -1
+	prop_tool = "place"
+	prop_first = Vector2.INF
+	prop_snap = true
+	_rebuild_panel()
+
+func _refresh_picker_after_layout(view: SubViewport, list: ItemList, preview: Callable) -> void:
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(view) or not view.is_inside_tree() or not is_instance_valid(list):
+		return
+	var selected := list.get_selected_items()
+	if not selected.is_empty():
+		list.ensure_current_is_visible()
+		preview.call(selected[0])
 
 var markers: Control
 var rail_tool := "move"
