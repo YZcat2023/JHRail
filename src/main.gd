@@ -187,13 +187,6 @@ func _ready() -> void:
 	_parse_args()
 	if OS.has_feature("android"):
 		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
-		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
-			var factor := int(_prefs.get("zero_factor",2))
-			if factor not in [2,3,4]:
-				factor = 2
-			OS.call("jh_zerofg",101 if bool(_prefs.get("zero_sgsr",false)) else 100)
-			OS.call("jh_zerofg",111 if bool(_prefs.get("zero_adaptive",false)) else 110)
-			OS.call("jh_zerofg",factor if bool(_prefs.get("zero_enabled",true)) else 0)
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
 	quick_world = quick_start
@@ -230,6 +223,15 @@ func _ready() -> void:
 		get_tree().quit.call_deferred(2)
 		return
 	_apply_quality_settings()
+	# Request FG only after the initial render scale and AA are configured.
+	if OS.has_feature("android"):
+		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
+			var factor := int(_prefs.get("zero_factor",2))
+			if factor not in [2,3,4]:
+				factor = 2
+			OS.call("jh_zerofg",101 if bool(_prefs.get("zero_sgsr",true)) else 100)
+			OS.call("jh_zerofg",111 if bool(_prefs.get("zero_adaptive",false)) else 110)
+			OS.call("jh_zerofg",factor if bool(_prefs.get("zero_enabled",true)) else 0)
 	_setup_plugins()
 	_build_ui()
 	if _gpu_probe_requested():
@@ -1861,9 +1863,10 @@ func _process(delta: float) -> void:
 		if train_node != null and train_node.vehicle_count() > 0:
 			trail_tf = train_node.global_transform
 			var head_half := train_node.vehicle_length(0) * 0.5
-			# 车体含车顶/受电弓：高度放宽到 8 m（实测车顶约 5.5 m），宽度 ±2.1 m 覆盖扶手与裙板。
 			trail_min = Vector3(-2.1, 0.35, -head_half)
-			trail_max = Vector3(2.1, 8.0, train_node.get_tail_behind_m())
+			# 接触线、吊弦和承力索属于世界，不要把它们当成跟车的车顶。
+			var roof_limit := ScreenTrail.CONTACT_CLEARANCE if OS.has_feature("android") else 8.0
+			trail_max = Vector3(2.1, roof_limit, train_node.get_tail_behind_m())
 		# 环绕/追车/车内锁定车体不参与暂留（旋转模型时车体保持锐利）；自由视角与路边视角照常按相对运动模糊车体。
 		var trail_lock := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.CAB \
 				or cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.INTERIOR

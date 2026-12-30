@@ -2012,7 +2012,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 	row.add_child(toggle)
 	for factor: int in [2,3,4]:
 		var caption := "×%d" % factor
-		var button := _quality_btn(caption,selected == factor,86,func():
+		var button := _quality_btn(caption,current == factor,86,func():
 			if current == factor:
 				return
 			OS.call("jh_zerofg",factor)

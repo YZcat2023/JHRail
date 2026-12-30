@@ -230,6 +230,29 @@ func _run() -> void:
 				skew += img.get_pixel(cx-12,y).r - img.get_pixel(cx+12,y).r
 			var expected := dx if cx == 372 else -dx
 			_check("同帧车体与景物反向 dx=%s x=%s" % [dx,cx], skew*expected > 0.1, "left-right=%f" % skew)
+	# 追车横移：同一车顶上方的接触线、吊弦和承力索固定在世界，车壳则跟随相机。
+	# 在原场景右侧隔离测试，避免其它白杆干扰。用真实线高及接触线直径。
+	var wire_y := preload("res://src/core/catenary.gd").HEIGHT
+	var wire_r := preload("res://src/core/catenary.gd").CONTACT_RADIUS
+	var roof := _box(Vector3(19.8,5.5,-6),Vector3(0.5,0.22,0.1),Color.WHITE)
+	_box(Vector3(20,wire_y+wire_r,-6),Vector3(wire_r*2,0.35,wire_r*2),Color.WHITE)
+	_box(Vector3(20,wire_y+1.0,-6),Vector3(0.04,0.4,0.04),Color.WHITE)
+	var train_min := Vector3(-2.1,0.35,-10.0)
+	var train_max := Vector3(2.1,Trail.CONTACT_CLEARANCE,10.0)
+	cam.position = Vector3(19.8,6,0)
+	trail.set_trail(12)
+	trail.advance(cam,DT,Transform3D(Basis.IDENTITY,Vector3(19.8,0,-6)),train_min,train_max,true)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	cam.position.x = 20.0
+	roof.position.x = 20.0
+	trail.advance(cam,DT,Transform3D(Basis.IDENTITY,Vector3(20,0,-6)),train_min,train_max,true)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	img = root.get_texture().get_image()
+	for y in [180,137,201]:
+		var soft := _nonbinary(img,y,300,340)
+		_check("接触网参与模糊、车顶保持清晰 y=%s" % y, soft==0 if y==201 else soft>0, "soft=%d" % soft)
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

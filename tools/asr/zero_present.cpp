@@ -287,6 +287,14 @@ struct Presenter {
             frame(call,job.issue);
             return VK_SUCCESS;
         } catch (const std::exception &e) {
+            // Acquire can see an Android resize before present does. Rebuild
+            // the swapchain, not the user's preference. The display worker
+            // owns reporting for errors propagated from the prior batch.
+            if (call.result == VK_ERROR_OUT_OF_DATE_KHR) {
+                report("等待新交换链");
+                return call.result;
+            }
+            if (int rc = present_error.load()) return rc;
             wanted.store(0);
             report(string("已停 · ") + e.what());
             __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
@@ -661,6 +669,7 @@ struct Presenter {
 
 // Setup, teardown and presentation are serialized by Godot's render thread.
 JhZeroCall surface{};
+jh_zero::Startup startup;
 std::unique_ptr<Presenter> active;
 bool paced = false;
 void stop(JhZeroCall &p) {
@@ -678,7 +687,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
     if (!p->present) {
         if (p->device && !surface.chain) surface = *p;
         else if (!p->device && surface.chain == p->chain) {
-            active.reset(); surface = {}; paced = false;
+            active.reset(); surface = {}; paced = false; startup = {};
         }
         return false;
     }
@@ -687,19 +696,22 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
     if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
-        return false;
-    }
-    if (!p->internal.width || !p->internal.height) {
-        report("等待主视口 3D 尺寸");
+        startup = {};
         return false;
     }
     if (p->present->pNext || !p->queue_lock || !p->queue_mutex) {
+        startup = {};
         if (active) stop(*p);
         report("非标准呈现路径");
         return false;
     }
     try {
         if (!active) {
+            if (!startup.ready(target,{p->internal.width,p->internal.height})) {
+                report("等待主视口尺寸稳定");
+                return false;
+            }
+            startup = {};
             report("初始化中");
             active = std::make_unique<Presenter>(target);
             active->init(surface,*p);

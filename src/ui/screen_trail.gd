@@ -9,6 +9,8 @@ extends Node3D
 ## 沿运动方向再探测 3 个深度接住前景扫过附近背景的残影；每像素最多 4 次深度 + 3 次颜色采样，静止时整层隐藏。
 
 const SHADER := preload("res://src/ui/screen_trail.gdshader")
+# The contact wire starts at HEIGHT. Leave tolerance for track cant and depth reconstruction.
+const CONTACT_CLEARANCE := preload("res://src/core/catenary.gd").HEIGHT - 0.08
 const MIN_LINEAR_SPEED := 0.15
 const MIN_ANGULAR_SPEED := 0.005
 const GAIN_SOFT := 3.2
@@ -76,7 +78,7 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	var turn := _basis_angle(_last_pose.basis, pose.basis)
 	var cut := not _have_pose or cam.get_instance_id() != _last_camera \
 			or _last_tex_size != tex_f or _canvas_size != canvas_size \
-			or dt <= 0.0 or dt > (0.25 if _tap != null else 0.1) or absf(cam.fov - _last_fov) > 5.0 \
+			or dt <= 0.0 or dt > (0.25 if _tap != null or OS.has_feature("android") else 0.1) or absf(cam.fov - _last_fov) > 5.0 \
 			or has_train != _last_had_train \
 			or travel.length() > maxf(3.0, dt * 150.0) or turn > deg_to_rad(50.0)
 	if cut:

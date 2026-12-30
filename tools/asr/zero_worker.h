@@ -83,6 +83,23 @@ public:
 };
 
 struct Extent { uint32_t width, height; };
+
+// Render-thread only. A request persists across surface recreation; a
+// first, provisional extent must never initialize the interpolator.
+struct Startup {
+    Extent prior{};
+    unsigned factor = 0;
+    bool ready(unsigned requested, Extent size) {
+        if (!requested || std::min(size.width,size.height)<64) {
+            *this = {};
+            return false;
+        }
+        const bool stable = requested == factor && size.width == prior.width && size.height == prior.height;
+        prior = size;
+        factor = requested;
+        return stable;
+    }
+};
 constexpr Extent oriented(Extent render, Extent surface) {
     // Android may pre-rotate the swapchain. Keep the internal pixel count,
     // swapping axes only for the physical WSI orientation.

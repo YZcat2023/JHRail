@@ -14,6 +14,20 @@ int main() {
     static_assert(landscape.width == 1200 && landscape.height == 540);
     static_assert(rotated.width == 540 && rotated.height == 1200);
     static_assert(odd.width == 912 && odd.height == 429);
+    Startup startup;
+    assert(!startup.ready(2,{0,0}));
+    assert(!startup.ready(2,{32,48}));
+    assert(!startup.ready(2,{2560,1364}));
+    assert(!startup.ready(2,{1715,914}));
+    assert(startup.ready(2,{1715,914}));
+    startup = {}; // New Android surface, same saved 2x request.
+    assert(!startup.ready(2,{1715,914}));
+    assert(startup.ready(2,{1715,914}));
+    assert(!startup.ready(0,{1715,914}));
+    assert(!startup.ready(2,{1715,914}));
+    assert(!startup.ready(4,{1715,914}));
+    assert(startup.ready(4,{1715,914}));
+    puts("ZeroFG: startup, resize, surface recreation, cancel and mode switch passed");
     // Prove acquisition may resume while completion is still blocked.
     Worker<int> w;
     std::promise<void> fence;
