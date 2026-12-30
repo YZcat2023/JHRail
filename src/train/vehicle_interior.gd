@@ -4,6 +4,8 @@ extends Node3D
 ## 车辆本地坐标：原点在车体中心轨面上，+y 向上，车头朝 -z，+x 为车体右侧。
 
 var eye_local := Vector3(0.0, 2.4, 2.0)
+## 22B 车厢驾驶位：同一套客车内饰，只是把前端端墙改成带车窗的司机位。
+var cab_view := false
 
 static func build(spec: VehicleSpec) -> VehicleInterior:
 	var it := VehicleInterior.new()
@@ -18,6 +20,20 @@ static func build(spec: VehicleSpec) -> VehicleInterior:
 				it.add_child(scene)
 				it.visible = false
 				return it
+	it._build(spec)
+	it.visible = false
+	return it
+
+## 22B 车厢驾驶位：整段车厢的内饰 + 前端带窗的司机位，眼位在端窗后 1.05 m。
+static func cab_eye_local_for(spec: VehicleSpec) -> Vector3:
+	var length := spec.length_m if spec != null else 23.5
+	var inner_len := length - 3.2
+	return Vector3(0.0, 2.52, -(inner_len * 0.5 - 0.95))
+
+static func build_coach_cab(spec: VehicleSpec) -> VehicleInterior:
+	var it := VehicleInterior.new()
+	it.name = "CoachCabInterior"
+	it.cab_view = true
 	it._build(spec)
 	it.visible = false
 	return it
@@ -49,11 +65,11 @@ func _build(spec: VehicleSpec) -> void:
 	elif spec.id == "flatcar":
 		_build_flatcar(spec.length_m)
 	else:
-		_build_coach(spec.length_m)
+		_build_coach(spec.length_m, cab_view)
 
 # ---------------- 客车（25G 硬座） ----------------
 
-func _build_coach(length: float) -> void:
+func _build_coach(length: float, front_window := false) -> void:
 	var inner_len := length - 3.2
 	var half_l := inner_len * 0.5
 	var half_w := 1.42
@@ -69,8 +85,10 @@ func _build_coach(length: float) -> void:
 	# 地板 / 天花板
 	_add_box(self, Vector3(half_w * 2.0, 0.08, inner_len), Vector3(0.0, y0, 0.0), floor_m)
 	_add_box(self, Vector3(half_w * 2.0, 0.06, inner_len), Vector3(0.0, y1, 0.0), cream)
-	# 两端端墙
+	# 两端端墙：司机位车厢把前端改成「下裙板 + 窗楣 + 侧柱」，中间留出端窗看线路。
 	for sz in [-1.0, 1.0]:
+		if front_window and sz < 0.0:
+			continue
 		_add_box(self, Vector3(half_w * 2.0, h, 0.10), Vector3(0.0, y0 + h * 0.5, sz * (half_l - 0.05)), wall)
 	# 侧墙：窗下墙 + 窗楣 + 窗间立柱（窗洞留空，可直接看到车外）
 	var win_bottom := 2.14
@@ -88,12 +106,29 @@ func _build_coach(length: float) -> void:
 			_add_box(self, Vector3(0.075, win_top - win_bottom, pillar_w), Vector3(wx, (win_bottom + win_top) * 0.5, pz), wall)
 		# 窗台铜色饰条
 		_add_box(self, Vector3(0.05, 0.05, inner_len - 0.4), Vector3(sx * (half_w - 0.075), win_bottom + 0.02, 0.0), trim_m)
+	if front_window:
+		var end_z := -(half_l - 0.05)
+		var ws_bottom := 2.16
+		var ws_top := 3.02
+		var side_w := 0.28
+		_add_box(self, Vector3(half_w * 2.0, ws_bottom - y0, 0.10), Vector3(0.0, (y0 + ws_bottom) * 0.5, end_z), wall)
+		_add_box(self, Vector3(half_w * 2.0, y1 - ws_top, 0.10), Vector3(0.0, (ws_top + y1) * 0.5, end_z), wall)
+		for sx2 in [-1.0, 1.0]:
+			var px: float = float(sx2) * (half_w - side_w * 0.5)
+			_add_box(self, Vector3(side_w, ws_top - ws_bottom, 0.10), Vector3(px, (ws_bottom + ws_top) * 0.5, end_z), wall)
+		# 司机台 + 座椅：只用客车自己的结构件，不再另做驾驶室模型。
+		_add_box(self, Vector3(half_w * 1.7, 0.10, 0.46), Vector3(0.0, y0 + 0.78, end_z + 0.62), trim_m)
+		_add_box(self, Vector3(0.52, 0.34, 0.52), Vector3(-0.62, y0 + 0.19, end_z + 1.32), trim_m)
+		_add_box(self, Vector3(0.54, 0.70, 0.14), Vector3(-0.62, y0 + 0.62, end_z + 1.58), seat_m)
+		_add_light(self, Vector3(0.0, y1 - 0.24, end_z + 1.6), 0.9, 4.5, Color(1.0, 0.93, 0.80))
 	# 座椅：两侧各一排，每排双人座
 	var seat_pitch := 1.85
 	var rows := int(floor((inner_len - 4.2) / seat_pitch)) + 1
 	var z_start := -float(rows - 1) * seat_pitch * 0.5
 	for r in rows:
 		var z := z_start + float(r) * seat_pitch
+		if front_window and z < -half_l + 2.8:
+			continue
 		for sx in [-1.0, 1.0]:
 			var cx: float = float(sx) * 0.92
 			_add_box(self, Vector3(0.84, 0.34, 0.48), Vector3(cx, y0 + 0.19, z), trim_m)

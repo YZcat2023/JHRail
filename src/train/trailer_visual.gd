@@ -294,6 +294,33 @@ func get_vehicle_node(vehicle_index: int) -> Node3D:
 			return it["node"] as Node3D
 	return null
 
+## 22B 车厢驾驶位：隐藏这节车自己的车体网格，换成「整段内饰 + 前端带窗司机位」。
+## YZ22 的节点本身就是 GLB 根（带 link_end），所以只隐藏它的车体子节点，内饰作为兄弟留在同一节点下。
+func set_cab_view_active(vehicle_index: int) -> void:
+	for it in _items:
+		var node := it["node"] as Node3D
+		if node == null:
+			continue
+		var active := int(it.get("index", -1)) == vehicle_index
+		var cab: VehicleInterior = it.get("cab_interior", null)
+		if active and cab == null:
+			var idx := int(it["index"])
+			if idx < 0 or idx >= consist.vehicles.size():
+				continue
+			cab = VehicleInterior.build_coach_cab(consist.vehicles[idx])
+			node.add_child(cab)
+			it["cab_interior"] = cab
+		for child in node.get_children():
+			if child == cab:
+				continue
+			if child is Node3D:
+				(child as Node3D).visible = not active
+		if cab != null:
+			cab.visible = active
+		var plain: VehicleInterior = it.get("interior", null)
+		if plain != null and active:
+			plain.visible = false
+
 ## vehicle_index >= 0 时隐藏该车外侧网格并显示其极简内饰；-1 恢复全部外侧网格。
 func set_interior_active(vehicle_index: int) -> void:
 	for it in _items:

@@ -1743,6 +1743,27 @@ func vehicle_eye_local(idx: int) -> Vector3:
 	return VehicleInterior.eye_local_for(sim.consist.vehicles[idx])
 
 ## idx >= 0 时显示该车内饰并隐藏其外侧车体；idx < 0 恢复所有外侧车体并隐藏内饰。
+## 22B 车厢驾驶位：隐藏本务车体，把目标客车换成带端窗的司机位内饰。
+func set_coach_cab_vehicle(idx: int) -> void:
+	if idx < 0:
+		if trailer_visual != null and trailer_visual.has_method("set_cab_view_active"):
+			trailer_visual.set_cab_view_active(-1)
+		set_interior_vehicle(-1)
+		return
+	if model_root != null:
+		model_root.visible = false
+	if _exterior_window_root != null and is_instance_valid(_exterior_window_root):
+		_exterior_window_root.visible = false
+	if _loco_interior != null:
+		_loco_interior.visible = false
+	if trailer_visual != null:
+		if trailer_visual.has_method("set_cab_view_active"):
+			trailer_visual.set_cab_view_active(idx)
+
+func vehicle_cab_eye_local(idx: int) -> Vector3:
+	var spec := _vehicle_by_index(idx)
+	return VehicleInterior.cab_eye_local_for(spec)
+
 func set_interior_vehicle(idx: int) -> void:
 	if model_root != null:
 		model_root.visible = idx != 0

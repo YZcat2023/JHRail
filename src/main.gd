@@ -182,6 +182,12 @@ var _cam_press_on_blank := false
 var _blank_release_pending := false
 var _blank_click_count := 0
 var _blank_click_last_ms := 0
+## 22B 车厢驾驶位：对着同一节 22B 车体连点 3 下进入 / 退出。
+var _coach_tap_count := 0
+var _coach_tap_last_ms := 0
+var _coach_tap_index := -1
+const COACH_TAPS := 3
+const COACH_TAP_INTERVAL_MS := 1000
 
 func _ready() -> void:
 	_parse_args()
@@ -1603,6 +1609,56 @@ func _register_blank_click() -> void:
 		_blank_click_count = 0
 		_enter_free_view()
 
+## 敲 3 下：只认同一节 22B 车体，1 秒内连点。
+func _register_coach_tap(idx: int) -> bool:
+	if cam_rig == null or not cam_rig.coach_cab_available(idx):
+		return false
+	var now := Time.get_ticks_msec()
+	if _coach_tap_count <= 0 or _coach_tap_index != idx or now - _coach_tap_last_ms > COACH_TAP_INTERVAL_MS:
+		_coach_tap_count = 1
+	else:
+		_coach_tap_count += 1
+	_coach_tap_index = idx
+	_coach_tap_last_ms = now
+	if _coach_tap_count < COACH_TAPS:
+		return true
+	_coach_tap_count = 0
+	_coach_tap_index = -1
+	_toggle_coach_cab(idx)
+	return true
+
+func _toggle_coach_cab(idx: int) -> void:
+	if cam_rig == null:
+		return
+	var prev := cam_rig.mode
+	if cam_rig.mode == CameraRig.Mode.COACH_CAB:
+		cam_rig.exit_coach_cab()
+		_after_camera_mode_change(prev)
+		return
+	if cam_rig.enter_coach_cab(idx):
+		_after_camera_mode_change(prev)
+	elif hud != null:
+		hud.show_toast("只有 22 型客车能进车厢驾驶位", "info")
+
+func _exit_coach_cab_to_orbit() -> void:
+	if cam_rig == null or cam_rig.mode != CameraRig.Mode.COACH_CAB:
+		return
+	var prev := cam_rig.mode
+	cam_rig.exit_coach_cab()
+	_after_camera_mode_change(prev)
+
+func _coach_tap_at(screen_pos: Vector2) -> void:
+	if cam_rig == null:
+		return
+	var hit := cam_rig.pick_vehicle(screen_pos)
+	if hit < 0 and cam_rig.mode == CameraRig.Mode.COACH_CAB:
+		hit = cam_rig.coach_target
+	if hit >= 0:
+		_register_coach_tap(hit)
+	else:
+		_coach_tap_count = 0
+		_coach_tap_index = -1
+
 ## 视角切换后统一收口：重置输入/光标状态、同步 HUD 与偏好、打印日志。
 func _after_camera_mode_change(prev_mode: int) -> void:
 	_last_cam_mode = cam_rig.mode
@@ -1611,6 +1667,8 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 	_cam_press_on_blank = false
 	_blank_release_pending = false
 	_blank_click_count = 0
+	_coach_tap_count = 0
+	_coach_tap_index = -1
 	_last_hover_target = -2
 	cam_rig.hover_target = -1
 	_clear_coupler_hover()
@@ -1618,7 +1676,11 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 	if hud != null:
 		hud.set_camera_mode(cam_rig.mode)
 		hud.set_camera_focus(cam_rig.get_focus_info())
-		if cam_rig.mode == CameraRig.Mode.INTERIOR and prev_mode != CameraRig.Mode.INTERIOR:
+		if cam_rig.mode == CameraRig.Mode.COACH_CAB and prev_mode != CameraRig.Mode.COACH_CAB:
+			hud.show_toast("已进入 %s 车厢驾驶位 · 拖动环顾，再敲 3 下或 Esc 返回" % String(cam_rig.get_focus_info()["target_name"]), "success")
+		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.COACH_CAB:
+			hud.show_toast("已离开车厢驾驶位：%s" % String(cam_rig.get_focus_info()["target_name"]), "info")
+		elif cam_rig.mode == CameraRig.Mode.INTERIOR and prev_mode != CameraRig.Mode.INTERIOR:
 			hud.show_toast("已进入 %s 车内 · 拖动环顾，右键 / Esc 返回环绕" % String(cam_rig.get_focus_info()["target_name"]), "success")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.FREE:
 			hud.show_toast("已重新跟随：%s" % String(cam_rig.get_focus_info()["target_name"]), "success")
@@ -1627,7 +1689,7 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 	if capture_mode:
 		return
 	if cam_rig.mode != prev_mode:
-		print("[ui] 视角 → ", CameraRig.MODE_NAMES[cam_rig.mode])
+		print("[ui] 视角 → ", CameraRig.mode_title(cam_rig.mode))
 
 func _on_horn_requested() -> void:
 	if train_node != null:
@@ -1740,7 +1802,7 @@ func _hud_data() -> Dictionary:
 		"seed": current_scenery_seed, "total_instances": int(st["total_instances"]), "active_instances": int(st["active_instances"]),
 		"active_chunks": int(st["active_chunks"]), "chunks": int(st["chunks"]),
 		"plugins_on": plugins.enabled_count(), "plugins_valid": plugins.valid_count(), "plugins_total": plugins.plugins.size(),
-		"fps": _fps_measured, "camera": CameraRig.MODE_NAMES[cam_rig.mode], "track_len": track.length, "s": train_sim.s,
+		"fps": _fps_measured, "camera": CameraRig.mode_title(cam_rig.mode), "track_len": track.length, "s": train_sim.s,
 		"diagram_trains": _diagram_trains(),
 		"diagram_consist": train_sim.consist,
 		"model_mode": String(train_node.model_info.get("mode", "-")),
@@ -2305,6 +2367,8 @@ func _camera_escape() -> bool:
 			_exit_interior_to_orbit()
 		CameraRig.Mode.FREE:
 			_exit_free_to_orbit()
+		CameraRig.Mode.COACH_CAB:
+			_exit_coach_cab_to_orbit()
 		CameraRig.Mode.ORBIT:
 			_on_camera_mode_requested(CameraRig.Mode.CHASE)
 		_:
@@ -2501,6 +2565,7 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				if _try_uncouple(gap):
 					_update_coupler_hover(mb.position)
 				return
+			_coach_tap_at(mb.position)
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -2554,6 +2619,21 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				_cam_drag_moved = false
 				if was_blank_click:
 					cam_rig.free_click_move(mb.position)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_rig.orbit_zoom(1.0)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_rig.orbit_zoom(-1.0)
+		_clear_coupler_hover()
+	elif cam_rig.mode == CameraRig.Mode.COACH_CAB:
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_blank_release_pending = false
+				_cam_pointer_down = true
+				_cam_press_pos = mb.position
+				_cam_drag_moved = false
+			else:
+				_cam_pointer_down = false
+				_cam_drag_moved = false
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -2613,6 +2693,14 @@ func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
 				_last_hover_target = hit
 				cam_rig.hover_target = hit
 		_update_coupler_hover(mm.position)
+	elif cam_rig.mode == CameraRig.Mode.COACH_CAB:
+		if _cam_pointer_down:
+			if mm.position.distance_to(_cam_press_pos) > 2.0:
+				_cam_drag_moved = true
+				_coach_tap_count = 0
+			if _cam_drag_moved:
+				cam_rig.coach_look(mm.relative)
+		_clear_coupler_hover()
 	elif cam_rig.mode == CameraRig.Mode.INTERIOR:
 		if _cam_pointer_down:
 			if mm.position.distance_to(_cam_press_pos) > 2.0:

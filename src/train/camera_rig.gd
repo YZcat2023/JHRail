@@ -7,8 +7,13 @@ extends Node3D
 ## - 环绕只在手动取景、换车或切机位时防穿地；松手后保持相对车体的取景，允许切入地形。
 ##   隧道洞身里的地表其实是洞顶，下方是空腔，这种位置不做抬升（由主场景注入 ground_open 判定）。
 
-enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE }
+enum Mode { CHASE, CAB, LINESIDE, ORBIT, INTERIOR, FREE, COACH_CAB }
 const MODE_NAMES := ["追尾视角", "司机室视角", "线路旁视角", "环绕视角", "车内视角", "自由视角"]
+## 22B 驾驶位不在循环目录里（敲车进入），但日志与统计也要有名字。
+const COACH_CAB_NAME := "22B 驾驶位"
+
+static func mode_title(m: int) -> String:
+	return MODE_NAMES[m] if m >= 0 and m < MODE_NAMES.size() else COACH_CAB_NAME
 const MOTOR_HALF_LEN := TrainNode.TARGET_LOCO_LENGTH * 0.5
 const CAB_EYE_HEIGHT := 3.45
 const BASE_FOV := 62.0
@@ -39,6 +44,13 @@ const GROUND_CLEARANCE := 0.35     # 只管不穿地：贴到地面上（像趴�
 ## 非环绕机位的地形跟随速度（米/秒），平滑过渡期间允许短暂低于地表。
 const GROUND_FOLLOW_MPS := 10.0
 const FREE_MIN_AGL := 0.35         # 自由视角同样不设最低高度，只保证机位不落到地表以下
+## 22B 车厢驾驶位：直接用车体自己的结构当司机室——机位在端墙内侧，眼高按客车地板算。
+const COACH_EYE_HEIGHT := 1.62
+const COACH_FRONT_INSET := 1.05
+const COACH_FOV_MIN := 32.0
+const COACH_FOV_MAX := 72.0
+const COACH_LOOK_YAW_LIMIT := 2.2
+const COACH_LOOK_PITCH_LIMIT := 1.0
 
 var mode: int = Mode.ORBIT
 var cam: Camera3D
@@ -98,6 +110,11 @@ var interior_target := 0
 var interior_yaw := 0.0
 var interior_pitch := -0.03
 var interior_fov := BASE_FOV
+# 22B 车厢驾驶位状态
+var coach_target := 1
+var coach_yaw := 0.0
+var coach_pitch := -0.02
+var coach_fov := BASE_FOV
 # 长按进入车内
 var hold_active := false
 var hold_progress := 0.0
@@ -496,6 +513,9 @@ func orbit_zoom(steps: float) -> void:
 		interior_fov = clampf(interior_fov * pow(0.90, steps), INTERIOR_FOV_MIN, INTERIOR_FOV_MAX)
 	elif mode == Mode.FREE:
 		free_zoom(steps)
+	elif mode == Mode.COACH_CAB:
+		_user_touch = 0.35
+		coach_fov = clampf(coach_fov * pow(0.90, steps), COACH_FOV_MIN, COACH_FOV_MAX)
 
 ## 安卓使用车辆完整姿态；桌面保留水平朝向基。
 ## 环绕角以该基为准，相机才会随车保持用户拖出来的相对视角，而不是被弯道带着自转。
@@ -586,9 +606,83 @@ func exit_interior() -> void:
 		cam.fov = BASE_FOV
 	_snap()
 
+# ---------------- 22B 车厢驾驶位 ----------------
+
+## 编组里第一节 22B 客车（本务机车是 0 号，所以从 1 开始找）。
+func _first_coach_index() -> int:
+	for i in range(1, _vehicle_count()):
+		if train_node != null and train_node.vehicle_id(i) == "yz22":
+			return i
+	return -1
+
+func coach_cab_available(idx: int) -> bool:
+	return train_node != null and idx >= 0 and idx < _vehicle_count() and train_node.vehicle_id(idx) == "yz22"
+
+func _reset_coach_view() -> void:
+	coach_yaw = 0.0
+	coach_pitch = -0.02
+	coach_fov = BASE_FOV
+
+## 敲 3 下进入：目标必须是 22B，机位用它自己的车体结构，不另做司机室内饰。
+func enter_coach_cab(idx: int) -> bool:
+	if not coach_cab_available(idx):
+		return false
+	coach_target = idx
+	orbit_target = idx
+	interior_target = idx
+	cancel_hold()
+	mode = Mode.COACH_CAB
+	_reset_coach_view()
+	_apply_interior_visibility()
+	if cam != null:
+		cam.fov = coach_fov
+	_snap()
+	return true
+
+func exit_coach_cab() -> void:
+	if mode != Mode.COACH_CAB:
+		return
+	mode = Mode.ORBIT
+	orbit_target = coach_target
+	_default_orbit_view(orbit_target)
+	_apply_interior_visibility()
+	if cam != null:
+		cam.fov = BASE_FOV
+	_snap()
+
+func coach_look(delta: Vector2) -> void:
+	if mode != Mode.COACH_CAB:
+		return
+	coach_yaw = clampf(coach_yaw - delta.x * 0.0032, -COACH_LOOK_YAW_LIMIT, COACH_LOOK_YAW_LIMIT)
+	coach_pitch = clampf(coach_pitch - delta.y * 0.0024, -COACH_LOOK_PITCH_LIMIT, COACH_LOOK_PITCH_LIMIT)
+	_user_touch = 0.35
+
+## 机位：车体本地坐标里 -z 是车头方向，端墙在 ±length/2，取靠前的一端内侧。
+## 眼高按客车地板到窗下的实际位置给 1.62 m，朝行驶方向看出去。
+func _apply_coach_cab_pose() -> void:
+	var idx := clampi(coach_target, 0, maxi(_vehicle_count() - 1, 0))
+	var tf := _vehicle_transform(idx)
+	var half := _vehicle_length(idx) * 0.5
+	var inset := minf(COACH_FRONT_INSET, maxf(half * 0.25, 0.6))
+	var eye_local := Vector3(0.0, COACH_EYE_HEIGHT, -(half - inset))
+	if train_node != null and train_node.has_method("vehicle_cab_eye_local"):
+		eye_local = train_node.vehicle_cab_eye_local(idx)
+	var eye := tf * eye_local
+	var cp := cos(coach_pitch)
+	var dir_local := Vector3(-sin(coach_yaw) * cp, sin(coach_pitch), -cos(coach_yaw) * cp)
+	var dir := (tf.basis * dir_local).normalized()
+	cam.fov = coach_fov
+	_apply_look(eye, eye + dir)
+
 func _apply_interior_visibility() -> void:
 	if train_node == null:
 		return
+	if mode == Mode.COACH_CAB:
+		if train_node.has_method("set_coach_cab_vehicle"):
+			train_node.set_coach_cab_vehicle(coach_target)
+		return
+	if train_node.has_method("set_coach_cab_vehicle"):
+		train_node.set_coach_cab_vehicle(-1)
 	train_node.set_interior_vehicle(interior_target if mode == Mode.INTERIOR else -1)
 
 ## 解挂后主编组变短：收拢目标索引；若当前车内/环绕目标已被解挂则退回仍在运行的车辆。
@@ -612,6 +706,20 @@ func handle_consist_changed() -> void:
 	var orbit_lost := orbit_target > max_i
 	interior_target = clampi(interior_target, 0, max_i)
 	orbit_target = clampi(orbit_target, 0, max_i)
+	if mode == Mode.COACH_CAB and not coach_cab_available(coach_target):
+		var fell_back := _first_coach_index()
+		if fell_back >= 0:
+			coach_target = fell_back
+			orbit_target = fell_back
+			_reset_coach_view()
+		else:
+			mode = Mode.ORBIT
+			orbit_target = max_i
+			_default_orbit_view(orbit_target)
+			if cam != null:
+				cam.fov = BASE_FOV
+			_snap()
+			return
 	if mode == Mode.INTERIOR and interior_lost:
 		mode = Mode.ORBIT
 		orbit_target = max_i
@@ -815,6 +923,9 @@ func _snap() -> void:
 	if mode == Mode.INTERIOR:
 		_apply_interior_pose()
 		return
+	if mode == Mode.COACH_CAB:
+		_apply_coach_cab_pose()
+		return
 	cam.fov = BASE_FOV
 	var tf := _train_frame()
 	if mode == Mode.CHASE:
@@ -884,6 +995,9 @@ func update(dt: float) -> void:
 	if mode == Mode.INTERIOR:
 		_apply_interior_pose()
 		return
+	if mode == Mode.COACH_CAB:
+		_apply_coach_cab_pose()
+		return
 	var tf := _train_frame()
 	if mode == Mode.CHASE:
 		var pl := _chase_pos_look(tf)
@@ -917,7 +1031,7 @@ func update(dt: float) -> void:
 
 func get_focus_info() -> Dictionary:
 	var n := _vehicle_count()
-	var idx := interior_target if mode == Mode.INTERIOR else orbit_target
+	var idx := coach_target if mode == Mode.COACH_CAB else interior_target if mode == Mode.INTERIOR else orbit_target
 	idx = clampi(idx, 0, maxi(n - 1, 0))
 	var vname := train_node.vehicle_display_name(idx) if train_node != null and n > 0 else ""
 	var hint := ""
@@ -928,6 +1042,8 @@ func get_focus_info() -> Dictionary:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:
 		hint = "车内视角 · %s · 左键拖动环顾 · 滚轮缩放 · Esc 返回环绕" % vname
+	elif mode == Mode.COACH_CAB:
+		hint = "22B 车厢驾驶位 · %s · 左键拖动环顾 · 滚轮缩放 · Esc / 再敲 3 下退出" % vname
 	return {
 		"mode": mode,
 		"target_index": idx,
