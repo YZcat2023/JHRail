@@ -1831,7 +1831,8 @@ func _process(delta: float) -> void:
 	if field != _water_field_ref or current_route_doc != _water_doc_ref:
 		refresh_route_water()
 		sync_rail_links(current_route_doc)
-		sync_props(current_route_doc)
+		sync_props(current_route_doc,true)
+		sync_static_vehicles(current_route_doc)
 		refresh_ground_paint()
 	for surface in _water_surfaces.values():
 		var mat: ShaderMaterial = surface.material_override
@@ -3107,7 +3108,7 @@ func _route_camera_active() -> bool:
 	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
 
 func _sync_vegetation_paint_mode() -> void:
-	var water := _route_camera_active() and (route_editor.active_tab in ["water","ground","scenery"] or (route_editor.active_tab=="railway" and route_editor.rail_tool in ["speed","fence","catenary"]))
+	var water := _route_camera_active() and (route_editor.active_tab in ["water","ground","scenery","vehicles"] or (route_editor.active_tab=="railway" and route_editor.rail_tool in ["speed","fence","catenary"]))
 	var want: bool = water or (_route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter")
 	if vegetation_brush != null:
 		vegetation_brush.box_editor = route_editor
@@ -3712,10 +3713,15 @@ func _reserved_line(x: float, z: float, margin: float) -> bool:
 ## 做法：解除 30 帧上限；每个项目都按「参考 35 帧 → 关闭 35 帧」成对交替测 2 轮，取中位数里更快的一轮，
 ## 抵掉手机发热造成的整体漂移。delta 为正表示关掉它省下的帧时间占比。
 func _gpu_probe_requested() -> bool:
-	return args.has("gpu-probe") or FileAccess.file_exists("res://gpu_probe.json")
+	return args.has("gpu-probe") or FileAccess.file_exists("res://gpu_probe.json") \
+			or FileAccess.file_exists("res://terrain_probe.json")
 
 func _run_gpu_probe() -> void:
 	Engine.max_fps = 0
+	# 插帧会让帧间隔翻倍，分项耗时先关掉再测（探针结束即退出，不改用户偏好）。
+	if OS.has_method("jh_zerofg"):
+		OS.call("jh_zerofg", 0)
+	print("[gpuprobe] device=%s android=%s render=%s scale=%.2f zerofg=%s" % [OS.get_model_name(), OS.get_version(), RenderingServer.get_current_rendering_method(), get_viewport().scaling_3d_scale, str(OS.call("jh_zerofg", -1)) if OS.has_method("jh_zerofg") else "n/a"])
 	if home != null:
 		home.visible = false
 	if hud != null:
@@ -3724,6 +3730,9 @@ func _run_gpu_probe() -> void:
 		splash.visible = false
 	if weather != null and weather.env != null:
 		_probe_sky = weather.env.sky
+	if FileAccess.file_exists("res://terrain_probe.json"):
+		await _run_terrain_probe()
+		return
 	var base_scale: float = get_viewport().scaling_3d_scale
 	var vs: Vector2 = get_viewport().get_visible_rect().size
 	print("[gpuprobe] start viewport=%dx%d scale=%.2f" % [int(vs.x), int(vs.y), base_scale])
@@ -3760,6 +3769,11 @@ func _run_gpu_probe() -> void:
 		var delta := (ref_ms - off_ms) / maxf(ref_ms, 0.001) * 100.0
 		print("[gpuprobe] %-18s ref=%.1fms off=%.1fms delta=%+.1f%%  (refs %.1f/%.1f offs %.1f/%.1f)" % [
 			String(item[0]), ref_ms, off_ms, delta, float(refs[0]), float(refs[1]), float(offs[0]), float(offs[1])])
+	print("[gpuprobe] ---- fine ----")
+	var fine := _probe_fine_targets()
+	print("[gpuprobe] fine_targets=%d" % fine.size())
+	for item in fine:
+		await _probe_measure_nodes(String(item["label"]), item["nodes"])
 	await _probe_frames(10)
 	print("[gpuprobe] done")
 	await get_tree().create_timer(1.0).timeout
@@ -3824,6 +3838,206 @@ func _probe_median(n: int) -> float:
 		last = now
 	times.sort()
 	return float(times[times.size() / 2])
+
+## ---------------- 地形专项探针 ----------------
+## 触发：APK 里烘焙了 res://terrain_probe.json。移动端地形由 GroundCells 瓦片绘制，
+## 材质与 Terrain.material 共用；本探针逐个关掉材质特性与绘制方式，看各占多少帧时间。
+func _run_terrain_probe() -> void:
+	await _probe_frames(30)
+	print("[gpuprobe] terrain begin tiles=%d detail=%s snow_pass=%s" % [_probe_terrain_tiles().size(), str(terrain.material.detail_enabled), str(terrain.material.next_pass != null)])
+	var cases := [
+		["shadow", "地形·不投阴影"],
+		["detail", "地形·去三平面detail"],
+		["normal", "地形·去法线贴图"],
+		["ao", "地形·去AO"],
+		["rough", "地形·去粗糙度贴图"],
+		["snow", "地形·去积雪next_pass"],
+		["albedo", "地形·只留albedo"],
+		["half", "地形·只画一半瓦片"],
+		["occluder", "地形·去遮挡体"],
+		["none", "地形·完全不画"],
+	]
+	for item in cases:
+		var refs: Array = []
+		var offs: Array = []
+		for rep in 2:
+			_probe_terrain_variant("")
+			await _probe_frames(8)
+			refs.append(await _probe_median(25))
+			_probe_terrain_variant(String(item[0]))
+			await _probe_frames(5)
+			offs.append(await _probe_median(25))
+		_probe_terrain_variant("")
+		_probe_report(String(item[1]), refs, offs)
+	await _probe_frames(10)
+	print("[gpuprobe] terrain done")
+	await get_tree().create_timer(1.0).timeout
+	get_tree().quit()
+
+func _probe_terrain_tiles() -> Array:
+	var out: Array = []
+	if terrain == null or terrain.mesh_instance == null:
+		return out
+	var group := terrain.mesh_instance.get_node_or_null("GroundCells")
+	if group == null:
+		out.append(terrain.mesh_instance)
+		return out
+	for n in group.get_children():
+		if n is MeshInstance3D:
+			out.append(n)
+	return out
+
+func _probe_terrain_variant(key: String) -> void:
+	if terrain == null or terrain.material == null:
+		return
+	var mat := terrain.material
+	var tiles := _probe_terrain_tiles()
+	if not has_meta("probe_terrain_saved"):
+		set_meta("probe_terrain_saved", true)
+		set_meta("probe_tex_albedo", mat.albedo_texture)
+		set_meta("probe_tex_rough", mat.roughness_texture)
+		set_meta("probe_pass_snow", mat.next_pass)
+		set_meta("probe_flag_normal", mat.normal_enabled)
+		set_meta("probe_flag_detail", mat.detail_enabled)
+		set_meta("probe_flag_ao", mat.ao_enabled)
+		if not tiles.is_empty():
+			set_meta("probe_tile_shadow", (tiles[0] as GeometryInstance3D).cast_shadow)
+	# 先全部还原，再按 key 打一个补丁。
+	mat.albedo_texture = get_meta("probe_tex_albedo")
+	mat.roughness_texture = get_meta("probe_tex_rough")
+	mat.next_pass = get_meta("probe_pass_snow")
+	mat.normal_enabled = bool(get_meta("probe_flag_normal"))
+	mat.detail_enabled = bool(get_meta("probe_flag_detail"))
+	mat.ao_enabled = bool(get_meta("probe_flag_ao"))
+	for i in tiles.size():
+		var tile := tiles[i] as MeshInstance3D
+		tile.material_override = null
+		tile.visible = true
+		if has_meta("probe_tile_shadow"):
+			tile.cast_shadow = int(get_meta("probe_tile_shadow"))
+	var proxy := terrain.get_meta("mobile_proxy", null) as OccluderInstance3D
+	if proxy != null:
+		proxy.occluder = proxy.get_meta("probe_saved_occ", proxy.occluder)
+		if not proxy.has_meta("probe_saved_occ"):
+			proxy.set_meta("probe_saved_occ", proxy.occluder)
+	match key:
+		"shadow":
+			for tile in tiles:
+				(tile as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		"detail":
+			mat.detail_enabled = false
+		"normal":
+			mat.normal_enabled = false
+		"ao":
+			mat.ao_enabled = false
+		"rough":
+			mat.roughness_texture = null
+		"snow":
+			mat.next_pass = null
+		"albedo":
+			var flat := StandardMaterial3D.new()
+			flat.albedo_color = Color(1, 1, 1)
+			flat.vertex_color_use_as_albedo = true
+			flat.roughness = 1.0
+			for tile in tiles:
+				(tile as MeshInstance3D).material_override = flat
+		"half":
+			for i in tiles.size():
+				if i % 2 == 1:
+					(tiles[i] as MeshInstance3D).visible = false
+		"occluder":
+			if proxy != null:
+				proxy.occluder = null
+		"none":
+			for tile in tiles:
+				(tile as MeshInstance3D).visible = false
+
+func _probe_report(label: String, refs: Array, offs: Array) -> void:
+	var ref_ms: float = minf(float(refs[0]), float(refs[1]))
+	var off_ms: float = minf(float(offs[0]), float(offs[1]))
+	var delta := (ref_ms - off_ms) / maxf(ref_ms, 0.001) * 100.0
+	print("[gpuprobe] %-26s ref=%.1fms off=%.1fms delta=%+.1f%%  (refs %.1f/%.1f offs %.1f/%.1f)" % [
+		label, ref_ms, off_ms, delta, float(refs[0]), float(refs[1]), float(offs[0]), float(offs[1])])
+
+func _probe_measure_nodes(label: String, nodes: Array) -> void:
+	var refs: Array = []
+	var offs: Array = []
+	for rep in 2:
+		_probe_show(nodes, true)
+		await _probe_frames(10)
+		refs.append(await _probe_median(35))
+		_probe_show(nodes, false)
+		await _probe_frames(6)
+		offs.append(await _probe_median(35))
+	_probe_show(nodes, true)
+	_probe_report(label, refs, offs)
+
+func _probe_show(nodes: Array, shown: bool) -> void:
+	for n in nodes:
+		if is_instance_valid(n) and n is Node3D:
+			(n as Node3D).visible = shown
+
+func _probe_push(groups: Dictionary, key: String, n: Node) -> void:
+	if not groups.has(key):
+		groups[key] = []
+	groups[key].append(n)
+
+func _probe_type_id(node_name: String) -> String:
+	var tid := node_name.substr(3)
+	if tid.ends_with("_LOD1"):
+		tid = tid.substr(0, tid.length() - 5)
+	return tid
+
+## 农田一个作物会按 LOD 拆成 Crop_<key>_L0/L1，按 <key> 合并成一项测。
+func _probe_crop_key(node_name: String) -> String:
+	var i := node_name.rfind("_L")
+	if i > 0 and node_name.length() - i <= 3 and node_name.substr(i + 2).is_valid_int():
+		return node_name.substr(0, i)
+	return node_name
+
+## 细项清单：景物按目录 category 分组，其余子系统按各自子节点逐个列出。
+func _probe_fine_targets() -> Array:
+	var out: Array = []
+	if scenery != null:
+		var by_cat := {}
+		for chunk in scenery.get_children():
+			for n in chunk.get_children():
+				if not (n is Node3D):
+					continue
+				var nm := String(n.name)
+				if nm == "LeafLitter":
+					_probe_push(by_cat, "leaf_litter", n)
+					continue
+				if not nm.begins_with("MM_"):
+					continue
+				var tid := _probe_type_id(nm)
+				var cat := "other"
+				var entry = scenery.catalog.get(tid, null)
+				if entry is Dictionary:
+					cat = String((entry as Dictionary).get("category", "other"))
+				_probe_push(by_cat, cat, n)
+		for cat in by_cat.keys():
+			out.append({"label": "景物·" + String(cat), "nodes": by_cat[cat]})
+	for pair in [["草地", grass], ["农田", farmland], ["城市", city_system], ["道路", road_system], ["乡村电网", rural_utilities], ["隧道", tunnels], ["信号", signal_system], ["列车", train_node], ["飞鸟", birds], ["行人", pedestrians]]:
+		var host = pair[1]
+		if host == null:
+			continue
+		var groups := {}
+		for n in host.get_children():
+			if not (n is Node3D):
+				continue
+			var key := String(n.name)
+			if String(pair[0]) == "农田":
+				key = _probe_crop_key(key)
+			_probe_push(groups, key, n)
+		for key in groups.keys():
+			out.append({"label": String(pair[0]) + "·" + String(key), "nodes": groups[key]})
+	if weather != null:
+		for pair in [["天气·雨雪粒子", weather.rain_particles], ["天气·雪粒子", weather.snow_particles], ["天气·雨点涟漪", weather.impacts], ["天气·地面雾", weather.mist], ["天气·雾软化", weather.fog_soft_quad], ["天气·云层", weather.clouds_driver], ["天气·挡风雨", weather.get_node_or_null("WindshieldRainLayer")]]:
+			var node = pair[1]
+			if node != null and node is Node3D:
+				out.append({"label": String(pair[0]), "nodes": [node]})
+	return out
 
 
 
@@ -4232,15 +4446,57 @@ func _sync_flood() -> void:
 	_flood_dirty = false
 
 var _props_root: Node3D
-func sync_props(doc: JHRailRouteDoc) -> void:
-	if is_instance_valid(_props_root):
-		_props_root.hide()
-		_props_root.queue_free()
+var _static_cars: Dictionary = {}
+
+func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
+	var pending := _static_cars
+	_static_cars = {}
+	if doc != null and track != null:
+		for rec in doc.scenery.get("vehicles",[]):
+			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
+			if _static_cars.has(key): continue
+			var car: Node3D = pending.get(key)
+			if is_instance_valid(car):
+				pending.erase(key)
+			else:
+				var spec := VehicleRegistry.build(rec.id)
+				if spec == null or spec.used_fallback: continue
+				car = Node3D.new()
+				var stage := Node3D.new()
+				car.add_child(stage)
+				var bounds := JHRailRouteEditor.VehicleMeshes.build_meshes(spec,stage,true)
+				if not bounds.has_surface():
+					car.free()
+					continue
+				add_child(car)
+			car.transform = track.sample_transform(track.closest_s(Vector3(rec.x,TrackPath.BASE_Y,rec.z)))
+			if rec.reverse: car.rotate_object_local(Vector3.UP,PI)
+			_static_cars[key] = car
+	for car in pending.values():
+		car.hide()
+		car.queue_free()
+
+var _prop_groups := {}
+
+func sync_props(doc: JHRailRouteDoc, reset := false) -> void:
+	if reset or doc==null or scenery==null or field==null:
+		if is_instance_valid(_props_root):
+			_props_root.hide()
+			_props_root.queue_free()
 		_props_root = null
+		_prop_groups.clear()
 	if doc==null or scenery==null or field==null: return
-	_props_root = Node3D.new()
-	add_child(_props_root)
+	if not is_instance_valid(_props_root):
+		_props_root = Node3D.new()
+		add_child(_props_root)
+	var unused := _prop_groups
+	_prop_groups = {}
 	for rec in doc.scenery.get("placed",[]):
+		var pool: Array = unused.get(rec,[])
+		if not pool.is_empty():
+			var cached: Node3D = pool.pop_back()
+			_prop_groups.get_or_add(rec.duplicate(),[]).append(cached)
+			continue
 		var def: Dictionary = scenery.catalog.get(rec.id,{})
 		var mesh := def.get("_mesh") as Mesh
 		if mesh==null and def.get("builder") is Callable:
@@ -4283,6 +4539,9 @@ func sync_props(doc: JHRailRouteDoc) -> void:
 				rec.z = a.y
 				rec.bx = a.x
 				rec.bz = a.y
+		var group := Node3D.new()
+		_props_root.add_child(group)
+		_prop_groups.get_or_add(rec.duplicate(),[]).append(group)
 		for i in count:
 			var pos := a.lerp(b,(i+0.5)/count)
 			var model := MeshInstance3D.new()
@@ -4290,4 +4549,8 @@ func sync_props(doc: JHRailRouteDoc) -> void:
 			model.position = Vector3(pos.x,field.height_at(pos.x,pos.y)+rec.height,pos.y)
 			model.rotation.y = angle
 			model.scale.x = scale_x
-			_props_root.add_child(model)
+			group.add_child(model)
+	for pool in unused.values():
+		for group in pool:
+			group.hide()
+			group.queue_free()
