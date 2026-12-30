@@ -6,6 +6,7 @@ signal route_requested(route_id: String, seed_value: int)
 signal scenery_density_changed(density: float)
 signal camera_cycle_requested
 signal train_reset_requested
+signal yz22_requested
 signal horn_requested
 signal signal_manual_occupancy_toggled(block_index: int, occupied: bool)
 signal signal_lamp_fault_toggled(signal_index: int, lamp_index: int, failed: bool)
@@ -1460,6 +1461,10 @@ func _build_vehicle_page() -> ScrollContainer:
 	hero.add_child(strip)
 	views.rendered.connect(strip.on_rendered)
 	consist_summary_label = _line(hero, "", 19, false, SUBTLE)
+	var attach := _make_button("停车加挂 YZ22", "secondary", 44.0, 15)
+	attach.name = "AttachYZ22"
+	attach.pressed.connect(func():yz22_requested.emit())
+	hero.add_child(attach)
 	vehicle_rows = _section(body)
 	vehicle_extra_slot = VBoxContainer.new()
 	body.add_child(vehicle_extra_slot)

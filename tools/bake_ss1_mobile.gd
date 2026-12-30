@@ -186,11 +186,13 @@ func _bake_lod0(train: TrainNode) -> int:
 			var mat := mi.get_active_material(i) as StandardMaterial3D
 			if not paints.has(mat):
 				paints[mat] = mat.duplicate()
-			if not group.batches.has(mat):
+			# Preserve the R24 arm, knuckle and shoe surface indices for the rigid linkage.
+			var batch_key: Variant = i if nm.begins_with("pantograph_") else mat
+			if not group.batches.has(batch_key):
 				var batch := SurfaceBatch.new()
 				batch.paint = paints[mat]
-				group.batches[mat] = batch
-			group.batches[mat].append(mi, i, Transform3D.IDENTITY if keep else mi.transform, false)
+				group.batches[batch_key] = batch
+			group.batches[batch_key].append(mi, i, Transform3D.IDENTITY if keep else mi.transform, false)
 	var tris := 0
 	var surfaces := 0
 	for group_list: Dictionary in groups.values():

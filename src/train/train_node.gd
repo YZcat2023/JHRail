@@ -972,14 +972,10 @@ func _setup_plugin_parts() -> void:
 	if model_info.get("model_path") == LOCO_SCENE_PATH:
 		for part: MeshInstance3D in loco_model.find_children("pantograph_*","MeshInstance3D",true,false):
 			var tr := _node_transform_in_train(part)
-			var bb := part.get_aabb()
-			var base_y := tr.origin.y + tr.basis.y.y * bb.position.y
-			# R24 stores each folded collector as one mesh, not an articulated rig.
-			# Anchor its feet and align the collector's upper surface with the wire.
-			var raised := part.transform
-			raised.basis.y *= (SS1_WIRE_Y - base_y) / (tr.basis.y.y * bb.size.y)
-			raised.origin += (part.transform.basis.y - raised.basis.y) * bb.position.y
-			_collectors.append({"mesh":part,"rest":part.transform,"raised":raised,"end":signi(roundi(tr.origin.z))})
+			var top := (SS1_WIRE_Y-tr.origin.y)/tr.basis.y.y
+			var mirror := 1.0 if part.name == "pantograph_A" else -1.0
+			var raised := preload("res://src/train/ss1_collector.gd").raised(part.mesh,mirror,top)
+			_collectors.append({"mesh":part,"rest":part.mesh,"raised":raised,"end":signi(roundi(tr.origin.z))})
 		_sync_collectors()
 	if spec != null:
 		for cfg in spec.animations:
@@ -994,7 +990,7 @@ func _sync_collectors() -> void:
 		return
 	_raised_end = rear
 	for item in _collectors:
-		item.mesh.transform = item.raised if rear == item.end else item.rest
+		item.mesh.mesh = item.raised if rear == item.end else item.rest
 
 func _register_animation(cfg: Dictionary) -> void:
 	var typ := String(cfg.get("type", "simple")).to_lower()
@@ -1514,7 +1510,7 @@ func _advance_detached_cut(cut: Dictionary, dt: float) -> void:
 		cut["head_s"] = float(cut.get("head_s", 0.0)) + dir * next_speed * dt
 
 func _wrapped_delta(from_s: float, to_s: float) -> float:
-	if track == null or track.length <= 0.0:
+	if track == null or track.length <= 0.0 or not track.curve.closed:
 		return to_s - from_s
 	return wrapf(to_s - from_s, -track.length * 0.5, track.length * 0.5)
 
@@ -1549,6 +1545,10 @@ func _try_auto_couple_main(events: Array) -> void:
 			_couple_cut_into_main(i, events)
 		else:
 			i += 1
+
+func join_parked(cars:Consist,events:Array)->void:
+	detached_cuts.append({"consist":cars,"velocity":0.0,"cut_gap":sim.consist.vehicles.size()-1})
+	_couple_cut_into_main(detached_cuts.size()-1,events)
 
 func _couple_cut_into_main(cut_index: int, events: Array) -> void:
 	var cut: Dictionary = detached_cuts[cut_index]

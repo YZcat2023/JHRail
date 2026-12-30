@@ -13,41 +13,9 @@ materials=[
  ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67),
  ('Bottle green cloth','16352b',0,.94),('Turned hem','102a21',0,.9),
  ('Worn bridge steel','69594c',.4,.69),('Opal light','ffe9c4',0,.31),
- ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57),('Marking','f6d765',0,.48),('Fan blue','203959',.34,.38),('Generator red','943a31',.4,.5),('A/C shell','acaead',.45,.45),('Belt','181818',0,.92)]
-# Centreline drawings. SVG paths are the only source for the enamel sign meshes.
-import xml.etree.ElementTree as ET
-glyphs={
-'0':'21 41 52 58 49 29 18 12 21','1':'13 31 39|19 59','2':'12 21 41 52 54 16 19 59',
-'3':'12 21 41 52 54 35 25|35 56 58 49 29 18','4':'49 41 16 56','5':'51 11 15 24 44 55 58 49 29 18',
-'6':'51 31 13 18 29 49 58 55 44 24 15','7':'11 51 52 33 29',
-'8':'24 12 21 41 52 44 24 16 18 29 49 58 56 44','9':'59 55 24 14 12 21 41 52 58 49 29',
-'Y':'11 35 51|35 39','Z':'11 51 19 59','B':'19 11 41 52 54 45 15|45 56 58 49 19',
-'硬':'00 40|20 04|13 33 37 17 13|50 90|52 92 96 56 52|54 94|70 77 59|57 99',
-'座':'40 51|91 11 16 09|32 14|33 44|72 54|73 94|55 58|26 86|18 98',
-'车':'01 91|40 14 94|52 59|06 96','北':'30 39|03 33|08 36|60 68 79 99 97|94 65',
-'京':'40 51|01 91|23 83 85 25 23|55 59 49|27 09|77 99',
-'上':'40 49|43 83|09 99','海':'00 12|03 14|08 16|40 22|31 91|33 83 79 69|33 27 97|15 95|43 54|46 57',
-'南':'01 91|50 53|19 13 93 99 89|34 45|74 65|35 75|37 77|55 59',
-'济':'00 12|03 14|08 16|50 61|21 91|31 54 95|81 64 25|45 47 39|85 89',
-'天':'11 81|04 94|51 55 38 09|55 78 99','津':'00 12|03 14|08 16|60 69|31 81 84 34|22 92|36 86|28 98',
-'K':'11 19|51 15 59','T':'11 51|31 39','D':'19 11 41 53 57 49 19','G':'52 41 21 12 18 29 49 58 55 35',
-'—':'05 95','/':'51 19','k':'11 19|54 17 59','m':'19 14 24 35 44 54 59|35 39','h':'11 19|15 34 44 55 59'}
-def artwork(text):
- width=0; paths=[]
- for ch in text:
-  wide=ord(ch)>127
-  for line in glyphs[ch].split('|'):
-   points=['%d %d'%(width+int(q[0])+1,int(q[1])+1) for q in line.split()]
-   paths.append('<path d="M'+' L'.join(points)+'" stroke-width="'+('0.8' if wide else '1.38')+'"/>')
-  width+=11 if wide else 7
- return '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="96" viewBox="0 0 %d 12" fill="none" stroke="#f6d765" stroke-linejoin="round" stroke-linecap="round">'%(width*8,width)+''.join(paths)+'</svg>'
+ ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57),('Vent enamel','c9c7b9',.06,.54),('Fan blue','203959',.34,.38),('Generator red','943a31',.4,.5),('A/C shell','acaead',.45,.45),('Belt','181818',0,.92)]
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
-art=root/'signs'
-art.mkdir(exist_ok=True)
-for text in ['0',*map(str,range(1,11)),'硬座车','120km/h','YZ22','YZ22B',str(serial)]:
- (art/(text.replace('/','_')+'.svg')).write_text(artwork(text),encoding='utf8')
-(root/'strokes.gd').write_text('extends RefCounted\nconst LINES = '+json.dumps(glyphs,ensure_ascii=False)+'\n',encoding='utf8')
 def build(L,ac):
  rng=np.random.default_rng(serial)
  carno=int(rng.integers(1,11))
@@ -107,15 +75,6 @@ def build(L,ac):
    q=sections[end]
    for i in range(len(q)):face(m,(x,y,q[i][2]),q[i-1],q[i])
  # Dimensions in metres; longitudinal centres follow the two original side atlases.
- def sign(text,s,x,y,z,h,ink):
-  doc=ET.parse(art/(text.replace('/','_')+'.svg')).getroot()
-  scale=h/12
-  offset=float(doc.get('viewBox').split()[2])/2
-  for part in doc:
-   line=[np.array([float(p.split()[0])-offset,6-float(p.split()[1])])*scale for p in part.get('d')[1:].split(' L')]
-   for a,b in zip(line,line[1:]):
-    n=np.array([b[1]-a[1],a[0]-b[0]])*scale*float(part.get('stroke-width'))/(2*np.linalg.norm(a-b))
-    face(ink,*[(s*x,y+q[1],z-s*q[0]) for q in (a+n,a-n,b-n,b+n)])
  def pane(s,z,w,y,h,x,kind):
   radius={'door':.085,'saloon':.102,'washroom':.078}[kind]
   def loop(depth,inset):
@@ -240,22 +199,6 @@ def build(L,ac):
    box(9,s*1.538,1.236,z,.076,.021,.849)
    if L<2:
     box(0,s*1.58,3.354,z,.11,.035,.955)
-    # Enamel class plate and raised border, oriented outward on both sides.
-    rim=ring(s*1.557,3.456,z,.504,.153,.065)
-    inner=ring(s*1.562,3.456,z,.483,.132,.055)
-    bridge(4,rim,inner)
-    bridge(3,ring(s*1.55,3.456,z,.504,.153,.065),rim)
-    fill_plate=[(s*1.562,3.456,z),*inner,inner[0]]
-    for t in range(1,len(fill_plate)-1):
-     face(10,fill_plate[0],fill_plate[t],fill_plate[t+1])
-    sign('硬座车',s,1.565,3.456,z,.1,0)
-    box(10,s*1.563,3.243,e*10.656,.024,.134,.166)
-    group='FactorySigns'
-    sign(str(carno),s,1.577,3.243,e*10.656,.108,27)
-    sign('YZ22B' if ac else 'YZ22',s,1.554,1.594,e*9.28+s*.368,.146,25)
-    sign(str(serial),s,1.554,1.594,e*9.28-s*.136,.147,25)
-    sign('硬座车',s,1.554,1.593,e*9.28-s*.578,.085,25)
-    group='Body'
     for k in (-1,1):
      a=z+k*.456
      tube(9,(s*1.61,1.275,a),(s*1.61,2.477,a),.016,12)
@@ -357,6 +300,18 @@ def build(L,ac):
  profile=np.array([[0,4.291],[.192,4.286],[.578,4.237],[.865,4.181],
                    [1.131,4.105],[1.29,4.045],[1.417,3.952],[1.501,3.837],
                    [1.542,3.704],[1.55,3.57]])
+ # Cubic interpolation by arc length: preserve crest and vertical eave tangents.
+ distance=np.r_[0,np.cumsum(np.linalg.norm(np.diff(profile,axis=0),axis=1))]
+ slopes=np.gradient(profile,distance,axis=0)
+ slopes[0]=[1,0]
+ slopes[-1]=[0,-1]
+ samples=[]
+ for j in range(len(profile)-1):
+  ds=distance[j+1]-distance[j]
+  for t in np.arange([4,2,1][L])/[4,2,1][L]:
+   samples.append((1-t)**2*((1+2*t)*profile[j]+ds*t*slopes[j])+
+                  t*t*((3-2*t)*profile[j+1]+ds*(t-1)*slopes[j+1]))
+ profile=np.vstack([samples,profile[-1]])
  def crown(x):
   return float(np.interp(abs(x),profile[:,0],profile[:,1]))
  def arc(z,r=0):
@@ -373,7 +328,9 @@ def build(L,ac):
  if ac:vents=[(0,[-7.16,-5.17,-3.07,-1.08,1.08,3.07,5.17,7.16])]
  stations=sorted(set([-11.75,-11.72,-11.68,-11.63,11.63,11.68,11.72,11.75]+
                      [round(z+u,4) for x,row in vents for z in row for u in ([-.24,0,.24] if not L else [0])]))
+ group='RoofSkin'
  for a,b in zip(stations,stations[1:]):shell(arc(a),arc(b))
+ group='Roof'
  if L<2:
   def lining(z):
    return [(1.46*cos(t),3.56+.55*sin(t),z) for t in np.linspace(0,pi,37)]
@@ -410,6 +367,7 @@ def build(L,ac):
    if L<2:
     tube(16,(x,y-.018,z),(x,y+.033,z),.107,N)
     tube(3,(x,4.307,z),(x,4.348,z),.12,N)
+   group='VentHoods'
    # Spun cap, thin downturned lip, and shallow domed top.
    rings=[(.154,4.325),(.154,4.408),(.144,4.43),(.107,4.441)] if not L else [(.15,4.325),(.15,4.435)]
    prev=None
@@ -417,9 +375,10 @@ def build(L,ac):
     rim=[(x+radius*cos(t),h,z+radius*sin(t)) for t in np.arange(N)*2*pi/N]
     if prev is None:
      for i in range(N):face(16,(x,h,z),rim[i-1],rim[i])
-    else:bridge(2,prev,rim)
+    else:bridge(25,rim,prev)
     prev=rim
-   for i in range(N):face(2,(x,4.448,z),prev[i],prev[i-1])
+   for i in range(N):face(25,(x,4.448,z),prev[i],prev[i-1])
+   group='Ventilators'
  group='Body'
  for e in (-1,1):
   group='Body'
@@ -538,16 +497,50 @@ def build(L,ac):
     box(21,0,3.44,10.953*end,.199,.05,.255)
  # Underframe: keep the long daylight gap between the bogies.
  group='Underframe'
- for x in (-.82,.82):
-  box(6,x,.984,0,.075,.134,20.95)
-  if L<2:box(9,x,.921,0,.125,.017,20.95)
- for z in (-5.55,-3.45,-1.38,.93,2.85,5.04):
-  box(6,0,.969,z,2.62,.117,.095)
+ # Twin centre sills, stringers and asymmetric transverse carriers.
+ for x in (-1.35,-.55,.55,1.35):
+  box(6,x,.973,0,.062,.105,13.4)
+  if L<2:box(9,x,.919,0,.104,.016,13.4)
+ carriers=(-6.55,-5.75,-3.93,-1.54,-.35,1.17,2.85,5.04,6.53)
+ for z in carriers:
+  box(6,0,.963,z,2.78,.116,.085)
+  if not L:box(9,0,.905,z,2.79,.019,.123)
+ for x,r in ((-.327,.023),(-.143,.019),(.082,.029),(.267,.017)):
+  tube(9,(x,.837,-6.91),(x,.837,6.91),r,[10,7,5][L])
+  if L<2:
+   for z in (-6.55,-3.93,-.35,1.17,5.04,6.53):
+    box(6,x,.88,z,.058,.068,.036)
+    tube(9,(x,.837,z-.022),(x,.837,z+.022),r+.009,8)
+ # Mounting rails on both sides of the transverse equipment bay.
+ for z in (2.845,5.055):
+  box(9,0,.757,z,1.793,.08,.063)
+  for x in (-.846,.846):box(6,x,.831,z,.075,.187,.091)
+ box(6,.987,.752,3.951,.397,.314,2.274)
  if L<2:
-  for x in (-.24,.33):
-   tube(9,(x,.902,-6.48),(x,.902,6.48),.022,10)
-   for z in (-5.55,-3.45,-1.38,.93,2.85,5.04):
-    box(6,x,.911,z,.068,.071,.027)
+  for x in (.799,1.178):box(9,x,.581,3.951,.03,.044,2.295)
+  for z in (2.843,3.414,3.977,4.542,5.064):
+   box(9,.987,.591,z,.395,.035,.038)
+  # Side valve block, branch lines and crank links beside the air reservoir.
+  box(9,.677,.731,.421,.285,.262,.67)
+  tube(6,(.684,.661,-1.392),(.684,.661,-.579),.129,N)
+  for z in (-1.28,-.698):
+   box(6,.684,.827,z,.187,.211,.054)
+   tube(9,(.684,.661,z-.026),(.684,.661,z+.026),.137,10)
+  for path in [[(-.69,.71,-.106),(-.69,.71,-.389),(-.328,.71,-.389),(-.328,.837,-.389)],
+               [(-.69,.71,.929),(-.69,.71,1.17),(.676,.71,1.17),(.676,.71,.733)],
+               [(.684,.661,-.58),(.684,.661,.176)],
+               [(.806,.732,.451),(1.122,.732,.451),(1.122,.732,1.83),(.267,.732,1.83),(.267,.837,1.83)]]:
+   for a,b in zip(path,path[1:]):tube(9,a,b,.023,8)
+  for z in (-5.196,-2.14,1.955):
+   box(9,0,.787,z,.79,.044,.05)
+   for x in (-.377,.377):box(6,x,.849,z,.046,.179,.045)
+  if not L:
+   for j in range(3):
+    x=.599+j*.078
+    tube(7,(x,.569,.514),(x,.623,.514),.029,6)
+   for z in (-4.571,-2.941,2.253):
+    tube(9,(.082,.837,z-.094),(.082,.837,z+.094),.041,12)
+    tube(20,(.082,.837,z-.031),(.082,.837,z+.031),.055,6)
  group='EquipmentCase'
  box(6,-1.1095,.666,3.9495,.383,.631,2.413)
  for z in (2.864,5.035):
@@ -742,7 +735,7 @@ def build(L,ac):
  buf=bytearray()
  g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[])],nodes=[],meshes=[],materials=[],accessors=[],bufferViews=[])
  for name,color,metal,rough in materials:
-  if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72','Marking':'fff1ca'}.get(name,color)
+  if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.47 if name=='Glass' else 1]
   g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name=='Glass' else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
@@ -770,7 +763,7 @@ def build(L,ac):
    total+=len(tri)
    pos=tri.reshape(-1,3).copy()
    # Map the end pillars and roof perimeter onto a 120 mm corner fillet.
-   if name in ('Body','Roof'):
+   if name in ('Body','Roof','RoofSkin'):
     u=np.abs(pos[:,0])-1.43
     v=np.abs(pos[:,2])-11.63
     sel=(u>0)&(v>0)&(pos[:,1]>=1.1)
@@ -781,11 +774,26 @@ def build(L,ac):
     normal=np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0])
     length=np.linalg.norm(normal,axis=1)
     assert length.min()>1e-10
+   normals=np.repeat(normal/length[:,None],3,axis=0)
+   if name=='RoofSkin' or (name=='VentHoods' and m==25):
+    # Weld shading only within the outer skin. Keep the lip, underside and seams sharp.
+    corners=pos.reshape(-1,3,3)
+    v1=np.roll(corners,1,axis=1)-corners
+    v2=np.roll(corners,-1,axis=1)-corners
+    weights=np.arctan2(np.linalg.norm(np.cross(v1,v2),axis=2),(v1*v2).sum(2))
+    keys,shared=np.unique(pos.round(6),axis=0,return_inverse=True)
+    shared=shared.ravel()
+    sums=np.zeros_like(keys)
+    np.add.at(sums,shared,normals*weights.reshape(-1,1))
+    norms=np.linalg.norm(sums,axis=1)
+    assert np.min(norms)>1e-6
+    normals=(sums/norms[:,None])[shared]
+    assert (normals[:,1]>=-.001).all(), (name,normals[:,1].min())
    x,y,z=pos.T
    dust=np.clip((2.15-y)*.63,0,1)
    noise=.5+.25*np.sin(z*11+seed+x)+.25*np.sin(z*39+seed)
    mask=age*(.12+.62*dust+.26*noise) if m not in (5,7) else age*.04*noise
-   if name=='Roof':
+   if name in ('Roof','RoofSkin'):
     for vx,row in vents:
      for vz in row:
       mask+=age*.59*np.exp(-((x-vx)**2+(z-vz)**2)/.057)
@@ -808,7 +816,7 @@ def build(L,ac):
     pivot=[0,.456823,e*8.5+j*1.142183]
    g['nodes'][idx]['translation']=list(pivot)
    pos=pos-pivot
-   prim.append(dict(material=m,attributes=dict(POSITION=attr(pos),NORMAL=attr(np.repeat(normal/length[:,None],3,axis=0)),COLOR_0=attr(colors))))
+   prim.append(dict(material=m,attributes=dict(POSITION=attr(pos),NORMAL=attr(normals),COLOR_0=attr(colors))))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):
   array=np.asarray(values,'<f4')

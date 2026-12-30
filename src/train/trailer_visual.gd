@@ -17,6 +17,7 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 	consist = p_consist
 	include_first = p_include_first
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	_items.clear()
 	if consist.vehicles.is_empty():
@@ -75,6 +76,11 @@ func retain_prefix(new_consist: Consist) -> void:
 			if node != null and is_instance_valid(node):
 				node.queue_free()
 	_items = kept
+	if not include_first and keep == 1:
+		var pivot := get_node_or_null("LeadPipePivot")
+		if pivot != null:
+			remove_child(pivot)
+			pivot.queue_free()
 	for it in _items:
 		if int(it.index) == keep-1:
 			if it.node.has_method("link_end"): it.node.link_end(1,null)

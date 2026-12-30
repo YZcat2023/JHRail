@@ -102,7 +102,15 @@ func summary() -> String:
 static func single_ss1(train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
 	return Consist.new().set_train_number(train_number).add(PoweredVehicle.ss1_0809())
 
-## 2026-12-29：客车/敞车/棚车三个车型整体移除，编组预设只剩单机；旧的 --consist 参数名一律回落到单机。
-static func by_preset(_preset: String, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
-	return single_ss1(train_number)
+## 保持默认单机。显式客车预设使用已注册的 22 型硬座。
+static func by_preset(preset: String, train_number: String = DEFAULT_TRAIN_NUMBER) -> Consist:
+	var result := single_ss1(train_number)
+	if preset in ["passenger","yz22"]:
+		for i in 3:
+			var spec := VehicleRegistry.build("yz22")
+			if spec == null or spec.used_fallback or spec.id != "yz22":
+				push_error("未找到 YZ22 车辆清单")
+				break
+			result.add(spec)
+	return result
 

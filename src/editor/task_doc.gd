@@ -9,6 +9,7 @@ const TASK_TYPES := [
 	{"id": "challenge", "name": "驾驶挑战"}, {"id": "emergency", "name": "应急演练"},
 ]
 const CONSIST_PRESETS := [
+	{"id": "passenger", "name": "SS1 + 3 辆 YZ22"},
 	{"id": "freight", "name": "货车编组"}, {"id": "solo", "name": "单机 SS1"},
 ]
 const AI_STYLES := [

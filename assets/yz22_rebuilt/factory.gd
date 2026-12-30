@@ -13,7 +13,7 @@ static func create(data:Dictionary) -> Node3D:
         var key:=("AC" if options.ac else "Coach")+str(level)
         var path:=str(get_script_path()).path_join(key+".glb")
         if not prototypes.has(key):
-            if ResourceLoader.exists(path,"PackedScene") and FileAccess.file_exists(path+".import"):
+            if ResourceLoader.exists(path,"PackedScene"):
                 prototypes[key]=load(path)
             else:
                 var doc:=GLTFDocument.new()

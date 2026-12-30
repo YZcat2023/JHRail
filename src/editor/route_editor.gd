@@ -23,7 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "选择车型后右键点击主线放置静态车辆，不改变驾驶编组。",
+	"vehicles": "左键单击轨道放车，靠近车端自动吸附；拖动仅调整视角。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -1755,7 +1755,6 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 func finish_water_path(path: Array, box := false) -> void:
 	if path.is_empty(): return
 	if active_tab=="vehicles":
-		_vehicle_stroke(path.back())
 		return
 	if active_tab=="scenery":
 		_prop_stroke(path)
@@ -1960,7 +1959,7 @@ func _edit_yz22(index: int) -> void:
 	)
 
 func _build_vehicle_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent,"静态车辆","右键点击轨道放置，移除时点击车辆中心。")
+	var sec := _make_section(parent,"车辆与编组","单击轨道放置；点击车身中心选组，点击车端加挂。")
 	var row := JHRailEditorKit.make_hbox(sec,5)
 	_make_pill(row,"放置",not _vehicle_erase,func():
 		_vehicle_erase = false
@@ -1975,7 +1974,27 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_rebuild_panel()
 	)
 	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % doc.scenery.get("vehicles",[]).size(),13,JHRailEditorKit.COL_TEXT))
-	if _vehicle_id == "yz22":
+	var chosen:=_selected_set(doc.scenery.get("vehicles",[]))
+	var sets:=_make_section(parent,"编组库","当前选中 %d 辆 · 保存后可跨线路复用" % chosen.size())
+	var form:=JHRailEditorKit.make_hbox(sets,5)
+	var name_edit:=JHRailEditorKit.make_line_edit(fonts,_set_name,112,13,true)
+	name_edit.placeholder_text="编组名称"
+	name_edit.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	name_edit.text_changed.connect(func(value:String):_set_name=value)
+	form.add_child(name_edit)
+	_make_pill(form,"保存编组",false,_save_vehicle_set)
+	var catalog:=Yard.library()
+	var opts:=[{"id":"","name":"单辆放置"}]
+	var current:=""
+	for key in catalog:
+		opts.append({"id":key,"name":"%s · %d 辆" % [key,catalog[key].size()]})
+		if catalog[key]==_saved_set:current=key
+	_make_dropdown(sets,opts,current,func(key:String):
+		_saved_set=catalog.get(key,[]).duplicate(true)
+		_vehicle_erase=false
+		_rebuild_panel()
+	)
+	if _vehicle_id == "yz22" and _saved_set.is_empty():
 		_make_pill(sec, "单车配置 · 新放置", false, _edit_yz22.bind(-1))
 	var cars: Array = doc.scenery.get("vehicles",[])
 	for i in cars.size():
@@ -1985,39 +2004,88 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 	if not is_instance_valid(tree_picker):
 		_open_tree_picker(_vehicle_id,"",false,true)
 
-func _vehicle_stroke(p: Array) -> void:
-	var rail: TrackPath = main_ref.track
-	if rail == null: return
-	var point := Vector3(p[0],TrackPath.BASE_Y,p[1])
-	var center := rail.sample_transform(rail.closest_s(point)).origin
-	if Vector2(center.x-point.x,center.z-point.z).length() > 12:
-		_set_status("请点击主线轨道附近")
+var _saved_set:Array=[]
+var _picked_car:=-1
+var _set_name:=""
+const Yard=preload("res://src/editor/vehicle_placement.gd")
+
+func _selected_set(cars:Array)->Array:
+	if cars.is_empty() or main_ref.track==null:return []
+	var selected:=_picked_car if _picked_car>=0 and _picked_car<cars.size() else cars.size()-1
+	for group in Yard.groups(main_ref.track,cars):
+		for row in group:
+			if row.i==selected:return Yard.pack(cars,group)
+	return []
+
+func _save_vehicle_set()->void:
+	var title:=_set_name.strip_edges()
+	var reason:=Yard.save_set(title,_selected_set(doc.scenery.get("vehicles",[])))
+	if reason!="":
+		_set_status(reason)
 		return
-	var cars: Array = doc.scenery.get("vehicles",[])
+	_set_name=""
+	_rebuild_panel()
+	_set_status("已保存编组："+title)
+
+func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
+	var rail:TrackPath=main_ref.track
+	if rail==null or cam==null:return
+	var ray:=cam.project_ray_normal(pixel)
+	var origin:=cam.project_ray_origin(pixel)
+	var guess=Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(origin,ray)
+	if guess==null:return
+	for i in 4:
+		var elevation:=rail.sample_transform(rail.closest_s(guess)).origin.y
+		var point=Plane(Vector3.UP,elevation).intersects_ray(origin,ray)
+		if point==null:return
+		guess=point
+	place_vehicle(guess)
+
+func place_vehicle(point:Vector3)->void:
+	var rail:TrackPath=main_ref.track
+	if rail==null:return
+	var at:=Yard.station(rail,{"x":point.x,"z":point.z})
+	var p:=rail.sample_transform(at).origin
+	if Vector2(p.x-point.x,p.z-point.z).length()>1.85:
+		_set_status("请点击轨道")
+		return
+	var cars:Array=doc.scenery.get("vehicles",[])
+	var hit:=-1
+	for i in cars.size():
+		var dist:=absf(Yard.delta(rail,at,Yard.station(rail,cars[i])))
+		if dist<Yard.size_of(cars[i])*(.5 if _vehicle_erase else .3):
+			hit=i
+			break
 	if _vehicle_erase:
-		var best := 12.0
-		var index := -1
-		for i in cars.size():
-			var distance := Vector2(cars[i].x-point.x,cars[i].z-point.z).length()
-			if distance < best:
-				best = distance
-				index = i
-		if index < 0: return
-		cars.remove_at(index)
+		if hit<0:return
+		cars.remove_at(hit)
+		_picked_car=mini(hit,cars.size()-1)
+	elif hit>=0:
+		_picked_car=hit
+		_rebuild_panel()
+		_set_status("已选中该车所在编组")
+		return
 	else:
-		if _vehicle_id.is_empty(): return
-		for car in cars:
-			if Vector2(car.x-center.x,car.z-center.z).length() < 0.1: return
-		cars.append({"id":_vehicle_id,"x":center.x,"z":center.z,"reverse":_vehicle_reverse})
-		if _vehicle_id == "yz22":
-			var values := _yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
-			var used := {}
-			for other in cars:
-				if other.has("coach_options"): used[int(other.coach_options.serial)] = true
-			while used.has(int(values.serial)): values.serial = randi_range(300000,499999)
-			cars.back()["coach_options"] = values
-	doc.scenery.vehicles = cars
+		var batch:=_saved_set.duplicate(true)
+		if batch.is_empty():
+			if _vehicle_id.is_empty():return
+			var rec:={"id":_vehicle_id,"reverse":_vehicle_reverse}
+			if _vehicle_id=="yz22":
+				rec.coach_options=_yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
+			batch.append(rec)
+		elif _vehicle_reverse:
+			batch.reverse()
+			for car in batch:car.reverse=not car.reverse
+		var result:=Yard.place(rail,cars,batch,at)
+		if result.has("error"):
+			_set_status(result.error)
+			return
+		cars.append_array(result.cars)
+		_picked_car=cars.size()-1
+		_set_status(("已吸附 · " if result.joined else "已放置 · ")+str(batch.size())+" 辆")
+	doc.scenery.vehicles=cars
 	main_ref.sync_static_vehicles(doc)
+	_checkpoint()
 	_rebuild_panel()
 
 func _build_city_panel(parent: VBoxContainer) -> void:
@@ -2322,6 +2390,7 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 		if vehicles:
 			if model.get_meta("available",false):
 				_vehicle_id = list.get_item_metadata(index).id
+				_saved_set.clear()
 				_vehicle_erase = false
 				_rebuild_panel()
 			return

@@ -943,6 +943,7 @@ func _build_ui() -> void:
 	hud.scenery_density_changed.connect(_on_scenery_density_changed)
 	hud.camera_cycle_requested.connect(_on_camera_cycle_requested)
 	hud.train_reset_requested.connect(_on_train_reset_requested)
+	hud.yz22_requested.connect(_add_yz22)
 	hud.pause_toggle_requested.connect(toggle_pause)
 	hud.horn_requested.connect(_on_horn_requested)
 	hud.emergency_pressed.connect(_on_emergency_pressed)
@@ -1111,6 +1112,7 @@ func _rebuild_route_geometry() -> void:
 		grass.set_load_radius(_lod_grass_radius())
 
 func _reset_route_runtime(was_return: bool, t0: int) -> void:
+	_picked_up.clear()
 	_branch_run.clear()
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
@@ -1795,6 +1797,8 @@ func _process(delta: float) -> void:
 		if track_nodes.has("stream"):
 			track_nodes.stream.advance(train_sim,step)
 		var detached_events: Array = train_node.step_detached(step)
+		if train_sim.travel_sign < 0 and train_sim.v > 0.0 and not _yard_sets.is_empty() and not _route_camera_active() and _branch_run.main == null:
+			_collect_yard_set(detached_events)
 		if not detached_events.is_empty():
 			couple_events.append_array(detached_events)
 		if signal_system != null:
@@ -2020,7 +2024,7 @@ func _route_touch(event: InputEvent) -> bool:
 				var right := get_viewport().get_visible_rect().end.x
 				if is_instance_valid(route_editor.tree_picker):
 					right = route_editor.tree_picker.get_global_rect().position.x
-				_route_right = _route_origin.x >= (edge + right) * 0.5
+				_route_right = route_editor.active_tab != "vehicles" and _route_origin.x >= (edge + right) * 0.5
 				var focus := get_viewport().gui_get_focus_owner()
 				if focus != null:
 					focus.release_focus()
@@ -2090,6 +2094,7 @@ func _input(event: InputEvent) -> void:
 		var inside := _route_view_contains(event.position)
 		if not inside and event is InputEventMouseButton and not event.pressed:
 			route_editor._drag_point = -1
+			if route_editor.active_tab == "vehicles": _reset_camera_pointer()
 		if _veg_mode_active and vegetation_brush != null:
 			if not inside:
 				_veg_pending = false
@@ -3113,7 +3118,7 @@ func _route_camera_active() -> bool:
 	return route_editor != null and route_editor.is_open() and not (task_editor != null and task_editor.is_open())
 
 func _sync_vegetation_paint_mode() -> void:
-	var water := _route_camera_active() and (route_editor.active_tab in ["water","ground","scenery","vehicles"] or (route_editor.active_tab=="railway" and route_editor.rail_tool in ["speed","fence","catenary"]))
+	var water := _route_camera_active() and (route_editor.active_tab in ["water","ground","scenery"] or (route_editor.active_tab=="railway" and route_editor.rail_tool in ["speed","fence","catenary"]))
 	var want: bool = water or (_route_camera_active() and route_editor.active_tab == "vegetation" and route_editor.doc.vegetation_tool().get("mode") != "auto_scatter")
 	if vegetation_brush != null:
 		vegetation_brush.box_editor = route_editor
@@ -3144,6 +3149,7 @@ func _route_view_contains(pos: Vector2) -> bool:
 		return false
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
+	if route_editor.root.has_node("CoachOptions"): return false
 	if route_editor.tree_picker != null and route_editor.tree_picker.get_global_rect().has_point(pos):
 		return false
 	var history := route_editor.root.get_node_or_null("StrokeHistory") as Control
@@ -3153,6 +3159,18 @@ func _route_view_contains(pos: Vector2) -> bool:
 
 ## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
+	if _route_camera_active() and route_editor.active_tab == "vehicles":
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_cam_pointer_down = true
+				_cam_drag_moved = false
+				_cam_press_pos = event.position
+			else:
+				var click := _cam_pointer_down and not _cam_drag_moved and event.position.distance_to(_cam_press_pos) < 6.0
+				_reset_camera_pointer()
+				if click and not event.canceled: route_editor.vehicle_click(event.position,cam_rig.cam)
+			return true
+		return false
 	if _route_camera_active() and route_editor.active_tab=="railway" and route_editor.rail_tool in ["move","delete","add"] and cam_rig.cam != null:
 		return route_editor.rail_input(event,cam_rig.cam)
 	if not _veg_mode_active or vegetation_brush == null or cam_rig.mode == CameraRig.Mode.INTERIOR:
@@ -4452,15 +4470,79 @@ func _sync_flood() -> void:
 
 var _props_root: Node3D
 var _static_cars: Dictionary = {}
+const Yard := preload("res://src/editor/vehicle_placement.gd")
+var _yard_sets: Array = []
+var _picked_up: Dictionary = {}
+
+func _add_yz22() -> void:
+	if train_sim == null or train_node == null or track == null: return
+	if train_sim.v > .001 or _branch_run.main != null:
+		hud.show_toast("请在主线停车后挂车","warning")
+		return
+	var spec := VehicleRegistry.build("yz22")
+	if spec == null or spec.id != "yz22" or spec.used_fallback:
+		hud.show_toast("未加载 YZ22","warning")
+		return
+	var tail := train_sim.s-train_sim.consist.tail_behind_first_m()
+	var center := tail-Consist.VEHICLE_GAP_M-spec.length_m*.5
+	if (not track.curve.closed and center-spec.length_m*.5<0.) or train_sim.train_length_m+spec.length_m+2*Consist.VEHICLE_GAP_M>track.length:
+		hud.show_toast("列尾轨道长度不足","warning")
+		return
+	var events: Array = []
+	if _collect_yard_set(events):
+		_on_detached_couple_events(events)
+		return
+	for rec in _static_cars.values():
+		if absf(Yard.delta(track,rec.get_meta("rail_s"),center)) < spec.length_m*.5+float(rec.get_meta("half_length"))+Consist.VEHICLE_GAP_M-.02:
+			hud.show_toast("列尾已有车辆，请倒车靠近联挂","warning")
+			return
+	for cut in train_node.detached_cuts:
+		if absf(Yard.delta(track,cut.head_s,center)) < spec.length_m*.5+float(cut.length)+Consist.VEHICLE_GAP_M:
+			hud.show_toast("列尾有解挂车组，请倒车联挂","warning")
+			return
+	var config := preload("res://assets/yz22_rebuilt/settings.gd").saved()
+	var used := {}
+	for car in train_sim.consist.vehicles:
+		if car.raw.has("coach_options"):used[int(car.raw.coach_options.serial)] = true
+	while used.has(int(config.serial)):config.serial = randi_range(300000,499999)
+	spec.raw["coach_options"] = config
+	train_node.join_parked(Consist.new().add(spec),events)
+	_on_detached_couple_events(events)
+
+func _collect_yard_set(events:Array) -> bool:
+	var tail := train_sim.s - train_sim.consist.tail_behind_first_m()
+	for group in _yard_sets:
+		var gap := Yard.delta(track,tail,group.front)
+		if gap > Consist.VEHICLE_GAP_M+.05 or gap < Consist.VEHICLE_GAP_M-maxf(.12,train_sim.v/50.): continue
+		var consist := Consist.new()
+		for row in group.rows:
+			var spec := VehicleRegistry.build(row.id)
+			if spec==null or spec.id!=row.id or spec.used_fallback:return false
+			spec.raw["coach_options"]=row.get("coach_options",{}).duplicate(true)
+			spec.raw["yard_reverse"]=row.reverse
+			consist.add(spec)
+		train_node.join_parked(consist,events)
+		for key in group.keys_list:
+			_picked_up[key]=true
+			var node:Node3D=_static_cars[key]
+			node.hide()
+			node.queue_free()
+			_static_cars.erase(key)
+		_yard_sets.erase(group)
+		return true
+	return false
 
 func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 	var pending := _static_cars
 	_static_cars = {}
+	_yard_sets.clear()
 	if doc != null and track != null:
+		var records: Array = []
+		var keys: Array = []
 		for rec in doc.scenery.get("vehicles",[]):
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
 			if rec.id == "yz22": key.append(JSON.stringify(rec.get("coach_options",{})))
-			if _static_cars.has(key): continue
+			if _static_cars.has(key) or _picked_up.has(key): continue
 			var car: Node3D = pending.get(key)
 			if is_instance_valid(car):
 				pending.erase(key)
@@ -4476,9 +4558,22 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 					car.free()
 					continue
 				add_child(car)
-			car.transform = track.sample_transform(track.closest_s(Vector3(rec.x,TrackPath.BASE_Y,rec.z)))
+			var station := Yard.station(track,rec)
+			car.transform = track.sample_transform(station)
+			car.set_meta("rail_s",station)
+			car.set_meta("half_length",Yard.size_of(rec)*.5)
 			if rec.reverse: car.rotate_object_local(Vector3.UP,PI)
 			_static_cars[key] = car
+			records.append(rec)
+			keys.append(key)
+		for group in Yard.groups(track,records):
+			var ids: Array=[]
+			var rows: Array=[]
+			for row in group:
+				ids.append(keys[row.i])
+				rows.append(records[row.i])
+			if rows.all(func(row):return row.id=="yz22"):
+				_yard_sets.append({"front":group[0].s+group[0].length*.5,"keys_list":ids,"rows":rows})
 	for car in pending.values():
 		car.hide()
 		car.queue_free()

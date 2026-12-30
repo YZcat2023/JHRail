@@ -3,7 +3,6 @@ extends RefCounted
 const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false}
 const STATIONS := ["北京","天津","济南","南京","上海"]
 const PAINTS := ["松绿黄带","深绿米带","米红直达","青绿黄带"]
-const STROKES = preload("strokes.gd").LINES
 static func randomize_record(data:Dictionary) -> Dictionary:
     var r:=RandomNumberGenerator.new()
     r.randomize()
@@ -115,23 +114,6 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     fields.ac.toggled.connect(func(_v):update.call())
     fields.relay.toggled.connect(func(_v):update.call())
     fill.call(values)
-    if Engine.has_meta("jh_direction_board"):
-        var sign_edit:=Button.new()
-        sign_edit.text="方向牌  ·  编辑与导出"
-        stack.add_child(sign_edit)
-        sign_edit.pressed.connect(func():
-            if not Engine.has_meta("jh_direction_board"):return
-            var service=Engine.get_meta("jh_direction_board")
-            service.show_editor(shade,collect.call(),func(updated:Dictionary):
-                for k in ["origin","dest"]:
-                    if updated[k] not in stations:
-                        stations.append(updated[k])
-                        fields.origin.add_item(updated[k])
-                        fields.dest.add_item(updated[k])
-                values.merge(updated,true)
-                fill.call(values)
-            )
-        )
     var status:=Label.new()
     status.text="随机只改变车号、车厢号、涂装及设备"
     status.add_theme_font_size_override("font_size",13)
