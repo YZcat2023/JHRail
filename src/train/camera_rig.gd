@@ -59,6 +59,8 @@ var orbit_pitch := ORBIT_DEFAULT_PITCH
 var orbit_dist := 30.0
 # 只记录取景时地面对相机的抬升量，不锁世界高度。NAN 表示下一次摆位需重新取景。
 var _orbit_lift := NAN
+var _body_lock := OS.has_feature("android")
+var _local_clearance := Vector3.ZERO
 # 自由视角状态（相机脱离列车，固定在进入时的世界位置）
 var free_pos := Vector3.ZERO
 var free_yaw := 0.0
@@ -495,10 +497,12 @@ func orbit_zoom(steps: float) -> void:
 	elif mode == Mode.FREE:
 		free_zoom(steps)
 
-## 目标车辆的水平朝向基（车头 -Z 在水平面上的投影，不含轨道超高侧倾）。
+## 安卓使用车辆完整姿态；桌面保留水平朝向基。
 ## 环绕角以该基为准，相机才会随车保持用户拖出来的相对视角，而不是被弯道带着自转。
 func _orbit_heading_basis(idx: int) -> Basis:
 	var tf := _vehicle_transform(idx)
+	if _body_lock:
+		return tf.basis.orthonormalized()
 	var fwd := -tf.basis.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.000001:
@@ -511,7 +515,10 @@ func _orbit_local_offset() -> Vector3:
 
 ## 滚轮的入车检测只预览取景位置，不推进平滑状态或提前锁定下一帧的高度。
 func _orbit_camera_position(anchor: Vector3) -> Vector3:
-	var pos := anchor + _orbit_heading_basis(orbit_target) * _orbit_local_offset()
+	var basis := _orbit_heading_basis(orbit_target)
+	var pos := anchor + basis * _orbit_local_offset()
+	if _body_lock and not is_nan(_orbit_lift):
+		return pos + basis * _local_clearance
 	if is_nan(_orbit_lift):
 		pos.y = maxf(pos.y, _ground_floor(pos.x, pos.z))
 	else:
@@ -765,6 +772,17 @@ func _lineside_look_back() -> float:
 	return minf(_tail_behind() * 0.45, 38.0)
 
 func _apply_orbit_pose() -> void:
+	if _body_lock:
+		var tf := _vehicle_transform(orbit_target).orthonormalized()
+		var local_anchor := _vehicle_anchor_local(orbit_target)
+		var offset := _orbit_local_offset()
+		if is_nan(_orbit_lift):
+			var eye := tf * (local_anchor + offset)
+			_orbit_lift = maxf(0.0, _ground_floor(eye.x,eye.z) - eye.y)
+			_local_clearance = tf.basis.inverse() * (Vector3.UP * _orbit_lift)
+		offset += _local_clearance
+		cam.global_transform = tf * Transform3D(Basis.looking_at(-offset.normalized(), Vector3.UP), local_anchor + offset)
+		return
 	var anchor := _orbit_anchor()
 	var pos := _orbit_camera_position(anchor)
 	if is_nan(_orbit_lift):
@@ -830,6 +848,11 @@ func _ground_clamped_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _apply_look(pos: Vector3, look: Vector3) -> void:
+	if _body_lock and mode == Mode.CHASE:
+		# Do not smooth train elevation in world space. Only actual obstacles lift the camera.
+		pos.y = maxf(pos.y, _ground_floor(pos.x,pos.z))
+		cam.global_transform = Transform3D(Basis.looking_at((look-pos).normalized(), _train_frame().basis.y), pos)
+		return
 	_look_from(_ground_clamped_pos(pos), look)
 
 func _look_from(pos: Vector3, look: Vector3) -> void:
@@ -868,14 +891,14 @@ func update(dt: float) -> void:
 		var tl: Vector3 = pl[1]
 		# Android: keep the chase pose in train space. World-space lag
 		# moves the train in screen space even with no camera input.
-		if OS.has_feature("android"):
+		if _body_lock:
 			_pos = tp
 			_look = tl
 		else:
 			var k := 1.0 - exp(-dt * 3.2)
 			_pos = _pos.lerp(tp, k)
 			_look = _look.lerp(tl, 1.0 - exp(-dt * 5.0))
-		_pos.y = maxf(_pos.y, tf.origin.y + 3.4)
+			_pos.y = maxf(_pos.y, tf.origin.y + 3.4)
 		_apply_look(_pos, _look)
 	elif mode == Mode.CAB:
 		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (MOTOR_HALF_LEN + 0.42)

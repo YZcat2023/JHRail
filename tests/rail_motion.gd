@@ -99,6 +99,28 @@ func _test_orbit(track: TrackPath) -> void:
 	rig.ground_open = func(_x: float, _z: float) -> bool: return true
 	rig._snap()
 	_check(rig.cam.global_position.y < 0.0, "切入隧道机位时不被洞顶抬高")
+	rig.orbit_pitch = 0.25
+	rig.orbit_dist = 22.0
+	for mode in [CameraRig.Mode.ORBIT,CameraRig.Mode.CHASE]:
+		for locked in [false,true]:
+			rig._body_lock = locked
+			rig.mode = mode
+			train.global_transform = Transform3D.IDENTITY
+			rig._snap()
+			var samples := [Vector3(1.4,4,-9),Vector3(-1.4,1,9),Vector3(1.4,2,0)]
+			var baseline := PackedVector2Array()
+			for pt in samples:
+				baseline.append(rig.cam.unproject_position(pt))
+			var shift := 0.0
+			for frame in 120:
+				var t := frame / 120.0
+				var basis := Basis.from_euler(Vector3(0.03*sin(5*t),t,0.08*sin(7*t)))
+				train.global_transform = Transform3D(basis,Vector3(300*t,8*sin(t),-200*t))
+				rig.update(1.0/30.0)
+				for j in samples.size():
+					var pixel := rig.cam.unproject_position(train.to_global(samples[j]))
+					shift = maxf(shift,pixel.distance_to(baseline[j]))
+			_check(not locked or shift < 0.005,"mode=%d body_lock=%s drift=%.6f px" % [mode,locked,shift])
 	rig.free()
 	train.free()
 
