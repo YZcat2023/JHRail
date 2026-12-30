@@ -1797,8 +1797,8 @@ func _process(delta: float) -> void:
 		if track_nodes.has("stream"):
 			track_nodes.stream.advance(train_sim,step)
 		var detached_events: Array = train_node.step_detached(step)
-		if train_sim.travel_sign < 0 and train_sim.v > 0.0 and not _yard_sets.is_empty() and not _route_camera_active() and _branch_run.main == null:
-			_collect_yard_set(detached_events)
+		if _branch_run.main == null and not _yard_sets.is_empty():
+			_resolve_yard_motion(prev_head,detached_events)
 		if not detached_events.is_empty():
 			couple_events.append_array(detached_events)
 		if signal_system != null:
@@ -1818,6 +1818,8 @@ func _process(delta: float) -> void:
 	# 补上余量后每帧位移严格正比于帧时长，物理与信号系统仍只看 sim.s。
 	var render_accum := clampf(_sim_accum, 0.0, step)
 	var s_render := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
+	if _branch_run.main == null and not _yard_sets.is_empty():
+		s_render = _yard_limit(train_sim.s,s_render)
 	_branch_run.render(train_node,s_render)
 	if not _paused:
 		weather.update(dt)
@@ -4512,6 +4514,7 @@ func _add_yz22() -> void:
 func _collect_yard_set(events:Array) -> bool:
 	var tail := train_sim.s - train_sim.consist.tail_behind_first_m()
 	for group in _yard_sets:
+		if not group.collectable: continue
 		var gap := Yard.delta(track,tail,group.front)
 		if gap > Consist.VEHICLE_GAP_M+.05 or gap < Consist.VEHICLE_GAP_M-maxf(.12,train_sim.v/50.): continue
 		var consist := Consist.new()
@@ -4531,6 +4534,36 @@ func _collect_yard_set(events:Array) -> bool:
 		_yard_sets.erase(group)
 		return true
 	return false
+
+# Test the full swept interval, not just the gap after a simulation tick.
+# Station values can cross zero on a loop. The leading SS1 stays at index 0.
+func _yard_limit(start:float, finish:float)->float:
+	var step_distance := finish-start
+	if is_zero_approx(step_distance):return finish
+	var forward := step_distance>0.
+	var end_s := start+train_sim.consist.vehicles[0].length_m*.5 if forward else start-train_sim.consist.tail_behind_first_m()
+	var permitted := absf(step_distance)
+	for group in _yard_sets:
+		var gap := Yard.delta(track,group.rear,end_s) if forward else Yard.delta(track,end_s,group.front)
+		if gap < -.001:continue
+		permitted=minf(permitted,maxf(0.,gap-Consist.VEHICLE_GAP_M))
+	return start+signf(step_distance)*permitted
+
+func _resolve_yard_motion(previous:float,events:Array)->void:
+	var requested := train_sim.s
+	var contact := _yard_limit(previous,requested)
+	if contact == requested:return
+	train_sim.odometer=maxf(0.,train_sim.odometer-absf(requested-contact))
+	train_sim.s=contact
+	if requested<previous and not _route_camera_active() and _collect_yard_set(events):return
+	train_sim.v=0.
+	train_sim.throttle=0.
+	train_sim.traction_notch=0.
+	train_sim.last_te=0.
+	train_sim.last_accel=0.
+	train_sim.slipping=false
+	if hud!=null and absf(previous-contact)>.00001:
+		hud.show_toast("已在车钩处停车，使用列尾倒车联挂","warning")
 
 func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 	var pending := _static_cars
@@ -4572,8 +4605,9 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 			for row in group:
 				ids.append(keys[row.i])
 				rows.append(records[row.i])
-			if rows.all(func(row):return row.id=="yz22"):
-				_yard_sets.append({"front":group[0].s+group[0].length*.5,"keys_list":ids,"rows":rows})
+			_yard_sets.append({"front":group[0].s+group[0].length*.5,
+				"rear":group[-1].s-group[-1].length*.5,
+				"collectable":rows.all(func(row):return row.id=="yz22"),"keys_list":ids,"rows":rows})
 	for car in pending.values():
 		car.hide()
 		car.queue_free()

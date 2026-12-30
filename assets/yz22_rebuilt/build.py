@@ -112,47 +112,53 @@ def build(L,ac):
   if ac:
    fill(prev,5)
    return
-  # Both halves have their own physical glazing plane and edge at the meeting rail.
-  joint=y+.015
-  lift=int(rng.choice([0,0,0,85,185,285,328]))
+  # YZ22: the top light is fixed and OUTBOARD. The lifting glass passes
+  # behind it. Its only broad moving horizontal is the bottom hand rail.
+  nonlocal group
+  lift=int(rng.choice([0,0,0,104,195,280,370]))
   openings_mm.append(lift)
-  shift=lift/1000
-  for sign in (-1,1):
-   yy=joint+sign*.034
-   dx=0 if sign<0 else -.019
-   half=[]
-   for i,current in enumerate(prev):
-    old=prev[i-1]
-    if (old[1]-yy)*(current[1]-yy)<0:
-     half.append((s*(depth+dx),yy,current[2]))
-    if sign*(current[1]-yy)>0:half.append((current[0]+s*dx,current[1],current[2]))
-   if sign<0:
-    nonlocal group
-    group='Sash'+str(len(openings_mm))+'_'+str(lift)
-    half=[(xx,yy+shift,zz) for xx,yy,zz in half]
-    box(4,s*1.535,2.151+shift,z,.023,.061,w-.092)
-   fill(half,5)
-   group='Body'
-  box(4,s*1.501,joint,z,.031,.069,w-.089)
-  group='Sash'+str(len(openings_mm))+'_'+str(lift)
-  joint+=shift
-  box(4,s*1.535,joint,z,.024,.068,w-.089)
+  sill=y-h/2+.092
+  split=sill+.370
+  top=y+h/2-inset
+  span=w-2*inset
+  # Continuous framed upper light, with rolled inside corners and a deep
+  # opaque meeting rail that masks the lift handle at maximum travel.
+  fixed=ring(s*1.537,(top+split)/2,z,span,top-split,.055)
+  lower=split+.075
+  upper=top-.024
+  rebate=ring(s*1.541,(lower+upper)/2,z,span-.053,upper-lower,.042)
+  glass=ring(s*1.524,(lower+upper)/2,z,span-.068,upper-lower-.015,.035)
+  bridge(4,fixed,rebate)
+  bridge(3,rebate,glass)
+  fill(glass,30)
+  box(4,s*1.527,split+.032,z,.025,.064,span)
   if L<2:
-   group='Body'
-   for k in (-1,1):
-    box(4,s*1.518,y+.223,z+k*(w/2-.058),.034,.362,.022)
-   group='Sash'+str(len(openings_mm))+'_'+str(lift)
-   box(3,s*1.544,joint-.031,z,.007,.012,w-.089)
-   box(4,s*1.547,joint+.029,z,.009,.011,w-.09)
-   group='Body'
-   box(4,s*1.527,y+h/2-.064,z,.023,.034,w-.14)
+   box(3,s*1.528,split-.002,z,.023,.005,span-.015)
+   box(4,s*1.54,split+.008,z,.009,.012,span-.01)
+  for side in (-1,1):
+   box(4,s*1.504,(top+sill)/2,z+side*(span/2-.012),.04,top-sill,.024)
+   if not L:
+    box(3,s*1.503,(top+sill)/2,z+side*(span/2-.027),.015,top-sill,.006)
+  # Unframed top edge: avoid a second opaque bar across the fixed light.
+  # At full lift the pane stops below the header and its rail is fully nested.
+  group='Sash'+str(len(openings_mm))+'_'+str(lift)
+  foot=sill+lift*.001
+  pane_top=foot+.382
+  rail_height=.046
+  assert pane_top<top-.024
+  half=span/2-.022
+  face(5,(s*1.497,foot+rail_height,z-half),(s*1.497,pane_top,z-half),
+         (s*1.497,pane_top,z+half),(s*1.497,foot+rail_height,z+half))
+  box(4,s*1.495,foot+rail_height*.5,z,.026,rail_height,2*half)
+  if L<2:
+   box(3,s*1.499,foot+.045,z,.018,.006,2*half-.008)
+   box(4,s*1.482,foot+.019,z,.007,.013,2*half-.012)
   if not L:
-   group='Sash'+str(len(openings_mm))+'_'+str(lift)
-   box(4,s*1.52,joint,z,.023,.04,.104)
+   box(4,s*1.466,foot+.025,z,.03,.022,.116)
    for k in (-1,1):
-    tube(7,(s*1.539,joint,z+k*(w/2-.084)),(s*1.549,joint,z+k*(w/2-.084)),.007,8)
+    tube(7,(s*1.508,foot+.023,z+k*(half-.04)),(s*1.51,foot+.023,z+k*(half-.04)),.006,8)
   group='Body'
- box(6,0,1.11,0,3.04,.18,23.5)
+ box(6,0,1.11,0,3.04,.18,23.332)
  box(11,0,1.22,0,2.99,.05,23.42)
  for s in (-1,1):
   centres=[(i-5.5)*1.594-.008-.020*s for i in range(12)]
@@ -216,9 +222,6 @@ def build(L,ac):
       tube(9,(s*1.544,y-.052,z+e*.421),(s*1.544,y+.052,z+e*.421),.015,10)
      for k in (-1,1):
       box(9,s*1.539,3.283,z+k*.247,.025,.023,.019)
-   for j in range(3):
-    box(9,s*(1.28+j*.095),.95-j*.215,z,.26,.045,.81)
-    for k in (-1,1):box(6,s*(1.28+j*.095),1.055-j*.215,z+k*.397,.26,.21,.02)
   if L<2:
    group='Cabin'+str(s)
    box(24,s*1.468,1.657,0,.019,.834,21.56)
@@ -326,6 +329,9 @@ def build(L,ac):
  vents=[(-.915,[-10.25,-7.051,-4.094,-.895,2.349,3.948,7.018,8.619,10.217]),
         (.944,[-10.25,-8.65,-7.051,-4.094,-2.494,.749,3.948,7.018,10.217])]
  if ac:vents=[(0,[-7.16,-5.17,-3.07,-1.08,1.08,3.07,5.17,7.16])]
+ if L==0:
+  import roof_weather
+  roof_weather.bake(root/('ac_grime.png' if ac else 'roof_grime.png'),vents,ac,seed)
  stations=sorted(set([-11.75,-11.72,-11.68,-11.63,11.63,11.68,11.72,11.75]+
                      [round(z+u,4) for x,row in vents for z in row for u in ([-.24,0,.24] if not L else [0])]))
  group='RoofSkin'
@@ -345,9 +351,14 @@ def build(L,ac):
  for e in (() if ac else (-1,1)):
   def strip(z,raise_by):
    return [(x,crown(x)+raise_by,e*z) for x in np.linspace(-1.105,1.105,[31,15,9][L])]
-  shell(strip(10.49,.042),strip(11.5,.042))
+  group='RoofHatches'
+  # The strip runs from -X to +X. Always sweep in -Z so both covers face up.
+  outer,inner=strip(11.5,.042),strip(10.49,.042)
+  shell(outer,inner) if e>0 else shell(inner,outer)
+  group='Roof'
   for z in (10.49,11.5):
-   shell(strip(z,.002),strip(z,.046),16)
+   low,high=strip(z,.002),strip(z,.042)
+   shell(low,high,16) if (z==11.5)==(e>0) else shell(high,low,16)
    if not L:
     for x in np.linspace(-1.03,1.03,9):
      tube(16,(x,crown(x)+.034,e*z),(x,crown(x)+.067,e*z),.023,8)
@@ -389,13 +400,45 @@ def build(L,ac):
    b1,b2=(p[0],3.57,z),(q[0],3.57,z)
    if p[1]>3.57:face(0,b1,p,q)
    if q[1]>3.57:face(0,b1,q,b2)
+  # Looking at the end, three distinct planes: sloping end sheet,
+  # recessed step cheek, then the open stair well between two cheeks.
+  group='Apron'+str(e)
+  def plate(material,outline,station,thick):
+   front=[(side*xx,yy,e*station) for xx,yy in outline]
+   if side*e<0:front.reverse()
+   back=[(xx,yy,zz-e*thick) for xx,yy,zz in front]
+   bridge(material,back,front)
+   for i in range(1,len(front)-1):
+    face(material,front[0],front[i],front[i+1])
+    face(material,back[0],back[i+1],back[i])
   for side in (-1,1):
-   x=side
-   lip=[(x*.31,.775,z),(x*.72,.775,z),(x*1.526,1.053,z),(x*1.526,1.205,z),(x*.31,1.205,z)]
-   for t in range(1,4):face(15,lip[0],lip[t],lip[t+1])
-   box(6,side*.563,.967,e*11.668,.33,.33,.157)
-   for step_z in (10.819,11.631):
-    face(15,(x*1.13,1.11,e*step_z),(x*1.504,1.11,e*step_z),(x*1.594,.497,e*step_z),(x*1.353,.497,e*step_z))
+   plate(0,[(.275,.712),(.552,.712),(1.524,1.083),(1.524,1.198),(.275,1.198)],11.759,.082)
+   box(6,side*.463,.922,e*11.596,.365,.391,.173)
+   box(15,side*1.265,.993,e*11.59,.335,.209,.128)
+   # Flared steel cheek with a straight toe, and folded riser at its upper edge.
+   for station in (11.647,10.827):
+    plate(6,[(1.279,.332),(1.616,.332),(1.481,.686),(1.481,1.082),(.986,1.082),(.986,.781)],station,.024)
+    if L<2:
+     plate(20,[(1.279,.332),(1.616,.332),(1.481,.686),(1.047,.686)],station+.005,.006)
+     plate(9,[(1.279,.327),(1.616,.327),(1.616,.348),(1.279,.348)],station+.009,.012)
+     box(9,side*1.261,.698,e*(station+.004),.446,.027,.02)
+     if not L:
+      for xx in (1.107,1.207,1.307,1.407):
+       tube(20,(side*xx,.729,e*station),(side*xx,.729,e*(station+.011)),.012,8)
+      for xx in (1.312,1.442,1.572):
+       tube(9,(side*xx,.365,e*station),(side*xx,.365,e*(station+.012)),.011,8)
+   for j,(inner,outer,level) in enumerate([(1.008,1.463,.925),(1.089,1.484,.645),(1.284,1.61,.356)]):
+    box(9,side*(inner+outer)*.5,level,e*11.225,outer-inner,.041,.799)
+    box(15,side*(outer+.006),level,e*11.225,.015,.05,.799)
+    if not L:
+     for step in range(4):
+      x=side*(outer-.031-.047*step)
+      box(6,x,level+.022,e*11.225,.018,.005,.751)
+   if L<2:
+    tube(9,(side*1.448,.736,e*11.67),(side*1.448,.945,e*11.67),.017,8)
+    for y in (.78,.917):
+     tube(9,(side*1.448,y,e*11.62),(side*1.448,y,e*11.68),.023,8)
+  group='Body'
   for s in (-1,1):
    box(0,s*1.05,2.385,z-e*.038,1,2.37,.076)
   box(0,0,3.435,z-e*.038,1.1,.27,.076)
@@ -441,19 +484,11 @@ def build(L,ac):
     a,b=((-1.109,-.87) if y>3.4 else (-1.478,-1.273))
     for px in (a,b):tube(9,(e*px,y,e*11.74),(e*px,y,e*11.93),.012,8)
     tube(9,(e*a,y,e*11.93),(e*b,y,e*11.93),.014,8)
-   tube(9,(-e*1.413,.859,e*11.842),(e*.19,.859,e*11.842),.016,10)
+
    for side in (-1,1):
     tube(9,(side*.962,1.097,e*11.735),(side*.962,1.097,e*11.858),.049,10)
     tube(3,(side*.962,1.097,e*11.856),(side*.962,1.097,e*11.861),.032,10)
   if not L:
-   # Narrow, broken corrosion patches concentrated along the splash seam.
-   rng=np.random.default_rng(seed+e)
-   for side in (-1,1):
-    for x0,x1,y0,zz in [(.718,1.414,1.213,11.752),(.83,1.219,1.34,12.052)]:
-     for x in np.linspace(x0,x1,46):
-      if rng.random()>.84*age:continue
-      h=.011+rng.random()**3*.088
-      face(23,(side*x,y0,e*zz),(side*(x+.015),y0+h,e*zz),(side*(x+.03),y0+h*.26,e*zz),(side*(x+.032),y0,e*zz))
    for x in np.linspace(-.422,.422,31):
     tube(4,(x-.01,1.25,e*11.802),(x+.01,1.25,e*11.841),.003,5)
   group='Body'
@@ -469,8 +504,17 @@ def build(L,ac):
   box(20,-.035*e,.864,e*12.366,.141,.246,.069)
   if L<2:
    tube(6,(-.093*e,.687,e*12.319),(-.093*e,.731,e*12.319),.046,10)
-   tube(20,(.097*e,.751,e*12.279),(.097*e,.528,e*12.244),.012,8)
-   tube(20,(.097*e,.528,e*12.244),(.475*e,.55,e*12.039),.012,8)
+   # Uncoupling lever runs out to a bracket on the right-hand stair cheek.
+   lever=[(.097,.751,12.279),(.097,.524,12.244),(.164,.502,12.151),
+          (.237,.563,11.947),(1.173,.603,11.713),(1.265,.604,11.69),
+          (1.307,.574,11.69),(1.307,.457,11.69)]
+   for (u,y,t),(v,h,r) in zip(lever,lever[1:]):
+    tube(20,(e*u,y,e*t),(e*v,h,e*r),.014,10)
+   box(9,e*1.233,.636,e*11.672,.055,.098,.056)
+   tube(9,(e*1.307,.465,e*11.69),(e*1.307,.407,e*11.69),.021,10)
+  # Hose ferrule and end cock, terminating at the dynamic hose anchor.
+  tube(9,(e*.47,.938,e*11.71),(e*.47,.938,e*11.823),.048,10)
+  tube(20,(e*.47,.938,e*11.792),(e*.47,.938,e*11.811),.062,8)
   group='HangingPipe'
   if L<2:
    for s in (e,):
@@ -734,10 +778,13 @@ def build(L,ac):
  # Vertex colours: stable spatial masks independent of LOD.
  buf=bytearray()
  g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[])],nodes=[],meshes=[],materials=[],accessors=[],bufferViews=[])
- for name,color,metal,rough in materials:
+ # Keep YZ22B glazing unchanged. The fixed light has a darker reflection
+ # than the clear lower pane, so the opposite car side does not read as a sash.
+ palette=materials if ac else materials+[('Fixed light','384642',0,.19)]
+ for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
-  base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name=='Glass' else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
+  g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  def attr(a):
   a=np.asarray(a,'<f4')
@@ -775,7 +822,7 @@ def build(L,ac):
     length=np.linalg.norm(normal,axis=1)
     assert length.min()>1e-10
    normals=np.repeat(normal/length[:,None],3,axis=0)
-   if name=='RoofSkin' or (name=='VentHoods' and m==25):
+   if name in ('RoofSkin','RoofHatches') or (name=='VentHoods' and m==25):
     # Weld shading only within the outer skin. Keep the lip, underside and seams sharp.
     corners=pos.reshape(-1,3,3)
     v1=np.roll(corners,1,axis=1)-corners
@@ -793,7 +840,7 @@ def build(L,ac):
    dust=np.clip((2.15-y)*.63,0,1)
    noise=.5+.25*np.sin(z*11+seed+x)+.25*np.sin(z*39+seed)
    mask=age*(.12+.62*dust+.26*noise) if m not in (5,7) else age*.04*noise
-   if name in ('Roof','RoofSkin'):
+   if name in ('Roof','RoofSkin','RoofHatches'):
     for vx,row in vents:
      for vz in row:
       mask+=age*.59*np.exp(-((x-vx)**2+(z-vz)**2)/.057)
@@ -802,7 +849,7 @@ def build(L,ac):
     colors*=np.clip(.79+.15*np.sin(130*(abs(x)-1.398))+.055*np.sin(57*z+seed),.48,1)[:,None]
    if m==24:
     colors*=np.clip(.9+.06*np.sin(130*y+4*np.sin(7*z))+.035*np.cos(40*z+x),.75,1)[:,None]
-   if name.startswith(('Vestibule','Bogie')) and m in (0,6,9,20):
+   if name.startswith(('Vestibule','Bogie','Apron')) and m in (0,6,9,20):
     grime=np.clip(1.74-y,0,1) * (noise+.35)
     colors*=1-np.outer(age*grime,[.04,.29,.51])
    colors=np.clip(colors,0,1)
@@ -810,6 +857,7 @@ def build(L,ac):
    if name.startswith('Rotor'):pivot=[.047,3.722,(-8+2*int(name[5:]))*.797+.382]
    if name=='DynamoWheel':pivot=[0,.456823,7.357817]
    if name.startswith('Leaf'):pivot=[1.493 if name[4]=='R' else -1.493,0,11.646 if name[5]=='A' else -11.646]
+   if name.startswith("Sash"):pivot=[float(np.sign(x.mean()))*1.495,2.166+int(name.split("_")[1])*.001,float((z.max()+z.min())*.5)]
    if name.startswith("Bogie"):pivot=[0,.045,int(name[5:])*8.5]
    if name.startswith("Axle"):
     e,j=map(int,name[4:].split("_"))
@@ -837,7 +885,9 @@ def build(L,ac):
  js=json.dumps(g,separators=(',',':')).encode()
  js+=b' '*(-len(js)%4)
  target=root/(('AC' if ac else 'Coach')+str(L)+'.glb')
- target.write_bytes(struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(buf),len(js),0x4e4f534a)+js+struct.pack('<II',len(buf),0x004e4942)+buf)
+ payload=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(buf),len(js),0x4e4f534a)+js+struct.pack('<II',len(buf),0x004e4942)+buf
+ if not target.exists() or target.read_bytes()!=payload:
+  target.write_bytes(payload)
  print(target,total,len(buf))
-for ac in (False,True):
+for ac in ((False,) if '--standard-only' in sys.argv[4:] else (False,True)):
  for level in range(3):build(level,ac)

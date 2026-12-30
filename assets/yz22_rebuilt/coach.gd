@@ -1,5 +1,9 @@
 extends Node3D
 
+# Bottom rail heights, in millimetres above the sill. The highest stop
+# tucks behind the fixed meeting rail, never into the upper opening.
+const OPENINGS_MM := [0,0,0,104,195,280,370]
+const SILL_HEIGHT := 2.166
 const RADIUS := 0.41367
 const SURFACE := preload("coach_finish.gdshader")
 @export_range(0,1,.01) var dust := .48
@@ -40,8 +44,8 @@ func configure_part(item:MeshInstance3D)->void:
         var original:=int(key.get_slice("_",1))
         var rng:=RandomNumberGenerator.new()
         rng.seed=int(options.serial)*31+int(key.get_slice("_",0).trim_prefix("Sash"))
-        var lift:int=original if int(options.serial)==471025 else [0,0,0,85,185,285,328][rng.randi_range(0,6)]
-        item.position.y=(lift-original)*.001
+        var lift:int=original if int(options.serial)==471025 else OPENINGS_MM[rng.randi_range(0,OPENINGS_MM.size()-1)]
+        item.position.y=SILL_HEIGHT+lift*.001
 
 func tint(src:StandardMaterial3D)->Color:
     var palette:Array=[["24583e","f2d454"],["1f4936","ead598"],["e5d6bd","861928"],["286657","f7da67"]][int(options.paint)]
@@ -53,6 +57,10 @@ func tint(src:StandardMaterial3D)->Color:
 func _ready() -> void:
     last_point = global_position
     var cache := {}
+    var normal_source:=StandardMaterial3D.new()
+    normal_source.roughness=.45
+    var library:Script=load("res://src/core/surface_normal_manager.gd")
+    library.apply_to_material(normal_source,{"surface_group":"vehicle"},false,"vehicle")
     for part in find_children("*","MeshInstance3D",true,false):
         var item := part as MeshInstance3D
         configure_part(item)
@@ -63,18 +71,34 @@ func _ready() -> void:
             if not src or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or src.emission_enabled:
                 continue
             var body_part := String(item.name)
+            var roof_mode:=0
+            if body_part in ["RoofSkin","RoofHatches","Roof"] and src.resource_name!="Interior":
+                roof_mode=1
+            elif body_part in ["Ventilators","VentHoods","Coolers"]:
+                roof_mode=2
             if body_part.begins_with("Cabin") or body_part.begins_with("Curtains") or body_part.begins_with("SaloonLights"):
                 continue
             var metal := body_part.begins_with("Bogie") or body_part.begins_with("Axle") or body_part.begins_with("Equipment") or body_part.begins_with("Underframe") or body_part.begins_with("Reservoir")
-            var key := str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle"))
+            var painted:=body_part in ["Body","RoofSkin","RoofHatches","VentHoods","Coolers"] or body_part.begins_with("Vestibule") or body_part.begins_with("Apron") or body_part.begins_with("Leaf")
+            var key := str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle")) + str(painted)+str(roof_mode)
             if not cache.has(key):
                 var mat := ShaderMaterial.new()
                 mat.shader = SURFACE
                 mat.set_shader_parameter("base",tint(src))
                 mat.set_shader_parameter("metal",src.metallic)
                 mat.set_shader_parameter("rough",src.roughness)
+                if roof_mode!=0:
+                    mat.set_shader_parameter("roof_mode",roof_mode)
+                    mat.set_shader_parameter("deposits",preload("ac_grime.png") if options.ac else preload("roof_grime.png"))
                 mat.set_shader_parameter("gear",metal)
                 mat.set_shader_parameter("tread",item.name.begins_with("Axle") and src.metallic > .8)
+                if painted and normal_source.detail_normal!=null:
+                    mat.set_shader_parameter("finish_normal",normal_source.detail_normal)
+                    mat.set_shader_parameter("detail_scale",normal_source.uv2_scale.x)
+                    mat.set_shader_parameter("detail_offset",normal_source.uv2_offset)
+                    mat.set_shader_parameter("sharpness",normal_source.uv2_triplanar_sharpness)
+                    mat.set_shader_parameter("world_space",normal_source.uv2_world_triplanar)
+                    mat.set_meta("jhrail_surface_normal",normal_source.get_meta("jhrail_surface_normal"))
                 finishes.append(mat)
                 cache[key] = mat
             item.set_surface_override_material(i,cache[key])

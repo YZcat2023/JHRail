@@ -78,8 +78,18 @@ func run()->void:
 	host.sync_static_vehicles(restored)
 	assert(host._yard_sets.size()==1)
 	var events:=[]
-	sim.s=host._yard_sets[0].front+sim.consist.tail_behind_first_m()+Consist.VEHICLE_GAP_M
-	assert(host._collect_yard_set(events))
+	var stop:float=host._yard_sets[0].rear-sim.consist.vehicles[0].length_m*.5-Consist.VEHICLE_GAP_M
+	sim.set_state(stop+2.,23.)
+	host._resolve_yard_motion(stop-.4,events)
+	assert(absf(sim.s-stop)<.0001 and sim.v==0. and events.is_empty())
+	assert(host._yard_limit(stop,stop+.4)==stop)
+	assert(absf(host._yard_limit(stop,stop-.4)-(stop-.4))<.001)
+	var attach:float=host._yard_sets[0].front+sim.consist.tail_behind_first_m()+Consist.VEHICLE_GAP_M
+	sim.travel_sign=-1
+	sim.set_state(attach-.9,2.)
+	host._resolve_yard_motion(attach+.09,events)
+	assert(events.size()==1)
+	print("PASS swept nose stop, reverse pickup")
 	assert(host._static_cars.is_empty())
 	assert(sim.consist.trailer_count()==2 and train.trailer_visual.trailer_count()==2)
 	print("coupled: ",sim.consist.summary())

@@ -2482,6 +2482,13 @@ var _last_pixel := Vector2.ZERO
 var _marker_root: Node3D
 var _handles := {}
 
+# Match the billboard and the hit test in viewport pixels, even at long range.
+func _marker_pixels(cam:Camera3D,id:int)->float:
+	var touch:=OS.has_feature("mobile")
+	var height:=cam.get_viewport().get_visible_rect().size.y
+	var px:=clampf(height*.034,32.,48.) if touch else clampf(height*.024,22.,34.)
+	return px*(1.22 if id==_origin_id or id==_drag_point else 1.)
+
 func _marker_world(id: int) -> Vector3:
 	var pt := _drag_world if id==_drag_point else doc.rail_pos(id)
 	var y := doc.rail_height(id)
@@ -2497,6 +2504,8 @@ func _sync_rail_markers() -> void:
 		_marker_root = Node3D.new()
 		add_child(_marker_root)
 	_marker_root.show()
+	var cam:Camera3D=main_ref.cam_rig.cam
+	if cam==null:return
 	var ids := doc.rail_ids()
 	for id in _handles.keys():
 		if not ids.has(id):
@@ -2512,6 +2521,7 @@ func _sync_rail_markers() -> void:
 			mesh.surface_end()
 			var mat := StandardMaterial3D.new()
 			mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			mat.billboard_keep_scale = true
 			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -2525,8 +2535,12 @@ func _sync_rail_markers() -> void:
 		var h: MeshInstance3D = _handles[id]
 		h.global_position = _marker_world(id)
 		var selected: bool = id==_origin_id or id==_drag_point
-		h.material_override.albedo_color = Color(0.82,1,0.22,0.92) if selected else Color(0.06,1,0.25,0.62)
-		h.scale = Vector3.ONE*(1.25 if selected else 1.0)
+		h.material_override.albedo_color = Color(0.82,1,0.22,1) if selected else Color(0.06,1,0.25,0.88)
+		var tip:=h.global_position
+		h.visible=not cam.is_position_behind(tip)
+		if not h.visible:continue
+		var px:=cam.unproject_position(tip).distance_to(cam.unproject_position(tip+cam.global_basis.y*.88))
+		h.scale=Vector3.ONE*_marker_pixels(cam,id)/maxf(px,.001)
 
 func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	if event is InputEventMouseMotion and _drag_point==-1:
@@ -2546,15 +2560,13 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	if event is InputEventMouseButton and event.pressed:
 		var nearest := -1
 		var best := INF
-		var radius := 8.0
-		if rail_tool == "move" and OS.has_feature("mobile"):
-			radius = clampf(cam.get_viewport().get_visible_rect().size.y * 0.035,24.0,56.0)
+		var radius := 28.0 if OS.has_feature("mobile") else 17.0
 		for id in doc.rail_ids():
 			var tip := _marker_world(id)
 			if cam.is_position_behind(tip): continue
-			var height := cam.unproject_position(tip).distance_to(cam.unproject_position(tip+cam.global_basis.y*0.88))
-			var distance := pos.distance_to(cam.unproject_position(tip+cam.global_basis.y*0.49))
-			if distance < maxf(radius,height*0.65) and distance < best:
+			var height := _marker_pixels(cam,id)
+			var distance := pos.distance_to(cam.unproject_position(tip)+Vector2.UP*height*.56)
+			if distance < maxf(radius,height*.79) and distance < best:
 				best = distance
 				nearest = id
 		if nearest == -1 and event.button_index == MOUSE_BUTTON_LEFT:
