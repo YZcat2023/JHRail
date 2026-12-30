@@ -13,7 +13,7 @@ const TABS := [
 	{"id": "vegetation", "name": "绿植", "icon": "vegetation"},
 	{"id": "signal", "name": "信号", "icon": "signal"},
 	{"id": "water", "name": "水系", "icon": "water"},
-	{"id": "city", "name": "城市", "icon": "city"},
+	{"id": "city", "name": "车辆", "icon": "fleet"},
 	{"id": "environment", "name": "环境", "icon": "environment"},
 ]
 const TAB_SUBTITLES := {
