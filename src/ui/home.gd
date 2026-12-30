@@ -1993,7 +1993,7 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","实到：先生成再排显示，可能增加等待。预测：沿用上版调度。重启后关闭。")
+	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","独立插帧线程，跟随 3D 内部尺寸。实到按完成时间显示，预测提前规划时隙。重启后关闭。")
 	if not OS.has_method("jh_zerofg"):
 		row.add_child(_make_label("未加载 ZeroFG 引擎接口",14,COL_TEXT))
 		return

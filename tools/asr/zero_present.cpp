@@ -1,6 +1,8 @@
-// Android test presenter. Godot holds the queue mutex across one real-frame group.
+// Android test presenter. Only Vulkan queue operations take Godot’s submit mutex.
 // Always present the original unscaled real frame after its synthetic phases.
 #include "zero_api.h"
+#include "zero_worker.h"
+#include <pthread.h>
 #include <zerofg/zerofg.h>
 #include "zero_ready.h"
 #include <array>
@@ -202,10 +204,31 @@ struct Samples {
     }
 };
 
+// Copy everything that used to point to the render thread's stack. A Vulkan
+// image's render-finished semaphore is kept alive until that image is acquired again.
+struct Job {
+    JhZeroCall call{};
+    std::vector<VkSemaphore> waits;
+    uint32_t index = 0;
+    uint64_t issue = 0;
+};
+struct QueueLock {
+    const JhZeroCall &call;
+    explicit QueueLock(const JhZeroCall &p) : call(p) { call.queue_lock(call.queue_mutex,true); }
+    ~QueueLock() { call.queue_lock(call.queue_mutex,false); }
+};
+VkExtent2D work_size(VkExtent2D render,VkExtent2D display) {
+    const auto e = jh_zero::oriented({render.width,render.height},{display.width,display.height});
+    return {e.width,e.height};
+}
 struct Presenter {
     VkDevice dev{};
     VkQueue queue{};
-    VkExtent2D size{}; // The swapchain extent is the only resolution for this generation.
+    VkExtent2D size{}, display{}, internal{};
+    uint32_t acquisition_limit = 0;
+    JhZeroCall owner{};
+    jh_zero::Worker<Job> worker;
+    unsigned submitted = 0;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     const unsigned mode, multiplier;
@@ -236,35 +259,38 @@ struct Presenter {
     uint32_t no_slot = 0, no_image = 0, attempts = 0, groups = 0;
     struct Stamp { uint32_t id; uint64_t target; bool real; };
     std::array<Stamp,256> pending{};
-    // Observe completion off the queue lock. Sampling it at the start of the
-    // next real frame would incorrectly include game logic and CPU frame caps.
-    std::thread observer;
-    std::mutex gate;
-    std::condition_variable changed;
-    bool quit = false, working = false;
-    uint64_t issued = 0, done = 0;
-    VkResult completed = VK_SUCCESS;
-    void observe() {
-        std::unique_lock guard(gate);
-        for (;;) {
-            changed.wait(guard,[&]{return quit || working;});
-            if (quit) return;
-            guard.unlock();
-            auto rc = vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX);
-            auto time = now_ns();
-            guard.lock();
-            completed = rc;
-            done = time;
-            working = false;
-            changed.notify_one();
+    // All timing, history and ZeroFG resources are accessed on the worker only
+    // between start() and drain(). A failed job is retired via Godot's resize path.
+    int execute(Job &job) noexcept {
+        auto &call = job.call;
+        VkResult result = VK_SUCCESS;
+        VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        info.swapchainCount = 1;
+        info.pSwapchains = &call.chain;
+        info.pImageIndices = &job.index;
+        info.pResults = &result;
+        info.waitSemaphoreCount = job.waits.size();
+        info.pWaitSemaphores = job.waits.data();
+        call.present = &info;
+        try {
+            frame(call,job.issue);
+            return VK_SUCCESS;
+        } catch (const std::exception &e) {
+            wanted.store(0);
+            report(string("已停 · ") + e.what());
+            __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
+            return call.result == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_DATE_KHR;
         }
     }
-    void retire() {
-        std::unique_lock guard(gate);
-        changed.wait(guard,[&]{return !working;});
-        check(int(completed),"completion");
-        if (issued) readiness.ObserveCompleted(issued,done);
-        issued = done = 0;
+    VkResult enqueue(const JhZeroCall &p) {
+        Job next;
+        next.issue = now_ns();
+        next.call = p;
+        next.call.present = nullptr;
+        next.index = p.present->pImageIndices[0];
+        if (p.present->waitSemaphoreCount)
+            next.waits.assign(p.present->pWaitSemaphores,p.present->pWaitSemaphores+p.present->waitSemaphoreCount);
+        return static_cast<VkResult>(worker.enqueue(std::move(next)));
     }
     void poll(const JhZeroCall &p) {
         if (!history) return;
@@ -298,16 +324,11 @@ struct Presenter {
     }
     ~Presenter() {
         if (!dev) return;
-        if (observer.joinable()) {
-            {
-                std::lock_guard guard(gate);
-                quit = true;
-            }
-            changed.notify_one();
-            observer.join();
+        worker.drain();
+        if (queue) {
+            QueueLock lock(owner);
+            vkQueueWaitIdle(queue);
         }
-        // Only on disable / error / swapchain replacement, never per frame.
-        if (queue) vkQueueWaitIdle(queue);
         if (pool) vkDestroyCommandPool(dev,pool,nullptr);
         fg.reset();
         sample.destroy(dev);
@@ -319,14 +340,17 @@ struct Presenter {
     }
     void init(const JhZeroCall &s, const JhZeroCall &p) {
         if (!s.supported) throw std::runtime_error("Vulkan 1.3 / sync2 / storage / transfer");
-        dev = s.device; queue = p.queue; size = s.extent;
+        owner = p; owner.present = nullptr;
+        dev = s.device; queue = p.queue;
+        display = s.extent; internal = p.internal;
+        size = work_size(internal,display);
         if (std::min(size.width,size.height) < 64) throw std::runtime_error("extent");
         auto require = [&](VkFormat format, VkFormatFeatureFlags bits) {
             VkFormatProperties props{};
             vkGetPhysicalDeviceFormatProperties(s.gpu,format,&props);
             if ((props.optimalTilingFeatures & bits) != bits) throw std::runtime_error("sample/blit/storage format");
         };
-        require(s.format,VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+        require(s.format,VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
                          VK_FORMAT_FEATURE_BLIT_DST_BIT);
         require(rgba,VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                      VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
@@ -367,7 +391,8 @@ struct Presenter {
             synthetic[i].create(s,size,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
             synthetic[i].im.layout = general;
         }
-        capacity = n > s.minimum_images ? std::min(multiplier,n-s.minimum_images+1) : 1;
+        acquisition_limit = n > s.minimum_images ? n - s.minimum_images + 1 : 1;
+        capacity = std::min(acquisition_limit,multiplier);
         if (capacity < 2) throw std::runtime_error("无额外交换图像");
         if (s.display_timing) {
             history = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
@@ -381,8 +406,11 @@ struct Presenter {
         period = p.refresh;
         pacer.SetMultiplier(multiplier);
         origin = now_ns();
-        observer = std::thread(&Presenter::observe,this);
         epoch = Clock::now();
+        worker.start([this](Job &job) {
+            pthread_setname_np(pthread_self(),"JHRail-ZeroFG");
+            return execute(job);
+        });
     }
     void show(JhZeroCall &p,uint32_t idx,const zerofg::InlinePacer::Output &output) {
         auto info = *p.present;
@@ -403,7 +431,10 @@ struct Presenter {
             submit = surface_direct;
         }
         const auto start = Clock::now();
-        p.result = submit(queue,&info);
+        {
+            QueueLock lock(p);
+            p.result = submit(queue,&info);
+        }
         present_ms += elapsed_ms(start);
         if (!success(p.result)) throw std::runtime_error("present=" + to_string(p.result));
         if (info.pResults && !success(info.pResults[0])) {
@@ -412,12 +443,9 @@ struct Presenter {
         }
     }
     PFN_vkQueuePresentKHR surface_direct{};
-    void frame(JhZeroCall &p,bool &consumed) {
+    void frame(JhZeroCall &p,uint64_t issue) {
         if (queue != p.queue) throw std::runtime_error("queue changed");
         const auto start = Clock::now();
-        const uint64_t issue = now_ns();
-        retire();
-        fence_ms += elapsed_ms(start);
         sample.consume();
         CHECK(vkResetCommandPool(dev,pool,0));
         poll(p);
@@ -462,8 +490,6 @@ struct Presenter {
                 p.result = rc;
                 throw std::runtime_error("acquire=" + to_string(rc));
             }
-            // A later error must retire the chain, not strand an acquired image.
-            consumed = true;
         }
         acquire_ms += elapsed_ms(since);
         auto plan = actual ? jh_zero::phases(extra) : pacer.PlanPair(issue,due,extra+1);
@@ -481,7 +507,9 @@ struct Presenter {
         CHECK(vkBeginCommandBuffer(cmd,&begin));
         transition(cmd,real,present,src);
         transition(cmd,cur.image,discard,dst);
-        copy(cmd,real,cur.image,size);
+        const bool same = display.width == size.width && display.height == size.height;
+        if (same) copy(cmd,real,cur.image,size);
+        else blit(cmd,real,display,cur.image,size);
         sample.record(cmd,real,0);
         transition(cmd,cur.image,dst,sampled);
         transition(cmd,real,src,present);
@@ -492,8 +520,8 @@ struct Presenter {
             check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
             transition(cmd,out.image,general,src);
             transition(cmd,screen,discard,dst);
-            if (cur.format == out.format) copy(cmd,out.image,screen,size);
-            else blit(cmd,out.image,size,screen,size);
+            if (same && cur.format == out.format) copy(cmd,out.image,screen,size);
+            else blit(cmd,out.image,size,screen,display);
             if (sample.pixels) {
                 transition(cmd,screen,dst,src);
                 sample.record(cmd,screen,slot+1);
@@ -520,25 +548,26 @@ struct Presenter {
         sub.commandBufferCount = 1; sub.pCommandBuffers = &cmd;
         sub.signalSemaphoreCount = plan.count; sub.pSignalSemaphores = signals;
         CHECK(vkResetFences(dev,1,&finished));
-        CHECK(vkQueueSubmit(queue,1,&sub,finished));
-        consumed = true;
         {
-            std::lock_guard guard(gate);
-            issued = issue;
-            working = true;
+            QueueLock lock(p);
+            p.result = vkQueueSubmit(queue,1,&sub,finished);
+            check(int(p.result),"submit");
         }
-        changed.notify_one();
-        if (actual && history) {
-            // Deliberate synchronous experiment. The queue has already been
-            // submitted. The fence observer never takes Godot's queue mutex.
-            auto t = Clock::now();
-            retire();
-            fence_ms += elapsed_ms(t);
-            clock.stamp(plan,now_ns(),tick,meter.LastScanoutNs());
-        }
+        // Allow the next real to start before this group reaches the display.
+        // If no slot is spare, release the gate after the first successful present.
+        if (plan.count < acquisition_limit) worker.allow_next_acquire();
+        auto wait_start = Clock::now();
+        p.result = vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX);
+        check(int(p.result),"completion");
+        const auto done = now_ns();
+        readiness.ObserveCompleted(issue,done);
+        fence_ms += elapsed_ms(wait_start);
+        if (actual && history) clock.stamp(plan,done,tick,meter.LastScanoutNs());
+        generated += extra;
         for (uint32_t i=0; i<plan.count; ++i) {
             show(p,indices[i],plan.outputs[i]);
-            if (!plan.outputs[i].real) ++generated;
+            if (!i && plan.count == acquisition_limit) worker.allow_next_acquire();
+            if (!plan.outputs[i].real) ++submitted;
         }
         ++frames;
         group_ms += elapsed_ms(start);
@@ -553,10 +582,11 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"%s×%u %u×%u 原%.1f 插%.1f/s\n%s %s\n帧对%u 申请%u 缺图%u %s%u\n周期%.1f 完成P85 %.1f 等待%.1f ms",
-                     actual ? "实到" : "预测",multiplier,size.width,size.height,frames/elapsed,generated/elapsed,scan,probe,
-                     groups,attempts,no_image,actual ? "预测会跳" : "时隙跳",no_slot,
-                     tick/1e6,readiness.CompletionNs()/1e6,fence_ms/frames);
+            snprintf(msg,sizeof(msg),"%s×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s 缺%u 跳%u\n%s %s\n主等%.1f GPU等%.1fms 申请%u",
+                     actual ? "实到" : "预测",multiplier,internal.width,internal.height,size.width,size.height,
+                     frames/elapsed,generated/elapsed,submitted/elapsed,no_image,actual ? 0u : no_slot,scan,probe,
+                     worker.take_wait_ms()/frames,fence_ms/frames,attempts);
+            submitted = 0;
             groups = attempts = 0;
             sample.copies = sample.valid = 0;
             report(msg);
@@ -578,7 +608,12 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v4(JhZeroCall *p) {
+    if (p->before_acquire) {
+        if (!active || p->chain != surface.chain) return false;
+        p->result = static_cast<VkResult>(active->worker.before_acquire());
+        return p->result != VK_SUCCESS;
+    }
     if (!p->present) {
         if (p->device && !surface.chain) surface = *p;
         else if (!p->device && surface.chain == p->chain) {
@@ -588,11 +623,20 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZero
     }
     if (p->chain != surface.chain) return false;
     const unsigned target = wanted.load();
-    if (active && active->mode != target) stop(*p);
+    if (active && (active->mode != target || active->internal.width != p->internal.width ||
+                   active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
         return false;
     }
-    bool consumed = false;
+    if (!p->internal.width || !p->internal.height) {
+        report("等待主视口 3D 尺寸");
+        return false;
+    }
+    if (p->present->pNext || !p->queue_lock || !p->queue_mutex) {
+        if (active) stop(*p);
+        report("非标准呈现路径");
+        return false;
+    }
     try {
         if (!active) {
             report("初始化中");
@@ -604,18 +648,16 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZero
             }
             report("正在采样");
         }
-        active->frame(*p,consumed);
+        p->result = active->enqueue(*p);
+        if (p->present->pResults) p->present->pResults[0] = p->result;
+        return true;
     } catch (const std::exception &e) {
         wanted.store(0);
         stop(*p);
         report(string("已停 · ") + e.what());
         __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
-        if (consumed && p->result != VK_ERROR_DEVICE_LOST) {
-            p->result = VK_ERROR_OUT_OF_DATE_KHR;
-            if (p->present->pResults) p->present->pResults[0] = p->result;
-        }
+        return false;
     }
-    return consumed;
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
     if (mode == 0 || mode == 2 || mode == 4 || mode == 12 || mode == 14) {

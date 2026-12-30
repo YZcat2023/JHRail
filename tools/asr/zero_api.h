@@ -21,4 +21,8 @@ struct JhZeroCall {
     uint32_t minimum_images;
     bool display_timing;
     PFN_vkQueuePresentKHR direct;
+    VkExtent2D internal;
+    void *queue_mutex;
+    void (*queue_lock)(void *, bool);
+    bool before_acquire;
 };

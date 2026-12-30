@@ -4,6 +4,16 @@ from pathlib import Path
 
 def apply(edit, root):
     driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
+    # Use the final internal_size chosen by RendererViewport, not an estimate
+    # from the screen size. Offscreen subviewports must never override it.
+    viewport = "servers/rendering/renderer_viewport.cpp"
+    edit(viewport, '#include "renderer_viewport.h"', '#include "renderer_viewport.h"\nextern void jh_zero_main_extent(int, int);')
+    anchor = "// render standard mono camera\n\t\t\t_draw_viewport(vp);"
+    edit(viewport, anchor, anchor + """
+            if (vp->viewport_to_screen == DisplayServerEnums::MAIN_WINDOW_ID &&
+                    vp->internal_size.x > 0 && vp->internal_size.y > 0) {
+                jh_zero_main_extent(vp->internal_size.x, vp->internal_size.y);
+            }""")
     ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
     bind = "core/core_bind.cpp"
     (root / "drivers/vulkan/zero_api.h").write_bytes(Path(__file__).with_name("zero_api.h").read_bytes())
@@ -26,10 +36,17 @@ void OS::_bind_methods() {
     anchor = '#define ARRAY_SIZE(a) std_size(a)'
     edit(driver, anchor, r"""
 #include "zero_api.h"
+#include <atomic>
+static std::atomic<uint64_t> jh_size{0};
+void jh_zero_main_extent(int w, int h) {
+    uint64_t packed = (uint64_t(w) << 32) | uint32_t(h);
+    if (jh_size.exchange(packed) != packed)
+        print_verbose(vformat("jh_zero_main_extent %d x %d", w, h));
+}
 #include <dlfcn.h>
 static bool jh_zero(JhZeroCall &call) {
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v3")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v4")) : nullptr;
     return fn && fn(&call);
 }
 static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
@@ -59,9 +76,9 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);""")
     anchor = "uint32_t desired_swapchain_images = MAX(p_desired_framebuffer_count, surface_capabilities.minImageCount);"
     edit(driver, anchor, anchor + """
-    // Leave room for up to three additional WSI images. Godot clamps this to maxImageCount.
+    // Three generated frames and one following real can overlap. Godot clamps this to maxImageCount.
     if (getenv("JH_ZERO_DEVICE")) {
-        desired_swapchain_images = MAX(desired_swapchain_images, surface_capabilities.minImageCount + 3u);
+        desired_swapchain_images = MAX(desired_swapchain_images, surface_capabilities.minImageCount + 4u);
         present_mode = VK_PRESENT_MODE_FIFO_KHR;
     }""")
     anchor = "swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;"
@@ -91,6 +108,16 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
         jh.chain = swap_chain->vk_swapchain;
         jh_zero(jh);
     }""")
+    anchor = "err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore,"
+    edit(driver, anchor, """JhZeroCall pending{};
+    pending.chain = swap_chain->vk_swapchain;
+    pending.before_acquire = true;
+    if (jh_zero(pending)) {
+        err = pending.result;
+    } else {
+        """ + anchor)
+    anchor = "semaphore, VK_NULL_HANDLE, &swap_chain->image_index);"
+    edit(driver, anchor, anchor + "\n    }")
     start = "device_queue.submit_mutex.lock();\n#if defined(SWAPPY_FRAME_PACING_ENABLED)"
     edit(driver, start, """device_queue.submit_mutex.lock();
         JhZeroCall jh{};
@@ -98,6 +125,13 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
             jh.chain = swapchains[0];
             jh.queue = device_queue.queue;
             jh.family = command_queue->queue_family;
+            const uint64_t dims = jh_size.load();
+            jh.internal = {uint32_t(dims >> 32), uint32_t(dims)};
+            jh.queue_mutex = &device_queue.submit_mutex;
+            jh.queue_lock = [](void *ptr, bool lock) {
+                auto *mutex = static_cast<BinaryMutex *>(ptr);
+                if (lock) mutex->lock(); else mutex->unlock();
+            };
             jh.present = &present_info;
             jh.submit = device_functions.QueuePresentKHR;
             if (swappy_frame_pacer_enable) {
@@ -106,7 +140,14 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
                 jh.refresh = ((SwapChain *)p_swap_chains[0].id)->refresh_duration;
             }
         }
-        if (jh.present && jh_zero(jh)) {
+        // A retiring worker may still need the submission mutex.
+        bool handled = false;
+        if (jh.present) {
+            device_queue.submit_mutex.unlock();
+            handled = jh_zero(jh);
+            device_queue.submit_mutex.lock();
+        }
+        if (handled) {
             err = jh.result;
         } else
 #if defined(SWAPPY_FRAME_PACING_ENABLED)""")
