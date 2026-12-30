@@ -77,7 +77,21 @@ if ($tplDir -eq $tplCandidates[1]) {
 $presetFile = Join-Path $root 'export_presets.cfg'
 if (-not (Test-Path -LiteralPath $presetFile)) { throw "缺少 export_presets.cfg" }
 
-$outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr.30" } else { Join-Path $root "build\android-0.4.8" }
+# 版本号一律从 export_presets.cfg 对应预设里取，避免脚本内写死导致包名与文件名对不上。
+# version/name 落在 [preset.N.options] 段里，所以按行扫描并沿用当前 preset 的名字。
+$verName = ''
+$curPreset = ''
+foreach ($line in Get-Content -LiteralPath $presetFile) {
+  if ($line -match '^\[preset\.\d+\]') { $curPreset = ''; continue }
+  if ($line -match '^name="([^"]+)"') { $curPreset = $Matches[1]; continue }
+  if ($curPreset -eq $Preset -and -not $verName -and $line -match '^version/name="([^"]+)"') {
+    $verName = $Matches[1]
+  }
+}
+if (-not $verName) { throw "export_presets.cfg 里找不到预设 $Preset 的 version/name" }
+Write-Host "      预设版本：$verName"
+
+$outDir = if ($Preset -eq "Android ASR") { Join-Path $root "build\android-asr.30" } else { Join-Path $root ("build\android-" + $verName) }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $log = Join-Path $outDir 'export.log'
 $importLog = Join-Path $outDir 'import.log'
@@ -181,8 +195,11 @@ if ($DeliverToDesktop) {
   if (-not $DeliverDir) {
     $DeliverDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ('JHRail-Android-' + (Get-Date).ToString('MMdd'))
   }
+  if (-not [System.IO.Path]::IsPathRooted($DeliverDir)) {
+    $DeliverDir = Join-Path ([Environment]::GetFolderPath('Desktop')) $DeliverDir
+  }
   New-Item -ItemType Directory -Force -Path $DeliverDir | Out-Null
-  $dest = Join-Path $DeliverDir $(if ($Preset -eq "Android ASR") { "JHRail-android-0.4.7-asr.30.apk" } else { "JHRail-android-0.4.8.apk" })
+  $dest = Join-Path $DeliverDir ("JHRail-android-" + $verName + ".apk")
   Copy-Item -LiteralPath $outApk -Destination $dest -Force
   $destHash = Get-Sha256Hex $dest
   if ($destHash -ne $hash) { throw "Desktop 副本 SHA256 与导出 APK 不一致" }
