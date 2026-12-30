@@ -40,6 +40,9 @@ class FakeHost extends RefCounted:
 	var signal_system = null
 	var current_route_id := "jinghu_2000"
 
+	func update_water_params(_index: int, _body: Dictionary) -> void:
+		pass
+
 func _test_route_doc() -> void:
 	print("\n[editor/route_doc] 线路文档不暴露种子与车辆，可存读与重建")
 	var t := TrackPath.new()
@@ -416,6 +419,23 @@ func _test_route_editor_ui() -> void:
 	ed.water_tool = "select"
 	ed.finish_water_path([[-14.0,8.0,1.0]])
 	ok(ed.water_selected==ed.doc.water.strokes.size()-1,"拾取画出的河流")
+	# 水位是数字输入：直接键入米数，回显两位小数，越界钳制、非法回退
+	ed._on_tab_pressed("water")
+	await process_frame
+	var stroke: Dictionary = ed.doc.water.strokes[ed.water_selected] as Dictionary
+	var level_edit := ed.panel_content.find_child("WaterLevelMetres",true,false) as LineEdit
+	ok(level_edit != null, "选中水体面板的水位是数字输入框")
+	if level_edit != null:
+		ok(level_edit.text == "%.2f" % float(stroke.level), "数字框回显当前水位（两位小数）")
+		level_edit.text = "9999"
+		level_edit.text_submitted.emit(level_edit.text)
+		await process_frame
+		ok(absf(float(stroke.level) - (float(stroke.base) + 2.0)) < 0.001, "超出上限的水位输入被钳制到最高水位")
+		ok(level_edit.text == "%.2f" % float(stroke.level), "钳制后数字框显示实际生效水位")
+		level_edit.text = "abc"
+		level_edit.text_submitted.emit(level_edit.text)
+		await process_frame
+		ok(level_edit.text == "%.2f" % float(stroke.level), "非法水位输入回退到当前水位")
 	# 随机城市：在画布上拖矩形划定区域 → 只在框内生成；风格 / 重掷 / 删除
 	ed._on_tab_pressed("city")
 	await process_frame

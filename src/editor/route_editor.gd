@@ -1664,10 +1664,35 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 	var props := _make_section(parent, "当前水体" if body.kind in ["lake","river"] else "当前地形", "调整和删除作用于整个选中对象。")
 	if body.kind in ["lake","river"]:
 		var base := float(body.base)
-		_add_slider(props,"水位",base-float(body.depth)+0.1,base+2,0.05,body.level,"%.2f 米",func(v: float):
-			body.level = v
-			main_ref.update_water_params(water_selected,body)
+		var level_min := base-float(body.depth)+0.1
+		var level_max := base+2.0
+		var level_head := JHRailEditorKit.make_hbox(props,8)
+		var level_name := JHRailEditorKit.make_label(fonts,"水位",12,JHRailEditorKit.COL_MUTED)
+		level_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		level_head.add_child(level_name)
+		var level_edit := JHRailEditorKit.make_line_edit(fonts,"%.2f" % float(body.level),88,13,true)
+		level_edit.name = "WaterLevelMetres"
+		level_edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		level_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+		level_edit.select_all_on_focus = true
+		level_head.add_child(level_edit)
+		level_head.add_child(JHRailEditorKit.make_label(fonts,"米",12,JHRailEditorKit.COL_MUTED))
+		props.add_child(JHRailEditorKit.make_label(fonts,"直接输入水位，范围 %.2f ～ %.2f 米" % [level_min,level_max],11,JHRailEditorKit.COL_FAINT,false,true))
+		var commit_level := func():
+			var raw := level_edit.text.strip_edges()
+			var typed := raw.to_float()
+			if raw.is_valid_float() and is_finite(typed):
+				body.level = clampf(typed,level_min,level_max)
+			level_edit.text = "%.2f" % float(body.level)
+			if main_ref != null:
+				main_ref.update_water_params(water_selected,body)
+		level_edit.text_submitted.connect(func(_text):
+			if level_edit.has_focus():
+				level_edit.release_focus()
+			else:
+				commit_level.call()
 		)
+		level_edit.focus_exited.connect(func(): commit_level.call())
 		_add_slider(props,"浑浊度",0,100,1,body.mud*100,"%.0f%%",func(v: float):
 			body.mud = v/100
 			main_ref.update_water_params(water_selected,body)
