@@ -221,6 +221,10 @@ if "--control" in sys.argv:
          # Reserve one R8 quantization step for visible train fragments.
          # Do not overwrite velocity: ASR still needs real relative motion.
          "asr_reactive = (instances.data[draw_call.instance_index].layer_mask & (1u << 19u)) != 0u ? (1.0 / 255.0) : 0.0;")
+if not lab:
+    driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
+    anchor = "VkResult err = vkCreateDevice(physical_device, &create_info,"
+    edit(driver, anchor, Path(__file__).with_name("neural_probe.inc").read_text(encoding="utf8") + "\n        " + anchor)
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

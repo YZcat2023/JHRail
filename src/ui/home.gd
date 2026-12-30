@@ -1673,6 +1673,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		)
 		stats.name = "QualityFrameStats"
 		mobile_tools.add_child(stats)
+		_neural_panel(v)
 		if main_ref._asr_build():
 			var requested := bool(_quality_main_val("android_asr", false))
 			asr_on = main_ref.asr_effective()
@@ -1974,3 +1975,35 @@ func _on_open_task_editor() -> void:
 	if main_ref != null and main_ref.has_method("open_task_editor"):
 		main_ref.open_task_editor("mission")
 
+
+static func _neural_status(report: String, sdk: int) -> String:
+	var fields := report.split("|")
+	if fields.size() != 3:
+		return "未取得 Vulkan 检测结果"
+	var missing := fields[1].strip_edges()
+	if missing == "unknown":
+		return "Vulkan %s · 驱动能力未知" % fields[0]
+	if sdk < 36:
+		missing = ("需 Android 16+" if sdk > 0 else "系统版本未知") + " " + missing
+	var common := "初筛通过" if missing.is_empty() else "未通过"
+	var flow := common if fields[2] == "yes" else ("缺少光流" if fields[2] == "no" else "未确认")
+	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
+
+func _neural_panel(v: VBoxContainer) -> void:
+	var row := _quality_section(v,"Arm 神经图形","仅检测和保存意向，未运行 AI 模型")
+	var prefs := JHRailPrefs.load_data()
+	for entry in [["arm_nss","NSS 超分"],["arm_nfru","NFRU 插帧"]]:
+		var key := String(entry[0])
+		var title := String(entry[1])
+		var requested := bool(prefs.get(key,false))
+		var button := _quality_btn(title + (" · 已请求" if requested else " · 关"), requested, 176, func():
+			var patch := {}
+			patch[key] = not requested
+			JHRailPrefs.save_patch(patch)
+			_quality_after_change(title + " 偏好已保存，未启用模型")
+		)
+		button.name = key
+		row.add_child(button)
+	var sdk := OS.get_version_alias().get_slice("SDK ",1).get_slice(" ",0).to_int()
+	var status := _neural_status(OS.get_environment("JH_ARM_NG_PROBE"),sdk)
+	v.add_child(_make_label(RenderingServer.get_video_adapter_name()+" · API "+str(sdk)+"\n"+status,13,COL_TEXT,false,false,true))
