@@ -1500,6 +1500,9 @@ func _on_net_test_speaker() -> void:
 
 func _build_settings_page(body: VBoxContainer) -> void:
 	_build_quality_card(body)
+	var ai_card := _make_card(LOOK_CARD,18.0,13.0)
+	body.add_child(ai_card)
+	preload("res://src/editor/ai_provider.gd").settings(ai_card)
 	_build_shortcut_group(body, JHRailKeyBindings.GROUP_DRIVE)
 	_build_shortcut_group(body, JHRailKeyBindings.GROUP_UI)
 
