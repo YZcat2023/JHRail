@@ -144,6 +144,22 @@ def build(level):
    for height in (1.43,1.74,3.39):
     rod([side*1.548,height,-10.45],[side*1.548,height,10.45],.017,8 if level==0 else 4)
   flush(rib)
+  rubber=mat('Gangway rubber',0,.81)
+  g['materials'][rubber]['pbrMetallicRoughness']['baseColorFactor']=[.016,.018,.017,1]
+  for side in (-1,1):
+   for j in range(5 if level==0 else 1):
+    z=side*(12.18-.074*j)
+    radius=.065 if j==0 else .043
+    for x in (-.59,.59):
+     rod([x,1.15,z],[x,3.52,z],radius,8)
+    for y in (1.2,3.47):
+     rod([-.59,y,z],[.59,y,z],radius,8)
+   if level==0:
+    for x in (-.38,.38):
+     path=[[x*(1-.68*t),.93-.46*np.sin(t*np.pi),side*(11.8+.49*t)] for t in np.linspace(0,1,15)]
+     for a,b in zip(path,path[1:]):
+      rod(a,b,.027,8)
+  flush(rubber)
 
  g['buffers']=[dict(byteLength=len(buf))]
  js=json.dumps(g,separators=(',',':')).encode()
