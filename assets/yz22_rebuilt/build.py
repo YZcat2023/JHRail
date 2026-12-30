@@ -10,7 +10,7 @@ materials=[
  ('Enamel','24583e',0,.34),('Ivory','ead598',0,.42),('Roof','bebdab',.08,.62),
  ('Seal','242727',0,.82),('Sash','aba897',.64,.37),('Glass','56726f',0,.1),
  ('Chassis','363333',.35,.66),('Tread','939292',.84,.31),('Seat','244739',0,.39),
- ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39)]
+ ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67)]
 def build(L):
  parts={}
  N=[24,12,8][L]
@@ -243,24 +243,74 @@ def build(L):
        box(4,a,1.251,q,.078,.012,.071)
       tube(4,(x-width/2+.09,1.48,q),(x+width/2-.09,1.48,q),.013,8)
    group='Body'
- # Elliptical rolling roof, closed ends and raised seam bands.
+ # Cross-section stations trace the reference crown, shoulders and rolled eaves.
+ group='Roof'
+ profile=np.array([[0,4.291],[.192,4.286],[.578,4.237],[.865,4.181],
+                   [1.131,4.105],[1.29,4.045],[1.417,3.952],[1.501,3.837],
+                   [1.542,3.704],[1.55,3.57]])
+ def crown(x):
+  return float(np.interp(abs(x),profile[:,0],profile[:,1]))
  def arc(z,r=0):
-  return [((1.55+r)*cos(t),3.57+(.68+r)*sin(t),z) for t in np.linspace(0,pi,[81,33,15][L])]
- def shell(a,b):
-  for i in range(1,len(a)):face(2,a[i-1],a[i],b[i],b[i-1])
- stations=[-11.75,-11.72,-11.69,-11.66,-11.63,11.63,11.66,11.69,11.72,11.75]
+  end=max(0,(abs(z)-11.63)/.12)
+  pts=[]
+  for sign in (1,-1):
+   for x,h in (profile[::-1] if sign==1 else profile[1:]):
+    pts.append((sign*x*(1+r*.35),h+r-.052*end**2*(h-3.57)/.721,z))
+  return pts
+ def shell(a,b,m=2):
+  for i in range(1,len(a)):face(m,a[i-1],a[i],b[i],b[i-1])
+ vents=[(-.915,[-10.25,-7.051,-4.094,-.895,2.349,3.948,7.018,8.619,10.217]),
+        (.944,[-10.25,-8.65,-7.051,-4.094,-2.494,.749,3.948,7.018,10.217])]
+ stations=sorted(set([-11.75,-11.72,-11.68,-11.63,11.63,11.68,11.72,11.75]+
+                     [round(z+u,4) for x,row in vents for z in row for u in ([-.24,0,.24] if not L else [0])]))
  for a,b in zip(stations,stations[1:]):shell(arc(a),arc(b))
  if L<2:
   def lining(z):
    return [(1.46*cos(t),3.56+.55*sin(t),z) for t in np.linspace(0,pi,37)]
   a,b=lining(-10.55),lining(10.55)
   for i in range(1,len(a)):face(10,a[i-1],a[i],b[i],b[i-1])
- if not L:
-  for z in np.arange(-10.5,11,1.5):shell(arc(z-.013,.007),arc(z+.013,.007))
- for z in np.linspace(-10,10,11):
-  tube(9,(0,4.21,z),(0,4.39,z),.098)
-  tube(2,(0,4.36,z),(0,4.445,z),.155)
-  if not L:tube(9,(0,4.35,z),(0,4.365,z),.16)
+  for z in np.arange(-9.6,9.7,1.6):
+   shell(arc(z-.008,.002),arc(z,.009),16)
+   shell(arc(z,.009),arc(z+.008,.002))
+  for s in (-1,1):
+   tube(16,(s*1.551,3.582,-11.61),(s*1.551,3.582,11.61),.016,10)
+ # Rolled access covers, with a raised rim and perimeter cleats.
+ for e in (-1,1):
+  def strip(z,raise_by):
+   return [(x,crown(x)+raise_by,e*z) for x in np.linspace(-1.105,1.105,[31,15,9][L])]
+  shell(strip(10.49,.042),strip(11.5,.042))
+  for z in (10.49,11.5):
+   shell(strip(z,.002),strip(z,.046),16)
+   if not L:
+    for x in np.linspace(-1.03,1.03,9):
+     tube(16,(x,crown(x)+.034,e*z),(x,crown(x)+.067,e*z),.023,8)
+  for x in (-1.105,1.105):
+   box(16,x,crown(x)+.022,e*10.995,.029,.055,1.03)
+   if not L:
+    for z in np.linspace(10.62,11.37,4):
+     box(16,x,crown(x)+.054,e*z,.078,.027,.044)
+  if not L:
+   for x in (-.145,.145):tube(4,(x,4.28,e*11.585),(x,4.353,e*11.585),.012,8)
+   tube(4,(-.145,4.353,e*11.585),(.145,4.353,e*11.585),.012,8)
+ group='Ventilators'
+ for x,row in vents:
+  for z in row:
+   y=crown(x)
+   tube(16,(x,y-.057,z),(x,4.356,z),.076,N)
+   if L<2:
+    tube(16,(x,y-.018,z),(x,y+.033,z),.107,N)
+    tube(3,(x,4.307,z),(x,4.348,z),.12,N)
+   # Spun cap, thin downturned lip, and shallow domed top.
+   rings=[(.154,4.325),(.154,4.408),(.144,4.43),(.107,4.441)] if not L else [(.15,4.325),(.15,4.435)]
+   prev=None
+   for radius,h in rings:
+    rim=[(x+radius*cos(t),h,z+radius*sin(t)) for t in np.arange(N)*2*pi/N]
+    if prev is None:
+     for i in range(N):face(16,(x,h,z),rim[i-1],rim[i])
+    else:bridge(2,prev,rim)
+    prev=rim
+   for i in range(N):face(2,(x,4.448,z),prev[i],prev[i-1])
+ group='Body'
  for e in (-1,1):
   z=11.75*e
   a=arc(z)
@@ -281,15 +331,46 @@ def build(L):
    for s in (-1,1):
     path=[(s*(.47-.25*t),.92-.43*sin(pi*t),z+e*(.04+.44*t)) for t in np.linspace(0,1,18)]
     for a,b in zip(path,path[1:]):tube(3,a,b,.028,10)
- for x in (-1,1):
-  box(6,x,.975,0,.15,.15,21)
-  for z in (-3,2):
-   box(9,x,.68,z,.73,.59,1.85)
-   if L<2:
-    for j in (-1,0,1):
-     box(6,x*1.37,.68,z+j*.59,.025,.5,.56)
-     box(9,x*1.39,.79,z+j*.59,.022,.038,.19)
- tube(6,(0,.65,-2),(0,.65,2),.31)
+ # Underframe: keep the long daylight gap between the bogies.
+ group='Underframe'
+ for x in (-.82,.82):
+  box(6,x,.984,0,.075,.134,20.95)
+  if L<2:box(9,x,.921,0,.125,.017,20.95)
+ for z in (-5.55,-3.45,-1.38,.93,2.85,5.04):
+  box(6,0,.969,z,2.62,.117,.095)
+ if L<2:
+  for x in (-.24,.33):
+   tube(9,(x,.902,-6.48),(x,.902,6.48),.022,10)
+   for z in (-5.55,-3.45,-1.38,.93,2.85,5.04):
+    box(6,x,.911,z,.068,.071,.027)
+ group='EquipmentCase'
+ box(6,-1.1095,.666,3.9495,.383,.631,2.413)
+ for z in (2.864,5.035):
+  box(9,-1.104,.967,z,.413,.145,.091)
+  if L<2:
+   box(9,-1.109,.356,z,.412,.032,.08)
+   box(9,-.914,.663,z,.032,.639,.08)
+ if L<2:
+  for y in (.397,.91):box(9,-1.309,y,3.9495,.025,.029,2.41)
+  for j in range(4):
+   z=3.0495+j*.6
+   box(17,-1.306,.652,z,.011,.47,.579)
+   if not L:
+    for k in (-1,1):
+     box(9,-1.322,.858,z+k*.205,.026,.081,.03)
+     tube(9,(-1.335,.86,z+k*.205-.044),(-1.335,.86,z+k*.205+.044),.014,8)
+    box(6,-1.325,.618,z,.035,.071,.175)
+    tube(9,(-1.352,.622,z-.058),(-1.352,.622,z+.058),.011,8)
+    for y in (.477,.51,.543):box(6,-1.317,y,z,.016,.009,.458)
+ group='Reservoir'
+ tube(9,(-.69,.709,-.079),(-.69,.709,.897),.194,N)
+ for z in (.052,.763):
+  box(6,-.69,.95,z,.31,.146,.058)
+  if L<2:tube(6,(-.69,.709,z-.027),(-.69,.709,z+.027),.201,N)
+ if not L:
+  for z,u in ((-.079,-1),(.897,1)):
+   tube(6,(-.69,.709,z),(-.69,.709,z+.064*u),.047,12)
+   tube(9,(-.69,.709,z+.064*u),(-.69,.916,z+.064*u),.018,10)
  for e in (-1,1):
   center=e*8.5
   group='Bogie'+str(e)
@@ -378,7 +459,7 @@ def build(L):
    total+=len(tri)
    pos=tri.reshape(-1,3).copy()
    # Map the end pillars and roof perimeter onto a 120 mm corner fillet.
-   if name=='Body':
+   if name in ('Body','Roof'):
     u=np.abs(pos[:,0])-1.43
     v=np.abs(pos[:,2])-11.63
     sel=(u>0)&(v>0)&(pos[:,1]>=1.1)
@@ -393,6 +474,10 @@ def build(L):
    dust=np.clip((2.15-y)*.63,0,1)
    noise=.5+.25*np.sin(z*11+seed+x)+.25*np.sin(z*39+seed)
    mask=age*(.12+.62*dust+.26*noise) if m not in (5,7) else age*.04*noise
+   if name=='Roof':
+    for vx,row in vents:
+     for vz in row:
+      mask+=age*.59*np.exp(-((x-vx)**2+(z-vz)**2)/.057)
    colors=1-np.outer(mask,[.21,.35,.46])
    pivot=np.zeros(3)
    if name.startswith("Bogie"):pivot=[0,.045,int(name[5:])*8.5]
