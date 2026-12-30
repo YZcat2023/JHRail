@@ -72,19 +72,90 @@ func watch_document(value: JHRailRouteDoc) -> void:
 		_redo.clear()
 		_baseline = _snapshot()
 
+var restored_scenery := []
+
+func _copy_value(v):
+	return v.duplicate(true) if v is Array or v is Dictionary else v
+
+# Keep only changed leaves and array runs. A missing key differs from a null value.
+func _diff(old, now, path: Array, ops: Array) -> void:
+	if old == now: return
+	if old is Dictionary and now is Dictionary:
+		for k in old:
+			if not now.has(k):
+				ops.append([path+[k],old[k],null,true,false])
+			elif old[k] != now[k]:
+				_diff(old[k],now[k],path+[k],ops)
+		for k in now:
+			if not old.has(k):
+				ops.append([path+[k],null,_copy_value(now[k]),false,true])
+	elif old is Array and now is Array:
+		var first := 0
+		var n := mini(old.size(),now.size())
+		while first<n and old[first]==now[first]: first += 1
+		var tail := 0
+		while tail<n-first and old[old.size()-1-tail]==now[now.size()-1-tail]: tail += 1
+		if old.size()==now.size():
+			for i in range(first,n-tail):
+				if old[i]!=now[i]: _diff(old[i],now[i],path+[i],ops)
+		else:
+			# An eraser stroke can remove separated runs. Keep surviving records in place.
+			if old.size()>now.size():
+				var runs := []
+				var j := first
+				var start := -1
+				for i in range(first,old.size()-tail):
+					if j<now.size()-tail and old[i]==now[j]:
+						if start>=0: runs.append([path,old.slice(start,i),[],start])
+						start = -1
+						j += 1
+					elif start<0:
+						start = i
+				if j==now.size()-tail:
+					if start>=0: runs.append([path,old.slice(start,old.size()-tail),[],start])
+					runs.reverse()
+					ops.append_array(runs)
+					return
+			ops.append([path,old.slice(first,old.size()-tail),now.slice(first,now.size()-tail,1,true),first])
+	else:
+		ops.append([path,old,_copy_value(now),true,true])
+
+func _apply_delta(state, ops: Array, forward: bool) -> void:
+	for index in ops.size():
+		var op: Array = ops[index if forward else ops.size()-1-index]
+		var path: Array = op[0]
+		var parent = state
+		for i in range(path.size()-1): parent = parent[path[i]]
+		var key = path.back()
+		var value = op[2 if forward else 1]
+		if op.size()==4:
+			var items: Array = parent[key]
+			var at: int = op[3]
+			for i in op[1 if forward else 2].size(): items.remove_at(at)
+			for i in value.size(): items.insert(at+i,_copy_value(value[i]))
+		elif op[4 if forward else 3]:
+			parent[key] = _copy_value(value)
+		else:
+			parent.erase(key)
+
 func checkpoint() -> void:
 	if doc==null or stroke_active: return
 	watch_document(doc)
-	var current := _snapshot()
 	var patch := {}
 	for key in EDIT_FIELDS:
-		if _baseline[key]!=current[key]:
-			patch[key] = _baseline[key]
+		var value = doc.get(key)
+		if key=="vegetation":
+			value = value.duplicate()
+			value.erase("tool")
+		var ops := []
+		_diff(_baseline[key],value,[key],ops)
+		if not ops.is_empty():
+			patch[key] = ops
+			_apply_delta(_baseline,ops,true)
 	if not patch.is_empty():
 		_undo.append(patch)
 		if _undo.size()>HISTORY_LIMIT: _undo.pop_front()
 		_redo.clear()
-	_baseline = current
 
 func _begin_stroke() -> void:
 	checkpoint()
@@ -101,14 +172,13 @@ func restore(redo: bool) -> bool:
 	var target := _undo if redo else _redo
 	var saved: Dictionary = source.pop_back()
 	restored_fields = saved.keys()
-	var inverse := {}
-	var tool_state: Dictionary = doc.vegetation_tool()
+	restored_scenery.clear()
 	for key in saved:
-		inverse[key] = _baseline[key]
-		doc.set(key,saved[key])
-	doc.vegetation.tool = tool_state
-	target.append(inverse)
-	_baseline = _snapshot()
+		for op in saved[key]:
+			if key=="scenery": restored_scenery.append(op[0][1])
+		_apply_delta(doc,saved[key],redo)
+		_apply_delta(_baseline,saved[key],redo)
+	target.append(saved)
 	return true
 
 func _include_disc(at: Vector3) -> void:

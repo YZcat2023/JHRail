@@ -1,7 +1,7 @@
 class_name JHRailRouteEditor
 extends CanvasLayer
 ## 线路编辑器：顶部更重磨砂 liquid_glass 书签 + 分类弹出面板。
-## 直接编辑铁路、地表（具体类型）、景物（带搜索）、绿植、信号、水系、环境基线；不暴露 seed/随机，也不含车辆。
+## 直接编辑铁路、地表（具体类型）、景物（带搜索）、绿植、信号、水系、环境基线；不暴露 seed/随机，支持静态车辆。
 
 signal closed
 signal route_applied(doc)
@@ -13,7 +13,7 @@ const TABS := [
 	{"id": "vegetation", "name": "绿植", "icon": "vegetation"},
 	{"id": "signal", "name": "信号", "icon": "signal"},
 	{"id": "water", "name": "水系", "icon": "water"},
-	{"id": "city", "name": "车辆", "icon": "fleet"},
+	{"id": "vehicles", "name": "车辆", "icon": "fleet"},
 	{"id": "environment", "name": "环境", "icon": "environment"},
 ]
 const TAB_SUBTITLES := {
@@ -23,7 +23,8 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
+	"vehicles": "选择车型后右键点击主线放置静态车辆，不改变驾驶编组。",
+
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
 const CATEGORY_NAMES := {
@@ -394,12 +395,18 @@ func _restore_stroke(redo: bool) -> void:
 		if "grass_quality" in keys: main_ref._set_grass_preset(doc.grass_quality)
 		if "water" in keys: main_ref.refresh_route_water()
 		if "scenery" in keys:
-			main_ref.sync_props(doc)
-			main_ref.apply_editor_scenery(doc)
+			var changes := brush.restored_scenery
+			if "placed" in changes: main_ref.sync_props(doc)
+			if "vehicles" in changes: main_ref.sync_static_vehicles(doc)
+			if "prop_clear" in changes: main_ref.scenery.set_prop_clear(doc.scenery.get("prop_clear",[]))
+			if changes.any(func(k): return k not in ["placed","vehicles","prop_clear"]):
+				_scenery_dirty = false
+				main_ref.apply_editor_scenery(doc)
 		if "city" in keys: main_ref.apply_editor_city(doc)
 		if "signal_layout" in keys: _apply_signal_layout()
 		if "env" in keys or "latitude" in keys or "longitude" in keys or "climate_region" in keys: _preview_env()
 		if "accessories" in keys or "rail_paint" in keys: _apply_accessories()
+		if active_tab in ["railway","vegetation"]: _close_tree_picker()
 		prop_index = -1
 		water_selected = -1
 		_rebuild_panel()
@@ -452,7 +459,7 @@ func _process(delta: float) -> void:
 			_preview_city()
 
 func _rebuild_panel() -> void:
-	if active_tab != "scenery" or not is_instance_valid(tree_picker) or not tree_picker.has_meta("prop_list"):
+	if active_tab == "signal" or not is_instance_valid(tree_picker) or tree_picker.get_meta("owner_tab","") != active_tab:
 		_close_tree_picker()
 	_coordinate_error = false
 	if doc == null:
@@ -478,7 +485,7 @@ func _rebuild_panel() -> void:
 		"vegetation": _build_vegetation_panel(panel_content)
 		"signal": _build_signal_panel(panel_content)
 		"water": _build_water_panel(panel_content)
-		"city": _build_city_panel(panel_content)
+		"vehicles": _build_vehicle_panel(panel_content)
 		"environment": _build_environment_panel(panel_content)
 	panel_scroll.set_deferred("scroll_vertical", 0)
 
@@ -843,6 +850,7 @@ func _track_picker(key: String,choices: Array) -> void:
 	tree_picker.offset_bottom = -10
 	tree_picker.offset_right = -10
 	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	tree_picker.set_meta("owner_tab",active_tab)
 	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
 	var header := JHRailEditorKit.make_hbox(stack,6)
 	header.add_child(JHRailEditorKit.make_label(fonts,{"bed_style":"路基风格","sleeper_style":"枕木风格","fence":"围栏类型","catenary":"接触网类型","bridge":"铁路桥梁","tunnel":"铁路隧道"}[key],15,JHRailEditorKit.COL_TEXT,true))
@@ -915,8 +923,9 @@ func _track_picker(key: String,choices: Array) -> void:
 	list.item_selected.connect(preview)
 	preview.call(initial)
 	if key=="bridge": return
-	_make_pill(stack,"应用样式",true,func():
-		var id := String(choices[list.get_selected_items()[0]].id)
+	list.item_selected.connect(func(index: int):
+		var id := String(choices[index].id)
+		if id == _style_id(key): return
 		if key=="tunnel":
 			doc.ground.portal_kind = id
 			_queue_ground_preview()
@@ -994,7 +1003,7 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 	else:
 		var items: ItemList = tree_picker.get_meta("prop_list")
 		var selected := items.get_selected_items()
-		if selected.is_empty() or items.get_item_metadata(selected[0]).id != prop_id:
+		if not selected.is_empty() and items.get_item_metadata(selected[0]).id != prop_id:
 			var query: LineEdit = tree_picker.get_meta("prop_search")
 			query.text = ""
 			query.text_changed.emit("")
@@ -1621,6 +1630,7 @@ func _build_signal_panel(parent: VBoxContainer) -> void:
 	tree_picker.offset_bottom = -10
 	tree_picker.offset_right = -10
 	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	tree_picker.set_meta("owner_tab",active_tab)
 	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
 	stack.add_child(JHRailEditorKit.make_label(fonts,"信号机型号",15,JHRailEditorKit.COL_TEXT,true))
 	var image := TextureRect.new()
@@ -1744,6 +1754,9 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 
 func finish_water_path(path: Array, box := false) -> void:
 	if path.is_empty(): return
+	if active_tab=="vehicles":
+		_vehicle_stroke(path.back())
+		return
 	if active_tab=="scenery":
 		_prop_stroke(path)
 		return
@@ -1925,6 +1938,58 @@ func _city_area_list() -> Array:
 		doc.city["areas"] = raw
 	return raw
 
+const VehicleMeshes := preload("res://src/train/vehicle_side_views.gd")
+var _vehicle_id := ""
+var _vehicle_reverse := false
+var _vehicle_erase := false
+
+func _build_vehicle_panel(parent: VBoxContainer) -> void:
+	var sec := _make_section(parent,"静态车辆","右键点击轨道放置，移除时点击车辆中心。")
+	var row := JHRailEditorKit.make_hbox(sec,5)
+	_make_pill(row,"放置",not _vehicle_erase,func():
+		_vehicle_erase = false
+		_rebuild_panel()
+	)
+	_make_pill(row,"移除",_vehicle_erase,func():
+		_vehicle_erase = true
+		_rebuild_panel()
+	)
+	_make_pill(row,"反向",_vehicle_reverse,func():
+		_vehicle_reverse = not _vehicle_reverse
+		_rebuild_panel()
+	)
+	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % doc.scenery.get("vehicles",[]).size(),13,JHRailEditorKit.COL_TEXT))
+	if not is_instance_valid(tree_picker):
+		_open_tree_picker(_vehicle_id,"",false,true)
+
+func _vehicle_stroke(p: Array) -> void:
+	var rail: TrackPath = main_ref.track
+	if rail == null: return
+	var point := Vector3(p[0],TrackPath.BASE_Y,p[1])
+	var center := rail.sample_transform(rail.closest_s(point)).origin
+	if Vector2(center.x-point.x,center.z-point.z).length() > 12:
+		_set_status("请点击主线轨道附近")
+		return
+	var cars: Array = doc.scenery.get("vehicles",[])
+	if _vehicle_erase:
+		var best := 12.0
+		var index := -1
+		for i in cars.size():
+			var distance := Vector2(cars[i].x-point.x,cars[i].z-point.z).length()
+			if distance < best:
+				best = distance
+				index = i
+		if index < 0: return
+		cars.remove_at(index)
+	else:
+		if _vehicle_id.is_empty(): return
+		for car in cars:
+			if Vector2(car.x-center.x,car.z-center.z).length() < 0.1: return
+		cars.append({"id":_vehicle_id,"x":center.x,"z":center.z,"reverse":_vehicle_reverse})
+	doc.scenery.vehicles = cars
+	main_ref.sync_static_vehicles(doc)
+	_rebuild_panel()
+
 func _build_city_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	var areas := _city_area_list()
@@ -2068,30 +2133,36 @@ func _tree_picker_button(row: Control, current: String, group_id: String) -> voi
 	button.pressed.connect(_open_tree_picker.bind(current, group_id))
 	row.add_child(button)
 
-func _open_tree_picker(current: String, group_id: String, props := false) -> void:
+func _open_tree_picker(current: String, group_id: String, props := false, vehicles := false) -> void:
 	_close_tree_picker()
 	var adding := not group_id.is_empty()
 	var excluded := {}
 	if adding:
 		for member in doc.vegetation_group(group_id).get("members", []):
 			excluded[member.id] = true
-	var entries := _catalog_entries().filter(func(item): return item.id=="rock" or item.category not in ["tree","bush","vegetation"]) if props else _veg_tree_entries()
+	var entries: Array = []
+	if vehicles:
+		for spec in VehicleRegistry.catalog():
+			entries.append({"id":spec.id,"display":spec.display_name,"search":(spec.display_name+" "+spec.id+" "+spec.model_name).to_lower(),"spec":spec})
+	else:
+		entries = _catalog_entries().filter(func(item): return item.id=="rock" or item.category not in ["tree","bush","vegetation"]) if props else _veg_tree_entries()
 	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
 	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	tree_picker.offset_top = 58
 	tree_picker.offset_bottom = -10
 	tree_picker.offset_right = -10
 	tree_picker.offset_left = -clampf(root.size.x-column.size.x-6,210,326)
+	tree_picker.set_meta("owner_tab",active_tab)
 	var stack := JHRailEditorKit.make_vbox(tree_picker,6)
 	var header := JHRailEditorKit.make_hbox(stack,6)
-	var title := JHRailEditorKit.make_label(fonts,"选择景物" if props else ("加入树组" if adding else "选择树种"),15,JHRailEditorKit.COL_TEXT,true)
+	var title := JHRailEditorKit.make_label(fonts,"选择车辆" if vehicles else "选择景物" if props else ("加入树组" if adding else "选择树种"),15,JHRailEditorKit.COL_TEXT,true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var close := JHRailEditorKit.GlassIconButton.new()
 	close.configure("关闭","close",70,30,JHRailEditorKit.LOOK_BTN,fonts,12,14)
 	close.pressed.connect(_close_tree_picker)
 	header.add_child(close)
-	close.visible = not props
+	close.visible = not props and not vehicles
 	if props:
 		tree_picker.offset_left = -clampf((root.size.x-column.size.x)*0.36,174,300)
 	var side := clampf(minf(root.size.y-(396 if props else 260),-tree_picker.offset_left-38),80,288)
@@ -2148,16 +2219,28 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 	list.add_theme_font_size_override("font_size",14)
 	list.add_theme_constant_override("v_separation",10)
 	stack.add_child(list)
-	var confirm := JHRailEditorKit.GlassIconButton.new()
-	confirm.configure("使用此景物" if props else ("加入树组" if adding else "使用此树种"),"",0,34,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,13)
-	confirm.custom_minimum_size.y = 32
-	stack.add_child(confirm)
-	confirm.visible = not props
 	if props:
 		tree_picker.set_meta("prop_list",list)
 		tree_picker.set_meta("prop_search",search)
 	var preview := func(index: int):
 		var item: Dictionary = list.get_item_metadata(index)
+		if vehicles:
+			if model.get_meta("spec_id","") != item.id:
+				for child in model.get_children():
+					model.remove_child(child)
+					child.queue_free()
+				var stage := Node3D.new()
+				model.add_child(stage)
+				var bounds := VehicleMeshes.build_meshes(item.spec,stage,true)
+				model.set_meta("spec_id",item.id)
+				model.set_meta("available",bounds.has_surface())
+				if bounds.has_surface():
+					camera.size = bounds.size.length()*1.08
+					camera.look_at_from_position(bounds.get_center()+Vector3(1,0.28,0.52)*camera.size,bounds.get_center())
+			model.visible = true
+			caption.text = item.display if model.get_meta("available") else "暂无可用模型"
+			view.render_target_update_mode = SubViewport.UPDATE_ONCE
+			return
 		model.mesh = item.def.get("_mesh") as Mesh
 		if model.mesh == null and item.def.get("builder") is Callable:
 			var build: Callable = item.def.builder
@@ -2166,7 +2249,6 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 				if model.mesh != null:
 					item.def["_mesh"] = model.mesh
 		caption.text = item.display
-		confirm.disabled = model.mesh == null
 		if model.mesh != null:
 			var box := model.mesh.get_aabb()
 			var center := box.get_center()
@@ -2180,7 +2262,7 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 		list.clear()
 		var term := query.strip_edges().to_lower()
 		var selected := 0
-		var wanted := prop_id if props else current
+		var wanted := _vehicle_id if vehicles else prop_id if props else String(doc.vegetation_tool().get("tree_species","")) if not adding else current
 		for entry in entries:
 			if excluded.has(entry.id) or (not term.is_empty() and not String(entry.search).contains(term)):
 				continue
@@ -2189,38 +2271,42 @@ func _open_tree_picker(current: String, group_id: String, props := false) -> voi
 			if entry.id == wanted:
 				selected = index
 		if list.item_count == 0:
-			confirm.disabled = true
 			model.mesh = null
 			view.render_target_update_mode = SubViewport.UPDATE_ONCE
-			caption.text = "没有匹配的景物" if props else "没有匹配的树种" if not term.is_empty() else ("没有可添加的树种" if adding else "树种目录为空")
+			model.visible = not vehicles
+			caption.text = "没有匹配的车辆" if vehicles else "没有匹配的景物" if props else "没有匹配的树种" if not term.is_empty() else ("没有可添加的树种" if adding else "树种目录为空")
 			return
-		list.select(selected)
-		list.ensure_current_is_visible()
+		if vehicles and wanted.is_empty() and term.is_empty():
+			preview.call(selected)
+			if model.get_meta("available",false):
+				_vehicle_id = list.get_item_metadata(selected).id
+				wanted = _vehicle_id
+		if list.get_item_metadata(selected).id == wanted:
+			list.select(selected)
+			list.ensure_current_is_visible()
 		preview.call(selected)
-		if props and not confirm.disabled:
-			var chosen := String(list.get_item_metadata(selected).id)
-			if term.is_empty() and prop_id.is_empty():
-				prop_id = chosen
-			elif chosen != prop_id:
-				_select_catalog_prop(chosen)
+		if props and prop_id.is_empty() and term.is_empty() and model.mesh != null:
+			prop_id = String(list.get_item_metadata(selected).id)
 	list.item_selected.connect(func(index: int):
 		preview.call(index)
-		if props and not confirm.disabled:
-			_select_catalog_prop(list.get_item_metadata(index).id)
-	)
-	search.text_changed.connect(populate)
-	confirm.pressed.connect(func():
-		var selected := list.get_selected_items()
-		if selected.is_empty():
+		if vehicles:
+			if model.get_meta("available",false):
+				_vehicle_id = list.get_item_metadata(index).id
+				_vehicle_erase = false
+				_rebuild_panel()
 			return
-		var id := String(list.get_item_metadata(selected[0]).id)
+		if model.mesh == null: return
+		var id := String(list.get_item_metadata(index).id)
 		if props:
 			_select_catalog_prop(id)
 		elif adding:
+			excluded[id] = true
 			_on_veg_member_add(group_id,id)
+			populate.call(search.text)
 		else:
 			_on_veg_tree_species(id)
 	)
+	search.text_changed.connect(populate)
 	populate.call("")
 	# The newly inserted preview can miss UPDATE_ONCE before the panel
 	# has a size. Draw the live selection after layout, not a stale index.
@@ -2239,7 +2325,9 @@ func _refresh_picker_after_layout(view: SubViewport, list: ItemList, preview: Ca
 	if not is_instance_valid(view) or not view.is_inside_tree() or not is_instance_valid(list):
 		return
 	var selected := list.get_selected_items()
-	if not selected.is_empty():
+	if selected.is_empty() and list.item_count > 0:
+		preview.call(0)
+	elif not selected.is_empty():
 		list.ensure_current_is_visible()
 		preview.call(selected[0])
 
