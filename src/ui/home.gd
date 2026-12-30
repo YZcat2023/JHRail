@@ -1991,6 +1991,10 @@ static func _neural_status(report: String, sdk: int) -> String:
 
 func _neural_panel(v: VBoxContainer) -> void:
 	var row := _quality_section(v,"Arm 神经图形","仅检测和保存意向，未运行 AI 模型")
+	if OS.has_feature("jh_ml_test"):
+		var state := OS.get_environment("JH_ML_LAYERS")
+		var states := {"active":"Graph + Tensor 已加载（不是模型运行）","not_found":"未发现两层","missing_tensor":"缺 Tensor","missing_graph":"缺 Graph","old_api":"Vulkan 实例低于 1.3"}
+		v.add_child(_make_label("ML 模拟层：" + str(states.get(state,"状态未知")),14,COL_TEXT,true,false,true))
 	var prefs := JHRailPrefs.load_data()
 	for entry in [["arm_nss","NSS 超分"],["arm_nfru","NFRU 插帧"]]:
 		var key := String(entry[0])

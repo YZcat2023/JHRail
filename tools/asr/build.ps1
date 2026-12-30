@@ -1,6 +1,10 @@
-param([string]$Python = 'python3', [switch]$BuildEngine, [switch]$Gentle, [switch]$Control)
+param([string]$Python = 'python3', [switch]$BuildEngine, [switch]$Gentle, [switch]$Control, [switch]$MLTest)
 if ($Gentle -and $Control) { throw "Choose one ASR profile" }
 $profileArgs = @()
+if ($MLTest) {
+    if (!$Control -or !$BuildEngine) { throw "MLTest requires -Control -BuildEngine" }
+    $profileArgs += "--ml-test"
+}
 if ($Control) { $profileArgs += "--control" }
 if ($Gentle) { $profileArgs += "--gentle" }
 $ErrorActionPreference = 'Stop'

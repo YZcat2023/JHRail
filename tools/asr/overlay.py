@@ -225,6 +225,17 @@ if not lab:
     driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
     anchor = "VkResult err = vkCreateDevice(physical_device, &create_info,"
     edit(driver, anchor, Path(__file__).with_name("neural_probe.inc").read_text(encoding="utf8") + "\n        " + anchor)
+if "--ml-test" in sys.argv:
+    assert not lab and "--control" in sys.argv
+    ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
+    anchor = "instance_info.enabledLayerCount = enabled_layer_names.size();"
+    edit(ctx, anchor, Path(__file__).with_name("ml_layers.inc").read_text(encoding="utf8") + "\n    " + anchor)
+    anchor = "err = _create_vulkan_instance(&instance_info, &instance);"
+    edit(ctx, anchor, anchor + """
+    if (err == OK && ml_requested) {
+        setenv("JH_ML_LAYERS", "active", 1);
+        print_line("JHRail ML Test: Graph + Tensor VkInstance created");
+    }""")
 for name, data in changes.items():
     path = root/name
     if path.read_text(encoding="utf8") != data:

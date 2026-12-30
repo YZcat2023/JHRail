@@ -1,5 +1,5 @@
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 import hashlib, sys
 
 base = Path(__file__).resolve().parents[2] / ".toolchain"
@@ -8,9 +8,25 @@ libs = base / "asr/godot/platform/android/java/lib/libs/release/arm64-v8a"
 target = base / "asr/arm64" / ("android_control.apk" if "--control" in sys.argv else "android_gentle.apk" if "--gentle" in sys.argv else "android_asr.apk")
 replace = {"lib/arm64-v8a/"+name: (libs/name).read_bytes()
            for name in ("libgodot_android.so", "libc++_shared.so")}
+if "--ml-test" in sys.argv and "--ml-engine" in sys.argv:
+    replace["lib/arm64-v8a/libgodot_android.so"] = Path(sys.argv[sys.argv.index("--ml-engine")+1]).read_bytes()
 engine = replace["lib/arm64-v8a/libgodot_android.so"]
 if b"JHRail Arm ASR: Vulkan dispatch OK" not in engine:
     raise RuntimeError("Missing ASR code in engine")
+extra = {}
+if "--ml-test" in sys.argv:
+    if b"JH_ML_LAYERS" not in engine or "--control" not in sys.argv:
+        raise RuntimeError("ML test requires the instrumented test engine")
+    target = base / "asr/arm64/android_ml_test.apk"
+    for layer in ("Graph", "Tensor"):
+        name = f"libVkLayer_{layer}.so"
+        blob = (base/"asr/mb"/layer.lower()/name).read_bytes()
+        if blob[:5] != b"\x7fELF\x02" or blob[18:20] != b"\xb7\x00" or f"VK_LAYER_ML_{layer}_Emulation".encode() not in blob:
+            raise RuntimeError("Invalid Android layer: " + name)
+        extra["lib/arm64-v8a/"+name] = blob
+    for license_path in ("ml-emulation/LICENSES/Apache-2.0.txt", "SPIRV-Tools/LICENSE", "SPIRV-Headers/LICENSE",
+                         "SPIRV-Cross/LICENSE", "glslang/LICENSE.txt", "Vulkan-Headers/LICENSE.md", "json/LICENSE.MIT"):
+        extra["assets/licenses/" + license_path.split("/")[0] + ".txt"] = (base/"asr"/license_path).read_bytes()
 with ZipFile(release) as src, ZipFile(target, "w") as dst:
     assert replace.keys() <= set(src.namelist())
     for info in src.infolist():
@@ -19,8 +35,10 @@ with ZipFile(release) as src, ZipFile(target, "w") as dst:
         dst.writestr(info, replace[info.filename] if info.filename in replace else src.read(info))
     dst.write(base/"asr/godot/thirdparty/swappy-frame-pacing/LICENSE", "assets/swappy_license.txt", ZIP_DEFLATED)
     dst.write(base/"asr/arm/LICENSES/MIT.txt", "assets/arm_asr_license.txt", ZIP_DEFLATED)
+    for name, data in extra.items():
+        dst.writestr(name, data, ZIP_STORED if name.endswith(".so") else ZIP_DEFLATED)
 with ZipFile(target) as apk:
     assert apk.testzip() is None
-    for name, data in replace.items():
+    for name, data in {**replace, **extra}.items():
         assert apk.read(name) == data
 print(target, hashlib.sha256(engine).hexdigest())
