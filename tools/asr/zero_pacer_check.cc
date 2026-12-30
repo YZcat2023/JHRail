@@ -1,6 +1,6 @@
 // Host regression for the generated Android pacing header. No GPU needed.
 // Build after build_zero.py: g++ -std=c++17 -I .toolchain/asr/zero-arm64/jh-include tools/asr/zero_pacer_check.cc
-#include <zerofg/inline_pacer.h>
+#include "zero_ready.h"
 #include <cstdio>
 #include <random>
 
@@ -23,6 +23,33 @@ int main() {
             }
             if (generated < 130) return 2;
         }
+    }
+    // Long-tail regression: a forecast that never permits an intermediate
+    // must not prevent a ready-mode request, or change the exact phase.
+    for (unsigned hz : {60,90,120}) for (unsigned factor : {2,4}) {
+        jh_zero::ReadyClock clock;
+        zerofg::InlinePacer prediction;
+        prediction.SetMultiplier(factor);
+        uint64_t t = 1000*ms, tick = 1000000000/hz;
+        prediction.ObserveVsync(tick,t);
+        unsigned denied = 0, generated = 0;
+        for (int i=0; i<131; ++i,t+=78*ms) {
+            auto shadow = prediction.PlanPair(t,t+210*ms,factor);
+            if (i && shadow.count == 1) ++denied;
+            unsigned extra = i ? factor-1 : 0;
+            auto plan = jh_zero::phases(extra);
+            uint64_t done = t+190*ms;
+            clock.stamp(plan,done,tick,1000*ms);
+            if (plan.count!=extra+1 || !plan.outputs[extra].real) return 6;
+            for (unsigned j=0;j<extra;++j) {
+                auto out = plan.outputs[j];
+                if (out.real || out.phase!=float(j+1)/factor || out.present_ns < done ||
+                    plan.outputs[j+1].present_ns < out.present_ns+tick) return 7;
+                ++generated;
+            }
+        }
+        if (denied!=130 || generated!=130*(factor-1)) return 8;
+        printf("%u Hz x%u: forecast rejected %u/130 pairs, ready planned %u phases\n",hz,factor,denied,generated);
     }
     std::mt19937 rng(42);
     for (unsigned hz : {60,90,120}) for (unsigned factor : {2,4}) for (unsigned capacity : {2,3,4}) {

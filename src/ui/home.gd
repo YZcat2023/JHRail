@@ -1993,14 +1993,14 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","同分辨率插帧，×2 / ×4 为上限。按屏幕节奏安排，优先保留原帧。重启后关闭。")
+	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","实到：先生成再排显示，可能增加等待。预测：沿用上版调度。重启后关闭。")
 	if not OS.has_method("jh_zerofg"):
 		row.add_child(_make_label("未加载 ZeroFG 引擎接口",14,COL_TEXT))
 		return
 	var state := str(OS.call("jh_zerofg",-1))
 	var current := state.get_slice("|",0).to_int()
-	for factor: int in [0,2,4]:
-		var caption := "关" if factor == 0 else "×%d" % factor
+	for factor: int in [0,2,4,12,14]:
+		var caption := "关" if factor == 0 else ("实到 ×%d" if factor < 10 else "预测 ×%d") % (factor % 10)
 		var button := _quality_btn(caption,current == factor,112,func():
 			if current == factor:
 				return

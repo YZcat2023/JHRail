@@ -2,7 +2,7 @@
 // Always present the original unscaled real frame after its synthetic phases.
 #include "zero_api.h"
 #include <zerofg/zerofg.h>
-#include <zerofg/inline_pacer.h>
+#include "zero_ready.h"
 #include <array>
 #include <condition_variable>
 #include <thread>
@@ -208,8 +208,10 @@ struct Presenter {
     VkExtent2D size{}; // The swapchain extent is the only resolution for this generation.
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
-    const unsigned multiplier;
-    explicit Presenter(unsigned factor) : multiplier(factor) {}
+    const unsigned mode, multiplier;
+    const bool actual;
+    jh_zero::ReadyClock clock;
+    explicit Presenter(unsigned value) : mode(value), multiplier(value % 10), actual(value < 10) {}
     double group_ms = 0, acquire_ms = 0, present_ms = 0, fence_ms = 0;
     static double elapsed_ms(Clock::time_point t) {
         return duration<double,std::milli>(Clock::now()-t).count();
@@ -231,7 +233,7 @@ struct Presenter {
     PFN_vkGetRefreshCycleDurationGOOGLE refresh{};
     uint64_t period = 0, origin = 0, last_shown = 0, longest = 0, gap_sum = 0;
     uint32_t capacity = 1, shown = 0, shown_synth = 0, gaps = 0;
-    uint32_t no_slot = 0, no_image = 0;
+    uint32_t no_slot = 0, no_image = 0, attempts = 0, groups = 0;
     struct Stamp { uint32_t id; uint64_t target; bool real; };
     std::array<Stamp,256> pending{};
     // Observe completion off the queue lock. Sampling it at the start of the
@@ -288,8 +290,8 @@ struct Presenter {
             }
             last_shown = e.actualPresentTime;
             meter.ObserveScanout(last_shown);
-            if (stamp.real) pacer.ObserveRealShown(stamp.target,last_shown);
-            else ++shown_synth;
+            if (!stamp.real) ++shown_synth;
+            else if (!actual) pacer.ObserveRealShown(stamp.target,last_shown);
             ++shown;
             stamp.id = 0;
         }
@@ -422,6 +424,7 @@ struct Presenter {
         const bool pair = seq && start-last < milliseconds(250);
         if (!pair) {
             seq += 2;
+            clock = {};
             pacer.Reset();
             readiness.Reset();
             meter.Reset();
@@ -439,8 +442,12 @@ struct Presenter {
         // Reserve Godot's image for the real frame. A busy swapchain must
         // never make us present a synthetic frame instead of the real one.
         auto preview = pacer;
-        const auto requested = preview.PlanPair(issue,due,multiplier);
-        const auto available = std::min(capacity,requested.count);
+        // In ready mode the prediction is a shadow counter only. Even if it
+        // would reject every phase, request images for each continuous pair.
+        const auto prediction = preview.PlanPair(issue,due,multiplier);
+        const unsigned requested = !pair ? 1u : (actual ? multiplier : prediction.count);
+        const auto available = std::min(capacity,requested);
+        if (pair) ++groups;
         std::array<uint32_t,4> indices{};
         uint32_t extra = 0;
         auto since = Clock::now();
@@ -448,6 +455,7 @@ struct Presenter {
         const uint64_t limit = now_ns() + 4000000;
         for (; extra+1 < available; ++extra) {
             const auto t = now_ns();
+            ++attempts;
             auto rc = vkAcquireNextImageKHR(dev,p.chain,t < limit ? limit-t : 0,acquired[extra],VK_NULL_HANDLE,&indices[extra]);
             if (rc == VK_TIMEOUT || rc == VK_NOT_READY) break;
             if (!success(rc)) {
@@ -458,10 +466,11 @@ struct Presenter {
             consumed = true;
         }
         acquire_ms += elapsed_ms(since);
-        const auto plan = pacer.PlanPair(issue,due,extra+1);
+        auto plan = actual ? jh_zero::phases(extra) : pacer.PlanPair(issue,due,extra+1);
+        if (actual) pacer = preview;
         if (plan.count != extra+1 || !plan.outputs[extra].real) throw std::runtime_error("pace plan");
-        no_slot += requested.skipped;
-        no_image += requested.count - plan.count;
+        no_slot += prediction.skipped;
+        no_image += requested - plan.count;
         indices[extra] = p.present->pImageIndices[0];
         auto &cur = inputs[seq & 1].im;
         auto &prev = inputs[(seq+1) & 1].im;
@@ -519,6 +528,14 @@ struct Presenter {
             working = true;
         }
         changed.notify_one();
+        if (actual && history) {
+            // Deliberate synchronous experiment. The queue has already been
+            // submitted. The fence observer never takes Godot's queue mutex.
+            auto t = Clock::now();
+            retire();
+            fence_ms += elapsed_ms(t);
+            clock.stamp(plan,now_ns(),tick,meter.LastScanoutNs());
+        }
         for (uint32_t i=0; i<plan.count; ++i) {
             show(p,indices[i],plan.outputs[i]);
             if (!plan.outputs[i].real) ++generated;
@@ -536,9 +553,11 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"×%u %u×%u 原%.1f 插%.1f/s\n%s %s\n跳过 时隙%u 缓冲%u · 周期%.1fms\n完成P85 %.1f 预算%.1f 等待%.1f ms",
-                     multiplier,size.width,size.height,frames/elapsed,generated/elapsed,scan,probe,
-                     no_slot,no_image,tick/1e6,readiness.CompletionNs()/1e6,plan.latency_ns/1e6,fence_ms/frames);
+            snprintf(msg,sizeof(msg),"%s×%u %u×%u 原%.1f 插%.1f/s\n%s %s\n帧对%u 申请%u 缺图%u %s%u\n周期%.1f 完成P85 %.1f 等待%.1f ms",
+                     actual ? "实到" : "预测",multiplier,size.width,size.height,frames/elapsed,generated/elapsed,scan,probe,
+                     groups,attempts,no_image,actual ? "预测会跳" : "时隙跳",no_slot,
+                     tick/1e6,readiness.CompletionNs()/1e6,fence_ms/frames);
+            groups = attempts = 0;
             sample.copies = sample.valid = 0;
             report(msg);
             frames = generated = no_slot = no_image = shown = shown_synth = gaps = 0;
@@ -569,7 +588,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZero
     }
     if (p->chain != surface.chain) return false;
     const unsigned target = wanted.load();
-    if (active && active->multiplier != target) stop(*p);
+    if (active && active->mode != target) stop(*p);
     if (!target) {
         return false;
     }
@@ -580,7 +599,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZero
             active = std::make_unique<Presenter>(target);
             active->init(surface,*p);
             if (!active->history && p->pace) {
-                p->pace(surface.device,p->chain,p->refresh,target);
+                p->pace(surface.device,p->chain,p->refresh,active->multiplier);
                 paced = true;
             }
             report("正在采样");
@@ -599,7 +618,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZero
     return consumed;
 }
 extern "C" __attribute__((visibility("default"))) void jh_zero_control(int mode,char *out,size_t n) {
-    if (mode == 0 || mode == 2 || mode == 4) {
+    if (mode == 0 || mode == 2 || mode == 4 || mode == 12 || mode == 14) {
         report(mode ? "等待渲染" : "关");
         wanted.store(mode);
     }
