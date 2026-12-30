@@ -320,8 +320,8 @@ func _parse_args() -> void:
 	mobile_render = preload("res://src/core/render_profile.gd").mobile_geometry()
 	if mobile_render:
 		quality_post_volfog = false
-		# 手机端锁 30 帧：省电、稳住发热，也不和体积云抢 GPU。
-		Engine.max_fps = 30
+		# ZeroFG 测试不限制原生帧率，正式移动版仍按 30 FPS 控制功耗。
+		Engine.max_fps = 0 if OS.has_feature("android") and OS.has_feature("jh_zero_test") else 30
 	if quality_preset != "custom" and not QUALITY_PRESETS.has(quality_preset):
 		quality_preset = "custom"
 
@@ -1343,7 +1343,8 @@ func _sample_frame(now_us: int) -> void:
 	var p95 := _stats_times[ceili(n * 0.95) - 1]
 	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
 	if OS.has_feature("jh_auto_pacing"):
-		_stats_label.text += "   CAP %d · SW %d" % [Engine.max_fps, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
+		var cap_text := "OFF" if Engine.max_fps == 0 else str(Engine.max_fps)
+		_stats_label.text += "   CAP %s · SW %d" % [cap_text, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
 	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
 		var fg := str(OS.call("jh_zerofg",-1))
 		if fg != "0|关":
