@@ -2,6 +2,11 @@
 // Always present the original unscaled real frame after its synthetic phases.
 #include "zero_api.h"
 #include <zerofg/zerofg.h>
+#include <zerofg/inline_pacer.h>
+#include <array>
+#include <condition_variable>
+#include <thread>
+#include <ctime>
 #include <android/log.h>
 #include <atomic>
 #include <algorithm>
@@ -25,11 +30,13 @@ constexpr auto present = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto general = VK_IMAGE_LAYOUT_GENERAL;
 std::atomic<int> wanted{0};
-constexpr float phase_for(unsigned slot, unsigned multiplier) {
-    return float(slot + 1) / float(multiplier);
+uint64_t now_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    return uint64_t(ts.tv_sec)*1000000000ull + ts.tv_nsec;
 }
-static_assert(phase_for(0, 2) == 0.5f);
-static_assert(phase_for(0, 4) == 0.25f && phase_for(1, 4) == 0.5f && phase_for(2, 4) == 0.75f);
+// Keep a distinct ID range from the regular Swappy path across mode switches.
+uint32_t next_id = 0x52000000u;
 std::mutex status_lock;
 string status = "关";
 void report(string s) {
@@ -110,12 +117,97 @@ void copy(VkCommandBuffer cmd,VkImage a,VkImage b,VkExtent2D size) {
     vkCmdCopyImage(cmd,a,src,b,dst,1,&region);
 }
 
+// Compare a few one-pixel scan lines, not whole images. All inputs are
+// sampled in the same swapchain format after conversion. No disk I/O and
+// no extra GPU wait; consume only after the existing group fence.
+struct Samples {
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
+    uint32_t *pixels{};
+    VkExtent2D extent{};
+    unsigned stride = 0, count = 0, valid = 0, copies = 0;
+    bool previous = false;
+    void init(const JhZeroCall &s) {
+        if (s.format != VK_FORMAT_R8G8B8A8_UNORM && s.format != VK_FORMAT_B8G8R8A8_UNORM &&
+            s.format != VK_FORMAT_R8G8B8A8_SRGB && s.format != VK_FORMAT_B8G8R8A8_SRGB) return;
+        extent = s.extent;
+        stride = 3 * std::max(extent.width,extent.height);
+        VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        ci.size = 5ull*stride*sizeof(uint32_t);
+        ci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (vkCreateBuffer(s.device,&ci,nullptr,&buffer) != VK_SUCCESS) return;
+        VkMemoryRequirements req{};
+        vkGetBufferMemoryRequirements(s.device,buffer,&req);
+        VkPhysicalDeviceMemoryProperties mp{};
+        vkGetPhysicalDeviceMemoryProperties(s.gpu,&mp);
+        constexpr auto flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        for (uint32_t i=0; i<mp.memoryTypeCount; ++i) {
+            if (!(req.memoryTypeBits & (1u<<i)) || (mp.memoryTypes[i].propertyFlags & flags) != flags) continue;
+            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            ai.allocationSize = req.size;
+            ai.memoryTypeIndex = i;
+            if (vkAllocateMemory(s.device,&ai,nullptr,&memory) != VK_SUCCESS ||
+                vkBindBufferMemory(s.device,buffer,memory,0) != VK_SUCCESS) return;
+            void *ptr = nullptr;
+            if (vkMapMemory(s.device,memory,0,ci.size,0,&ptr) == VK_SUCCESS) pixels = static_cast<uint32_t *>(ptr);
+            return;
+        }
+    }
+    void destroy(VkDevice dev) {
+        if (pixels) vkUnmapMemory(dev,memory);
+        if (buffer) vkDestroyBuffer(dev,buffer,nullptr);
+        if (memory) vkFreeMemory(dev,memory,nullptr);
+    }
+    void record(VkCommandBuffer cb,VkImage im,unsigned slot) {
+        if (!pixels) return;
+        const bool horiz = extent.width >= extent.height;
+        VkBufferImageCopy lines[3]{};
+        for (int i=0; i<3; ++i) {
+            auto &r = lines[i];
+            r.bufferOffset = sizeof(uint32_t)*(stride*slot + i*stride/3);
+            r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+            r.imageExtent = {horiz ? extent.width : 1u,horiz ? 1u : extent.height,1};
+            if (horiz) r.imageOffset.y = (i+1)*extent.height/4;
+            else r.imageOffset.x = (i+1)*extent.width/4;
+        }
+        vkCmdCopyImageToBuffer(cb,im,src,buffer,3,lines);
+    }
+    static int dist(uint32_t a,uint32_t b) {
+        int d = 0;
+        for (unsigned shift : {0u,8u,16u})
+            d = std::max(d,std::abs(int((a>>shift)&255)-int((b>>shift)&255)));
+        return d;
+    }
+    void consume() {
+        if (!pixels || !count) return;
+        auto *a = pixels + 4*stride;
+        auto *b = pixels;
+        if (previous) for (unsigned slot=1; slot<count; ++slot) {
+            auto *m = pixels + stride*slot;
+            unsigned changed=0, same_a=0, same_b=0;
+            for (unsigned i=0; i<stride; ++i) {
+                if (dist(a[i],b[i]) < 24) continue;
+                ++changed;
+                same_a += dist(a[i],m[i]) <= 3;
+                same_b += dist(b[i],m[i]) <= 3;
+            }
+            if (changed >= 32) {
+                ++valid;
+                if (100*std::max(same_a,same_b) >= 95*changed) ++copies;
+            }
+        }
+        std::copy_n(b,stride,a);
+        previous = true;
+        count = 0;
+    }
+};
+
 struct Presenter {
     VkDevice dev{};
     VkQueue queue{};
     VkExtent2D size{}; // The swapchain extent is the only resolution for this generation.
     VkCommandPool pool{};
-    VkCommandBuffer cmd[4]{};
+    VkCommandBuffer cmd{};
     const unsigned multiplier;
     explicit Presenter(unsigned factor) : multiplier(factor) {}
     double group_ms = 0, acquire_ms = 0, present_ms = 0, fence_ms = 0;
@@ -131,12 +223,91 @@ struct Presenter {
     Clock::time_point last{}, epoch{};
     uint64_t seq = 0;
     unsigned frames = 0, generated = 0;
+    Samples sample;
+    zerofg::InlinePacer pacer;
+    zerofg::RefreshMeter meter;
+    zerofg::InlineReadiness readiness;
+    PFN_vkGetPastPresentationTimingGOOGLE history{};
+    PFN_vkGetRefreshCycleDurationGOOGLE refresh{};
+    uint64_t period = 0, origin = 0, last_shown = 0, longest = 0, gap_sum = 0;
+    uint32_t capacity = 1, shown = 0, shown_synth = 0, gaps = 0, skipped = 0;
+    struct Stamp { uint32_t id; uint64_t target; bool real; };
+    std::array<Stamp,256> pending{};
+    // Observe completion off the queue lock. Sampling it at the start of the
+    // next real frame would incorrectly include game logic and CPU frame caps.
+    std::thread observer;
+    std::mutex gate;
+    std::condition_variable changed;
+    bool quit = false, working = false;
+    uint64_t issued = 0, done = 0;
+    VkResult completed = VK_SUCCESS;
+    void observe() {
+        std::unique_lock guard(gate);
+        for (;;) {
+            changed.wait(guard,[&]{return quit || working;});
+            if (quit) return;
+            guard.unlock();
+            auto rc = vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX);
+            auto time = now_ns();
+            guard.lock();
+            completed = rc;
+            done = time;
+            working = false;
+            changed.notify_one();
+        }
+    }
+    void retire() {
+        std::unique_lock guard(gate);
+        changed.wait(guard,[&]{return !working;});
+        check(int(completed),"completion");
+        if (issued) readiness.ObserveCompleted(issued,done);
+        issued = done = 0;
+    }
+    void poll(const JhZeroCall &p) {
+        if (!history) return;
+        VkRefreshCycleDurationGOOGLE cycle{};
+        if (refresh(dev,p.chain,&cycle) == VK_SUCCESS && cycle.refreshDuration)
+            period = cycle.refreshDuration;
+        uint32_t n = 0;
+        if (history(dev,p.chain,&n,nullptr) != VK_SUCCESS || !n) return;
+        VkPastPresentationTimingGOOGLE events[64]{};
+        n = std::min(n,64u);
+        auto rc = history(dev,p.chain,&n,events);
+        if (rc != VK_SUCCESS && rc != VK_INCOMPLETE) return;
+        for (uint32_t i = 0; i < n; ++i) {
+            auto &e = events[i];
+            auto &stamp = pending[e.presentID % pending.size()];
+            if (!e.presentID || stamp.id != e.presentID || !e.actualPresentTime ||
+                e.actualPresentTime <= last_shown || e.actualPresentTime > now_ns()) continue;
+            if (last_shown) {
+                auto gap = e.actualPresentTime-last_shown;
+                longest = std::max(longest,gap);
+                gap_sum += gap;
+                ++gaps;
+            }
+            last_shown = e.actualPresentTime;
+            meter.ObserveScanout(last_shown);
+            if (stamp.real) pacer.ObserveRealShown(stamp.target,last_shown);
+            else ++shown_synth;
+            ++shown;
+            stamp.id = 0;
+        }
+    }
     ~Presenter() {
         if (!dev) return;
+        if (observer.joinable()) {
+            {
+                std::lock_guard guard(gate);
+                quit = true;
+            }
+            changed.notify_one();
+            observer.join();
+        }
         // Only on disable / error / swapchain replacement, never per frame.
         if (queue) vkQueueWaitIdle(queue);
         if (pool) vkDestroyCommandPool(dev,pool,nullptr);
         fg.reset();
+        sample.destroy(dev);
         for (auto &in : inputs) in.destroy(dev);
         for (auto &out : synthetic) out.destroy(dev);
         for (auto sem : ready) if (sem) vkDestroySemaphore(dev,sem,nullptr);
@@ -172,8 +343,8 @@ struct Presenter {
         pool_info.queueFamilyIndex = p.family;
         CHECK(vkCreateCommandPool(dev,&pool_info,nullptr,&pool));
         VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        alloc.commandPool = pool; alloc.commandBufferCount = multiplier;
-        CHECK(vkAllocateCommandBuffers(dev,&alloc,cmd));
+        alloc.commandPool = pool; alloc.commandBufferCount = 1;
+        CHECK(vkAllocateCommandBuffers(dev,&alloc,&cmd));
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         CHECK(vkCreateFence(dev,&fc,nullptr,&finished));
@@ -193,24 +364,43 @@ struct Presenter {
             synthetic[i].create(s,size,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
             synthetic[i].im.layout = general;
         }
+        capacity = n > s.minimum_images ? std::min(multiplier,n-s.minimum_images+1) : 1;
+        if (capacity < 2) throw std::runtime_error("无额外交换图像");
+        if (s.display_timing) {
+            history = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
+                vkGetDeviceProcAddr(dev,"vkGetPastPresentationTimingGOOGLE"));
+            refresh = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
+                vkGetDeviceProcAddr(dev,"vkGetRefreshCycleDurationGOOGLE"));
+            if (!refresh || !s.direct) history = nullptr;
+        }
+        surface_direct = s.direct;
+        sample.init(s);
+        period = p.refresh;
+        pacer.SetMultiplier(multiplier);
+        origin = now_ns();
+        observer = std::thread(&Presenter::observe,this);
         epoch = Clock::now();
     }
-    void submit(int slot,uint32_t idx,const VkSemaphore *waits,uint32_t count,bool final) {
-        CHECK(vkEndCommandBuffer(cmd[slot]));
-        std::vector<VkPipelineStageFlags> stages(count,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        sub.waitSemaphoreCount = count; sub.pWaitSemaphores = waits; sub.pWaitDstStageMask = stages.data();
-        sub.commandBufferCount = 1; sub.pCommandBuffers = &cmd[slot];
-        sub.signalSemaphoreCount = 1; sub.pSignalSemaphores = &ready[idx];
-        if (final) CHECK(vkResetFences(dev,1,&finished));
-        CHECK(vkQueueSubmit(queue,1,&sub,final ? finished : VK_NULL_HANDLE));
-    }
-    void show(JhZeroCall &p,uint32_t idx) {
+    void show(JhZeroCall &p,uint32_t idx,const zerofg::InlinePacer::Output &output) {
         auto info = *p.present;
         info.waitSemaphoreCount = 1; info.pWaitSemaphores = &ready[idx];
         info.pImageIndices = &idx;
+        VkPresentTimeGOOGLE time{};
+        VkPresentTimesInfoGOOGLE schedule{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE};
+        auto submit = p.submit;
+        if (history) {
+            // One owner for timestamps. Don't let Swappy insert a second schedule.
+            time.presentID = ++next_id;
+            time.desiredPresentTime = output.present_ns;
+            pending[time.presentID % pending.size()] = {time.presentID,output.present_ns,output.real};
+            schedule.pNext = info.pNext;
+            schedule.swapchainCount = 1;
+            schedule.pTimes = &time;
+            info.pNext = &schedule;
+            submit = surface_direct;
+        }
         const auto start = Clock::now();
-        p.result = p.submit(queue,&info);
+        p.result = submit(queue,&info);
         present_ms += elapsed_ms(start);
         if (!success(p.result)) throw std::runtime_error("present=" + to_string(p.result));
         if (info.pResults && !success(info.pResults[0])) {
@@ -218,83 +408,133 @@ struct Presenter {
             throw std::runtime_error("surface=" + to_string(p.result));
         }
     }
+    PFN_vkQueuePresentKHR surface_direct{};
     void frame(JhZeroCall &p,bool &consumed) {
         if (queue != p.queue) throw std::runtime_error("queue changed");
         const auto start = Clock::now();
-        CHECK(vkWaitForFences(dev,1,&finished,VK_TRUE,UINT64_MAX));
+        const uint64_t issue = now_ns();
+        retire();
         fence_ms += elapsed_ms(start);
+        sample.consume();
         CHECK(vkResetCommandPool(dev,pool,0));
-        auto now = Clock::now();
-        const bool pair = seq && now-last < milliseconds(250);
-        if (!pair) seq += 2; // never interpolate across a pause
-        last = now;
+        poll(p);
+        const bool pair = seq && start-last < milliseconds(250);
+        if (!pair) {
+            seq += 2;
+            pacer.Reset();
+            readiness.Reset();
+            meter.Reset();
+            origin = issue;
+            last_shown = 0;
+            pending.fill({});
+            sample.previous = false;
+        }
+        last = start;
+        const auto tick = meter.EffectiveNs(period);
+        pacer.ObserveVsync(tick,meter.LastScanoutNs() ? meter.LastScanoutNs() : origin);
+        const uint64_t due = std::max(now_ns(),issue + readiness.MarginNs(tick));
+        // Reserve Godot's image for the real frame. A busy swapchain must
+        // never make us present a synthetic frame instead of the real one.
+        auto preview = pacer;
+        const auto requested = preview.PlanPair(issue,due,capacity);
+        std::array<uint32_t,4> indices{};
+        uint32_t extra = 0;
+        auto since = Clock::now();
+        for (; extra+1 < requested.count; ++extra) {
+            auto rc = vkAcquireNextImageKHR(dev,p.chain,1000000,acquired[extra],VK_NULL_HANDLE,&indices[extra]);
+            if (rc == VK_TIMEOUT || rc == VK_NOT_READY) break;
+            if (!success(rc)) {
+                p.result = rc;
+                throw std::runtime_error("acquire=" + to_string(rc));
+            }
+            // A later error must retire the chain, not strand an acquired image.
+            consumed = true;
+        }
+        acquire_ms += elapsed_ms(since);
+        const auto plan = pacer.PlanPair(issue,due,extra+1);
+        if (plan.count != extra+1 || !plan.outputs[extra].real) throw std::runtime_error("pace plan");
+        skipped += plan.skipped;
+        indices[extra] = p.present->pImageIndices[0];
         auto &cur = inputs[seq & 1].im;
         auto &prev = inputs[(seq+1) & 1].im;
         cur.sequence = ++seq;
-        uint32_t idx = p.present->pImageIndices[0];
-        const unsigned count = pair ? multiplier : 1;
-        // First slot consumes Godot's acquired image. The other slots own
-        // separate acquire semaphores until the last queue fence retires.
-        for (unsigned slot = 0; slot < count; ++slot) {
-            const bool final = slot == count - 1;
-            const VkSemaphore *wait = p.present->pWaitSemaphores;
-            uint32_t waits = p.present->waitSemaphoreCount;
-            if (slot) {
-                const auto t = Clock::now();
-                wait = &acquired[slot-1];
-                waits = 1;
-                p.result = vkAcquireNextImageKHR(dev,p.chain,150000000,*wait,VK_NULL_HANDLE,&idx);
-                acquire_ms += elapsed_ms(t);
-                if (!success(p.result)) throw std::runtime_error("acquire=" + to_string(p.result));
-            }
-            const auto screen = images.at(idx);
-            auto cb = cmd[slot];
-            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            CHECK(vkBeginCommandBuffer(cb,&begin));
-            if (!slot) {
-                transition(cb,screen,present,src);
-                transition(cb,cur.image,discard,dst);
-                // This lossless copy doubles as the saved real and the next pair's history.
-                copy(cb,screen,cur.image,size);
-                transition(cb,cur.image,dst,sampled);
-            }
-            if (!pair) {
-                transition(cb,screen,src,present);
-            } else {
-                transition(cb,screen,slot ? discard : src,dst);
-                if (final) {
-                    transition(cb,cur.image,sampled,src);
-                    copy(cb,cur.image,screen,size);
-                    transition(cb,cur.image,src,sampled);
-                } else {
-                    // Keep both input identities fixed: ZeroFG reuses the
-                    // pair's motion estimation for the second and third phases.
-                    auto &out = synthetic[slot].im;
-                    transition(cb,out.image,discard,general);
-                    check(int(fg->Interpolate(cb,slot,prev,cur,phase_for(slot,count),out)),"Interpolate");
-                    transition(cb,out.image,general,src);
-                    if (cur.format == out.format) copy(cb,out.image,screen,size);
-                    else blit(cb,out.image,size,screen,size); // format conversion only, 1:1
-                }
-                transition(cb,screen,dst,present);
-            }
-            submit(slot,idx,wait,waits,final);
-            consumed = true;
-            show(p,idx);
-            if (!final) ++generated;
+        auto real = images.at(indices[extra]);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        CHECK(vkBeginCommandBuffer(cmd,&begin));
+        transition(cmd,real,present,src);
+        transition(cmd,cur.image,discard,dst);
+        copy(cmd,real,cur.image,size);
+        sample.record(cmd,real,0);
+        transition(cmd,cur.image,dst,sampled);
+        transition(cmd,real,src,present);
+        for (uint32_t slot = 0; slot < extra; ++slot) {
+            auto screen = images.at(indices[slot]);
+            auto &out = synthetic[slot].im;
+            transition(cmd,out.image,discard,general);
+            check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
+            transition(cmd,out.image,general,src);
+            transition(cmd,screen,discard,dst);
+            if (cur.format == out.format) copy(cmd,out.image,screen,size);
+            else blit(cmd,out.image,size,screen,size);
+            if (sample.pixels) {
+                transition(cmd,screen,dst,src);
+                sample.record(cmd,screen,slot+1);
+                transition(cmd,screen,src,present);
+            } else transition(cmd,screen,dst,present);
+        }
+        if (sample.pixels) {
+            VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
+            sample.count = plan.count;
+        }
+        CHECK(vkEndCommandBuffer(cmd));
+        std::vector<VkSemaphore> waits;
+        for (uint32_t i=0; i<p.present->waitSemaphoreCount; ++i) waits.push_back(p.present->pWaitSemaphores[i]);
+        waits.insert(waits.end(),acquired,acquired+extra);
+        std::vector<VkPipelineStageFlags> stages(waits.size(),VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        VkSemaphore signals[4]{};
+        for (unsigned i=0; i<plan.count; ++i) signals[i] = ready.at(indices[i]);
+        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        sub.waitSemaphoreCount = waits.size(); sub.pWaitSemaphores = waits.data();
+        sub.pWaitDstStageMask = stages.data();
+        sub.commandBufferCount = 1; sub.pCommandBuffers = &cmd;
+        sub.signalSemaphoreCount = plan.count; sub.pSignalSemaphores = signals;
+        CHECK(vkResetFences(dev,1,&finished));
+        CHECK(vkQueueSubmit(queue,1,&sub,finished));
+        consumed = true;
+        {
+            std::lock_guard guard(gate);
+            issued = issue;
+            working = true;
+        }
+        changed.notify_one();
+        for (uint32_t i=0; i<plan.count; ++i) {
+            show(p,indices[i],plan.outputs[i]);
+            if (!plan.outputs[i].real) ++generated;
         }
         ++frames;
         group_ms += elapsed_ms(start);
         const auto end = Clock::now();
         const double elapsed = duration<double>(end-epoch).count();
         if (elapsed >= 1.0) {
-            char msg[240];
-            snprintf(msg,sizeof(msg),"×%u  %u×%u  原 %.1f + 插 %.1f = 提交 %.1f/s\n每组 %.1f ms · 等GPU %.1f · 取图 %.1f · 呈现 %.1f",
-                     multiplier,size.width,size.height,frames/elapsed,generated/elapsed,(frames+generated)/elapsed,
+            char msg[240], scan[120];
+            if (shown && gaps)
+                snprintf(scan,sizeof(scan),"回报 %u 帧（插 %u） 间隔均/峰 %.1f/%.1f ms",
+                         shown,shown_synth,gap_sum/1e6/gaps,longest/1e6);
+            else snprintf(scan,sizeof(scan),"%s",history ? "等待显示回报" : "系统节奏 · 无显示回报");
+            char probe[48];
+            if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
+            else snprintf(probe,sizeof(probe),"近重复 --");
+            snprintf(msg,sizeof(msg),"×%u %u×%u 原 %.1f + 插 %.1f/s 跳过 %u\n%s · %s\n每组 %.1f ms 等GPU %.1f 取图 %.1f 呈现 %.1f",
+                     multiplier,size.width,size.height,frames/elapsed,generated/elapsed,skipped,scan,probe,
                      group_ms/frames,fence_ms/frames,acquire_ms/frames,present_ms/frames);
+            sample.copies = sample.valid = 0;
             report(msg);
-            frames = generated = 0;
+            frames = generated = skipped = shown = shown_synth = gaps = 0;
+            longest = gap_sum = 0;
             group_ms = acquire_ms = present_ms = fence_ms = 0;
             epoch = end;
         }
@@ -311,7 +551,7 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v2(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v3(JhZeroCall *p) {
     if (!p->present) {
         if (p->device && !surface.chain) surface = *p;
         else if (!p->device && surface.chain == p->chain) {
@@ -331,7 +571,7 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v2(JhZero
             report("初始化中");
             active = std::make_unique<Presenter>(target);
             active->init(surface,*p);
-            if (p->pace) {
+            if (!active->history && p->pace) {
                 p->pace(surface.device,p->chain,p->refresh,target);
                 paced = true;
             }

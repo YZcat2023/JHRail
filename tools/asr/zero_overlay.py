@@ -29,7 +29,7 @@ void OS::_bind_methods() {
 #include <dlfcn.h>
 static bool jh_zero(JhZeroCall &call) {
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v2")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v3")) : nullptr;
     return fn && fn(&call);
 }
 static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
@@ -54,6 +54,16 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
         }
     }
     """ + anchor)
+    anchor = "_register_requested_device_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true);"
+    edit(driver, anchor, anchor + """
+    _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);""")
+    anchor = "uint32_t desired_swapchain_images = MAX(p_desired_framebuffer_count, surface_capabilities.minImageCount);"
+    edit(driver, anchor, anchor + """
+    // Leave room for up to three additional WSI images. Godot clamps this to maxImageCount.
+    if (getenv("JH_ZERO_DEVICE")) {
+        desired_swapchain_images = MAX(desired_swapchain_images, surface_capabilities.minImageCount + 3u);
+        present_mode = VK_PRESENT_MODE_FIFO_KHR;
+    }""")
     anchor = "swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;"
     edit(driver, anchor, anchor + """
     const VkImageUsageFlags jh_transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -66,6 +76,9 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     jh.gpu = physical_device;
     jh.instance = context_driver->instance_get();
     jh.extent = extent;
+    jh.minimum_images = surface_capabilities.minImageCount;
+    jh.display_timing = enabled_device_extension_names.has(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    jh.direct = device_functions.QueuePresentKHR;
     jh.format = swap_chain->format;
     jh.supported = jh_capable;
     jh.fp16 = shader_capabilities.shader_float16_is_supported;

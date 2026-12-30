@@ -18,4 +18,7 @@ struct JhZeroCall {
     PFN_vkQueuePresentKHR submit;
     void (*pace)(VkDevice, VkSwapchainKHR, uint64_t, uint32_t);
     uint64_t refresh;
+    uint32_t minimum_images;
+    bool display_timing;
+    PFN_vkQueuePresentKHR direct;
 };
