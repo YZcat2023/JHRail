@@ -1993,18 +1993,22 @@ static func _neural_status(report: String, sdk: int) -> String:
 	return "Vulkan %s · NSS %s · NFRU %s" % [fields[0],common,flow] + ("" if missing.is_empty() else "\n共同要求未满足：" + missing)
 
 func _zero_panel(v: VBoxContainer) -> void:
-	var row := _quality_section(v,"ZeroFG 1.3 · 实验","原帧保持原尺寸，插帧最长边 960。首次开启需编译着色器，重启后关闭。")
+	var row := _quality_section(v,"ZeroFG 1.3 · 插帧","插帧与原帧同分辨率。×4 每两张原帧间插入三帧，可能增加延迟。重启后关闭。")
 	if not OS.has_method("jh_zerofg"):
 		row.add_child(_make_label("未加载 ZeroFG 引擎接口",14,COL_TEXT))
 		return
 	var state := str(OS.call("jh_zerofg",-1))
-	var enabled := state.begins_with("1|")
-	var toggle := _quality_btn("ZeroFG ×2 · 开" if enabled else "ZeroFG ×2 · 关",enabled,188,func():
-		OS.call("jh_zerofg",0 if enabled else 1)
-		_quality_after_change("ZeroFG 已请求关闭" if enabled else "ZeroFG 正在启动")
-	)
-	toggle.name = "ZeroFG2x"
-	row.add_child(toggle)
+	var current := state.get_slice("|",0).to_int()
+	for factor: int in [0,2,4]:
+		var caption := "关" if factor == 0 else "×%d" % factor
+		var button := _quality_btn(caption,current == factor,112,func():
+			if current == factor:
+				return
+			OS.call("jh_zerofg",factor)
+			_quality_after_change("ZeroFG · " + caption)
+		)
+		button.name = "ZeroFG%dx" % factor
+		row.add_child(button)
 	var result := _make_label(state.get_slice("|",1) if "|" in state else state,14,COL_TEXT,true,false,true)
 	v.add_child(result)
 	var poll := Timer.new()
@@ -2013,7 +2017,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 	poll.timeout.connect(func():
 		var live := str(OS.call("jh_zerofg",-1))
 		result.text = live.get_slice("|",1) if "|" in live else live
-		if live.begins_with("0|") and enabled:
+		if live.begins_with("0|") and current != 0:
 			poll.stop()
 			_quality_after_change(result.text)
 	)

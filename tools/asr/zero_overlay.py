@@ -29,12 +29,12 @@ void OS::_bind_methods() {
 #include <dlfcn.h>
 static bool jh_zero(JhZeroCall &call) {
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v2")) : nullptr;
     return fn && fn(&call);
 }
-static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, bool active) {
+static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
     const int cap = Engine::get_singleton()->get_max_fps();
-    uint64_t interval = cap > 0 ? 1000000000ULL / (uint64_t(cap) * (active ? 2 : 1)) : 0;
+    uint64_t interval = cap > 0 ? 1000000000ULL / (uint64_t(cap) * multiplier) : 0;
     SwappyVk_setSwapIntervalNS(device, chain, MAX(refresh, interval));
 }
 """ + anchor)

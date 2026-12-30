@@ -16,6 +16,6 @@ struct JhZeroCall {
     VkPresentInfoKHR *present;
     VkResult result;
     PFN_vkQueuePresentKHR submit;
-    void (*pace)(VkDevice, VkSwapchainKHR, uint64_t, bool);
+    void (*pace)(VkDevice, VkSwapchainKHR, uint64_t, uint32_t);
     uint64_t refresh;
 };

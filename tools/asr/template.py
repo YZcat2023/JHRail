@@ -19,7 +19,7 @@ extra = {}
 if "--zero-test" in sys.argv:
     if "--ml-test" in sys.argv or "--control" not in sys.argv or b"JH_ML_LAYERS" in engine:
         raise RuntimeError("ZeroFG requires a separate Android control engine without ML emulation")
-    if not all(marker in engine for marker in (b"jh_zero_present", b"jh_zero_control", b"JH_ZERO_DEVICE")):
+    if not all(marker in engine for marker in (b"jh_zero_present_v2", b"jh_zero_control", b"JH_ZERO_DEVICE")):
         raise RuntimeError("Missing ZeroFG driver hooks")
     import build_zero
     build_zero.build()
