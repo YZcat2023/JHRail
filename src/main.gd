@@ -2646,7 +2646,12 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	var sn := clampf(snow, 0.0, 1.0)
 	var fr := clampf(frost, 0.0, 1.0) * (1.0 - sn * 0.6) * (1.0 - clampf(wet, 0.0, 1.0) * 0.35)
 	var w := clampf(wet, 0.0, 1.0)
-	if terrain.material.next_pass == null:
+	if OS.has_feature("mobile") and sn == 0.0:
+		var layer := terrain.material.next_pass as ShaderMaterial
+		if layer != null and layer.shader != null and layer.shader.resource_path == "res://src/weather/patch_snow.gdshader":
+			PropMeshFactory.unregister_snow_material(layer)
+			terrain.material.next_pass = null
+	elif terrain.material.next_pass == null:
 		terrain.attach_patch_snow(terrain.material, 1.0)
 	if ballast_mat.next_pass == null:
 		terrain.attach_patch_snow(ballast_mat, 0.91)
