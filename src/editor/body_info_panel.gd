@@ -135,7 +135,7 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		_row(local,"车厢顺序号").add_child(order)
 		inputs.order = order
 	if profile.get("technical_proof",false):
-		_toggle(local,"显示技术参数及检修日期校样（待核实）","technical_proof",draft.body.get("technical_proof",false))
+		_toggle(local,"显示 V4 技术参数及检修图样","technical_proof",draft.body.get("technical_proof",true))
 	if profile.get("legacy_coach",false):
 		_choice(local,"车身涂装","paint",Settings.PAINTS,int(draft.coach_options.paint))
 		var equipment := {"ac":"车顶空调 · 固定窗","fans":"客室吊扇","dynamo":"轴带发电机","open":"打开侧门（静态）"}

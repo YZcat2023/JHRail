@@ -11,6 +11,7 @@
       "model_path": "res://plugins/vehicles/yz25k/coach.tscn",
       "scene_trailer": true,
       "length_m": 25.5,
+      "max_speed_kmh": 140,
       "bogey": [
         "bogey_A",
         "bogey_B"

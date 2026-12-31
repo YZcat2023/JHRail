@@ -10,6 +10,7 @@ const BLUE := "193965"
 const WHITE := "f4f4ef"
 const STEEL := "343942"
 const GLASS := "19344985"
+const DOOR_GLASS := "7cabbb5e"
 const RIM := "bec6cd"
 const PROFILE := preload("res://plugins/vehicles/yz25k/window_normal.tres")
 const LAMP := "fff2cf"
@@ -57,7 +58,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.roughness = .27 if color==PISTON else .55
 		if color in [RUBBER,STEEL]:
 			mat.roughness = .84
-		if color == GLASS:
+		if color in [GLASS,DOOR_GLASS]:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.roughness = .12
 		if color == LAMP:
@@ -240,58 +241,164 @@ const FRAME := "292727"
 const LINK := "46413d"
 const HUB := "78716a"
 
+# Axle centres and wheel webs come from running_gear.json. The original longitudinal
+# webs occupy |x|=.830..1.028 and end at |z|=1.841. The spring plank hangs below.
+# Radius profile swept about the vertical axis. Keep a flat clamping ring,
+# a narrow neck and a broad lower roll instead of a stack of cylinders.
+func air_spring(x: float, lod: int) -> void:
+	var axis := Vector3(x,0,0)
+	var n := 24 if lod==0 else 12
+	var shape := [Vector2(.265,-.184),Vector2(.356,-.15),Vector2(.421,-.108),
+		Vector2(.452,-.053),Vector2(.458,.006),Vector2(.443,.05),Vector2(.384,.099),
+		Vector2(.362,.131),Vector2(.368,.192)]
+	if lod==1: shape = [shape[0],shape[2],shape[4],shape[6],shape[8]]
+	for i in shape.size()-1:
+		var p: Vector2 = shape[i]
+		var q: Vector2 = shape[i+1]
+		var band := CylinderMesh.new()
+		band.height = q.y-p.y
+		band.bottom_radius = p.x
+		band.top_radius = q.x
+		band.radial_segments = n
+		band.rings = 0
+		band.cap_top = false
+		band.cap_bottom = false
+		surface("332e2b").append_from(band,0,Transform3D(Basis.IDENTITY,axis+Vector3.UP*(p.y+q.y)*.5))
+	rod("453c34",axis+Vector3.UP*.188,axis+Vector3.UP*.319,.454,n)
+	rod("332f2b",axis-Vector3.UP*.242,axis-Vector3.UP*.179,.343,n)
+	rod(FRAME,axis+Vector3.UP*.314,axis+Vector3.UP*.374,.257,n)
+
 func suspension(side: int, lod: int) -> void:
-	var x := side*1.115
-	plate(FRAME,x,.223,PackedVector2Array([Vector2(-1.73,.324),Vector2(1.73,.324),
-		Vector2(1.67,.116),Vector2(.96,.089),Vector2(.69,-.016),Vector2(-.69,-.016),
-		Vector2(-.96,.089),Vector2(-1.67,.116)]))
-	box(FRAME,x,-.207,0,.35,.086,.852)
-	for j in 5:
-		var y := -.155+j*.063
-		var radius: float = [.268,.328,.35,.328,.268][j]
-		rod("211f1f" if j in [1,2,3] else LINK,Vector3(x,y,0),Vector3(x,y+.064,0),radius,18)
+	var out := Vector3.RIGHT*side
+	var n := 20 if lod==0 else 10
+	var face := side*1.17
+	var arm := "413a34"
+	var housing := "54493e"
+	var spring_x := side*.979
+	air_spring(spring_x,lod)
+	box(arm,spring_x,-.258,0,.437,.073,.794)
 	for e in [-1,1]:
 		var z: float = e*1.25
-		var outline := PackedVector2Array()
-		for q in [Vector2(.38,.055),Vector2(.89,.125),Vector2(1.335,.123),
-				Vector2(1.459,.021),Vector2(1.421,-.172),Vector2(1.32,-.235),
-				Vector2(1.16,-.235),Vector2(.91,-.082),Vector2(.53,-.098)]:
-			outline.append(Vector2(e*q.x,q.y))
-		plate(LINK,side*1.246,.068,outline)
-		var axle := Vector3(side*1.28,-.048,z)
-		var out := Vector3.RIGHT*side
-		rod(FRAME,axle-out*.258,axle+out*.025,.151,18)
-		rod(LINK,axle+out*.024,axle+out*.066,.124,18)
-		rod(HUB,axle+out*.064,axle+out*.094,.082,16)
-		var pivot := Vector3(side*1.337,.019,.555*e)
-		rod(LINK,pivot-out*.174,pivot,.096,12)
-		rod("393633",pivot,pivot+out*.016,.074,12)
-		rod(FRAME,pivot-out*.054,Vector3(side*1.283,-.197,.384*e),.05)
-		var foot := Vector3(side*1.207,-.084,z+.258*e)
-		rod(IRON,foot,foot+Vector3.UP*.339,.038)
-		rod(HUB,foot+Vector3.UP*.048,foot+Vector3.UP*.284,.061)
-		# Exposed pairs of primary springs straddle the axle box.
-		for f in [-1,1]:
-			var seat := Vector3(side*1.301,-.085,z+f*.239)
-			rod(LINK,seat,seat+Vector3.UP*.028,.119,12)
-			rod(LINK,seat+Vector3.UP*.26,seat+Vector3.UP*.293,.119,12)
-			box(FRAME,side*1.21,.209,seat.z,.302,.048,.213)
-			if lod==1: rod("262527",seat+Vector3.UP*.03,seat+Vector3.UP*.26,.094,10)
+		var web := PackedVector2Array()
+		for q in [Vector2(.06,.318),Vector2(.605,.349),Vector2(1.378,.349),
+				Vector2(1.56,.303),Vector2(1.56,.253),Vector2(1.382,.206),
+				Vector2(.914,.206),Vector2(.841,.176),Vector2(.666,.019),
+				Vector2(.47,-.083),Vector2(.06,-.088)]:
+			web.append(Vector2(q.x*e,q.y))
+		plate(arm,side*.929,.198,web)
+		# Projecting upper seat over a single short coaxial spring.
+		box(arm,side*1.065,.284,z,.38,.149,.348)
+		box("594e43",side*1.256,.286,z,.012,.139,.278)
+		rod(FRAME,Vector3(face,.138,z),Vector3(face,.213,z),.081,n)
 		if lod==0:
-			for f in [-1,1]:
-				var path := PackedVector3Array()
-				for j in 51:
-					var t := TAU*j/10
-					path.append(Vector3(side*1.301+.088*cos(t),-.068+j*.005,z+f*.239+.088*sin(t)))
-				tube("242221",path,.02)
-			for j in 6:
-				var a := axle+out*.061+Vector3(0,.102*sin(TAU*j/6),.102*cos(TAU*j/6))
-				rod("635c52",a,a+out*.016,.013,6)
-			rod(IRON,pivot-out*.05,Vector3(side*1.28,.179,e*.889),.021)
-	rod(HUB,Vector3(side*1.364,-.131,-.391),Vector3(side*1.364,-.131,.391),.018)
+			var coil := PackedVector3Array()
+			for k in 31:
+				var theta := TAU*k/12
+				coil.append(Vector3(face+.089*cos(theta),.134+.00271*k,z+.089*sin(theta)))
+			tube("736353",coil,.0145)
+		# Axle box: cast arch, tapered cheeks, lower semicircle and stepped cap.
+		var shape := PackedVector2Array()
+		for q in [Vector2(-.206,.082),Vector2(-.13,.119),Vector2(-.047,.14),
+				Vector2(.05,.14),Vector2(.135,.119),Vector2(.209,.082),
+				Vector2(.188,.026),Vector2(.188,-.053)]:
+			shape.append(Vector2(z+q.x,q.y))
+		var arc_steps := 12 if lod==0 else 6
+		for k in range(1,arc_steps+1):
+			var t := k*PI/arc_steps
+			shape.append(Vector2(z+.188*cos(t),-.053-.186*sin(t)))
+		shape.append(Vector2(z-.205,.007))
+		plate(housing,side*1.113,.298,shape)
+		var axle := Vector3(side*1.256,-.048,z)
+		rod(arm,axle-out*.41,axle-out*.204,.159,n)
+		rod("453e37",axle,axle+out*.059,.119,n)
+		rod("716252",axle+out*.055,axle+out*.115,.094,n)
+		rod("887660",axle+out*.114,axle+out*.124,.081,n)
+		# Trailing arm to the inner pivot, plus the outboard vertical damper.
+		var pin := Vector3(side*1.138,.039,e*.614)
+		var link := PackedVector2Array()
+		for q in [Vector2(.529,.087),Vector2(.66,.118),Vector2(.917,.081),Vector2(1.133,.066),
+				Vector2(1.115,-.072),Vector2(.81,-.054),Vector2(.655,-.087),Vector2(.546,-.04)]:
+			link.append(Vector2(q.x*e,q.y))
+		plate(arm,side*1.047,.171,link)
+		rod("4e443b",pin-out*.241,pin+out*.123,.099,n)
+		rod("3e352e",pin+out*.122,pin+out*.14,.078,n)
+		box(arm,side*1.117,-.055,z+e*.213,.174,.054,.152)
+		var damper := Vector3(side*1.114,-.046,e*1.499)
+		rod("84705e",damper,damper+Vector3.UP*.309,.031,n)
+		rod("39332f",damper+Vector3.UP*.048,damper+Vector3.UP*.236,.054,n)
+		for h in [.029,.25]:
+			var foot: Vector3 = damper+Vector3.UP*h
+			rod("5d5043",foot,foot+Vector3.UP*.029,.052,n)
+		if lod==0:
+			for h in [.066,.199]:
+				var collar: Vector3 = damper+Vector3.UP*h
+				rod("675747",collar,collar+Vector3.UP*.008,.056,n)
+	# The two cheeks are asymmetric, mirrored across the vehicle centre.
+	var outer := side*1.398
+	var pivot := Vector3(side*1.204,.04,side*.614)
+	var clevis := Vector3(outer,-.154,side*.423)
+	rod("514537",pivot,clevis,.075,n)
+	box(arm,side*1.375,-.154,side*.395,.151,.149,.128)
+	var tab := PackedVector2Array()
+	for q in [Vector2(.238,.178),Vector2(.441,.178),Vector2(.441,-.266),
+			Vector2(.356,-.266),Vector2(.356,-.046),Vector2(.324,.057)]:
+		tab.append(Vector2(-side*q.x,q.y))
+	plate("514638",outer,.069,tab)
+	box(arm,side*1.26,.155,-side*.345,.279,.054,.181)
+	var a := Vector3(outer,-.154,-.38)
+	var b := Vector3(outer,-.154,.38)
+	rod("b8a58d",a,b,.024,n)
 	for e in [-1,1]:
-		var p := Vector3(side*1.364,-.131,e*.391)
-		rod(LINK,p,p-Vector3.RIGHT*side*.172,.049)
+		var tip := Vector3(outer,-.154,e*.334)
+		rod(HUB,tip-Vector3.BACK*e*.047,tip+Vector3.BACK*e*.032,.032,n)
+		if lod==0:
+			rod(PISTON,tip,tip+Vector3.BACK*e*.014,.035,n)
+
+func bogie_cradle(level: int) -> void:
+	# Three longitudinal ties sit inside the paired trapezoidal brake hangers.
+	for x in [-.23,0.,.23]:
+		box(LINK,x,-.139,0,.078,.09,1.24)
+	for end in [-1,1]:
+		var z: float = end*.587
+		box(FRAME,0,.213,z,1.93,.21,.182)
+		box(STEEL,0,.024,z,1.72,.105,.15)
+		for side in [-1,1]:
+			box(LINK,.789*side,.064,z,.1,.229,.176)
+			var mount := Vector3(side*.767,-.024,z)
+			var shoe := Vector3(side*.722,-.075,end*.708)
+			rod(HUB,mount,shoe,.05,8)
+			box(LINK,shoe.x,shoe.y,shoe.z,.128,.218,.06)
+			var pin := Vector3(side*.356,-.142,z)
+			rod(IRON,pin-Vector3.UP*.059,pin+Vector3.UP*.196,.052,10)
+			if level==0:
+				rod(HUB,pin-Vector3.UP*.064,pin-Vector3.UP*.033,.078,12)
+				var lever := PackedVector3Array()
+				for q in [Vector2(.236,.49),Vector2(.28,.63),Vector2(.358,.675),Vector2(.503,.624),Vector2(.548,.703),Vector2(.557,.828)]:
+					lever.append(Vector3(side*q.x,-.151,end*q.y))
+				tube("716b60",lever,.018)
+				rod(HUB,lever[-1]-Vector3.UP*.038,lever[-1]+Vector3.UP*.035,.034,8)
+				rod(LINK,lever[-1],Vector3(side*.711,-.092,end*.714),.021,8)
+				rod(LINK,lever[0],pin,.023,8)
+				rod(HUB,lever[-1],Vector3(side*.557,.086,end*.828),.019,8)
+				rod(LINK,Vector3(side*.557,.086,end*.828),Vector3(side*.67,.086,z),.031,8)
+		for outer in [false,true]:
+			var y := -.304 if outer else -.253
+			var x := .918 if outer else .57
+			var offset: float = end*(.321 if outer else .425)
+			var path := PackedVector3Array()
+			for q in [Vector2(-x,.146),Vector2(-x,y+.147),Vector2(-x+.085,y+.031),Vector2(-x+.16,y),
+					Vector2(x-.16,y),Vector2(x-.085,y+.031),Vector2(x,y+.147),Vector2(x,.146)]:
+				path.append(Vector3(q.x,q.y,offset))
+			tube("655f56",path,.026 if outer else .021)
+			if not outer:
+				for side in [-1,1]:
+					rod(IRON,path[0 if side<0 else -1],Vector3(side*x,.146,z),.031,8)
+	for side in [-1,1]:
+		box(FRAME,side*.91,-.282,0,.101,.07,.782)
+		box(LINK,side*.91,-.277,0,.351,.064,.182)
+		if level==0:
+			for z in [-.308,.308]:
+				rod(HUB,Vector3(side*.91,-.342,z),Vector3(side*.91,-.303,z),.046,8)
 
 func stripes(side: int) -> void:
 	var st := surface(WHITE,"stripe")
@@ -308,17 +415,68 @@ func stripes(side: int) -> void:
 			st.set_normal(Vector3(side,0,0))
 			st.add_vertex(Vector3(side*1.56,1.903-.092*t,z*e))
 
+
+# A door panel with a real aperture. Local +Z faces the platform / gangway;
+# front and inside returns meet a recessed pane rather than a solid backing.
+func glazed_panel(origin: Vector3, normal: Vector3, panel: Vector2, opening: Vector2,
+		radius: float, depth: float, offset: float, paint: String, level: int) -> void:
+	var right := Vector3.UP.cross(normal)
+	var frame := surface(paint,"door_panel")
+	var bead := surface(RUBBER,"door_reveal")
+	var glass := surface(DOOR_GLASS,"door_glass")
+	var steps: int = [8,4,2][level]
+	var outer := PackedVector3Array()
+	var rim := PackedVector3Array()
+	var lip := PackedVector3Array()
+	var center := origin+Vector3.UP*offset
+	var h := opening*.5
+	var seal := .024 if opening.x>.4 else .019
+	var front := normal*depth*.5
+	var sill := normal*(depth*.5+.007)
+	for corner in 4:
+		var sign2 := Vector2(1 if corner in [0,3] else -1,1 if corner<2 else -1)
+		for k in steps+1:
+			var t := PI*.5*(corner+float(k)/steps)
+			var v := Vector2(cos(t),sin(t))
+			var pivot := sign2*(h-Vector2.ONE*radius)
+			var a := pivot+v*radius
+			var b := pivot+v*(radius-seal)
+			var edge := v/maxf(absf(v.x),absf(v.y))
+			var q := pivot+(panel*.5-sign2*pivot-Vector2(0,sign2.y*offset))*edge
+			outer.append(center+right*q.x+Vector3.UP*q.y)
+			rim.append(center+right*a.x+Vector3.UP*a.y)
+			lip.append(center+right*b.x+Vector3.UP*b.y)
+	for k in outer.size():
+		var nxt := (k+1)%outer.size()
+		var tangent := (outer[nxt]-outer[k]).normalized()
+		var inward := normal.cross((lip[nxt]-lip[k]).normalized())
+		roof_quad(frame,outer[k]+front,outer[nxt]+front,outer[k]-front,outer[nxt]-front,tangent.cross(normal))
+		roof_quad(bead,lip[k]+sill,lip[nxt]+sill,lip[k]-sill,lip[nxt]-sill,inward)
+		for face in [-1,1]:
+			var f: Vector3 = front*face
+			var g: Vector3 = sill*face
+			var n: Vector3 = normal*face
+			roof_quad(frame,outer[k]+f,outer[nxt]+f,rim[k]+f,rim[nxt]+f,n)
+			roof_quad(bead,rim[k]+f,rim[nxt]+f,lip[k]+g,lip[nxt]+g,(n-inward*.29).normalized())
+			for p in ([center,lip[nxt],lip[k]] if face>0 else [center,lip[k],lip[nxt]]):
+				glass.set_normal(n)
+				glass.add_vertex(p+n*.004)
+
 func end_details(s: int, level: int) -> void:
 	var z := s*12.71
-	box(BLUE,0,2.296,z,3.10,2.628,.081)
-	box(RUBBER,0,2.31,s*12.77,1.24,2.18,.04)
-	# Recessed pair of vestibule doors, with a separate glass inset.
+	# Split the original end wall AND its rubber backing around the opening.
+	for side in [-1,1]:
+		box(BLUE,side*.995,2.296,z,1.11,2.628,.081)
+		box(RUBBER,side*.53,2.31,s*12.77,.18,2.18,.04)
+	box(BLUE,0,1.146,z,.88,.328,.081)
+	box(BLUE,0,3.43,z,.88,.36,.081)
+	box(RUBBER,0,3.325,s*12.77,.88,.15,.04)
+	box(RUBBER,0,2.28,s*12.785,.014,1.94,.04)
 	for leaf in [-1,1]:
-		var x: float = leaf*.219
-		box("676964",x,2.28,s*12.803,.425,1.94,.03)
-		box(RUBBER,x,2.584,s*12.829,.337,.927,.025)
-		box("202935",x,2.584,s*12.849,.289,.875,.014)
-		box(ALLOY,x,2.081,s*12.85,.175,.024,.041)
+		var x: float = leaf*.221
+		glazed_panel(Vector3(x,2.28,s*12.756),Vector3.BACK*s,
+			Vector2(.438,1.94),Vector2(.356,1.055),.049,.14,.276,"77776c",level)
+		box(ALLOY,x,1.973,s*12.843,.175,.024,.041)
 	box(RUBBER,0,3.717,s*12.842,1.52,.255,.202)
 	box(FRAME,0,3.608,s*13.132,.818,.129,.127)
 	for k in [-1,1]:
@@ -538,16 +696,21 @@ func vent_surface(style: String) -> SurfaceTool:
 	if not vent_maps.has(style):
 		# Match the 654 x 1230 mm aperture; equal texel pitch on both axes.
 		var fine := style=="perforated"
-		var size := Vector2i(384,720) if fine else Vector2i(256,256)
+		var size := Vector2i(384,720) if fine else (Vector2i(512,96) if style=="slots" else Vector2i(256,256))
 		var img := Image.create(size.x,size.y,false,Image.FORMAT_RGBA8)
 		img.fill(Color.WHITE)
 		for y in range(6,size.y-6):
 			for x in range(6,size.x-6):
 				var hole := false
 				if fine:
-					var dx := (x+4*((y/8)%2))%8-4
-					var dy := y%8-4
-					hole = dx*dx+dy*dy<=8 and abs(y-360)>5
+					var dx := (x+5*((y/10)%2))%10-5
+					var dy := y%10-5
+					hole = dx*dx+dy*dy<=10 and abs(y-360)>5
+				elif style=="slots":
+					var px := (x+16*((y/14)%2))%32-16
+					var py := y%14-7
+					var corner := maxi(0,absi(px)-10)
+					hole = corner*corner+py*py<=12
 				else:
 					hole = y%12<7 and abs(x-128)>5 and y%85>4
 				if hole:
@@ -556,7 +719,8 @@ func vent_surface(style: String) -> SurfaceTool:
 		vent_maps[style] = ImageTexture.create_from_image(img)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = vent_maps[style]
-	mat.albedo_color = Color(AC_ALLOY)
+	mat.albedo_color = Color("868683" if style=="perforated" else AC_ALLOY)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	## Preserve area coverage when subpixel holes merge in the mip chain.
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if style=="perforated" else BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = .5
@@ -569,7 +733,7 @@ func vent_surface(style: String) -> SurfaceTool:
 	return st
 
 func ac_y(x: float) -> float:
-	return 4.683-.208*x*x
+	return DECK+.5805-.208*x*x
 
 # Sweep along longitudinal Z. Leave actual slots in the casing under the masks.
 func ac_patch(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float,
@@ -632,36 +796,120 @@ func condenser(center: Vector3, level: int) -> void:
 						st.add_vertex(point)
 			previous = edge
 
+# The crown is trimmed at both installation footprints, not hidden behind a box.
+const AC_CENTERS := [-10.07,8.98]
+const POCKET_HALF := 1.244
+const DECK := 4.026
+const INBOARD := 1.80
+const OUTBOARD := 1.295
+const SEAL := "494c4b"
+const COWL := "b6b7b3"
+
+func crown_y(x: float) -> float:
+	return 3.61+.725*sqrt(maxf(0.,1.-x*x/(1.555*1.555)))
+
+func roof_quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: Vector3) -> void:
+	var points := [a,b,c,d]
+	var reverse := (c-a).cross(b-a).dot(n)<0
+	for k in ([0,2,1,1,2,3] if reverse else [0,1,2,1,3,2]):
+		st.set_normal(n)
+		st.add_vertex(points[k])
+
+func cut_crown(level: int) -> void:
+	var top := surface("a7adb6","crown")
+	var cap := surface(BLUE,"end")
+	var edge := surface("717477","cut")
+	var steps: int = [40,20,8][level]
+	var angles: Array[float] = []
+	for j in steps+1: angles.append(PI*j/steps)
+	for x in [POCKET_HALF,1.0]:
+		angles.append(acos(x/1.555))
+		angles.append(acos(-x/1.555))
+	angles.sort()
+	var a: float = AC_CENTERS[0]-OUTBOARD
+	var b: float = AC_CENTERS[0]+INBOARD
+	var c: float = AC_CENTERS[1]-INBOARD
+	var d: float = AC_CENTERS[1]+OUTBOARD
+	for j in angles.size()-1:
+		var t0 := angles[j]
+		var t1 := angles[j+1]
+		var trimmed := absf(1.555*cos((t0+t1)*.5))<POCKET_HALF
+		var ranges := [[-12.75,a],[b,c],[d,12.75]] if trimmed else [[-12.75,12.75]]
+		for span in ranges:
+			for k in [0,2,1,2,3,1]:
+				var t := angles[j+k%2]
+				top.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
+				top.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]))
+		for end in [-1,1]:
+			for q in ([-1,j,j+1] if end<0 else [-1,j+1,j]):
+				var t := angles[q] if q>=0 else 0.
+				cap.set_normal(Vector3(0,0,end))
+				cap.add_vertex(Vector3(0,3.61,end*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),end*12.75))
+		if trimmed:
+			for z in [a,b,c,d]:
+				var u := Vector3(1.555*cos(t0),3.61+.725*sin(t0),z)
+				var v := Vector3(1.555*cos(t1),3.61+.725*sin(t1),z)
+				roof_quad(edge,u,v,Vector3(u.x,DECK,z),Vector3(v.x,DECK,z),Vector3.BACK if z==a or z==c else Vector3.FORWARD)
+	for span in [[a,b],[c,d]]:
+		var lo: float = span[0]
+		var hi: float = span[1]
+		box("979792",0,DECK-.025,(lo+hi)*.5,2.*POCKET_HALF,.05,hi-lo)
+		for side in [-1,1]:
+			var x: float = side*POCKET_HALF
+			var h := crown_y(x)
+			roof_quad(edge,Vector3(x,h,lo),Vector3(x,h,hi),Vector3(x,DECK,lo),Vector3(x,DECK,hi),-side*Vector3.RIGHT)
+
 func roof_fairing(end: int, ac: float, level: int) -> void:
-	var st := surface(AC_ALLOY,"fairing")
+	var st := surface(COWL,"fairing")
 	var length_steps: int = [10,5,2][level]
-	var across: int = [24,12,6][level]
+	var across: int = [28,14,7][level]
+	var start := ac-end*1.249
+	var length := INBOARD-1.249
 	for j in length_steps:
 		for k in across:
 			for q in ([0,2,1,1,2,3] if end>0 else [0,1,2,1,3,2]):
 				var t: float = float(j+q/2)/length_steps
 				var x: float = 2.*(k+q%2)/across-1.
-				var roof := sqrt(1.-x*x/(1.555*1.555))
-				var y := 3.61+.725*roof
-				var rise := ac_y(x)-y
+				var y := crown_y(x)-.018
+				var rise := ac_y(x)-.031-y
 				var weight := smoothstep(0.,1.,t)
-				var dx := lerpf(-.416*x,-.725*x/(1.555*1.555*roof),weight)
-				var dz := end*6.*t*(1.-t)*rise/.536
+				var dx := lerpf(-.416*x,-.725*.725*x/(1.555*1.555*(y+.018-3.61)),weight)
+				var dz := end*6.*t*(1.-t)*rise/length
 				st.set_normal(Vector3(-dx,1,-dz).normalized())
-				st.add_vertex(Vector3(x,y+rise*(1.-weight)+.003,ac-end*(1.216+.536*t)))
+				st.add_vertex(Vector3(x,y+rise*(1.-weight),start-end*length*t))
 		for side in [-1,1]:
 			for q in ([0,1,2,2,1,3] if side==end else [0,2,1,1,2,3]):
 				var t: float = float(j+q%2)/length_steps
-				var top := lerpf(ac_y(1.),4.165,smoothstep(0.,1.,t))+.003
+				var top := lerpf(ac_y(1.)-.031,crown_y(1.)-.018,smoothstep(0.,1.,t))
 				st.set_normal(Vector3(side,0,0))
-				st.add_vertex(Vector3(side,top if q<2 else 4.113,ac-end*(1.216+.536*t)))
-	box("707275",0,4.117,ac-end*.253,2.029,.052,2.95)
+				st.add_vertex(Vector3(side,top if q<2 else DECK,start-end*length*t))
+	# Recessed dark gasket and an exposed lip separate the two metal parts.
+	var joint := surface(SEAL,"seal")
+	var z := ac-end*1.217
+	ac_patch(joint,-1.,1.,minf(z,start),maxf(z,start),-.031,across)
+	for side in [-1,1]:
+		box(SEAL,side*.996,DECK+.17075,(z+start)*.5,.008,.3415,.032)
+	# Bare roof deck is the mounting face; no sill, gasket strip or feet below it.
+	# Square mushroom vent on the intact roof; round cowl on the exposed sill.
+	var stem := Vector3(0,4.331,ac-end*2.283)
+	box(STEEL,0,4.371,stem.z,.154,.088,.165)
+	box("898986",0,4.415,stem.z,.255,.024,.236)
+	box(COWL,0,4.448,stem.z,.277,.045,.253)
+	var p := Vector3(-end*1.119,DECK,ac-end*.814)
+	var seg: int = [20,12,8][level]
+	rod(SEAL,p,p+Vector3.UP*.028,.112,seg)
+	rod("969189",p+Vector3.UP*.028,p+Vector3.UP*.169,.098,seg)
+	rod("454749",p+Vector3.UP*.169,p+Vector3.UP*.203,.089,seg)
+	rod("9d9b94",p+Vector3.UP*.203,p+Vector3.UP*.222,.077,seg)
+	rod("b1aca2",p+Vector3.UP*.222,p+Vector3.UP*.238,.062,seg)
 	if level<2:
-		box(STEEL,0,4.362,ac-end*2.283,.174,.091,.164)
-		box(AC_ALLOY,0,4.425,ac-end*2.283,.278,.053,.244)
+		var rim := PackedVector3Array()
+		for j in seg+1:
+			rim.append(p+Vector3(.093*cos(TAU*j/seg),.191,.093*sin(TAU*j/seg)))
+		tube("c3beb4",rim,.01)
 
 func roof_unit(s: int, level: int) -> void:
-	var ac := -10.07 if s<0 else 8.98
+	var ac: float = AC_CENTERS[0 if s<0 else 1]
 	roof_fairing(s,ac,level)
 	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
@@ -675,17 +923,28 @@ func roof_unit(s: int, level: int) -> void:
 	ac_patch(shell,-1,1,z0,a,0,steps)
 	ac_patch(shell,-1,1,b,z1,0,steps)
 	ac_patch(back,-1,1,a-.015,b+.015,-.163,steps)
+	if level<2:
+		# Raised cover flange and inset service door, delineated on both axes.
+		var lid := ac-s*.625
+		var trim := surface("888985","lid")
+		for edge in [-1,1]:
+			var seam: float = lid+edge*.507
+			ac_patch(trim,-.94,.94,seam-.011,seam+.011,.012,steps)
+			ac_patch(trim,edge*.931-.012,edge*.931+.012,lid-.50,lid+.50,.012,1)
+		for edge in [-1,1]:
+			var rib: float = edge*.369
+			ac_patch(trim,rib-.01,rib+.01,a,b,.004,1)
 	# Close each air well below its mask; inside faces are real walls, not double-sided skins.
 	for edge in [-1,1]:
-		box("252932",0,4.49,grille+edge*.617,.72,.311,.014)
-		box("252932",edge*.353,4.49,grille,.026,.315,1.226)
-		box("252932",edge*.978,4.368,grille,.025,.212,1.23)
+		box("252932",0,DECK+.3875,grille+edge*.617,.72,.311,.014)
+		box("252932",edge*.353,DECK+.3875,grille,.026,.315,1.226)
+		box("252932",edge*.978,DECK+.2655,grille,.025,.212,1.23)
 		for y_end in [a,b]:
-			box("252932",edge*.661,4.413,y_end,.56,.14,.016)
-		box("252932",edge*.666,4.393,grille,.587,.044,1.223)
+			box("252932",edge*.661,DECK+.3105,y_end,.56,.14,.016)
+		box("252932",edge*.666,DECK+.2905,grille,.587,.044,1.223)
 	for sign_z in [-1,1]:
-		condenser(Vector3(0,4.587,grille+sign_z*.304),level)
-	box(STEEL,0,4.578,grille,.636,.153,.019)
+		condenser(Vector3(0,DECK+.4845,grille+sign_z*.304),level)
+	box(STEEL,0,DECK+.4755,grille,.636,.153,.019)
 	var cuts := [-1.,-.947,-.405,-.327,.327,.405,.947,1.]
 	for i in 7:
 		var st := shell
@@ -694,28 +953,30 @@ func roof_unit(s: int, level: int) -> void:
 		ac_patch(st,cuts[i],cuts[i+1],a,b,0,maxi(1,roundi(steps*(cuts[i+1]-cuts[i])*.5)))
 	for e in [-1,1]:
 		var z: float = ac+e*1.217
-		var cover: float = ac-s*.62
+		var cover: float = ac-s*.648
 		# End closure, viewed from outside.
 		for j in steps:
 			for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
 				var x: float = -1.+2.*(j+k%2)/steps
 				caps.set_normal(Vector3(0,0,e))
-				caps.add_vertex(Vector3(x,ac_y(x) if k<2 else 4.11,z))
-		box(AC_ALLOY,e*.967,4.29,ac,.035,.37,2.434)
-		box(STEEL,e*.96,4.099,ac,.08,.098,2.434)
-		box(AC_ALLOY,e*.992,4.291,cover,.016,.366,1.194)
-		box("282c2f",e*.99,4.287,grille,.01,.217,1.108)
-		var vent := vent_surface("louvres")
+				caps.add_vertex(Vector3(x,ac_y(x) if k<2 else DECK,z))
+		# Upper and lower rails bound the punched side panel.
+		box(AC_ALLOY,e*.983,DECK+.3235,ac,.034,.098,2.434)
+		box(AC_ALLOY,e*.983,DECK+.0385,ac,.034,.077,2.434)
+		box(AC_ALLOY,e*.989,DECK+.18625,cover,.02,.3725,1.138)
+		box("24282b",e*.948,DECK+.1775,grille,.015,.253,1.239)
+		for edge in [-1,1]:
+			box(AC_ALLOY,e*.984,DECK+.1775,grille+edge*.593,.032,.222,.09)
+		var vent := vent_surface("slots")
 		for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
 			var u: float = k%2
 			var v: float = 1 if k>=2 else 0
 			vent.set_normal(Vector3(e,0,0))
 			vent.set_uv(Vector2(u,v))
-			vent.add_vertex(Vector3(e,4.173+.224*v,lerpf(a,b,u)))
+			vent.add_vertex(Vector3(e,DECK+.0755+.20*v,lerpf(a+.041,b-.041,u)))
 		if level<2:
 			ac_patch(shell,-.997,.997,z-.015,z+.015,.009,steps)
-			box(AC_ALLOY,e*.991,4.467,ac,.026,.023,2.433)
-			box(AC_ALLOY,e*.991,4.141,ac,.026,.064,2.433)
+			box(AC_ALLOY,e*.991,DECK+.3645,ac,.022,.023,2.433)
 	if level<2:
 		ac_patch(shell,-.923,.923,ac-s*.625-.499,ac-s*.625+.499,.014,steps)
 		ac_patch(shell,-1,1,a-.016,a+.016,.012,steps)
@@ -850,15 +1111,11 @@ func build_leaf(side: int, end: int, level: int) -> void:
 	var z := end*12.15
 	var x := side*1.522
 	for band in [[BLUE,.574,1.155],[WHITE,1.155,1.902],["bd2637",1.902,1.99],
-			[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.294]]:
+			[WHITE,1.99,2.055]]:
 		box(band[0],x,(band[1]+band[2])*.5,z,.074,band[2]-band[1],.889)
-	for e in [-1,1]:
-		box(BLUE,x,2.635,z+e*.332,.074,.99,.225)
-	for y in [2.16,3.11]:
-		box(BLUE,x,y,z,.074,.04,.44)
-	box(GLASS,x,2.635,z,.018,.91,.44)
+	glazed_panel(Vector3(x,2.6745,z),Vector3.RIGHT*side,
+		Vector2(.889,1.239),Vector2(.565,1.112),.073,.074,.001,BLUE,level)
 	if level<2:
-		window_trim(side,z,.511,false,level)
 		for h in [1.279,1.574]:
 			box(RUBBER,side*1.564,h,end*11.876,.01,.123,.047)
 			if level==0:
@@ -927,7 +1184,7 @@ func body(level: int) -> void:
 		# Separate roof hoops, not flat painted lines.
 		for j in range(-8,9):
 			var z := j*1.208
-			if absf(z-8.98)<1.29 or absf(z+10.07)<1.29:
+			if (z>AC_CENTERS[1]-INBOARD and z<AC_CENTERS[1]+OUTBOARD) or (z>AC_CENTERS[0]-OUTBOARD and z<AC_CENTERS[0]+INBOARD):
 				continue
 			var arc := PackedVector3Array()
 			for k in 25:
@@ -980,44 +1237,20 @@ func body(level: int) -> void:
 		for e in [-1,1]:
 			box(BLUE,x,2.635,e*12.672,.09,.99,.156)
 			vestibule_door(s,e,level)
-	# Elliptic crown, analytic normals. Clockwise triangles viewed from outside.
-	var steps: int = [40,20,8][level]
-	var st := surface("a7adb6")
-	var cap := surface(BLUE,"end")
-	for j in steps:
-		for k in [0,2,1,2,3,1]:
-			var t: float = PI*(j+k%2)/steps
-			st.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
-			st.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),12.75 if k>=2 else -12.75))
-		for s in [-1,1]:
-			for q in ([-1,j,j+1] if s<0 else [-1,j+1,j]):
-				var t: float = PI*q/steps
-				cap.set_normal(Vector3(0,0,s))
-				cap.add_vertex(Vector3(0,3.61,s*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),s*12.75))
+	cut_crown(level)
 	box("ded9ca",0,3.635,0,3.01,.05,25.38)
 
 func gear(kind: int, level: int, original: Array) -> void:
 	if kind==1 and level<2:
 		for side in [-1,1]:
 			suspension(side,level)
-		for e in [-1,1]:
-			box(STEEL,0,.213,e*.57,2.35,.21,.22)
-			# Brake linkage between the wheels and the transverse bearer.
-			box(LINK,0,-.086,e*.55,2.35,.085,.087)
-			for sx in [-1,1]:
-				var end := Vector3(sx*.72,-.086,e*.55)
-				rod(FRAME,end,end+Vector3.BACK*e*.16,.042,8)
-				box(LINK,end.x,end.y,e*.72,.109,.18,.065)
-				rod(IRON,end,Vector3(sx*.87,.19,e*.57),.034,8)
-		for x in [-.34,0.,.34]:
-			rod(LINK,Vector3(x,-.092,-.55),Vector3(x,-.092,.55),.038,8)
-		if level==0:
-			for x in [-.58,.58]:
-				tube(IRON,PackedVector3Array([Vector3(x,.118,-.65),Vector3(x,-.144,-.53),
-					Vector3(x,-.182,-.46),Vector3(x,-.182,.46),Vector3(x,-.144,.53),Vector3(x,.118,.65)]),.024)
+		bogie_cradle(level)
 	elif kind==1:
 		for side in [-1,1]:
-			box(FRAME,side*1.04,.09,0,.29,.34,3.52)
+			box(FRAME,side*.981,.239,0,.247,.131,3.12)
+			rod("332e2b",Vector3(side*.979,-.24,0),Vector3(side*.979,.319,0),.441,8)
+			for end in [-1,1]:
+				rod(LINK,Vector3(side*.86,-.048,end*1.25),Vector3(side*1.32,-.048,end*1.25),.19,8)
 	elif level==0:
 		var st := surface(STEEL,"wheel")
 		var coords: Array = original[kind-1]
@@ -1034,6 +1267,9 @@ func gear(kind: int, level: int, original: Array) -> void:
 		st.generate_normals()
 		rod(IRON,Vector3(-1.21,0,0),Vector3(1.21,0,0),.089,12)
 		for side in [-1,1]:
+			# Inboard rim flange and hub collar rotate with the wheelset.
+			rod("504c46",Vector3(side*.642,0,0),Vector3(side*.665,0,0),.492,36)
+			rod("625d54",Vector3(side*.568,0,0),Vector3(side*.643,0,0),.135,16)
 			rod(IRON,Vector3(side*.67,0,0),Vector3(side*.79,0,0),.441,36)
 			var tire := CylinderMesh.new()
 			tire.top_radius = .475
@@ -1116,6 +1352,25 @@ func set_tail_end(end: int) -> void:
 			mi.visibility_range_begin = [0,55,160][level]
 			mi.visibility_range_end = [55,160,0][level]
 			lamp.add_child(mi)
+		# The guard is part of the removable signal kit. Pipe connectivity never
+		# creates it. Its coordinates below are in the normal tail signal frame.
+		var guard := part(lamp,"EndGuard",Vector3(1.614,-2.74,.422))
+		for y in [1.47,2.16]:
+			var bar := MeshInstance3D.new()
+			var mesh := CylinderMesh.new()
+			mesh.height = 1.01
+			mesh.top_radius = .018
+			mesh.bottom_radius = .018
+			mesh.radial_segments = 10
+			mesh.rings = 0
+			var material := StandardMaterial3D.new()
+			material.albedo_color = Color("655f57")
+			material.metallic = .54
+			mesh.material = material
+			bar.mesh = mesh
+			bar.rotation.z = PI/2
+			bar.position.y = y
+			guard.add_child(bar)
 	lamp.rotation.y = PI if end<0 else 0.
 	lamp.position = Vector3(-end*1.614,2.74,end*12.68)
 
@@ -1204,7 +1459,6 @@ func _init() -> void:
 			lamp.distance_fade_enabled = true
 			lamp.distance_fade_begin = 86
 			add_child(lamp)
-		_add_end_rails(s)
 		var hose := part(self,"Hose%d"%(s+1),Vector3(.47*s,.938,12.75*s))
 		hoses[s] = hose
 		for j in 8:
@@ -1222,27 +1476,7 @@ func _init() -> void:
 			hose.add_child(rod)
 	_process(0)
 
-func _add_end_rails(s: int) -> void:
-	var guard := part(self,"EndGuard%d"%(s+1),Vector3(0,0,s*13.102))
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(ALLOY)
-	material.metallic = .58
-	for y in [1.47,2.16]:
-		var bar := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.height = .954
-		mesh.top_radius = .018
-		mesh.bottom_radius = .018
-		mesh.radial_segments = 8
-		mesh.rings = 0
-		mesh.material = material
-		bar.mesh = mesh
-		bar.rotation.z = PI/2
-		bar.position.y = y
-		guard.add_child(bar)
-
 func link_end(end: int,other: Node3D,half := 12.75) -> void:
-	get_node("EndGuard%d"%(end+1)).visible = other==null
 	hoses[end].set_meta("peer",weakref(other) if other else null)
 	hoses[end].set_meta("half",half)
 

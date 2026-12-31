@@ -1,10 +1,12 @@
 extends RefCounted
 const Board = preload("res://plugins/direction_board/express.gd")
 static var library: Dictionary = {}
+static var ends: Dictionary = {}
 static var cache: Dictionary = {}
 
 static func prepare() -> void:
 	if library.is_empty():
+		ends = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/end_marks.json"))
 		library = JSON.parse_string(FileAccess.get_file_as_string("res://assets/rail_marks_25.json"))
 
 static func number_svg(number: String, order := false) -> String:
@@ -83,14 +85,18 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	for s in [-1,1]:
 		if raised: mount(root,"BoardFrame",frame,s,0,2.011,1.575)
 		mount(root,"DirectionBoard",board,s,0,2.011,1.596 if raised else 1.561)
-		end_mark(root,"Emblem",marks["路徽"],.108,s,-1.209,2.632)
-		end_mark(root,"Bureau",marks[shared.bureau],.264,s,-1.209,2.485)
-		if body.get("technical_proof",false):
-			end_mark(root,"Proof",marks["技术参数"],.224,s,-1.209,2.285)
-			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau],.486,s,1.21,2.06)
+		# End wall, not the side sheet. Keep the stencil clear of the vertical
+		# cable, ladder rungs and socket housings on both mirrored ends.
+		end_mark(root,"Emblem",marks["路徽"],.111,s,-1.183,2.626)
+		end_mark(root,"Bureau",marks[shared.bureau],.279,s,-1.183,2.48)
+		end_mark(root,"Warning",marks["双列警示"],.132,s,-1.45,1.505)
+		for edge in [-1,1]:
+			end_mark(root,"EndIndex",ends["1" if s>0 else "2"].replace("#18273A","#f0f0e5"),.038,s,edge*1.433,1.067)
+		if body.get("technical_proof",true):
+			end_mark(root,"Proof",marks["技术参数"],.232,s,-1.185,2.275)
+			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau],.516,s,1.199,2.067)
 		for e in [-1,1]:
 			mount(root,"CarNumber",number,s,e*10.49,1.472)
 			mount(root,"Speed",sheet(marks["限速140kmh"],.444),s,e*bogie_offset,1.065)
 			mount(root,"Order",order,s,e*11.35,3.207)
-			mount(root,"Warning",sheet(marks["双列警示"],.12),s,e*11.40,2.93)
 			mount(root,"Water",sheet(marks["注水口组合"],.244),s,e*10.93,1.065)

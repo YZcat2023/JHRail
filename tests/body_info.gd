@@ -78,7 +78,7 @@ func run():
 	app.sync_static_vehicles(saved)
 	assert(app._static_cars.size()==2 and app._yard_sets[0].collectable)
 	var tail: Node3D = app._static_cars.values()[1].get_child(0).get_child(0)
-	assert(tail.has_node("TailSignal"))
+	assert(tail.has_node("TailSignal/EndGuard"))
 	assert(not app._static_cars.values()[0].get_child(0).get_child(0).has_node("TailSignal"))
 	reloaded[1].reverse = true
 	app.sync_static_vehicles(saved)
@@ -124,6 +124,12 @@ func run():
 		other.raw.body.technical_proof = true
 		car.set_body_info(other.raw.body,cfg)
 		assert(car.has_node("Markings/InspectionProof"))
+		var warnings := car.get_node("Markings").find_children("Warning*","",false,false)
+		assert(warnings.size()==2)
+		for stencil in warnings:
+			assert(absf(stencil.position.z)>12.75 and stencil.position.y<1.7)
+		assert(not car.has_node("Markings/HighVoltage"))
+		assert(car.get_node("Markings").find_children("EndIndex*","",false,false).size()==4)
 	for mark in car.get_node("Markings").find_children("Speed*","",false,false):
 		assert(is_equal_approx(absf(mark.position.z),absf(car.get_node("bogey_A").position.z)))
 	stage.free()

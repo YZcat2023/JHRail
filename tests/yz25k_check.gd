@@ -5,6 +5,7 @@ func _initialize():
 func _check():
 	var spec := VehicleRegistry.build("yz25k")
 	assert(spec != null and spec.id=="yz25k")
+	assert(is_equal_approx(spec.max_speed_kmh(),140.0))
 	var tv := TrailerVisual.new()
 	var car := tv._build_car(spec)
 	var world := Node3D.new()
@@ -67,12 +68,45 @@ func _check():
 	assert(coat!=null and coat.shader==PropMeshFactory.GRIME)
 	PropMeshFactory.attach_grime(outer.get_active_material(0),true)
 	assert(outer.get_active_material(0).next_pass==coat)
+	for level in 3:
+		var shell: MeshInstance3D = car.get_node("Exterior/LOD%d"%level)
+		var checked := 0
+		var contacts := {}
+		for i in shell.mesh.get_surface_count():
+			var alloy := shell.get_active_material(i) as StandardMaterial3D
+			if not alloy or alloy.albedo_color.to_html(false)!=coach.AC_ALLOY: continue
+			for p in shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				if absf(absf(p.x)-1.)>.0011 or absf(p.y-coach.DECK)>.00001: continue
+				for end in [-1,1]:
+					var dist := absf(p.z-coach.AC_CENTERS[0 if end<0 else 1])
+					if absf(dist-1.217)<.001: contacts[Vector2i(signi(int(round(p.x))),end)] = true
+		assert(contacts.size()==4,"both sides of both AC casings must meet the bare deck")
+		for i in shell.mesh.get_surface_count():
+			var mat := shell.get_active_material(i) as StandardMaterial3D
+			if mat==null or mat.albedo_color.to_html(false)!="a7adb6": continue
+			var vertices: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+			for j in range(0,vertices.size(),3):
+				var center := (vertices[j]+vertices[j+1]+vertices[j+2])/3.
+				if absf(center.x)>=coach.POCKET_HALF: continue
+				for end in [-1,1]:
+					var u: float = end*(center.z-coach.AC_CENTERS[0 if end<0 else 1])
+					assert(u<=-coach.INBOARD or u>=coach.OUTBOARD)
+				checked+=1
+		assert(checked>0)
+	coach.link_end(1,null)
+	assert(car.find_children("EndGuard*","",true,false).is_empty())
+	coach.set_tail_end(-1)
+	assert(car.has_node("TailSignal/EndGuard"))
+	assert(car.get_node("TailSignal/EndGuard").global_position.z < -13.)
 	coach.set_tail_end(1)
-	for mi in car.get_node("TailSignal").get_children():
+	assert(car.get_node("TailSignal/EndGuard").global_position.z > 13.)
+	assert(car.find_children("EndGuard*","",true,false).size()==1)
+	for mi in car.get_node("TailSignal").find_children("LOD*","MeshInstance3D",false,false):
 		var vertices: PackedVector3Array = mi.mesh.get_faces()
 		for j in range(0,vertices.size(),3):
 			assert((vertices[j+1]-vertices[j]).cross(vertices[j+2]-vertices[j]).length()>=1e-8)
 	coach.set_tail_end(0)
+	assert(car.find_children("EndGuard*","",true,false).is_empty())
 	print("PASS door controls, speed lock, daylight cycle and grime")
 	assert(car.name=="YZ25K")
 	assert(tv._collect_bogies(car).size()==2 and tv._collect_wheels(car).size()==4)
