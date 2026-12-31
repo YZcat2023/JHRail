@@ -253,6 +253,7 @@ func _ready() -> void:
 				_start_android_fg(_prefs)
 	_setup_plugins()
 	_build_ui()
+	if OS.has_feature("jh_rail_only"): _rail_only.call_deferred()
 	if _gpu_probe_requested():
 		if _android_boot_guard:
 			OS.call("jh_zerofg", 131)
@@ -4504,3 +4505,14 @@ func sync_props(doc: JHRailRouteDoc, reset := false) -> void:
 		for group in pool:
 			group.hide()
 			group.queue_free()
+
+func _rail_only() -> void:
+	for layer in [terrain,grass,farmland,scenery,city_system,rural_utilities,road_system,pedestrians,birds,snow_field,slope_protection,weather.puddles]:
+		if layer is Node3D: layer.visible = false
+	for station in JHCatalog.station_names(current_route_id):
+		var building := (track_nodes.root as Node).find_child(station,true,false)
+		if building is Node3D: building.visible = false
+	home.enter_driving()
+	for n in 65: await get_tree().process_frame
+	var vp := get_viewport()
+	print("[rail-only] drive=",not home.is_open()," rail=",track_nodes.root.visible," train=",train_node.visible," ground=",terrain.visible," scenery=",scenery.visible," primitives=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
