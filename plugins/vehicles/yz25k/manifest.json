@@ -1,0 +1,20 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "yz25k",
+  "vehicles": {
+    "yz25k": {
+      "role": "base",
+      "kind": "trailer",
+      "display_name": "25K型硬座客车 YZ25K",
+      "model_name": "YZ25K",
+      "cargo": "硬座客车",
+      "model_path": "res://plugins/vehicles/yz25k/coach.tscn",
+      "scene_trailer": true,
+      "length_m": 25.5,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ]
+    }
+  }
+}

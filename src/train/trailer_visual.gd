@@ -222,6 +222,9 @@ func _box(root: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: fl
 	return mi
 
 func _build_car(v: VehicleSpec) -> Node3D:
+	if v.raw.get("scene_trailer", false) and v.model_path.begins_with("res://plugins/vehicles/"):
+		var scene := load(v.model_path) as PackedScene
+		return scene.instantiate() as Node3D
 	if v.id == "yz22":
 		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
 		if not v.raw.has("coach_options"): v.raw["coach_options"] = settings.randomize_record(settings.saved())
