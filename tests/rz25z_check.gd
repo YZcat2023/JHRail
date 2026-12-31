@@ -64,6 +64,14 @@ func _check() -> void:
 				var dy: float = pt.y-2.635
 				if absf(dz)>.24 and absf(dy)>.42:
 					corners[[signf(pt.x),signf(pt.z),centre,signf(dz),signf(dy)]]=true
+		for side in [-1,1]:
+			for end in [-1,1]:
+				for sample in [Vector2(10.68,3.129),Vector2(11.349,3.129),Vector2(10.68,2.128)]:
+					assert(_paint_at(shell.mesh,side,end*sample.x,sample.y,1.555,car.CYAN))
+				var leaf: MeshInstance3D = car.leaves[Vector2i(side,end)].get_node("LOD%d"%level)
+				for offset in [-.303,.013,.303]:
+					assert(_paint_at(leaf.mesh,side,-end*.421+offset,3.199,.036,car.CYAN))
+				assert(_paint_at(leaf.mesh,side,-end*.421+.017,3.219,.036,car.CREAM))
 		assert(corners.size()==32,"Every corner of all eight narrow windows needs a continuous rim")
 		assert(vents.size()==2 and treads.size()==4,str([vents,treads]))
 		assert(car.CYAN in palette and car.CREAM in palette and car.GREEN not in palette,str(palette))
@@ -93,3 +101,21 @@ func _check() -> void:
 	tv.free()
 	print("PASS RZ25Z livery, twin AC without cowls, shared steps, doors, mixed consist and lamps")
 	quit()
+
+# Sample the actual panel skin, not a sticker above the reveal.
+func _paint_at(mesh: Mesh, side: int, z: float, y: float, depth: float, tint: String) -> bool:
+	var point := Vector2(z,y)
+	for i in mesh.get_surface_count():
+		if mesh.surface_get_material(i).albedo_color.to_html(false)!=tint: continue
+		var arrays := mesh.surface_get_arrays(i)
+		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices = arrays[Mesh.ARRAY_INDEX]
+		if indices==null: indices = range(pts.size())
+		for k in range(0,indices.size(),3):
+			var a := pts[indices[k]]
+			var b := pts[indices[k+1]]
+			var c := pts[indices[k+2]]
+			if absf(a.x-side*depth)>.0001 or absf(b.x-a.x)>.0001 or absf(c.x-a.x)>.0001: continue
+			if Geometry2D.point_is_inside_triangle(point,Vector2(a.z,a.y),Vector2(b.z,b.y),Vector2(c.z,c.y)): return true
+	print("Missing panel sample ",[side,z,y,depth,tint])
+	return false

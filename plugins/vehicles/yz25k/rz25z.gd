@@ -39,8 +39,6 @@ func build_leaf(side: int, end: int, level: int) -> void:
 	box(CREAM,0,(THRESHOLD+2.069)*.5,z,.072,2.069-THRESHOLD,.842)
 	glazed_panel(Vector3(0,2.7055,z),Vector3.RIGHT*side,Vector2(.842,1.273),
 		Vector2(.63,1.066),.096,.072,-.047,CREAM,level)
-	for edge in [-1,1]:
-		box(CYAN,side*.0365,3.1215,z+edge*.368,.002,.167,.105)
 	for y in [THRESHOLD-.006,3.349]: box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return
 	var lock := Vector3(side*.045,2.102,z-end*.371)
@@ -62,6 +60,77 @@ func _paint(side: int, end: int, color: String, lo: float, hi: float,
 		Vector3(x,bottom,end*lo),Vector3(x,bottom,end*hi),
 		Vector3(x,top,end*(lo+left_shift)),Vector3(x,top,end*(hi+right_shift)),
 		Vector3.RIGHT*side)
+
+const STRIPE_BASE := 3.038
+const STRIPE_TOP := 3.205
+
+# Cut a convex face at an actual paint boundary. Both colours share exactly
+# the same edge, with no floating decals over the glass or exposed square corners.
+func _split_paint(poly: PackedVector3Array, plane: Plane) -> Array:
+	var positive := PackedVector3Array()
+	var negative := PackedVector3Array()
+	if not poly.is_empty():
+		var prev := poly[-1]
+		var da := plane.distance_to(prev)
+		for pt in poly:
+			var db := plane.distance_to(pt)
+			if da*db<0.:
+				var cross_point := prev.lerp(pt,da/(da-db))
+				positive.append(cross_point)
+				negative.append(cross_point)
+			if db>=0.: positive.append(pt)
+			if db<=0.: negative.append(pt)
+			prev = pt
+			da = db
+	return [positive,negative]
+
+func _paint_face(poly: PackedVector3Array, color: String, n: Vector3) -> void:
+	if poly.size()<3: return
+	var st := surface(color,"door_panel")
+	for i in range(1,poly.size()-1):
+		var cross_n := (poly[i+1]-poly[0]).cross(poly[i]-poly[0])
+		if cross_n.length_squared()<1e-16: continue
+		for j in ([0,i,i+1] if cross_n.dot(n)>0 else [0,i+1,i]):
+			st.set_normal(n)
+			st.add_vertex(poly[j])
+
+func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
+	var door := absf(a.x)<.1
+	if absf(normal.x)<.99 or (not door and absf(a.z)<9.61):
+		super.panel_exterior(frame,a,b,c,d,normal)
+		return
+	var skin := PackedVector3Array([a,b,d,c])
+	if door:
+		# In leaf-local coordinates. Carry the band across both top radii
+		# and the narrow bridge above the gasket when the door opens.
+		var top := _split_paint(skin,Plane(Vector3.UP,STRIPE_TOP))
+		var band := _split_paint(top[1],Plane(Vector3.UP,STRIPE_BASE))
+		_paint_face(top[0],CREAM,normal)
+		_paint_face(band[0],CYAN,normal)
+		_paint_face(band[1],CREAM,normal)
+		return
+	var along := Vector3.BACK*signf(a.z)
+	if absf(a.z)<10.6:
+		# Clip the ivory slash to the first narrow aperture as well.
+		var high := _split_paint(skin,Plane(Vector3.UP,3.126))
+		var slope := (along-Vector3.UP*(.041/.079)).normalized()
+		var left := _split_paint(high[0],Plane(slope,along*10.155+Vector3.UP*3.126))
+		var right := _split_paint(left[0],Plane(slope,along*10.365+Vector3.UP*3.126))
+		_paint_face(high[1],CYAN,normal)
+		_paint_face(left[1],CYAN,normal)
+		_paint_face(right[0],CYAN,normal)
+		_paint_face(right[1],CREAM,normal)
+		return
+	# The narrow blue pier runs into the top band and the lower diagonal.
+	# Terminate the colour split inside the aperture, never on a visible corner.
+	var upper := _split_paint(skin,Plane(Vector3.UP,STRIPE_BASE))
+	var pier := _split_paint(upper[1],Plane(along,10.916))
+	var ramp := (along-Vector3.UP*(.036/.067)).normalized()
+	var foot := _split_paint(pier[1],Plane(ramp,along*10.88+Vector3.UP*2.065))
+	_paint_face(upper[0],CYAN,normal)
+	_paint_face(pier[0],CREAM,normal)
+	_paint_face(foot[0],CREAM,normal)
+	_paint_face(foot[1],CYAN,normal)
 
 func _infill(side: int, lo: float, hi: float, color: String) -> void:
 	assert(hi>lo)
@@ -125,7 +194,7 @@ func build_side(side: int, level: int) -> void:
 		last=z+.7385
 	_infill(side,last,9.61,CYAN)
 	for e: int in [-1,1]:
-		for span in [[9.61,9.673,CYAN],[10.407,10.649,CYAN],[11.383,11.7065,CREAM]]:
+		for span in [[9.61,9.673,CYAN],[10.407,10.649,CYAN]]:
 			var a: float=span[0]*e
 			var b: float=span[1]*e
 			_infill(side,minf(a,b),maxf(a,b),span[2])
@@ -134,12 +203,9 @@ func build_side(side: int, level: int) -> void:
 		box(CREAM,x,1.913,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
 		_paint(side,e,CYAN,10.668,10.756,1.838,1.988,0.,.082)
 		_paint(side,e,CYAN,9.93,10.838,1.988,2.065,.035,.042)
-		_paint(side,e,CYAN,10.648,10.88,2.065,2.132,0.,.036)
-		_paint(side,e,CYAN,10.648,10.701,2.132,3.14)
-		# The sloping notch touches the first small window's upper bead.
-		_paint(side,e,CREAM,10.155,10.365,3.126,3.205,.041,.041)
-		_paint(side,e,CYAN,10.649,11.7065,3.142,3.205)
-		_paint(side,e,CYAN,11.303,11.7065,3.038,3.142)
+		# Continue the band flush from the outermost pane to the door jamb.
+		for band in [[CREAM,2.065,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
+			box(band[0],x,(band[1]+band[2])*.5,e*11.54475,.09,band[2]-band[1],.3235)
 		_paint(side,e,CREAM,9.411,9.455,2.423,2.784)
 		box(CREAM,x,3.452,e*12.672,.09,.316,.156)
 		box(CREAM,x,3.58,e*DOOR_Z,.09,.06,.887)

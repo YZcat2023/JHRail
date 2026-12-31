@@ -483,11 +483,18 @@ func glazed_panel(origin: Vector3, normal: Vector3, panel: Vector2, opening: Vec
 			var f: Vector3 = front*face
 			var g: Vector3 = sill*face
 			var n: Vector3 = normal*face
-			roof_quad(frame,outer[k]+f,outer[nxt]+f,rim[k]+f,rim[nxt]+f,n)
+			if face>0:
+				panel_exterior(frame,outer[k]+f,outer[nxt]+f,rim[k]+f,rim[nxt]+f,n)
+			else:
+				roof_quad(frame,outer[k]+f,outer[nxt]+f,rim[k]+f,rim[nxt]+f,n)
 			roof_quad(bead,rim[k]+f,rim[nxt]+f,lip[k]+g,lip[nxt]+g,(n-inward*.29).normalized())
 			for p in ([center,lip[nxt],lip[k]] if face>0 else [center,lip[k],lip[nxt]]):
 				glass.set_normal(n)
 				glass.add_vertex(p+n*.004)
+
+# Liveries that cross an aperture may split its outer skin, never the glass or seal.
+func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
+	roof_quad(frame,a,b,c,d,normal)
 
 # Gangway: rear wall flange, recessed side panel, pressure pad and threshold.
 # Geometry is mirrored about the coach centre, never via a negative node scale.
