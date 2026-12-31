@@ -24,6 +24,8 @@ var _clouds3_light: CloudDirectionalLightSettings
 var _clouds3_comp: Compositor
 const MotionBlur := preload("res://src/core/motion_blur.gd")
 var _motion_blur: MotionBlur
+const SunFlare := preload("res://src/weather/sun_flare.gd")
+var _flare: SunFlare
 var _motion_only: Compositor
 var rain_particles: GPUParticles3D
 var snow_particles: GPUParticles3D
@@ -278,7 +280,7 @@ func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 			_motion_blur = MotionBlur.new()
 			_motion_only = Compositor.new()
 			_motion_only.compositor_effects = [_motion_blur]
-			_clouds3_comp.compositor_effects = [clouds3, _motion_blur]
+			_clouds3_comp.compositor_effects = [clouds3, _motion_blur, _flare]
 			if world_env.compositor == null:
 				world_env.compositor = _motion_only
 		_motion_blur.shutter_hz = hz
@@ -286,7 +288,7 @@ func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 	elif _motion_blur != null:
 		if world_env.compositor == _motion_only:
 			world_env.compositor = null
-		_clouds3_comp.compositor_effects = [clouds3]
+		_clouds3_comp.compositor_effects = [clouds3, _flare]
 		_motion_only = null
 		_motion_blur = null
 
@@ -322,8 +324,9 @@ func _build_clouds3() -> void:
 	_clouds3_layer.base_wind_speed = 300.0
 	_clouds3_layer.coverage_wind_speed = 300.0
 	_clouds3_layer.detail_wind_speed = 230.0
+	_flare = SunFlare.new()
 	var comp := Compositor.new()
-	comp.compositor_effects = [clouds3]
+	comp.compositor_effects = [clouds3, _flare]
 	_clouds3_comp = comp
 	world_env.compositor = comp
 	clouds_driver = SunshineClouds3Driver.new()
@@ -844,6 +847,8 @@ func _apply(redraw_clouds := false) -> void:
 	# 天空三态：高太阳用 PhysicalSky；低太阳用可调晨昏天空（含日出后/日落前的暖色层）；
 	# 夜间和阴雨雾天用程序化灰天/夜空。
 	var overcast_day_sky := day > 0.02 and (overcast_k > 0.55 or precip_k > 0.06 or fog_k > 0.5)
+	if _flare != null:
+		_flare.update_sun(sun_dir, gray_k, precip_k)
 	var gray_sky := overcast_day_sky or gray_k > 0.45
 	var sky_mode := 2
 	if not gray_sky and day_sky >= 1.0:
