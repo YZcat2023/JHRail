@@ -5,6 +5,9 @@ const DOOR := 7.28
 const HALF_LEAF := .615
 var partners := {}
 
+# One finish per coach, not per door, camera distance or animation frame.
+var solid_doors := randf()<.5
+
 func _init() -> void:
 	super(Series.BJ)
 	for key in leaves:
@@ -17,6 +20,28 @@ func _init() -> void:
 			twin.add_child(second)
 		partners[key]=twin
 
+	_apply_door_finish()
+
+func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+	super.set_body_info(body_data,shared)
+	solid_doors = (hash("BJ-door:"+str(body_data.number)) & 1)==1
+	_apply_door_finish()
+
+func _apply_door_finish() -> void:
+	for leaf in leaves.values()+partners.values():
+		for lod in leaf.get_children():
+			if not lod is MeshInstance3D: continue
+			for i in lod.mesh.get_surface_count():
+				var mat = lod.mesh.surface_get_material(i)
+				if mat.resource_name!="CoachSkin": continue
+				if not solid_doors:
+					lod.set_surface_override_material(i,null)
+					continue
+				var finish := mat.duplicate() as StandardMaterial3D
+				finish.albedo_texture = null
+				finish.albedo_color = Color("b54926")
+				lod.set_surface_override_material(i,finish)
+
 func surface(color: String,group := "") -> SurfaceTool:
 	if color in [INDIGO,BLUE]: color="e28321"
 	if color in [PORCELAIN,SAGE]: color="f4e9cb"
@@ -25,12 +50,14 @@ func surface(color: String,group := "") -> SurfaceTool:
 
 func build_side(side: int,level: int) -> void:
 	var wall = Shell.new(self,side)
-	for j in 9:
-		_window(wall,level,(j-4)*1.78,3.62,.655 if j in [0,8] else 1.065,j in [1,7])
+	for j in 10:
+		_window(wall,level,(j-4.5)*1.62,3.62,1.065,j in [0,1,8,9])
 	for j in 8:
 		_window(wall,level,(j-3.5)*1.695,1.497,1.105,false)
 	for e in [-1,1]:
-		for j in 4: _window(wall,level,e*(8.60+j*1.115),2.455,.827,j==1)
+		for j in 4:
+			if e<0 and j==3: continue
+			_window(wall,level,e*(8.60+j*1.115),2.455,.827,j==1)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)
 		box("b2aaa0",side*1.59,2.991,e*DOOR,.078,.034,1.35)
 	wall.build(-END_Z,END_Z,1.011,SHOULDER)
@@ -69,7 +96,7 @@ static var badge: StandardMaterial3D
 static func _maker_plate() -> StandardMaterial3D:
 	if badge: return badge
 	var artwork := '<svg xmlns="http://www.w3.org/2000/svg" width="384" height="152"><rect width="384" height="152" fill="#705128"/><rect x="5" y="5" width="374" height="142" rx="4" fill="#bd9343" stroke="#dfbd73" stroke-width="3"/><g fill="#c62113">'
-	artwork += preload("markings.gd").lettering("JHRail",24,12,336,123)+"</g></svg>"
+	artwork += """<path fill="none" stroke="#ce2015" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" d="M31 121Q91 119 125 32L110 86 M123 112L177 31 M150 76L226 62 M197 112L248 28 M236 121Q273 99 304 32 M294 41C362 7 374 68 304 73L343 116"/></g></svg>"""
 	var im := Image.new()
 	var error := im.load_svg_from_string(artwork)
 	assert(error==OK)

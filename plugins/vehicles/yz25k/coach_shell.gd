@@ -14,8 +14,8 @@ static func texture(bj: bool) -> Texture2D:
 	if skins.has(bj): return skins[bj]
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="640" viewBox="0 0 28 4.375"><rect width="28" height="4.375" fill="#%s"/>'%("f4e9cb" if bj else "ebebe8")
 	if bj:
-		svg += '<path fill="#e28321" d="M0 0H28V1.048H0Z M0 1.91H28V2.96H0Z M0 3.075H28V3.225H0Z M26 0H27V1.048H26Z"/>'
-		svg += '<path fill="#c36b24" d="M27 0H28V4.375H27Z"/>'
+		svg += '<path fill="#ba502b" d="M0 0H28V1.048H0Z M0 1.91H28V2.96H0Z M0 .91H27V.993H0Z M0 3.075H28V3.225H0Z M26 0H27V1.048H26Z"/>'
+		svg += '<path fill="#b54926" d="M27 0H28V4.375H27Z"/>'
 	else:
 		# CD: continuous thin lower rule above the blue well, stepping
 		# down at the two landings. Keep the number field light.
