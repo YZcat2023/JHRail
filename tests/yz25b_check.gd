@@ -35,12 +35,16 @@ func _check() -> void:
 		_check_end(shell.mesh)
 		var palette := []
 		var roofs := 0
+		var crowns := 0
 		for i in shell.mesh.get_surface_count():
 			var mat := shell.mesh.surface_get_material(i) as StandardMaterial3D
 			if not mat: continue
 			var tint := mat.albedo_color.to_html(false)
 			palette.append(tint)
-			if tint==car.ROOF:
+			if tint==car.ROOF and mat.resource_name=="RecessedRoof":
+				assert(mat.normal_enabled and mat.normal_texture!=null)
+				crowns+=1
+			elif tint==car.ROOF:
 				var pts: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
 				# All sixteen tips must be vertical above the neck. Check the
 				# complete perimeter, not just the centre point or flange.
@@ -59,6 +63,7 @@ func _check() -> void:
 								edges[Vector2i(roundi(diff.x*1000),roundi(diff.z*1000))] = true
 						assert(edges.size()==[20,12,8][level])
 						if peak: roofs+=1
+		assert(crowns==1,"one recessed roof skin distinct from the cowl caps")
 		assert(roofs==16,"two rows of eight cowls")
 		assert(shell.mesh.get_aabb().end.y<4.5)
 		for paint in [car.GREEN,car.STRAW,car.ROOF]: assert(paint in palette)
