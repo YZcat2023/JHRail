@@ -785,6 +785,9 @@ func _apply(redraw_clouds := false) -> void:
 	var flash := clampf(model.flash, 0.0, 1.0)
 	var sun_dir := model.sun_direction(hour)
 	var sin_elev := sun_dir.y
+	# Fade out extra grazing-light bias above 17 degrees; keep mobile and moon shadows unchanged.
+	if not mobile_clouds:
+		sun.shadow_normal_bias = lerpf(1.0, 0.65, smoothstep(0.30, 0.50, sin_elev)) if sin_elev >= -0.02 else 0.65
 	var day := WeatherModel.daylight_at(sin_elev)
 	var low := clampf(1.0 - absf(sin_elev) * 4.0, 0.0, 1.0) * (1.0 if sin_elev > -0.3 else 0.0)
 	var wv := model.wind_vector()
