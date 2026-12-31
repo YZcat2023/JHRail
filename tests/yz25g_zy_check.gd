@@ -30,6 +30,7 @@ func _check() -> void:
 			var path := "Exterior/LOD%d"%i
 			var m:Mesh = c.get_node(path).mesh
 			assert(plug.get_node(path).mesh!=zy.get_node(path).mesh)
+			_check_end_door(m,c==zy)
 			var total := 0
 			for k in m.get_surface_count():
 				total+=maxi(m.surface_get_array_index_len(k),m.surface_get_array_len(k))/3
@@ -58,3 +59,34 @@ func _check() -> void:
 	zy.free()
 	print("PASS G ZY")
 	quit()
+
+# A ray through the middle of the ZY passes one glass leaf, whereas
+# the standard G has a vertical centre seal and glass to either side.
+func _check_end_door(mesh: Mesh, single: bool) -> void:
+	var panes := {}
+	var centre_seals := {}
+	var panels := {}
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if not mat: continue
+		var glass := mat.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
+		var vertices: PackedVector3Array = mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+		for v in vertices:
+			if absf(v.x)>.44 or absf(absf(v.z)-12.756)>.09: continue
+			var end := signf(v.z)
+			if glass and v.y>2.4:
+				if absf(v.x)<.001 and is_equal_approx(v.y,2.594): panes[Vector2(end,0)]=true
+				if is_equal_approx(absf(v.x),.221) and is_equal_approx(v.y,2.556):
+					panes[Vector2(end,signf(v.x))]=true
+			if is_equal_approx(absf(v.x),.007) and is_equal_approx(v.y,3.25):
+				centre_seals[end]=true
+			if not single: continue
+			if is_equal_approx(v.y,1.31) and is_equal_approx(absf(v.z),12.81):
+				panels[end]=true
+			if absf(v.x)<.4 and v.y>1.37 and v.y<1.7:
+				assert(absf(v.z)<12.815,"Unexpected protruding lower end-door bar")
+	if single:
+		assert(panes.size()==2 and centre_seals.is_empty() and panels.size()==2)
+		for end in [-1,1]: assert(panes.has(Vector2(end,0)))
+	else:
+		assert(panes.size()==4 and centre_seals.size()==2)

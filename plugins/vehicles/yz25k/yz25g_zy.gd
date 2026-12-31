@@ -1,7 +1,7 @@
 extends "res://plugins/vehicles/yz25k/coach.gd"
 
-# The ZY keeps the G roof, interior, signs and running gear. Only the
-# vestibules use hinged leaves and an open two-level 25B-style stairwell.
+# The ZY keeps the G roof, interior, signs and running gear. The ZY uses
+# the B single gangway door and hinged side lights, with G paint and no lower bars.
 const DOOR_Z := 12.15
 const HINGE_Z := DOOR_Z+.421
 const HINGE_X := 1.493
@@ -19,6 +19,9 @@ func advance_doors(delta: float) -> void:
 			var leaf: Node3D = leaves[Vector2i(side,end)]
 			leaf.rotation.y = side*end*1.558*smoothstep(0.,1.,t)
 
+func end_door(s: int, level: int) -> void:
+	_single_end_door(s,level,IVORY_G,"bcb7ac")
+
 func build_leaf(side: int, end: int, level: int) -> void:
 	var z := -end*.421
 	var out := Vector3.RIGHT*side
@@ -28,12 +31,12 @@ func build_leaf(side: int, end: int, level: int) -> void:
 			box(band[0],0,(low+band[2])*.5,z,.072,band[2]-low,.842)
 	box(IVORY_G,0,(BELT_TOP+3.287)*.5,z,.072,3.287-BELT_TOP,.842)
 	glazed_panel(Vector3(0,(BELT_TOP+BELT_LOW)*.5,z),out,Vector2(.842,BELT_TOP-BELT_LOW),
-			Vector2(.615,.966),.085,.072,-.025,RED_G,level)
+			Vector2(.654,.966),.085,.072,-.002,RED_G,level)
 	for y in [1.32,3.293]:
 		box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return
-	var lock := Vector3(side*.044,2.073,z-end*.373)
-	box(IRON,lock.x,lock.y,lock.z,.019,.139,.045)
+	var lock := Vector3(side*.044,2.024,z-end*.373)
+	box(IRON,lock.x,1.993,lock.z,.019,.139,.045)
 	var lever := lock+out*.045
 	rod(ALLOY,lock,lever,.019,10)
 	rod(ALLOY,lever,lever+Vector3.BACK*end*.136,.014,10)

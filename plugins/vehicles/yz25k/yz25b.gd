@@ -249,19 +249,9 @@ func end_side_wall(side: int, end: int, _level: int) -> void:
 		if i==1: roof_quad(st,v,k,v+dz,k+dz,Vector3.RIGHT*side)
 
 func end_door(s: int, level: int) -> void:
-	# One clear light across the centreline, without the K-series centre seal.
-	var out := Vector3.BACK*s
-	glazed_panel(Vector3(0,2.28,s*12.756),out,Vector2(.88,1.94),
-		Vector2(.568,.889),.063,.108,.314,GREEN,level)
+	_single_end_door(s,level,GREEN,"214430")
 	for y in [1.445,1.618]:
 		box("365e47",0,y,s*12.823,.787,.035,.032)
-	if level<2:
-		for x in [-.409,.409]:
-			box("214430",x,2.28,s*12.817,.032,1.902,.022)
-		box(IRON,s*.332,2.055,s*12.82,.042,.127,.024)
-		var a := Vector3(s*.331,2.085,s*12.829)
-		rod(ALLOY,a,a+out*.04,.016,8)
-		rod(ALLOY,a+out*.04,a+out*.04-Vector3.RIGHT*s*.121,.012,8)
 
 func end_fittings(s: int, level: int) -> void:
 	var out := Vector3.BACK*s

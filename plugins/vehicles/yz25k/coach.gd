@@ -638,6 +638,19 @@ func gangway_cheek(end: int, side: int, level: int) -> void:
 			var boss := Vector3(side*.685,y,end*12.785)
 			rod("989085",boss,boss+out*.013,.012,6)
 
+func _single_end_door(s: int, level: int, paint: String, edge: String) -> void:
+	# One clear light across the centreline, without the K-series centre seal.
+	var out := Vector3.BACK*s
+	glazed_panel(Vector3(0,2.28,s*12.756),out,Vector2(.88,1.94),
+		Vector2(.568,.889),.063,.108,.314,paint,level)
+	if level<2:
+		for x in [-.409,.409]:
+			box(edge,x,2.28,s*12.817,.032,1.902,.022)
+		box(IRON,s*.332,2.055,s*12.82,.042,.127,.024)
+		var a := Vector3(s*.331,2.085,s*12.829)
+		rod(ALLOY,a,a+out*.04,.016,8)
+		rod(ALLOY,a+out*.04,a+out*.04-Vector3.RIGHT*s*.121,.012,8)
+
 func end_door(s: int, level: int) -> void:
 	box(RUBBER,0,2.28,s*12.785,.014,1.94,.04)
 	for leaf in [-1,1]:
