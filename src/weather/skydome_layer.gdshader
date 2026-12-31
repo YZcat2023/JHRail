@@ -21,5 +21,5 @@ void fragment(){
 	vec3 dir = normalize(mat3(INV_VIEW_MATRIX)*ray);
 	vec4 layer = clouds(dir,SCREEN_UV,daylight,1.-smoothstep(.02,.32,custom_sun_dir.y));
 	ALBEDO = layer.rgb / max(layer.a,.0001);
-	ALPHA = layer.a * smoothstep(-.02,.04,dir.y);
+	ALPHA = layer.a * smoothstep(.03,.14,dir.y);
 }

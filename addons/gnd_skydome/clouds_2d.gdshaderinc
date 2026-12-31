@@ -91,7 +91,7 @@ vec4 clouds(vec3 dir, vec2 pixel, float day_blend, float sunset_blend) {
 		}
 
 		float horizon_mask = smoothstep(-0.1, cloud_horizon_fade, dir.y);
-		float top_mask = 1.0 - smoothstep(1.0 - cloud_top_fade, 1.0, max(dir.y, 0.0));
+		float top_mask = cloud_top_fade > 0.0 ? 1.0 - smoothstep(1.0 - cloud_top_fade, 1.0, max(dir.y, 0.0)) : 1.0;
 		// An overcast covers the zenith too: the fade leaves the stars a gap only in a broken sky,
 		// a full cover with a hole over the head let the moon's disc through it
 		top_mask = mix(top_mask, 1.0, smoothstep(0.6, 1.0, cloud_coverage));

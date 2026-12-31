@@ -11,6 +11,10 @@ func _init() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mat.shader = preload("res://src/weather/skydome_layer.gdshader")
+	# Near-planar projection: no radial warp or circular clearing overhead.
+	mat.set_shader_parameter("cloud_plane_height", 0.02)
+	mat.set_shader_parameter("cloud_plane_curve", 0.0)
+	mat.set_shader_parameter("cloud_top_fade", 0.0)
 	mat.render_priority = -127
 	material_override = mat
 	for i in 2:
