@@ -466,8 +466,6 @@ func _build_live_world() -> void:
 	train_node.name = "Train"
 	add_child(train_node)
 	train_node.setup(train_sim, track)
-	if current_route_doc != null and current_route_doc.initial_locomotive_deleted:
-		train_node.visible = false
 
 	signal_system = SignalSystem.new()
 	signal_system.name = "SignalSystem"
@@ -2831,7 +2829,7 @@ func delete_initial_locomotive() -> void:
 
 func _on_editor_closed() -> void:
 	_editor_camera_locked = false
-	if train_node != null and not (current_route_doc != null and current_route_doc.initial_locomotive_deleted):
+	if train_node != null:
 		train_node.visible = true
 	_sync_vegetation_paint_mode()
 	if _editor_open():
