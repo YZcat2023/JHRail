@@ -120,7 +120,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if equipment or group in ["coach_paint","paint_break","belt_panel","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if equipment or group in ["coach_paint","paint_break","belt_panel","skin","rounded_deck","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -132,7 +132,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			if mat.next_pass is ShaderMaterial:
 				var strength := .31
 				if mat.has_meta("jhrail_vehicle_paint") or group=="fairing":
-					var roof := group in ["crown","vault"]
+					var roof := group in ["crown","vault","rounded_deck"]
 					var fitting := equipment or color in ["a2aeb7","b7c1c9"]
 					var eave := 4.059 if series in [Series.S,Series.BJ] else eave_y
 					var centers := roof_centers()

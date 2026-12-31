@@ -3,7 +3,7 @@ extends "res://plugins/vehicles/yz25k/coach.gd"
 # SYZ25B UV limits u=1.4..1014.2; both sides use the same longitudinal datum.
 # Landings and the stepped floor follow the separate S25Bin interior.
 const PORCELAIN := "ebebe8"
-const INDIGO := "085792"
+const INDIGO := "254469"
 const SAGE := "97a49d"
 const SCARLET := "db1515"
 const ROOF := "a7adb6"
@@ -34,6 +34,7 @@ func lamp_positions() -> Array:
 			Vector2(4.74,4.108),Vector2(7.84,3.63),Vector2(10.95,3.63)]
 
 func surface(color: String, group := "") -> SurfaceTool:
+	if color in ["244574","2b4b75"]: color=end_paint()
 	if color==BLUE: color=INDIGO
 	if color in [PORCELAIN,INDIGO,SAGE,SCARLET,"c36b24","70847f"] and group=="": group="coach_paint"
 	return super.surface(color,group)
@@ -98,9 +99,41 @@ func cut_crown(level: int) -> void:
 					for v in ([a,b,base] if side==end else [b,a,base]):
 						end_wall.set_normal(Vector3.BACK*end)
 						end_wall.add_vertex(v)
-		box(ROOF,0,4.087,side*11.1515,3.11,.056,3.197)
+		_end_deck(side,level)
 		box(end_paint(),0,3.8345,side*12.71,.88,.449,.081)
-		box("8e969b",side*1.559,4.054,0,.026,.035,25.5)
+		box("8e969b",side*1.559,4.054,0,.026,.035,2.*(12.75-CORNER))
+
+# Radius stays inside the short fixed pier beyond the sliding door.
+const CORNER := .10
+const END_X := 1.555-CORNER
+const END_Z := 12.75-CORNER
+
+func _arc(side: int,end: int,i: int,count: int) -> Vector3:
+	var angle := PI*.5*i/count
+	return Vector3(side*cos(angle),0,end*sin(angle))
+
+func _end_deck(end: int,level: int) -> void:
+	var st := surface(ROOF,"rounded_deck")
+	var count: int = [8,4,2][level]
+	var center := Vector3(0,SHOULDER,end*9.553)
+	var lift := Vector3.UP*(AC_BASE-SHOULDER)
+	for side: int in [-1,1]:
+		var pivot := Vector3(side*END_X,SHOULDER,end*END_Z)
+		var edge := [center+Vector3.RIGHT*side*1.555]
+		for i in count+1: edge.append(pivot+_arc(side,end,i,count)*CORNER)
+		edge.append(Vector3(0,SHOULDER,end*12.75))
+		for i in edge.size()-1:
+			var a: Vector3 = edge[i]
+			var b: Vector3 = edge[i+1]
+			var na := _arc(side,end,clampi(i-1,0,count),count)
+			var nb := _arc(side,end,clampi(i,0,count),count)
+			for j in ([0,1,2,1,3,2] if side==end else [0,2,1,1,2,3]):
+				st.set_normal(na if j%2==0 else nb)
+				st.add_vertex((a if j%2==0 else b)+(lift if j>=2 else Vector3.ZERO))
+			for face in [1,-1]:
+				for v in ([center,a,b] if side*end==face else [center,b,a]):
+					st.set_normal(Vector3.UP*face)
+					st.add_vertex(v+(lift if face>0 else Vector3.ZERO))
 
 func _z(u: float) -> float:
 	return (u-507.8)*25.5/1012.8
@@ -132,7 +165,7 @@ func build_side(side: int,level: int) -> void:
 				var pitch := .026 if level==0 else .047
 				box("a7a89e",side*1.574,3.589+j*pitch,vent_z,.016,.012,.30)
 		vestibule_door(side,end,level)
-	wall.build(-12.75,12.75,1.011,SHOULDER)
+	wall.build(-END_Z,END_Z,1.011,SHOULDER)
 
 func build_leaf(side: int,end: int,level: int) -> void:
 	var z := end*12.15
@@ -161,17 +194,26 @@ func end_door(end: int,level: int) -> void:
 			rod(ALLOY,latch,latch+out*face*.04,.039,10)
 			grab(latch,latch-right*.166,out*face,.067,.014,.033,level)
 
-func end_side_wall(side: int,end: int,_level: int) -> void:
+func end_side_wall(side: int,end: int,level: int) -> void:
 	var wall := surface("ffffff","skin")
 	var liner := surface("d9d2c3","end_lining")
 	var n := Vector3.BACK*end
-	for span in [[.44,1.43],[1.43,1.555]]:
-		for k in ([0,2,1,1,2,3] if side==end else [0,1,2,1,3,2]):
-			var y := .982 if k<2 else SHOULDER
+	var count: int = [8,4,2][level]
+	var pivot := Vector3(side*END_X,0,end*END_Z)
+	for i in count:
+		for k in ([0,1,2,1,3,2] if side==end else [0,2,1,1,2,3]):
+			var normal := _arc(side,end,i+k%2,count)
+			var y := 1.011 if k<2 else SHOULDER
+			wall.set_normal(normal)
+			wall.set_uv(Vector2(12.75+end*END_Z,y)/Vector2(28,4.375))
+			wall.add_vertex(pivot+normal*CORNER+Vector3.UP*y)
+	for span in [[.44,1.43],[1.43,END_X]]:
+		for k in ([0,1,2,1,3,2] if side!=end else [0,2,1,1,2,3]):
+			var y := 1.011 if k<2 else SHOULDER
 			var x: float = span[k%2]
 			wall.set_normal(n)
 			wall.set_uv(Vector2(27.5 if span[0]<1.43 or series==Series.BJ else 23.9,y)/Vector2(28,4.375))
-			wall.add_vertex(Vector3(side*x,y,end*12.751))
+			wall.add_vertex(Vector3(side*x,y,end*12.75))
 	var a := Vector3(side*.44,.982,end*12.669)
 	var b := Vector3(side*1.465,.982,end*12.669)
 	roof_quad(liner,a,b,a+Vector3.UP*3.077,b+Vector3.UP*3.077,-n)

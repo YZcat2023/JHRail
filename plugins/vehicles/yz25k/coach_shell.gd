@@ -17,9 +17,11 @@ static func texture(bj: bool) -> Texture2D:
 		svg += '<path fill="#e28321" d="M0 0H28V1.048H0Z M0 1.91H28V2.96H0Z M0 3.075H28V3.225H0Z M26 0H27V1.048H26Z"/>'
 		svg += '<path fill="#c36b24" d="M27 0H28V4.375H27Z"/>'
 	else:
-		svg += '<path fill="#085792" d="M0 0H25.5V1.046H0Z M4.869 1.011H20.631V1.106H4.869Z M0 1.59H4.94L5.13 1.916H20.37L20.56 1.59H25.5V3.03H0Z"/>'
-		svg += '<path fill="#db1515" d="M4.869 1.106H20.631V1.143H4.869Z M0 1.616H4.95L4.984 1.674H0Z M20.516 1.674L20.55 1.616H25.5V1.674Z M0 3.03H25.5V3.19H0Z"/>'
-		svg += '<path fill="#97a49d" d="M0 2.046H25.5V2.891H0Z"/>'
+		# CD: continuous thin lower rule above the blue well, stepping
+		# down at the two landings. Keep the number field light.
+		svg += '<path fill="#254469" d="M0 0H25.5V1.05H0Z M0 1.64H4.94L5.13 1.92H20.37L20.56 1.64H25.5V3.03H0Z"/>'
+		svg += '<path fill="#b32629" d="M0 1.05H25.5V1.105H0Z M0 3.03H25.5V3.19H0Z"/>'
+		svg += '<path fill="#88999d" d="M0 2.16H25.5V2.88H0Z"/>'
 		svg += '<path fill="#70847f" d="M27 0H28V4.375H27Z"/>'
 		svg += '<path fill="#b0b6af" d="M26 0H27V4.375H26Z"/>'
 	var image := Image.new()

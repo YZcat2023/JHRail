@@ -33,7 +33,7 @@ func build_side(side: int,level: int) -> void:
 		for j in 4: _window(wall,level,e*(8.60+j*1.115),2.455,.827,j==1)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)
 		box("b2aaa0",side*1.59,2.991,e*DOOR,.078,.034,1.35)
-	wall.build(-12.75,12.75,1.011,SHOULDER)
+	wall.build(-END_Z,END_Z,1.011,SHOULDER)
 
 func build_leaf(side: int,end: int,level: int) -> void:
 	door_half(side,end,level,false)

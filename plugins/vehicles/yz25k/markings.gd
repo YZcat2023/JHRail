@@ -202,7 +202,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	if z and z_art.is_empty():
 		z_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/rz25z_marks.json"))
 	var marks: Dictionary = library.marks
-	var ink := "#085792" if double_deck else "#f5e6a0" if b else "#22262a" if t else "#962f2d" if g else "#f0f0e5"
+	var ink := "#ffffff" if double_deck else "#f5e6a0" if b else "#22262a" if t else "#962f2d" if g else "#f0f0e5"
 	var speed: String = t_art.speed if t else g_art.speed if g else marks["限速140kmh"]
 	var width := 1.36 if z else 1.31 if b else 1.39 if t else 1.48 if g else 1.34
 	var numbers := []
@@ -252,7 +252,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			end_mark(root,"EndIndex",ends["1" if s>0 else "2"].replace("#18273A",ink),.038,s,edge*1.433,1.241 if b or z else 1.067)
 		if not proof.is_empty():
 			end_mark(root,"Proof",marks["技术参数"].replace("#f0f0e5",ink),.285 if b or z else .232,s,-1.025 if b or z else -1.185,2.212)
-			end_mark(root,"InspectionProof",proof,.424 if b or z else .516,s,1.115 if b or z else 1.199,1.891 if b or z else 2.067)
+			end_mark(root,"InspectionProof",proof,.424 if b or z else .516,s,1.115 if b or z or double_deck else 1.199,1.891 if b or z else 2.067)
 		for e in [-1,1]:
 			var number: Mesh = numbers[int(s*e<0)]
 			if double_deck:
