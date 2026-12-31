@@ -17,11 +17,17 @@ materials=[
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
 def build(L,ac):
+ # Keep the source high-detail recipe available; never overwrite shipped LODs with it.
+ lite=ac and '--master' not in sys.argv
+ uv_map={}
+ def patch(m,verts,uv):
+  face(m,*verts)
+  uv_map.setdefault((group,m),[]).extend(uv[j] for j in (0,1,2,0,2,3))
  rng=np.random.default_rng(serial)
  carno=int(rng.integers(1,11))
  openings_mm=[]
  parts={}
- N=[24,12,8][L]
+ N=([18,10,8] if lite else [24,12,8])[L]
  group='Body'
  def face(m,a,b,c,d=None):
   v=parts.setdefault((group,m),[])
@@ -60,12 +66,15 @@ def build(L,ac):
  def ring(x,y,z,w,h,r):
   return [(x,y+j*(h/2-r)+r*sin(t),z+i*(w/2-r)+r*cos(t))
    for k,(i,j) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)])
-   for t in np.linspace(k*pi/2,(k+1)*pi/2,[8,4,2][L])]
+   for t in np.linspace(k*pi/2,(k+1)*pi/2,([5,3,2] if lite else [8,4,2])[L])]
  def pad(m,x,y,z,w,h,l,r):
+  if lite and L==1:
+   box(m,x,y,z,w,h,l)
+   return
   # Rounded rectangular cross sections swept over both rolled edges.
   sections=[]
   for side in (-1,1):
-   for t in np.linspace(0,pi/2,4 if not L else 2):
+   for t in np.linspace(0,pi/2,2 if lite or L else 4):
     a=t if side>0 else pi/2-t
     d=r*(1-cos(a))
     rr=r+.008-d
@@ -242,7 +251,7 @@ def build(L,ac):
       q=mid+k*.068
       box(12,s*1.45,2.885,q,.018,.122,.026)
       for height,reach,rise in [(2.91,.103,.078),(2.868,.065,.018)]:
-       path=[(s*(1.45-reach*sin(t)),height+rise*(1-cos(t))-.021*sin(2*t),q) for t in np.linspace(0,pi/2,8)]
+       path=[(s*(1.45-reach*sin(t)),height+rise*(1-cos(t))-.021*sin(2*t),q) for t in np.linspace(0,pi/2,3 if lite else 8)]
        for u,v in zip(path,path[1:]):tube(12,u,v,.007,6)
      box(4,s*1.44,3.326,mid,.032,.216,.032)
      box(4,s*1.19,3.32,mid,.52,.032,.035)
@@ -280,21 +289,27 @@ def build(L,ac):
     phase=seed*.57+i*3.13+s*1.14+side*.6
     spread=.178+.025*sin(phase)
     rows=[]
-    for v in ([0,.026,.29,.74,.975,1] if not L else [0,.55,1] if L==1 else [0,1]):
+    levels=([0,.026,.29,.74,.975,1] if not L else [0,.55,1] if L==1 else [0,1])
+    columns=([7,4,3] if lite else [25,10,3])[L]
+    for v in levels:
      row=[]
-     for u in np.linspace(0,1,[25,10,3][L]):
+     for u in np.linspace(0,1,columns):
       wave=sin(2*pi*4*u+.27*sin(phase+3*v)+.25*v)
       width=spread*(.84+.23*v+.036*sin(phase+5*v))
-      px=1.398+(.014+.007*v)*wave-.008*sin(pi*v)
+      px=1.398+(.005*sin(2*pi*u+phase) if lite else (.014+.007*v)*wave)-.008*sin(pi*v)
       py=3.012-v*.921+.006*v*wave
       pz=z+side*(.485-width*u+.006*v*sin(phase+u*3))
       row.append((s*px,py,pz))
      rows.append(row)
     for j,(u,v) in enumerate(zip(rows,rows[1:])):
      for k in range(1,len(u)):
-      face(19 if not L and j in (0,len(rows)-2) else 18,u[k-1],u[k],v[k],v[k-1])
+      m=19 if not L and j in (0,len(rows)-2) else 18
+      if lite:
+       lo,hi=(k-1)/(columns-1),k/(columns-1)
+       patch(m,[u[k-1],u[k],v[k],v[k-1]],[(lo,levels[j]),(hi,levels[j]),(hi,levels[j+1]),(lo,levels[j+1])])
+      else:face(m,u[k-1],u[k],v[k],v[k-1])
     if not L:
-     for k in range(0,25,6):
+     for k in (range(0,columns,3) if lite else range(0,25,6)):
       px,py,pz=rows[0][k]
       tube(12,(px,py-.007,pz),(s*1.401,3.029,pz),.005,6)
   group='Body'
@@ -329,7 +344,7 @@ def build(L,ac):
  vents=[(-.915,[-10.25,-7.051,-4.094,-.895,2.349,3.948,7.018,8.619,10.217]),
         (.944,[-10.25,-8.65,-7.051,-4.094,-2.494,.749,3.948,7.018,10.217])]
  if ac:vents=[(0,[-7.16,-5.17,-3.07,-1.08,1.08,3.07,5.17,7.16])]
- if L==0:
+ if L==0 and "--master" not in sys.argv:
   import roof_weather
   roof_weather.bake(root/('ac_grime.png' if ac else 'roof_grime.png'),vents,ac,seed)
  stations=sorted(set([-11.75,-11.72,-11.68,-11.63,11.63,11.68,11.72,11.75]+
@@ -621,10 +636,10 @@ def build(L,ac):
     tube(9,(x,bottom,z),(x,top,z),r+wire,10)
     return
    prev=None
-   for t in np.linspace(0,12*pi,97):
+   for t in np.linspace(0,12*pi,61 if lite else 97):
     radial=np.array([cos(t),0,sin(t)])
     c=np.array([x,bottom+wire+(top-bottom-2*wire)*t/(12*pi),z])+r*radial
-    section=[c+wire*(radial*cos(u)+np.array([0,sin(u),0])) for u in np.arange(8)*pi/4]
+    section=[c+wire*(radial*cos(u)+np.array([0,sin(u),0])) for u in np.arange(5 if lite else 8)*2*pi/(5 if lite else 8)]
     if prev is not None:bridge(9,prev,section)
     prev=section
   for s in (-1,1):
@@ -748,7 +763,7 @@ def build(L,ac):
     tube(6,(1.417,y,z),(1.425,y,z),.025,9)
  group='Fans'
  # Tilt the entire guard and rotor about the same spindle.
- for index,z in enumerate(np.arange(-8,9,2)*.797+.382):
+ for index,z in enumerate([] if lite and L==2 else np.arange(-8,9,2)*.797+.382):
   group='Fans'
   origin=np.array([.047,3.722,z])
   axis=np.array([-.304,.95267,0.])
@@ -759,16 +774,26 @@ def build(L,ac):
   tube(9,(0,3.905,z),(0,4.001,z),.063,N)
   tube(26,point(0,0,.052),point(0,0,.207),.076,N)
   tube(9,point(0,0,.119),point(0,0,.141),.082,N)
-  loops=[(.245,0.),(.061,-.098)]
-  if L<2:loops.extend([(.236,.041),(.236,-.041),(.147,-.083)])
-  if not L:loops.extend([(.191,-.067),(.218,-.058),(.103,-.092),(.202,.064),(.138,.082)])
-  for r,h in loops:
-   points=[point(r,t,h) for t in np.arange(N)*2*pi/N]
-   for j in range(N):tube(9,points[j-1],points[j],.007 if r<.07 else .0031,5)
-  tube(9,point(.061,0,-.098),point(.061,pi,-.098),.006,6)
-  for t in np.arange(4)*pi/2:
-   seq=[(.058,-.098),(.186,-.072),(.245,-.024),(.245,.023),(.19,.069),(.068,.096)]
-   for p,q in zip(seq,seq[1:]):tube(9,point(p[0],t,p[1]),point(q[0],t,q[1]),.0038,5)
+  if lite:
+   # Two offset perforated guards, clear of the swept volume of the rotor.
+   for h in (-.069,.069):
+    patch(30,[origin+axis*h+.25*(u*radial+np.array([0,0,v])) for u,v in [(-1,-1),(1,-1),(1,1),(-1,1)]],[(0,0),(1,0),(1,1),(0,1)])
+   for j in range(N):
+    a,b=2*pi*j/N,2*pi*(j+1)/N
+    face(9,point(.244,a,-.006),point(.244,b,-.006),point(.244,b,.006),point(.244,a,.006))
+   for t in np.arange(4)*pi/2:
+    for side in (-1,1):tube(9,point(.244,t,0),point(.23,t,.069*side),.004,4)
+  else:
+   loops=[(.245,0.),(.061,-.098)]
+   if L<2:loops.extend([(.236,.041),(.236,-.041),(.147,-.083)])
+   if not L:loops.extend([(.191,-.067),(.218,-.058),(.103,-.092),(.202,.064),(.138,.082)])
+   for r,h in loops:
+    points=[point(r,t,h) for t in np.arange(N)*2*pi/N]
+    for j in range(N):tube(9,points[j-1],points[j],.007 if r<.07 else .0031,5)
+   tube(9,point(.061,0,-.098),point(.061,pi,-.098),.006,6)
+   for t in np.arange(4)*pi/2:
+    seq=[(.058,-.098),(.186,-.072),(.245,-.024),(.245,.023),(.19,.069),(.068,.096)]
+    for p,q in zip(seq,seq[1:]):tube(9,point(p[0],t,p[1]),point(q[0],t,q[1]),.0038,5)
   group='Rotor'+str(index)
   tube(10,point(0,0,-.041),point(0,0,.062),.043,N)
   for t in np.arange(3)*2*pi/3:
@@ -780,18 +805,21 @@ def build(L,ac):
  g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[])],nodes=[],meshes=[],materials=[],accessors=[],bufferViews=[])
  # Keep YZ22B glazing unchanged. The fixed light has a darker reflection
  # than the clear lower pane, so the opposite car side does not read as a sash.
- palette=materials if ac else materials+[('Fixed light','384642',0,.19)]
+ palette=materials+[('Guard mesh','57504a',.56,.62)] if lite else materials if ac else materials+[('Fixed light','384642',0,.19)]
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
   g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
+ if lite:
+  from relief import bake
+  bake(g,buf)
  def attr(a):
   a=np.asarray(a,'<f4')
   assert np.isfinite(a).all()
   i=len(g['accessors'])
   g['bufferViews'].append(dict(buffer=0,byteOffset=len(buf),byteLength=a.nbytes))
-  g['accessors'].append(dict(bufferView=i,componentType=5126,count=len(a),type='VEC3',min=a.min(0).tolist(),max=a.max(0).tolist()))
+  g['accessors'].append(dict(bufferView=len(g['bufferViews'])-1,componentType=5126,count=len(a),type='VEC'+str(a.shape[1]),min=a.min(0).tolist(),max=a.max(0).tolist()))
   buf.extend(a.tobytes())
   return i
  total=0
@@ -864,13 +892,18 @@ def build(L,ac):
     pivot=[0,.456823,e*8.5+j*1.142183]
    g['nodes'][idx]['translation']=list(pivot)
    pos=pos-pivot
-   prim.append(dict(material=m,attributes=dict(POSITION=attr(pos),NORMAL=attr(normals),COLOR_0=attr(colors))))
+   attributes=dict(POSITION=attr(pos),NORMAL=attr(normals),COLOR_0=attr(colors))
+   if (key,m) in uv_map:
+    uv=np.array(uv_map[key,m])
+    assert len(uv)==len(pos)
+    attributes["TEXCOORD_0"]=attr(uv)
+   prim.append(dict(material=m,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):
   array=np.asarray(values,'<f4')
   idx=len(g['accessors'])
   g['bufferViews'].append(dict(buffer=0,byteOffset=len(buf),byteLength=array.nbytes))
-  spec=dict(bufferView=idx,componentType=5126,count=len(array),type=kind)
+  spec=dict(bufferView=len(g['bufferViews'])-1,componentType=5126,count=len(array),type=kind)
   if kind=='SCALAR':spec.update(min=[0.],max=[1.])
   g['accessors'].append(spec)
   buf.extend(array.tobytes())
@@ -884,10 +917,10 @@ def build(L,ac):
  g['buffers']=[dict(byteLength=len(buf))]
  js=json.dumps(g,separators=(',',':')).encode()
  js+=b' '*(-len(js)%4)
- target=root/(('AC' if ac else 'Coach')+str(L)+'.glb')
+ target=(Path(sys.argv[sys.argv.index("--master")+1]) if "--master" in sys.argv else root)/(('AC' if ac else 'Coach')+str(L)+'.glb')
  payload=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(buf),len(js),0x4e4f534a)+js+struct.pack('<II',len(buf),0x004e4942)+buf
  if not target.exists() or target.read_bytes()!=payload:
   target.write_bytes(payload)
  print(target,total,len(buf))
-for ac in ((False,) if '--standard-only' in sys.argv[4:] else (False,True)):
+for ac in ((True,) if '--ac-only' in sys.argv[4:] else (False,) if '--standard-only' in sys.argv[4:] else (False,True)):
  for level in range(3):build(level,ac)

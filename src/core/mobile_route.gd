@@ -120,7 +120,12 @@ func mount(w) -> void:
 	roads.last_build_stats = roads.get_stats()
 	print("[route] 动态车流初始化 %d ms" % (Time.get_ticks_msec() - traffic_start))
 
+static func _woody(id: String) -> bool:
+	return id.begins_with("flora_") or id.begins_with("cosmo_") or id.begins_with("rail_scrub_")
+
 func bind_scenery(w) -> void:
+	var cut := 0
+	var no_trees := OS.has_feature("jh_no_trees")
 	var gen: SceneryGenerator = w.scenery
 	var info: Dictionary = data.scenery
 	# 成品文件即世界（用户 2026-12-28：永远禁止重新生成）：差异只做提示，绝不退回现场重算。
@@ -141,6 +146,16 @@ func bind_scenery(w) -> void:
 	for key in data.chunks:
 		var c: Dictionary = data.chunks[key].duplicate()
 		var root := (c.scene as PackedScene).instantiate() as Node3D
+		if no_trees:
+			for part in root.get_children():
+				var label := String(part.name)
+				if label in ["MobileTreeCells","LeafLitter"] or _woody(label.trim_prefix("MM_")):
+					part.free()
+			c.layout = c.layout.filter(func(rec): return not _woody(String(rec.type)))
+			cut += c.count - c.layout.size()
+			c.count = c.layout.size()
+			c.litter_count = 0
+			c.litter_mat = null
 		gen.add_child(root)
 		c.root = root
 		for edge in c.drips:
@@ -155,6 +170,9 @@ func bind_scenery(w) -> void:
 				gen.catalog[id]["_mesh_far" if far else "_mesh"] = node.multimesh.mesh
 				_catalog_meshes[id] = true
 		gen.chunks.append(c)
+	if no_trees:
+		gen.total_instances -= cut
+		print("[no-trees] removed=",cut," remaining=",gen.total_instances," tree_groups=",gen.find_children("MobileTreeCells","",true,false).size())
 	gen._pending_catalog_rebuild = false
 	gen.set_load_distance(w.object_load_distance)
 	gen.update_streaming(w.train_sim.s)
