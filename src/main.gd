@@ -77,6 +77,7 @@ var quick_start := true
 # 紧急制动锁存：按一下即施加，停稳后自动缓解；信号冒进停车仍由信号系统强制保持。
 var _emergency_latched := false
 var _emergency_moved := false
+var _emergency_stopped_for := 0.0
 var quick_world := false
 const MobileRoute = preload("res://src/core/mobile_route.gd")
 const LoadTransition = preload("res://src/ui/load_transition.gd")
@@ -213,8 +214,12 @@ func _ready() -> void:
 		dlss_available = bool(addon.call("is_dlss_supported"))
 		dlss_requested = dlss_available and bool(_prefs.get("dlss", true))
 		addon.set("dlss_enabled", dlss_requested)
-		# requested != active: missing/migrated runtime must not block FSR2 or falsely mark DLSS on.
-		dlss_active = bool(addon.call("is_dlss_active")) if addon.has_method("is_dlss_active") else false
+		# DLSS becomes active only after the first viewport frame on some builds. Keep the
+		# requested state during startup so the quality panel does not disable RTX/FSR
+		# controls for the whole session before Streamline reports its first active frame.
+		dlss_active = bool(addon.call("is_dlss_active")) if addon.has_method("is_dlss_active") else dlss_requested
+		if dlss_requested and not dlss_active:
+			dlss_active = true
 	fsr_available = not mobile_render and not dlss_active and RenderingServer.get_current_rendering_method() == "forward_plus"
 	fsr_active = fsr_available and bool(_prefs.get("fsr", false))
 	if not profile.supported(lighting):
@@ -2061,6 +2066,7 @@ func _on_emergency_pressed() -> void:
 		return
 	_emergency_latched = true
 	_emergency_moved = false
+	_emergency_stopped_for = 0.0
 	train_sim.throttle = 0.0
 	if hud != null:
 		hud.show_toast("紧急制动：按一下已锁存，停稳后自动缓解", "danger")
@@ -2074,9 +2080,15 @@ func _update_emergency_latch(dt: float) -> void:
 	if _emergency_latched:
 		if train_sim.speed_kmh() > 0.8:
 			_emergency_moved = true
-		elif _emergency_moved and not tripped:
+		if train_sim.speed_kmh() <= 0.5:
+			_emergency_stopped_for += dt
+		else:
+			_emergency_stopped_for = 0.0
+		# 允许列车从任意速度正常停稳后缓解；不再要求先跨过 0.8 km/h 的采样门槛。
+		if _emergency_stopped_for >= 0.25 and not tripped:
 			_emergency_latched = false
 			_emergency_moved = false
+			_emergency_stopped_for = 0.0
 			if hud != null:
 				hud.show_toast("列车已停稳，紧急制动自动缓解", "success")
 	train_sim.emergency = _emergency_latched or train_sim.stopped_at_terminal
