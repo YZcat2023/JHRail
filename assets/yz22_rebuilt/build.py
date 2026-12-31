@@ -206,17 +206,14 @@ def build_underbody(level, box, tube, bridge, face, select):
  for e in (-1,1):
   x=e*(.145 if e>0 else .18)
   start=-1.39 if e>0 else -3.2
-  # End the straight pull rod in the beam web, without the unsupported
-  # model-style transverse gantry and paired vertical stanchions.
-  stop=e*5.58
+  # Stay on the lever axis right up to the truck clearance envelope.
+  stop=e*6.46
   if L==2:
    pipe((x,rod_y,start),(x,rod_y,stop),.021,iron)
   else:
    pipe((x,rod_y,start),(x,rod_y,start+e*.62),.021,iron)
    pipe((x,rod_y,start+e*.96),(x,rod_y,stop),.021,iron)
    adjuster(x,start+e*.79)
-  elbow([(x,rod_y,stop),(x,rod_y,e*5.64),(x,1.063,e*6.18),
-         (e*.316,1.063,e*6.27)],.021,iron)
   if L<2:
    hanger=e*4.27
    box(steel,0,.776,hanger,.565,.026,.044)

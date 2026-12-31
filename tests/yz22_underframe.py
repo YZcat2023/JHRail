@@ -201,7 +201,10 @@ def test_underframe():
             leaf = nodes[key].reshape(-1, 3)
             assert not ((leaf[:, 1] > 1.4) & (leaf[:, 1] < 1.62) & (abs(leaf[:, 0]) < .39)).any()
         tips = gear[abs(gear[:, :, 2]).min(1)>5.78]
-        assert len(tips) and abs(tips[:, :, 0]).max()<.35
+        assert len(tips) and np.abs(tips[:, :, 1]-.832).max() < .022
+        for end, x in [(-1, -.18), (1, .145)]:
+            tip = tips[(tips[:, :, 2]*end > 6.45).all(1)]
+            assert len(tip) and np.abs(tip[:, :, 0]-x).max() < .022
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
             assert np.isclose(np.ptp(boxes[boxes[:, 0] * end > 1.40, 2]), 3.24)
