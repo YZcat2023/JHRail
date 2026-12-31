@@ -88,8 +88,12 @@ func _check():
 		# aisle to the outside: check on either side of the former exposed struts.
 		var faces := shell.mesh.get_faces()
 		for end in [-1,1]:
+			var jamb: Node3D = coach.pads[end]
+			var pad: MeshInstance3D = jamb.get_child(level)
+			faces.append_array(jamb.transform*pad.mesh.get_faces())
+		for end in [-1,1]:
 			for side in [-1,1]:
-				for point in [Vector2(12.84,1.42),Vector2(12.94,2.47),Vector2(13.06,3.14),Vector2(13.19,2.58)]:
+				for point in [Vector2(12.84,1.42),Vector2(12.94,2.47),Vector2(13.06,3.14),Vector2(13.19,2.58),Vector2(13.39,2.58)]:
 					var origin := Vector3(0,point.y,end*point.x)
 					var hit := _first_wall(faces,origin,Vector3.RIGHT*side)
 					assert(hit>.44 and hit<.53,"gangway side return missing")

@@ -26,6 +26,8 @@ func check() -> void:
 				normals[pos] = n
 			count+=1
 		assert(count==2)
+		var pad: Mesh = a.pads[1].get_child(level).mesh
+		check_winding(pad.surface_get_arrays(0))
 		var roll: Mesh = a.rolls[1].get_child(level).mesh
 		check_winding(roll.surface_get_arrays(0))
 		for vertex in roll.get_faces(): assert(Vector2(vertex.y,vertex.z).length()>.117)
@@ -38,6 +40,10 @@ func check() -> void:
 	b._process(0.)
 	assert(a.rolls[1].scale.z<loose.basis.z.length() and a.rolls[1].scale.y>1.)
 	assert(a.rolls[1].to_global(Vector3.BACK*a.ROLL_HEIGHT).distance_to(b.rolls[-1].to_global(Vector3.FORWARD*b.ROLL_HEIGHT))<.0001)
+	for x in [-.567,.567]:
+		for y in [1.31,2.58,3.345]:
+			var point := Vector3(x,y,0)
+			assert(a.pads[1].to_global(point).distance_to(b.pads[-1].to_global(Vector3(-x,y,0)))<.0001)
 	assert(a.hoses[1].get_node("Ferrule").global_position.distance_to(b.hoses[-1].get_node("Ferrule").global_position)<.0001)
 	a.link_end(1,null)
 	a._process(0.)

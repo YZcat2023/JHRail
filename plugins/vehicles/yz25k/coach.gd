@@ -512,36 +512,14 @@ const PAD := "373434"
 
 func gangway_cheek(end: int, side: int, level: int) -> void:
 	var out := Vector3.BACK*end
-	var across := Vector3.RIGHT*side
 	# The rear flange overlaps the end sheet at 12.7505. A rolled return
 	# supports the vertical lip from behind, rather than a floating flat bar.
 	box(FLANGE,side*.623,2.30,end*12.767,.198,2.572,.038)
 	box("66605a",side*.705,2.30,end*12.802,.035,2.572,.058)
 	box(BELLOWS,side*.562,2.35,end*12.961,.118,2.104,.388)
 	box("484446",side*.496,2.346,end*12.977,.018,2.088,.359)
-	# Rounded leading edge: a flat back and a swept D section against the door.
-	var nose := surface(PAD,"gangway_pad")
-	var steps: int = [12,6,3][level]
-	var center := Vector3(.567*side,0,13.164*end)
-	var low := Vector3.UP*1.303
-	var high := Vector3.UP*3.333
-	var r := .101
-	box(PAD,side*.567,2.318,end*13.132,2.*r,2.030,.064)
-	for j in steps:
-		var a := PI*j/steps
-		var b := PI*(j+1)/steps
-		var n0 := across*cos(a)+out*sin(a)
-		var n1 := across*cos(b)+out*sin(b)
-		var p := center+n0*r
-		var q := center+n1*r
-		for k in ([0,1,2,2,1,3] if side==end else [0,2,1,1,2,3]):
-			nose.set_normal(n0 if k%2==0 else n1)
-			nose.add_vertex((p if k%2==0 else q)+(low if k<2 else high))
-		for cap in [-1,1]:
-			var offset := low if cap<0 else high
-			for pt in ([center,p,q] if cap==side*end else [center,q,p]):
-				nose.set_normal(Vector3.UP*cap)
-				nose.add_vertex(pt+offset)
+	# The movable pressure pads are anchored on this fixed backing.
+	box(PAD,side*.567,2.319,end*13.113,.202,2.032,.046)
 	# Contoured lower shoe ties the pressure pad to the outer edge of the tread.
 	box("46413e",side*.553,1.282,end*13.103,.149,.105,.307)
 	box(FRAME,side*.54,1.189,end*12.914,.154,.119,.28)
@@ -613,7 +591,7 @@ func end_details(s: int, level: int) -> void:
 	box("484446",0,3.329,s*12.976,.993,.014,.358)
 	# The head roll is a separate deformable mesh, seated on the lining.
 	box(PAD,0,3.486,s*13.161,1.36,.212,.057)
-	box(BELLOWS,0,3.328,s*13.216,1.306,.036,.15)
+	box(BELLOWS,0,3.328,s*13.159,1.306,.036,.064)
 	for edge in [-1,1]:
 		gangway_cheek(s,edge,level)
 		if level<2 and series not in [Series.B,Series.Z]:
@@ -1652,6 +1630,8 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				interior_batch = true
 				cabin(level)
 				interior_batch = false
+			elif kind==12:
+				_side_pads(level)
 			elif kind>=10:
 				_pipe_part(level,kind==11)
 			elif kind==9:
@@ -1808,6 +1788,8 @@ func _init(variant: Series = Series.K) -> void:
 			add_child(lamp)
 		rolls[s] = part(self,"HeadRoll%d"%(s+1),Vector3.ZERO)
 		add_lods(rolls[s],9)
+		pads[s] = part(self,"SidePads%d"%(s+1),Vector3.ZERO)
+		add_lods(pads[s],12)
 		_update_roll(s)
 		var hose := part(self,"Hose%d"%(s+1),Vector3(.47*s,.938,12.75*s))
 		hoses[s] = hose
@@ -1848,6 +1830,49 @@ const ROLL_DEPTH := .30
 const ROLL_HEIGHT := .136
 const ROLL_Y := 3.485
 var rolls := {}
+var pads := {}
+const PAD_BACK := 13.10
+const PAD_DEPTH := ROLL_BACK+ROLL_DEPTH-PAD_BACK
+
+# A flat contact strip with radiused shoulders on each jamb. The local front
+# is at z=0, so both pads keep the same contact plane even on a curve.
+func _side_pads(level: int) -> void:
+	var steps: int = [8,4,2][level]
+	var st := surface(PAD,"jamb")
+	var r := .062
+	for side: int in [-1,1]:
+		var x := side*.567
+		var points := PackedVector3Array()
+		var normals := PackedVector3Array()
+		for flank: int in [-1,1]:
+			for j in steps+1:
+				var angle := PI*.5*((float(j)/steps)-1. if flank<0 else float(j)/steps)
+				var n := Vector3(sin(angle),0,cos(angle))
+				normals.append(n)
+				points.append(Vector3(x+flank*(.101-r),0,-r)+n*r)
+		var h := Vector3.UP*1.303
+		var top := Vector3.UP*3.349
+		var left := Vector3(x-.101,0,-PAD_DEPTH)
+		var right := Vector3(x+.101,0,-PAD_DEPTH)
+		roof_quad(st,left+h,left+top,points[0]+h,points[0]+top,Vector3.LEFT)
+		roof_quad(st,right+h,right+top,points[-1]+h,points[-1]+top,Vector3.RIGHT)
+		roof_quad(st,left+h,right+h,left+top,right+top,Vector3.FORWARD)
+		for i in points.size()-1:
+			for k in [0,2,1,1,2,3]:
+				st.set_normal(normals[i+k%2])
+				st.add_vertex(points[i+k%2]+(h if k<2 else top))
+		points.append(right)
+		points.append(left)
+		for cap: int in [-1,1]:
+			var offset := top if cap>0 else h
+			for j in points.size():
+				var a := points[j]+offset
+				var b := points[(j+1)%points.size()]+offset
+				var c := Vector3(x,offset.y,-.19)
+				for v in ([a,c,b] if cap>0 else [a,b,c]):
+					st.set_normal(Vector3.UP*cap)
+					st.add_vertex(v)
+
 var roll_peers := {}
 
 func _head_roll(level: int) -> void:
@@ -1892,6 +1917,11 @@ func _update_roll(end: int) -> void:
 				depth = maxf(.145,gap*.5)
 				normal = bisector
 	var rot := Basis(Quaternion(outward,normal))
+	var contact := back+normal*depth
+	var length := depth+(ROLL_BACK-PAD_BACK)*normal.dot(outward)
+	var pad_basis := rot*Basis(Vector3.UP,PI if end<0 else 0.)
+	pads[end].transform = Transform3D(pad_basis.scaled_local(Vector3(1.,1.,length/PAD_DEPTH)),
+			contact-rot.y*ROLL_Y)
 	var bulge := 1.+.55*(1.-depth/ROLL_DEPTH)
 	rolls[end].transform = Transform3D(rot.scaled_local(Vector3(1,bulge,depth/(2.*ROLL_HEIGHT))),back+normal*depth*.5)
 
