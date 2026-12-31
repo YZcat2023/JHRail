@@ -80,6 +80,9 @@ func _button(title: String, w: float, height: float, callback: Callable) -> JHRa
 	return b
 
 func _build_sidebar() -> void:
+	# Keep the registry order intact for other vehicle pickers.
+	_catalog = _catalog.duplicate()
+	_catalog.sort_custom(_gallery_before)
 	sidebar = _home._make_card(_home.LOOK_PANEL, 22, 22)
 	sidebar.name = "VehicleListPanel"
 	sidebar.mouse_filter = MOUSE_FILTER_STOP
@@ -448,3 +451,7 @@ func _stat(label: String, value: String) -> void:
 	block.add_child(_text(label, 12, SOFT))
 	block.add_child(_text(value, 18, INK, true))
 	_specs.add_child(block)
+
+static func _gallery_before(a: VehicleSpec, b: VehicleSpec) -> bool:
+	var order := a.model_name.naturalnocasecmp_to(b.model_name)
+	return order < 0 if order != 0 else a.id < b.id
