@@ -109,6 +109,7 @@ func _check_end(mesh: Mesh) -> void:
 	var apertures := {}
 	var flares := {}
 	var brackets := {}
+	var wells := {}
 	for i in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(i)
 		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -119,12 +120,34 @@ func _check_end(mesh: Mesh) -> void:
 		if ids==null or ids.is_empty(): ids = range(pts.size())
 		for idx in ids:
 			var v := pts[idx]
-			if absf(absf(v.x)-1.456)<.001 and absf(v.y-.833)<.001 and absf(v.z)>11.6:
-				brackets[Vector3(signf(v.x),signf(v.z),signf(absf(v.z)-12.15))]=true
 			if absf(v.z)>12.73 and absf(v.z)<12.78 and absf(v.x)<.015 and v.y>2.49 and v.y<2.72 and glass:
 				apertures[signf(v.z)]=true
-			if absf(v.x)>1.63 and v.y<.54 and absf(v.z)>11.63 and mat.albedo_color.to_html(false)=="28513c":
-				flares[Vector2(signf(v.x),signf(v.z))]=true
-	assert(brackets.size()==8,"all eight step cheeks must be referenced by drawn triangles")
-	assert(apertures.size()==2,"both green end doors need centre glazing")
-	assert(flares.size()==4,"all four steps need the turned-out lower tread")
+			var dz := absf(v.z)-12.15
+			if absf(dz)>.445: continue
+			var corner := Vector2(signf(v.x),signf(v.z))
+			if absf(absf(v.x)-1.461)<.001 and absf(v.y-.917)<.001:
+				brackets[Vector3(corner.x,corner.y,signf(dz))]=true
+			if absf(absf(v.x)-1.615)<.001 and absf(v.y-.552)<.001:
+				flares[corner]=true
+			if absf(absf(v.x)-1.137)<.001 and absf(v.y-1.268)<.001:
+				wells[corner]=true
+	assert(brackets.size()==8 and flares.size()==4 and wells.size()==4)
+	assert(apertures.size()==2,"both end doors need centre glazing")
+	# The former flush green panel and projecting second rung hid the well.
+	for side: int in [-1,1]:
+		for end: int in [-1,1]:
+			for height in [1.135,.755]:
+				var origin := Vector3(side*1.8,height,end*12.15)
+				var nearest := INF
+				for j in range(0,mesh.get_surface_count()):
+					var arrays := mesh.surface_get_arrays(j)
+					var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+					var ids = arrays[Mesh.ARRAY_INDEX]
+					if ids==null or ids.is_empty(): ids = range(pts.size())
+					for k in range(0,ids.size(),3):
+						var a := pts[ids[k]]
+						if absf(a.z)<11.5 or a.y>1.5: continue
+						var hit = Geometry3D.segment_intersects_triangle(origin,
+								Vector3(side*.9,height,end*12.15),a,pts[ids[k+1]],pts[ids[k+2]])
+						if hit!=null: nearest=minf(nearest,origin.distance_to(hit))
+				assert(nearest>.54 and nearest<.72,"expected a deep, backed step well")

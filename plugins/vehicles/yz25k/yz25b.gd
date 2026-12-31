@@ -125,7 +125,6 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 	# Fixed open stairwell: no moving lower skirt, sliding track or plug-door lip.
 	var z := end*DOOR_Z
 	var out := Vector3.RIGHT*side
-	box(GREEN,side*1.514,1.152,z,.082,.296,.887)
 	box(STEEL,side*1.18,1.289,z,.755,.052,.885)
 	box(IRON,side*1.539,1.306,z,.077,.016,.85)
 	box(GREEN,side*1.514,3.453,z,.082,.194,.887)
@@ -146,57 +145,75 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 			rod(IRON,pin-Vector3.UP*.052,pin+Vector3.UP*.052,.014,10)
 			if level==0: box(IRON,side*1.535,y,end*(HINGE_Z+.015),.014,.068,.06)
 
-# B-series steps are open below the side sill. The two folded cheeks flare
-# out towards the lower tread; neither cheek is a solid rectangular apron.
+# The step is let into the body. In transverse section the upper well is
+# vertical under the door, then rolls out to a single low, green landing.
+# Each pair is (distance from centre line, height above rail) in metres.
+const STEP_BACK := 1.113
+const STEP_TOP := 1.268
+const STEP_KNEE := .917
+const STEP_FLOOR := .552
+const STEP_TOE := 1.615
+const STEP_HALF := .421
+const CHEEK := .022
+
 func _step_cheek(side: int, z: float, level: int) -> void:
-	# Keep raw triangles out of the indexed BoxMesh batch.
+	# Closed end plate: the inboard and outboard edges both kick out.
+	# Use its own non-indexed batch, never the BoxMesh index buffer.
 	var st := surface(GREEN,"paint_break")
-	var sections := PackedVector2Array([Vector2(1.252,.997),Vector2(1.456,.997),
-		Vector2(1.456,.833),Vector2(1.638,.526),Vector2(1.638,.48),Vector2(1.318,.48)])
-	var ids := Geometry2D.triangulate_polygon(sections)
-	var depth := .014
+	var profile := PackedVector2Array([
+		Vector2(STEP_BACK,STEP_TOP),Vector2(1.543,STEP_TOP),
+		Vector2(1.543,.985),Vector2(1.468,.966),
+		Vector2(1.461,STEP_KNEE),Vector2(STEP_TOE,STEP_FLOOR),
+		Vector2(STEP_TOE,STEP_FLOOR-.036),Vector2(1.204,STEP_FLOOR-.036),
+		Vector2(STEP_BACK,STEP_KNEE)])
+	var ids := Geometry2D.triangulate_polygon(profile)
+	var dz := CHEEK*.5
 	for face: int in [-1,1]:
 		var normal := Vector3.BACK*face
 		for j in range(0,ids.size(),3):
-			var triangle := PackedVector3Array()
+			var tri := PackedVector3Array()
 			for k in 3:
-				var q := sections[ids[j+k]]
-				triangle.append(Vector3(q.x*side,q.y,z+face*depth))
-			if (triangle[2]-triangle[0]).cross(triangle[1]-triangle[0]).dot(normal)<0:
-				triangle.reverse()
+				var q := profile[ids[j+k]]
+				tri.append(Vector3(side*q.x,q.y,z+face*dz))
+			if (tri[2]-tri[0]).cross(tri[1]-tri[0]).dot(normal)<0: tri.reverse()
 			st.set_normal(normal)
-			for point in triangle: st.add_vertex(point)
-	for i in sections.size():
-		var a := sections[i]
-		var b := sections[(i+1)%sections.size()]
-		var u := Vector3(side*a.x,a.y,z-depth)
-		var v := Vector3(side*b.x,b.y,z-depth)
-		var offset := Vector3.BACK*2.*depth
-		var n := Vector3(side*(a.y-b.y),b.x-a.x,0).normalized()
-		roof_quad(st,u,v,u+offset,v+offset,n)
+			for point in tri: st.add_vertex(point)
+	for i in profile.size():
+		var a := profile[i]
+		var b := profile[(i+1)%profile.size()]
+		var u := Vector3(side*a.x,a.y,z-dz)
+		var v := Vector3(side*b.x,b.y,z-dz)
+		var offset := Vector3.BACK*CHEEK
+		roof_quad(st,u,v,u+offset,v+offset,Vector3(side*(a.y-b.y),b.x-a.x,0).normalized())
 	if level==0:
-		for h in [.932,.862]:
-			var boss := Vector3(side*1.459,h,z)
-			rod(IRON,boss,boss+Vector3.RIGHT*side*.009,.011,8)
+		for y in [1.035,1.195]:
+			var foot := Vector3(side*1.542,y,z)
+			rod("41634b",foot,foot+Vector3.RIGHT*side*.007,.008,8)
 
 func _boarding_steps(side: int, z: float, level: int) -> void:
 	for edge in [-1,1]:
-		_step_cheek(side,z+edge*.437,level)
-	# A green rolled front lip and narrower intermediate footboard. Leave
-	# daylight between the steps and terminate both treads at the cheek faces.
-	for row in [[1.478,.503,.32],[1.338,.755,.241]]:
-		var x: float = row[0]*side
-		var y: float = row[1]
-		var w: float = row[2]
-		box(GREEN,x,y,z,w,.046,.846)
-		if level<2:
-			box("434e45",x,y+.025,z,w-.04,.006,.822)
-			box("416a50",x+side*(w*.5-.009),y+.024,z,.018,.014,.846)
-			if level==0:
-				for j in 4:
-					box("697268",x+side*(j-1.5)*.042,y+.03,z,.009,.004,.812)
-	box(GREEN,side*1.427,.982,z,.256,.045,.906)
-	box("27392f",side*1.237,.854,z,.036,.255,.844)
+		_step_cheek(side,z+edge*(STEP_HALF+CHEEK*.5),level)
+	# The threshold overhangs a shadowed recess instead of a flush lower
+	# door panel. The inner tread is set back, clear of the outer opening.
+	var width := STEP_HALF*2.
+	box(GREEN,side*1.185,1.257,z,.738,.034,.886)
+	box("1e392c",side*(STEP_BACK+.012),(STEP_TOP+STEP_KNEE)*.5,z,
+			.024,STEP_TOP-STEP_KNEE,width)
+	box("234330",side*1.235,STEP_KNEE-.015,z,.244,.03,width)
+	# Sloped rear wall meets the floor; no daylight behind the return.
+	var a := Vector3(side*(STEP_BACK+.015),STEP_KNEE-.022,z)
+	var b := Vector3(side*1.216,STEP_FLOOR-.017,z)
+	var back := BoxMesh.new()
+	back.size = Vector3(.028,a.distance_to(b),width)
+	var slope := Basis(Vector3.BACK,atan2(b.x-a.x,a.y-b.y))
+	surface("1e392c").append_from(back,0,Transform3D(slope,(a+b)*.5))
+	box(GREEN,side*(1.204+STEP_TOE)*.5,STEP_FLOOR-.018,z,STEP_TOE-1.204,.036,width)
+	if level<2:
+		box("386449",side*(STEP_TOE-.008),STEP_FLOOR+.003,z,.016,.012,width)
+		box("315740",side*1.349,STEP_KNEE-.006,z,.016,.012,width)
+		if level==0:
+			for j in 5:
+				box("365942",side*(1.268+.066*j),STEP_FLOOR+.001,z,.009,.002,width-.044)
 
 func end_door(s: int, level: int) -> void:
 	# One clear light across the centreline, without the K-series centre seal.
