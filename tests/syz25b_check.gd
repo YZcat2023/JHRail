@@ -8,7 +8,7 @@ func _initialize() -> void:
 # Sample the final indexed geometry, not the input vertex buffer. A dropped
 # panel used to leave a floating handle and window in an otherwise empty opening.
 func check_end_doors(mesh: Mesh, bj: bool) -> void:
-	var paint := Color("c36b24" if bj else "70847f")
+	var paint := Color("b54926" if bj else "70847f")
 	var probes := [Vector2(.07,1.71),Vector2(-.373,2.54),Vector2(.08,2.61)]
 	var hits := {}
 	for i in mesh.get_surface_count():
@@ -163,11 +163,12 @@ func check() -> void:
 					var c:=v[ids[k+2]]
 					projected+=absf((b-a).cross(c-a).x)*.5
 				var expected: float=2.*(2.*coach.END_Z*3.048-2.*(.889*2.283 if coach==car else 1.23*1.919))
-				var clear:=.611*(19.*1.075+5.*.566) if coach==car else .82*(18.*.78+5.*.94+2.*.57)
+				var clear:=.611*(19.*1.075+5.*.566) if coach==car else (10.*.66+8.*.70)*.78+.82*(5.*.94+2.*.57)
 				var steps: int=[8,4,2][level]
 				var corners:=.074*.074*(4.-2.*steps*sin(PI*.5/steps))
 				expected-=2.*(clear-corners*(24 if coach==car else 25))
 				expected+=2.*(2.*(bj.DOOR-bj.HALF_LEAF)*.761 if coach==bj else (7.184+7.361)*.26+(7.361+7.649)*.425+(7.649+7.881)*.076)
+				if coach==bj: expected+=4.*(.501*(.96+.53)*.5+.26*(2.*bj.HALF_LEAF+.53-.5*.26*.43/.501))
 				expected-=4.*.32*.25 # Four through-cut side vents
 				expected+=4.*coach.CORNER*(coach.SHOULDER-1.011)
 				print(coach.name," LOD",level," projected skin ",projected," expected ",expected)

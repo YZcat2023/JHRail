@@ -31,11 +31,11 @@ func lamp_positions() -> Array:
 func surface(color: String, group := "") -> SurfaceTool:
 	if color in ["244574","2b4b75"]: color=end_paint()
 	if color==BLUE: color=INDIGO
-	if color in [PORCELAIN,INDIGO,SAGE,SCARLET,"c36b24","70847f"] and group=="": group="coach_paint"
+	if color in [PORCELAIN,INDIGO,SAGE,SCARLET,"b54926","70847f"] and group=="": group="coach_paint"
 	return super.surface(color,group)
 
 func end_paint() -> String:
-	return "c36b24" if series==Series.BJ else "70847f"
+	return "b54926" if series==Series.BJ else "70847f"
 
 func roof_centers() -> Array:
 	return [-11.233,11.233]
@@ -136,8 +136,8 @@ func _z(u: float) -> float:
 func paint_skin() -> Texture2D:
 	return Shell.texture(series==Series.BJ)
 
-func _window(wall,level: int,z: float,y: float,width: float,split: bool) -> void:
-	var height := .82 if series==Series.BJ else .611
+func _window(wall,level: int,z: float,y: float,width: float,split: bool,height := -1.) -> void:
+	if height<0.: height = .82 if series==Series.BJ else .611
 	wall.opening(Vector2(z,y),Vector2(width,height),.074,level)
 	if level<2: window_trim(wall.side,z,width+.048,false,level,height+.048,.043,y,.098)
 	if split: box("7c8587",wall.side*1.535,y+.092,z,.035,.031,width-.039)
@@ -264,6 +264,10 @@ func body(level: int) -> void:
 	_well()
 	var line := PackedVector3Array([Vector3(-.47,.938,-12.75),Vector3(-.47,.938,-7.435),
 		Vector3(-.47,.316,-6.91),Vector3(.47,.316,6.91),Vector3(.47,.938,7.435),Vector3(.47,.938,12.75)])
+	if series==Series.BJ:
+		# Keep the train pipe behind the apron and above its outboard cut.
+		for i in [1,2,3,4]:
+			line[i].z = signf(line[i].z)*(_door_center()+(.86 if i in [1,4] else .36))
 	tube(LINK,line,.031)
 	for end: int in [-1,1]:
 		end_details(end,level)

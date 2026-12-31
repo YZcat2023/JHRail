@@ -61,17 +61,49 @@ func _door_center() -> float:
 func build_side(side: int,level: int) -> void:
 	var wall = Shell.new(self,side)
 	for j in 10:
-		_window(wall,level,(j-4.5)*PITCH,3.62,BAY_WIDTH,j in [0,1,8,9])
+		_window(wall,level,(j-4.5)*PITCH,3.62,BAY_WIDTH,j in [0,1,8,9],.66)
 	for j in 8:
-		_window(wall,level,(j-3.5)*PITCH,1.497,BAY_WIDTH,false)
+		_window(wall,level,(j-3.5)*PITCH,1.437,BAY_WIDTH,false,.70)
 	for e in [-1,1]:
 		for j in 4:
 			if e<0 and j==3: continue
 			_window(wall,level,e*(DOOR+1.55+j*1.55 if e<0 or j<2 else DOOR+4.41+(j-2)*.92),2.455,.57 if e>0 and j>=2 else .94,j==1)
 		_side_vent(wall,e,level)
+		_skirt(wall,e)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)
 		box("b2aaa0",side*1.59,2.991,e*DOOR,.078,.034,1.35)
 	wall.build(-END_Z,END_Z,1.011,SHOULDER)
+
+# Fixed apron outside the moving leaf. Keep paint continuous with the flank.
+func _skirt(wall: Shell,e: int) -> void:
+	var z := DOOR+HALF_LEAF
+	var a := Vector2(e*z,1.011)
+	var b := Vector2(e*(z+.96),1.011)
+	var c := Vector2(e*(z+.53),.51)
+	var d := Vector2(e*z,.51)
+	for f in [1,-1]:
+		var x: float = wall.front if f==1 else wall.back
+		var st: SurfaceTool = wall.outer if f==1 else wall.inside
+		var n: Vector3 = Vector3.RIGHT*wall.side*f
+		wall._tri(st,wall._point(a,x),wall._point(b,x),wall._point(c,x),n)
+		wall._tri(st,wall._point(a,x),wall._point(c,x),wall._point(d,x),n)
+	wall._return(b,c,Vector3(0,-.43,.501*e).normalized())
+	# Continue the folded well below the fixed threshold, not on the door.
+	var inner := e*(DOOR-HALF_LEAF)
+	var outer := e*(z+.53)
+	var u := Vector3(wall.side*1.555,.51,inner)
+	var v := Vector3(wall.side*1.555,.51,outer)
+	var w := Vector3(wall.side*1.316,.25,inner)
+	var q := Vector3(wall.side*1.316,.25,outer-e*.26*.43/.501)
+	var n_fold := Vector3(wall.side*.26,-.239,0).normalized()
+	wall._tri(wall.outer,u,v,w,n_fold)
+	wall._tri(wall.outer,w,v,q,n_fold)
+	var inset := Vector3.LEFT*wall.side*.035
+	roof_quad(wall.inside,u+inset,v+inset,w+inset,q+inset,-n_fold)
+	roof_quad(wall.inside,v,q,v+inset,q+inset,Vector3(0,-.43,.501*e).normalized())
+	roof_quad(wall.inside,w,q,w+inset,q+inset,Vector3.DOWN)
+	roof_quad(wall.inside,u,Vector3(u.x,u.y,e*z),u+inset,Vector3(u.x,u.y,e*z)+inset,Vector3.UP)
+	wall._return(d,a,Vector3.FORWARD*e)
 
 func build_leaf(side: int,end: int,level: int) -> void:
 	door_half(side,end,level,false)
