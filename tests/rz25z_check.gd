@@ -4,6 +4,10 @@ func _initialize() -> void:
 
 func _check() -> void:
 	var spec := VehicleRegistry.build("rz25z")
+	var gallery := preload("res://src/ui/vehicle_gallery.gd").new()
+	assert(gallery._kind(spec) == "客车")
+	gallery.free()
+	print("PASS RZ25Z gallery passenger")
 	assert(spec.id=="rz25z" and not spec.used_fallback and spec.variant_of=="yz25b")
 	assert(spec.model_name=="RZ25Z" and spec.display_name.contains("一等座车") and spec.raw.cargo=="一等座车")
 	assert(spec.kind=="trailer" and is_equal_approx(spec.max_speed_kmh(),140.))

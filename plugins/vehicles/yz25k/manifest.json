@@ -5,6 +5,7 @@
     "yz25k": {
       "role": "base",
       "kind": "trailer",
+      "vehicle_class": "passenger",
       "display_name": "25K型硬座客车 YZ25K",
       "model_name": "YZ25K",
       "cargo": "硬座客车",

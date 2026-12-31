@@ -379,6 +379,9 @@ func _title(spec: VehicleSpec) -> String:
 func _kind(spec: VehicleSpec) -> String:
 	if spec is PoweredVehicle:
 		return "机车"
+	match spec.raw.get("vehicle_class", ""):
+		"passenger": return "客车"
+		"freight": return "货车"
 	if spec.manifest_id == "passenger" or "客车" in spec.cargo or "客车" in spec.display_name:
 		return "客车"
 	return "货车"
