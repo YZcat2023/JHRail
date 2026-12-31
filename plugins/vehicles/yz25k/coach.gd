@@ -159,12 +159,12 @@ func surface(color: String, group := "") -> SurfaceTool:
 			noise.seed = 25
 			noise.frequency = .032
 			noise.fractal_octaves = 3
-			var relief := noise.get_image(2048,320,false,false,true)
+			var relief := noise.get_seamless_image(512,512,false,false,.15,true)
 			relief.convert(Image.FORMAT_RGBA8)
 			relief.bump_map_to_normal_map(1.8)
 			relief.generate_mipmaps()
 			mat.normal_enabled = true
-			# Flat UV1 normal: relief comes exclusively from metric UV2.
+			# Flat UV1 normal: relief comes exclusively from local triplanar UV2.
 			var flat := Image.create(2,2,false,Image.FORMAT_RGBA8)
 			flat.fill(Color(.5,.5,1.))
 			mat.normal_texture = ImageTexture.create_from_image(flat)
@@ -172,9 +172,14 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
 			mat.detail_blend_mode = 3
 			mat.detail_normal = ImageTexture.create_from_image(relief)
+			# Local projection follows the coach and moving leaves; 64 texels/m on all axes.
+			mat.uv2_triplanar = true
+			mat.uv2_world_triplanar = false
+			mat.uv2_triplanar_sharpness = 4.
+			mat.uv2_scale = Vector3.ONE / 8.
 			mat.normal_scale = .70
 			mat.albedo_texture = paint_skin()
-			mat.texture_repeat = false
+			mat.texture_repeat = true
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			mat.resource_name = "CoachSkin"
 		st.set_material(mat)

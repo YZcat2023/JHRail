@@ -156,6 +156,19 @@ func check() -> void:
 				assert(mat.albedo_texture!=null and mat.normal_enabled and mat.normal_texture!=null)
 				assert(mat.detail_enabled and mat.detail_normal!=null and mat.detail_uv_layer==BaseMaterial3D.DETAIL_UV_2)
 				assert(is_equal_approx(mat.normal_scale,.70))
+				assert(mat.uv2_triplanar and not mat.uv2_world_triplanar and mat.texture_repeat)
+				assert(mat.uv2_scale.is_equal_approx(Vector3.ONE/8.))
+				var relief: Image = mat.detail_normal.get_image()
+				assert(relief.get_width()==512 and relief.get_height()==512)
+				var dx := 0.
+				var dy := 0.
+				for y in range(0,510,7):
+					for x in range(0,510,7):
+						var n := relief.get_pixel(x,y)
+						dx += absf(n.r-relief.get_pixel(x+1,y).r)
+						dy += absf(n.g-relief.get_pixel(x,y+1).g)
+				print("relief gradients ",dx," / ",dy)
+				assert(dx>0. and dy>dx*.7 and dy<dx*1.3)
 				var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 				assert(uv2.size()==arrays[Mesh.ARRAY_VERTEX].size())
 				var projected := 0.
