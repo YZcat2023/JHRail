@@ -156,6 +156,9 @@ var current_route_id := "jinghu_2000"
 var flora_region := ""
 var scenery_overrides: Dictionary = {}
 var _prefs: Dictionary = {}
+# Android-only boot policy. Never overwrite the user's saved scale or multiplier.
+var _android_scale_guard := 0
+var _android_boot_guard := false
 var _probe_sky: Sky = null
 
 var _sim_accum := 0.0
@@ -192,6 +195,11 @@ const COACH_TAP_INTERVAL_MS := 1000
 func _ready() -> void:
 	_parse_args()
 	if OS.has_feature("android"):
+		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
+			var scale_guard := str(OS.call("jh_zerofg", -11))
+			_android_boot_guard = scale_guard.is_valid_int()
+			if _android_boot_guard:
+				_android_scale_guard = scale_guard.to_int()
 		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	quick_start = not capture_mode and not args.has("full-start")
@@ -228,21 +236,25 @@ func _ready() -> void:
 		set_physics_process(false)
 		get_tree().quit.call_deferred(2)
 		return
+	if _android_boot_guard and render_scale < 1.0 and _android_scale_guard < 2:
+		var enhanced := android_asr or (_android_scale_guard == 0 and bool(_prefs.get("zero_sgsr", true)))
+		OS.call("jh_zerofg", 130 if enhanced else 133)
 	_apply_quality_settings()
-	# Request FG only after the initial render scale and AA are configured.
+	# Give scaling its own startup window before the first FG allocation.
 	if OS.has_feature("android"):
 		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
-			var factor := int(_prefs.get("zero_factor",2))
-			if factor not in [2,3,4]:
-				factor = 2
 			OS.call("jh_zerofg",101 if bool(_prefs.get("zero_sgsr",true)) else 100)
-			OS.call("jh_zerofg",111 if bool(_prefs.get("zero_adaptive",false)) else 110)
-			OS.call("jh_zerofg",factor if bool(_prefs.get("zero_enabled",true)) else 0)
+			if not _android_boot_guard:
+				_start_android_fg(_prefs)
 	_setup_plugins()
 	_build_ui()
 	if _gpu_probe_requested():
+		if _android_boot_guard:
+			OS.call("jh_zerofg", 131)
 		_run_gpu_probe.call_deferred()
 		return
+	if _android_boot_guard:
+		_confirm_android_boot()
 	if args.has("plugin-window"):
 		open_plugin_manager_window()
 	_mouse_screen_pos = get_viewport().get_mouse_position()
@@ -259,6 +271,28 @@ func _ready() -> void:
 		_run_capture.call_deferred()
 	else:
 		print("[JHRail] 就绪。毛玻璃首页已打开；进入驾驶后 F8 返回首页，%s/%s 牵引，%s/%s 制动，%s/%s/%s 换向，%s 紧急制动，%s 喇叭，%s 视角，%s 控制中心，%s 暂停/继续，F12 截图。" % [key_bindings.key_name("throttle_up"), key_bindings.key_name("throttle_down"), key_bindings.key_name("brake_up"), key_bindings.key_name("brake_down"), key_bindings.key_name("direction_forward"), key_bindings.key_name("direction_neutral"), key_bindings.key_name("direction_reverse"), key_bindings.key_name("emergency"), key_bindings.key_name("horn"), key_bindings.key_name("camera_cycle"), key_bindings.key_name("control_center"), key_bindings.key_name("pause")])
+
+func _start_android_fg(prefs: Dictionary) -> void:
+	var factor := int(prefs.get("zero_factor", 2))
+	if factor not in [2, 3, 4]:
+		factor = 2
+	OS.call("jh_zerofg", 111 if bool(prefs.get("zero_adaptive", false)) else 110)
+	OS.call("jh_zerofg", factor if bool(prefs.get("zero_enabled", true)) else 0)
+
+func _confirm_android_boot() -> void:
+	for i in 8:
+		await RenderingServer.frame_post_draw
+	_start_android_fg(JHRailPrefs.load_data())
+	var start := Time.get_ticks_msec()
+	var frames := 0
+	while frames < 60 or Time.get_ticks_msec() - start < 3000:
+		await RenderingServer.frame_post_draw
+		if _zero_background:
+			frames = 0
+			start = Time.get_ticks_msec()
+		else:
+			frames += 1
+	OS.call("jh_zerofg", 131)
 
 func _parse_args() -> void:
 	var all: Array = []
@@ -1384,7 +1418,7 @@ func _sample_frame(now_us: int) -> void:
 	_stats_times.clear()
 
 func _asr_build() -> bool:
-	if not OS.has_feature("android") or not OS.has_feature("jh_arm_asr"):
+	if not OS.has_feature("android") or _android_scale_guard != 0 or not OS.has_feature("jh_arm_asr"):
 		return false
 	if RenderingServer.get_current_rendering_method() != "mobile" or RenderingServer.get_current_rendering_driver_name() != "vulkan":
 		return false
@@ -1414,7 +1448,7 @@ func _apply_upscaling() -> void:
 			vp.scaling_3d_scale = render_scale
 			return
 	_apply_aa_mode(aa_mode)
-	vp.scaling_3d_scale = clampf(render_scale, _min_render_scale(), 1.0)
+	vp.scaling_3d_scale = 1.0 if _android_scale_guard == 2 else clampf(render_scale, _min_render_scale(), 1.0)
 
 func _apply_quality_settings() -> void:
 	_apply_upscaling()
@@ -1469,7 +1503,7 @@ func _min_render_scale() -> float:
 	return 0.35 if OS.has_feature("android") else 0.5
 
 func set_render_scale(v: float) -> void:
-	if dlss_active or fsr_active:
+	if dlss_active or fsr_active or _android_scale_guard == 2:
 		return
 	render_scale = clampf(v, _min_render_scale(), 1.0)
 	quality_preset = "custom"

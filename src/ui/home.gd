@@ -1633,6 +1633,8 @@ func _quality_summary() -> String:
 	var preset_names := {"low": "低", "medium": "中", "high": "高", "ultra": "极致"}
 	var aa_m := String(_quality_main_val("aa_mode", "msaa4"))
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	if OS.has_feature("android") and int(_quality_main_val("_android_scale_guard", 0)) == 2:
+		sc_v = 1.0
 	if bool(_quality_main_val("android_asr", false)) and sc_v < 1.0:
 		aa_m = "Arm ASR"
 	elif bool(_quality_main_val("fsr_active", false)):
@@ -1795,6 +1797,9 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		faa.add_child(b)
 	# 渲染缩放
 	var sc_v := float(_quality_main_val("render_scale", 1.0))
+	var native_only := OS.has_feature("android") and int(_quality_main_val("_android_scale_guard", 0)) == 2
+	if native_only:
+		sc_v = 1.0
 	if active:
 		sc_v = 0.67 if fsr_on else 0.66
 	var fsc := _quality_section(v, "渲染缩放", "降低 3D 内部渲染分辨率，再缩放回窗口")
@@ -1807,7 +1812,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		var vv := float(sv[0])
 		var b := _quality_btn(String(sv[1]), absf(sc_v - vv) < 0.02, 92.0, _on_quality_scale.bind(vv))
 		b.name = "QualityScale_%d" % int(round(vv * 100.0))
-		b.disabled = active
+		b.disabled = active or native_only
 		fsc.add_child(b)
 	# 阴影质量
 	var sh_m := String(_quality_main_val("shadow_quality", "medium"))
@@ -2076,10 +2081,28 @@ func _zero_panel(v: VBoxContainer) -> void:
 		row.add_child(_make_label("未加载插帧接口",14,COL_TEXT))
 		return
 	var state := str(OS.call("jh_zerofg",-1))
+	var max_factor := 4
+	var scale_guard := 0
+	var profile := str(OS.call("jh_zerofg", -10))
+	if profile.is_valid_int():
+		max_factor = int(OS.call("jh_zerofg", -12))
+		scale_guard = int(OS.call("jh_zerofg", -11))
+		var paths := ["Vulkan 增强", "Vulkan 标准交换链", "Vulkan 基础", "OpenGL ES"]
+		var scales := ["可用超分", "双线性", "原生分辨率"]
+		var details := "%s · %s · %s" % [paths[profile.to_int()], scales[scale_guard], "插帧上限 ×%d" % max_factor if max_factor else "插帧不可用"]
+		var recovery := _quality_section(v, "启动兼容性", details)
+		var retry := _quality_btn("下次启动重新检测", false, 202, func():
+			var scheduled := str(OS.call("jh_zerofg", 132)) == "1"
+			_quality_after_change("下次冷启动将重新检测图形功能" if scheduled else "无法重置启动记录")
+		)
+		retry.name = "AndroidGraphicsRecheck"
+		recovery.add_child(retry)
 	var current := state.get_slice("|",0).to_int()
 	var selected := int(JHRailPrefs.load_data().get("zero_factor",2))
 	if selected not in [2,3,4]:
 		selected = 2
+	if max_factor > 0:
+		selected = mini(selected, max_factor)
 	var enabled := current > 0
 	var toggle := _quality_btn("已开启" if enabled else "已关闭",enabled,122,func():
 		OS.call("jh_zerofg",0 if enabled else selected)
@@ -2087,6 +2110,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 		_quality_after_change("AI 插帧已关闭" if enabled else "AI 插帧 ×%d" % selected)
 	)
 	toggle.name = "ZeroFGEnable"
+	toggle.disabled = max_factor == 0
 	row.add_child(toggle)
 	for factor: int in [2,3,4]:
 		var caption := "×%d" % factor
@@ -2098,6 +2122,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 			_quality_after_change("AI 插帧 " + caption)
 		)
 		button.name = "ZeroFG%dx" % factor
+		button.disabled = factor > max_factor
 		row.add_child(button)
 	var adaptive := str(OS.call("jh_zerofg",-3)) == "1"
 	var adapt := _quality_btn("刷新率自适应 · 开" if adaptive else "刷新率自适应 · 关",adaptive,194,func():
@@ -2106,6 +2131,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 		_quality_after_change("按倍率申请插帧" if adaptive else "按刷新率分配插帧")
 	)
 	adapt.name = "ZeroFGAdaptive"
+	adapt.disabled = max_factor == 0
 	row.add_child(adapt)
 	var sr := _quality_section(v,"SGSR 空间超分","在界面合成前放大 3D 画面。请关闭 ASR 并选低于 100% 的渲染比例。可单独使用。")
 	var sr_on := str(OS.call("jh_zerofg",-2)) == "1"
@@ -2115,6 +2141,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 		_quality_after_change("SGSR 已关闭" if sr_on else "SGSR 已开启")
 	)
 	sr_button.name = "ZeroSGSR"
+	sr_button.disabled = scale_guard > 0
 	sr.add_child(sr_button)
 	var describe := func(value: String) -> String:
 		var status := value.get_slice("|",1) if "|" in value else value
@@ -2130,7 +2157,7 @@ func _zero_panel(v: VBoxContainer) -> void:
 	poll.timeout.connect(func():
 		var live := str(OS.call("jh_zerofg",-1))
 		result.text = describe.call(live)
-		if (live.begins_with("0|") and current != 0) or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
+		if live.get_slice("|", 0).to_int() != current or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
 			poll.stop()
 			_quality_after_change(result.text)
 	)

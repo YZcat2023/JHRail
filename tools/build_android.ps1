@@ -100,11 +100,23 @@ if ($features -match 'jh_zero_test') {
   if (-not $tplRel) { throw "预设 $Preset 已声明 jh_zero_test，但没有 custom_template/release" }
   $tplPath = if ($tplRel.StartsWith('res://')) { Join-Path $root ($tplRel.Substring(6) -replace '/', '\') } else { $tplRel }
   if (-not (Test-Path -LiteralPath $tplPath)) { throw "找不到 Android 导出模板：$tplPath" }
-  $tplBytes = [System.IO.File]::ReadAllBytes($tplPath)
-  $tplAscii = [System.Text.Encoding]::GetEncoding(28591).GetString($tplBytes)
-  if (-not $tplAscii.Contains('libjh_zerofg.so')) {
-    throw "模板 $tplPath 里没有 libjh_zerofg.so，这个包将缺少 SGSR/ZeroFG；请先用 tools/asr/template.py --zero-test 生成 android_zero_test.apk"
-  }
+  # The engine is compressed in the template. Check the actual ABI on both sides,
+  # not just the presence of a .so filename in the ZIP directory.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $tplZip = [IO.Compression.ZipFile]::OpenRead($tplPath)
+  try {
+    foreach ($lib in 'libgodot_android.so','libjh_zerofg.so') {
+      $entry = $tplZip.GetEntry("lib/arm64-v8a/$lib")
+      if (!$entry) { throw "Android 模板缺少 $lib" }
+      $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::ASCII, $false)
+      try { $blob = $reader.ReadToEnd() } finally { $reader.Dispose() }
+      if (!$blob.Contains('jh_zero_present_v7') -or !$blob.Contains('jh_zero_control') -or
+          ($lib -eq 'libgodot_android.so' -and !$blob.Contains('jh_graphics_boot_v1'))) {
+        throw "Android 模板 $lib 缺少启动恢复或插帧接口不匹配。请用 tools/asr/build.ps1 -BuildEngine -Control -ZeroTest 重建。"
+      }
+      $blob = $null
+    }
+  } finally { $tplZip.Dispose() }
   Write-Host "      SGSR/ZeroFG 引擎模板：$tplRel"
 } else {
   Write-Warning "预设 $Preset 未启用 jh_zero_test：这个包不会有 SGSR/ZeroFG"

@@ -224,7 +224,10 @@ if "--control" in sys.argv:
 if not lab:
     driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
     anchor = "VkResult err = vkCreateDevice(physical_device, &create_info,"
-    edit(driver, anchor, Path(__file__).with_name("neural_probe.inc").read_text(encoding="utf8") + "\n        " + anchor)
+    probe = Path(__file__).with_name("neural_probe.inc").read_text(encoding="utf8")
+    if "--zero-test" in sys.argv:
+        probe = "if (jh_graphics_boot(0, 0) == 0) " + probe
+    edit(driver, anchor, probe + "\n        " + anchor)
 ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
 if not lab and "--ml-test" not in sys.argv and "--zero-test" not in sys.argv:
     if any(s in (root/ctx).read_text(encoding="utf8") for s in ("JH_ZERO_API", "JH_ML_LAYERS")):
@@ -254,6 +257,9 @@ elif "--zero-test" in sys.argv:
 elif not lab and any(s in (root/bind).read_text(encoding="utf8") for s in ("jh_ml_test", "jh_zerofg")):
     changes[bind] = subprocess.check_output(["git", "show", "HEAD:"+bind], cwd=root).decode()
 if "--zero-test" not in sys.argv and not lab:
+    jni = "platform/android/java_godot_lib_jni.cpp"
+    if "jh_graphics_boot" in (root/jni).read_text(encoding="utf8"):
+        changes[jni] = subprocess.check_output(["git", "show", "HEAD:"+jni], cwd=root).decode()
     for relative in ("effects/copy_effects.cpp", "shaders/effects/copy_to_fb.glsl"):
         name = rd + relative
         if "jh_sgsr_copy" in (root/name).read_text(encoding="utf8") or "sgsr1(" in (root/name).read_text(encoding="utf8"):

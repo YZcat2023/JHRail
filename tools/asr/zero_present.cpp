@@ -1,6 +1,7 @@
 // Android test presenter. Only Vulkan queue operations take Godot’s submit mutex.
 // Always present the original unscaled real frame after its synthetic phases.
 #include "zero_api.h"
+#include "boot_policy.h"
 #include "zero_worker.h"
 #include <pthread.h>
 #include <zerofg/zerofg.h>
@@ -53,8 +54,18 @@ void report(string s) {
     std::lock_guard guard(status_lock);
     status = std::move(s);
 }
+struct ResourceLimit : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 void check(int code, const char *where) {
+    if (code == VK_ERROR_OUT_OF_HOST_MEMORY || code == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+            code == VK_ERROR_TOO_MANY_OBJECTS || code == VK_ERROR_OUT_OF_POOL_MEMORY)
+        throw ResourceLimit(string(where) + "=" + to_string(code));
     if (code) throw std::runtime_error(string(where) + "=" + to_string(code));
+}
+void check_engine(zerofg::Status code, const char *where) {
+    if (code == zerofg::Status::kOutOfMemory) throw ResourceLimit(where);
+    check(int(code), where);
 }
 #define CHECK(x) check(int(x), #x)
 bool success(VkResult r) { return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR; }
@@ -382,6 +393,12 @@ struct Presenter {
         display = s.extent; internal = p.internal;
         size = work_size(internal,display);
         if (std::min(size.width,size.height) < 64) throw std::runtime_error("extent");
+        uint32_t n = 0;
+        CHECK(vkGetSwapchainImagesKHR(dev,s.chain,&n,nullptr));
+        acquisition_limit = jh_boot::available_slots(n, s.minimum_images);
+        if (acquisition_limit < 2) throw std::runtime_error("无额外交换图像");
+        if (acquisition_limit < multiplier) throw ResourceLimit("交换图像不足");
+        capacity = multiplier;
         auto require = [&](VkFormat format, VkFormatFeatureFlags bits) {
             VkFormatProperties props{};
             vkGetPhysicalDeviceFormatProperties(s.gpu,format,&props);
@@ -401,9 +418,9 @@ struct Presenter {
         zerofg::Status code{};
         if (multiplier > 1) {
             fg = zerofg::Interpolator::Create(info,&code);
-            check(int(code),"Create");
+            check_engine(code,"Create");
             if (!fg) throw std::runtime_error("null engine");
-            check(int(fg->Resize(size.width,size.height,s.format,rgba)),"Resize");
+            check_engine(fg->Resize(size.width,size.height,s.format,rgba),"Resize");
         }
         VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pool_info.queueFamilyIndex = p.family;
@@ -414,8 +431,6 @@ struct Presenter {
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         CHECK(vkCreateFence(dev,&fc,nullptr,&finished));
-        uint32_t n = 0;
-        CHECK(vkGetSwapchainImagesKHR(dev,s.chain,&n,nullptr));
         images.resize(n); ready.resize(n);
         CHECK(vkGetSwapchainImagesKHR(dev,s.chain,&n,images.data()));
         VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -430,9 +445,6 @@ struct Presenter {
             synthetic[i].create(s,size,rgba,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
             synthetic[i].im.layout = general;
         }
-        acquisition_limit = n > s.minimum_images ? n - s.minimum_images + 1 : 1;
-        capacity = std::min(acquisition_limit,multiplier);
-        if (capacity < 2 && multiplier > 1) throw std::runtime_error("无额外交换图像");
         if (s.display_timing) {
             history = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
                 vkGetDeviceProcAddr(dev,"vkGetPastPresentationTimingGOOGLE"));
@@ -698,7 +710,7 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v7(JhZeroCall *p) {
     if (p->before_acquire) {
         if (!active || p->chain != surface.chain) return false;
         p->result = static_cast<VkResult>(active->before_acquire());
@@ -771,8 +783,27 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
             }
             startup = {};
             report("初始化中");
-            active = std::make_unique<Presenter>(target);
-            active->init(surface,*p);
+            if (surface.boot) surface.boot(4, target);
+            // Retry only before enqueue: after a submit the real frame and
+            // semaphores belong to the workers and must not be replayed.
+            auto reduce = [&](const char *reason) {
+                stop(*p);
+                const int next = jh_boot::lower(target);
+                if (surface.boot) surface.boot(8, next);
+                resume_factor.store(next);
+                wanted.store(next);
+                report(next ? "资源不足 · 降至 ×" + to_string(next) : "资源不足 · 插帧已关闭");
+                __android_log_print(ANDROID_LOG_WARN,"JHRailZeroFG","%s: %u -> %d",reason,target,next);
+                return false;
+            };
+            try {
+                active = std::make_unique<Presenter>(target);
+                active->init(surface,*p);
+            } catch (const ResourceLimit &e) {
+                return reduce(e.what());
+            } catch (const std::bad_alloc &e) {
+                return reduce(e.what());
+            }
             if (!active->history && p->pace) {
                 p->pace(surface.device,p->chain,p->refresh,active->multiplier);
                 paced = true;
@@ -784,7 +815,9 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v6(JhZero
         return true;
     } catch (const std::exception &e) {
         wanted.store(0);
+        resume_factor.store(0);
         stop(*p);
+        if (surface.boot) surface.boot(8, 0);
         report(string("已停 · ") + e.what());
         __android_log_print(ANDROID_LOG_ERROR,"JHRailZeroFG","%s",e.what());
         return false;

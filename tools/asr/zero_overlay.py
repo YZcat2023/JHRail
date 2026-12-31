@@ -4,6 +4,23 @@ from pathlib import Path
 
 def apply(edit, root):
     driver = "drivers/vulkan/rendering_device_driver_vulkan.cpp"
+    jni = "platform/android/java_godot_lib_jni.cpp"
+    here = Path(__file__).parent
+    boot = (here / "android_boot.inc").read_text(encoding="utf8").replace(
+        '#include "boot_policy.h"', (here / "boot_policy.h").read_text(encoding="utf8").replace("#pragma once", ""))
+    anchor = "static GodotIOJavaWrapper *godot_io_java = nullptr;"
+    edit(jni, anchor, anchor + "\n" + boot)
+    anchor = "Thread::release_main_thread(); // setup2 will be called from another thread."
+    edit(jni, anchor, "jh_boot::begin(env);\n\t" + anchor)
+    anchor = "if (Main::setup2(false) != OK) {"
+    edit(jni, anchor, anchor + "\n\t\t\tjh_graphics_boot(7, 0);")
+    edit(jni, "static void _terminate(JNIEnv *env, bool p_restart = false) {",
+         "static void _terminate(JNIEnv *env, bool p_restart = false) {\n\tjh_graphics_boot(5, 0);")
+    for event, paused in (("Paused", "true"), ("Resumed", "false")):
+        anchor = f"Java_org_godotengine_godot_GodotLib_onRenderer{event}(JNIEnv *env, jclass clazz) {{"
+        edit(jni, anchor, anchor + "\n\tjh_boot::pause(" + paused + ");")
+    anchor = "rendering_driver_chosen = RenderingServer::get_singleton()->get_current_rendering_driver_name();"
+    edit(jni, anchor, anchor + '\n\t\tif (rendering_driver_chosen == "opengl3") jh_graphics_boot(10, 0);')
     # Use the final internal_size chosen by RendererViewport, not an estimate
     # from the screen size. Offscreen subviewports must never override it.
     viewport = "servers/rendering/renderer_viewport.cpp"
@@ -72,18 +89,29 @@ extern thread_local uint64_t jh_sgsr_draw;""")
     ctx = "drivers/vulkan/rendering_context_driver_vulkan.cpp"
     bind = "core/core_bind.cpp"
     (root / "drivers/vulkan/zero_api.h").write_bytes(Path(__file__).with_name("zero_api.h").read_bytes())
-    edit(ctx, "app_info.apiVersion = application_api_version;", """app_info.apiVersion = instance_api_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : application_api_version;
+    edit(ctx, "app_info.apiVersion = application_api_version;", """extern int jh_graphics_boot(int, int);
+    unsetenv("JH_ZERO_API");
+    app_info.apiVersion = jh_graphics_boot(2, 4) && instance_api_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : application_api_version;
     if (app_info.apiVersion >= VK_API_VERSION_1_3) setenv("JH_ZERO_API", "13", 1);""")
     edit(bind, "namespace CoreBind {", """#include <dlfcn.h>
 #include <atomic>
 extern std::atomic<bool> jh_sgsr_enabled;
 extern std::atomic<uint64_t> jh_sgsr_extent;
+extern std::atomic<bool> jh_fg_ready;
+extern int jh_graphics_boot(int, int);
 namespace CoreBind {""")
     anchor = "void OS::_bind_methods() {"
     edit(bind, anchor, r"""
 static String jh_zerofg(int mode) {
+    if (mode == -10) return itos(jh_graphics_boot(0, 0));
+    if (mode == -11) return itos(jh_graphics_boot(1, 0));
+    if (mode == -12) return itos(jh_fg_ready.load() ? jh_graphics_boot(2, 4) : 0);
+    if (mode == 130) return itos(jh_graphics_boot(3, 0));
+    if (mode == 133) return itos(jh_graphics_boot(3, 2));
+    if (mode == 131) return itos(jh_graphics_boot(5, 0));
+    if (mode == 132) return itos(jh_graphics_boot(6, 0));
     if (mode == 100 || mode == 101) {
-        jh_sgsr_enabled.store(mode == 101);
+        jh_sgsr_enabled.store(mode == 101 && !jh_graphics_boot(1, 0));
         return String();
     }
     if (mode == -2) return jh_sgsr_enabled.load() ? "1" : "0";
@@ -94,10 +122,16 @@ static String jh_zerofg(int mode) {
         return vformat("SGSR 3D %d×%d → %d×%d", int(size >> 48), int((size >> 32) & 65535),
                 int((size >> 16) & 65535), int(size & 65535));
     }
+    if (!jh_fg_ready.load() || !jh_graphics_boot(2, 4)) {
+        if (mode == -3) return "0";
+        return "0|当前图形路径未启用插帧";
+    }
+    if (mode >= 2 && mode <= 4) mode = jh_graphics_boot(2, mode);
+    if (mode >= 122 && mode <= 124) mode = 120 + jh_graphics_boot(2, mode - 120);
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
     using Fn = void (*)(int, char *, size_t);
     static auto control = lib ? reinterpret_cast<Fn>(dlsym(lib, "jh_zero_control")) : nullptr;
-    if (!control) return "ZeroFG: load error";
+    if (!control) return "0|ZeroFG: load error";
     char buffer[384] = {};
     control(mode, buffer, sizeof(buffer));
     return String::utf8(buffer);
@@ -109,6 +143,8 @@ void OS::_bind_methods() {
 #include "zero_api.h"
 #include <atomic>
 extern std::atomic<uint64_t> jh_sgsr_extent;
+extern int jh_graphics_boot(int, int);
+std::atomic<bool> jh_fg_ready{false};
 static std::atomic<uint64_t> jh_size{0};
 static std::atomic<uint32_t> jh_priority_family{UINT32_MAX};
 void jh_zero_main_extent(int w, int h) {
@@ -118,8 +154,17 @@ void jh_zero_main_extent(int w, int h) {
 }
 #include <dlfcn.h>
 static bool jh_zero(JhZeroCall &call) {
+    // Do not dlopen on acquire/present if no eligible surface was ever
+    // registered. A replacement surface may precede release of its predecessor.
+    static std::atomic<bool> registered{false};
+    if (call.device) {
+        if (!call.supported) return false;
+        registered.store(true);
+    } else if (!registered.load()) {
+        return false;
+    }
     static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v6")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v7")) : nullptr;
     return fn && fn(&call);
 }
 static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
@@ -129,7 +174,8 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
 }
 """ + anchor)
     anchor = "VkDeviceCreateInfo create_info = {};"
-    edit(driver, anchor, """VkPhysicalDeviceSynchronization2Features jh_sync{};
+    edit(driver, anchor, """unsetenv("JH_ZERO_DEVICE");
+    VkPhysicalDeviceSynchronization2Features jh_sync{};
     if (getenv("JH_ZERO_API") && physical_device_properties.apiVersion >= VK_API_VERSION_1_3 &&
             context_driver->functions_get().GetPhysicalDeviceFeatures2) {
         VkPhysicalDeviceFeatures2 query{};
@@ -146,8 +192,8 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     """ + anchor)
     anchor = "_register_requested_device_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true);"
     edit(driver, anchor, anchor + """
-    _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);
     if (getenv("JH_ZERO_API")) {
+        _register_requested_device_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, false);
         VkPhysicalDeviceProperties jh_props{};
         vkGetPhysicalDeviceProperties(physical_device, &jh_props);
         if (jh_props.apiVersion >= VK_API_VERSION_1_3) {
@@ -156,18 +202,37 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     }""")
     anchor = "VkResult err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);"
     edit(driver, anchor, Path(__file__).with_name("zero_priority.inc").read_text(encoding="utf8"))
+    anchor = 'swappy_frame_pacer_enable = GLOBAL_GET("display/window/frame_pacing/android/enable_frame_pacing");'
+    edit(driver, anchor, anchor + "\n    if (jh_graphics_boot(0, 0) >= 2) swappy_frame_pacer_enable = false;")
     anchor = "uint32_t desired_swapchain_images = MAX(p_desired_framebuffer_count, surface_capabilities.minImageCount);"
     edit(driver, anchor, anchor + """
-    // Three generated frames and one following real can overlap. Godot clamps this to maxImageCount.
-    if (getenv("JH_ZERO_DEVICE")) {
-        desired_swapchain_images = MAX(desired_swapchain_images, surface_capabilities.minImageCount + 4u);
+    const auto jh_original_mode = present_mode;
+    const auto jh_original_count = surface_capabilities.maxImageCount ?
+            MIN(desired_swapchain_images, surface_capabilities.maxImageCount) : desired_swapchain_images;
+    const VkImageUsageFlags jh_transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const int jh_limit = jh_graphics_boot(2, 4);
+    bool jh_capable = jh_limit && getenv("JH_ZERO_DEVICE") &&
+            (surface_capabilities.supportedUsageFlags & jh_transfer) == jh_transfer &&
+            (!surface_capabilities.maxImageCount || surface_capabilities.maxImageCount > surface_capabilities.minImageCount);
+    if (jh_capable) {
+        desired_swapchain_images = MAX(desired_swapchain_images, surface_capabilities.minImageCount + uint32_t(jh_limit));
         present_mode = VK_PRESENT_MODE_FIFO_KHR;
     }""")
     anchor = "swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;"
     edit(driver, anchor, anchor + """
-    const VkImageUsageFlags jh_transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    const bool jh_capable = getenv("JH_ZERO_DEVICE") && (surface_capabilities.supportedUsageFlags & jh_transfer) == jh_transfer;
     if (jh_capable) swap_create_info.imageUsage |= jh_transfer;""")
+    anchor = "err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);"
+    edit(driver, anchor, anchor + """
+    if (jh_capable && err != VK_SUCCESS && err != VK_ERROR_DEVICE_LOST &&
+            err != VK_ERROR_SURFACE_LOST_KHR && err != VK_ERROR_OUT_OF_DATE_KHR) {
+        jh_capable = false;
+        swap_create_info.minImageCount = jh_original_count;
+        swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        swap_create_info.presentMode = jh_original_mode;
+        """ + anchor + """
+        if (err == VK_SUCCESS) jh_graphics_boot(9, 0);
+    }
+    jh_fg_ready.store(jh_capable && err == VK_SUCCESS);""")
     anchor = "err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);"
     edit(driver, anchor, """JhZeroCall jh{};
     jh.chain = swap_chain->vk_swapchain;
@@ -180,6 +245,7 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
     jh.direct = device_functions.QueuePresentKHR;
     jh.format = swap_chain->format;
     jh.supported = jh_capable;
+    jh.boot = jh_graphics_boot;
     jh.fp16 = shader_capabilities.shader_float16_is_supported;
     jh_zero(jh);
     """ + anchor)

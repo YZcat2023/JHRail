@@ -41,10 +41,16 @@ if (getenv("JH_ZERO_DEVICE") && enabled_device_extension_names.has(VK_KHR_GLOBAL
     if (jh_high_family != UINT32_MAX) create_info.pQueueCreateInfos = jh_queues.ptr();
 }
 VkResult err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
-if (jh_high_family != UINT32_MAX && (err == VK_ERROR_NOT_PERMITTED_KHR || err == VK_ERROR_INITIALIZATION_FAILED)) {
+if (jh_high_family != UINT32_MAX && err != VK_SUCCESS && err != VK_ERROR_DEVICE_LOST) {
     jh_high_family = UINT32_MAX;
     create_info.pQueueCreateInfos = p_queue_create_info.ptr();
     err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
     print_line("JHRail: HIGH queue unavailable, retried at normal priority");
+}
+if (err != VK_SUCCESS && err != VK_ERROR_DEVICE_LOST && create_info.pNext == &jh_sync) {
+    create_info.pNext = jh_sync.pNext;
+    unsetenv("JH_ZERO_DEVICE");
+    err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
+    if (err == VK_SUCCESS) jh_graphics_boot(9, 0);
 }
 if (err == VK_SUCCESS) jh_priority_family.store(jh_high_family);

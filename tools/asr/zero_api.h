@@ -27,4 +27,5 @@ struct JhZeroCall {
     bool before_acquire;
     bool high_priority;
     bool sgsr;
+    int (*boot)(int, int);
 };
