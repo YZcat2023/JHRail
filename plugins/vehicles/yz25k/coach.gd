@@ -6,6 +6,8 @@ const BLUE := "07558e"
 const WHITE := "e9e7ed"
 const STEEL := "343942"
 const GLASS := "294c60ac"
+const RIM := "bec6cd"
+const PROFILE := preload("res://plugins/vehicles/yz25k/window_normal.tres")
 const LAMP := "fff2cf"
 static var cache := {}
 var batches := {}
@@ -25,6 +27,13 @@ func surface(color: String) -> SurfaceTool:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(color)
 		mat.roughness = .38
+		if color == RIM:
+			mat.normal_enabled = true
+			mat.normal_texture = PROFILE
+			mat.texture_repeat = false
+			mat.vertex_color_use_as_albedo = true
+			mat.metallic = .32
+			mat.roughness = .31
 		if color == GLASS:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.roughness = .12
@@ -39,6 +48,53 @@ func box(c: String,x: float,y: float,z: float,w: float,h: float,l: float) -> voi
 	var m := BoxMesh.new()
 	m.size = Vector3(w,h,l)
 	surface(c).append_from(m,0,Transform3D(Basis.IDENTITY,Vector3(x,y,z)))
+
+# U crosses the frame from exterior lip to glazing gasket. V follows the rim.
+# The same tangent-space profile works on both sides and on the divider.
+func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
+		inner: Vector2, next_inner: Vector2, u0: float, u1: float) -> void:
+	var n := Vector3(side,0,0)
+	var points := [outer,next,inner,next_inner]
+	var colors := [Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE]
+	if u0 > .5:
+		colors.fill(Color("343b43"))
+	var order := [0,1,2,2,1,3] if side > 0 else [0,2,1,2,3,1]
+	for i in order:
+		var q: Vector2 = points[i]
+		var dir: Vector2 = (points[2+i%2]-points[i%2]).normalized()
+		st.set_normal(n)
+		st.set_tangent(Plane(Vector3(0,dir.y,dir.x),1.0))
+		st.set_uv(Vector2(u0 if i<2 else u1,0.0 if i%2==0 else 1.0))
+		st.set_color(colors[i])
+		st.add_vertex(Vector3(side*1.558,q.y,q.x))
+
+func window_trim(side: int, z: float, width: float, split: bool, lod: int) -> void:
+	var st := surface(RIM)
+	var depth := minf(.068,width*.14)
+	var radius := depth*1.47
+	var center := Vector2(z,2.635)
+	var half := Vector2(width,.99)*.5
+	var arc_steps := 4 if lod==0 else 1
+	var outer := PackedVector2Array()
+	var inside := PackedVector2Array()
+	for corner in 4:
+		var sign_xy := Vector2(1 if corner in [0,3] else -1,1 if corner<2 else -1)
+		var origin := center + sign_xy*(half-Vector2.ONE*radius)
+		for j in arc_steps+1:
+			var axis := Vector2.from_angle((corner+float(j)/arc_steps)*PI*.5)
+			outer.append(origin+axis*radius)
+			inside.append(origin+axis*(radius-depth))
+	for i in outer.size():
+		var j := (i+1)%outer.size()
+		var a := outer[i].lerp(inside[i],.72)
+		var b := outer[j].lerp(inside[j],.72)
+		rim_quad(st,side,outer[i],outer[j],a,b,0,.72)
+		rim_quad(st,side,a,b,inside[i],inside[j],.72,1)
+	if split:
+		var left := z-width*.5+depth
+		var right := z+width*.5-depth
+		rim_quad(st,side,Vector2(left,2.631),Vector2(right,2.631),
+				Vector2(left,2.669),Vector2(right,2.669),0,1)
 
 func body(level: int) -> void:
 	box(STEEL,0,1.18,0,3.03,.21,25.5)
@@ -55,16 +111,15 @@ func body(level: int) -> void:
 			var a: float = (win[0]-256)*25.5/512
 			var b: float = (win[1]-256)*25.5/512
 			var z := (a+b)/2
-			box(BLUE,x,2.635,(last+a)/2,.09,.99,a-last)
-			last = b
-			box(GLASS if level<2 else "233a49",x,2.635,z,.016,.99,b-a)
+			var inset := minf(.068,(b-a)*.14)*.80
+			box(BLUE,x,2.635,(last+a+inset)/2,.09,.99,a+inset-last)
+			last = b-inset
+			var clear_width := b-a-2*inset
+			for y in [2.14+inset*.5,3.13-inset*.5]:
+				box(BLUE,x,y,z,.09,inset,clear_width)
+			box(GLASS if level<2 else "233a49",x,2.635,z,.016,.99-2*inset,clear_width)
 			if level<2:
-				for edge in [a,b]:
-					box("babec3",x,2.635,edge,.106,1.05,.045)
-				for y in [2.14,3.13]:
-					box("babec3",x,y,z,.106,.045,b-a)
-				if win[0] in [29,53,79,240,438,469]:
-					box("c2c5cb",x,2.65,z,.07,.035,b-a)
+				window_trim(s,z,b-a,win[0] in [29,53,79,240,438,469],level)
 		box(BLUE,x,2.635,(last+12.75)/2,.09,.99,12.75-last)
 		for e in [-1,1]:
 			box(BLUE,s*1.561,1.58,e*12.15,.02,1.1,.94)
