@@ -16,8 +16,6 @@ func check() -> void:
 				if not paint or not paint.resource_name.begins_with("Window aluminium"): continue
 				assert(paint.cull_mode==BaseMaterial3D.CULL_BACK)
 				silver=true
-			if not silver:
-				for j in shell.mesh.get_surface_count(): print("SURF ", shell.mesh.surface_get_material(j).resource_name)
 			assert(silver,"Reimport the six 22-series GLBs before running the window test")
 		var previous: Texture2D
 		for number in ["337945","303138","426080"]:

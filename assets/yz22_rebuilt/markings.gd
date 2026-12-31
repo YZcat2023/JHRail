@@ -61,7 +61,7 @@ static func _number(number: String, ink: String) -> String:
 		if Art.has(key):
 			paths+=_shape(key,i*72.,0.,66.,100.)
 		else:
-			paths+=lettering(number[i],i*72.-3.,-6.,72.,121.)
+			paths+=lettering(number[i],i*72.-3.,-5.,72.,116.)
 	return _svg(72*number.length(),100,ink,paths)
 
 static func _sheet(svg: String, width: float) -> QuadMesh:
@@ -117,8 +117,9 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
 	var number := str(body.number)
 	var order := str(body.order)
 	var dark := int(body.paint)==2
-	var ink := "#78241e" if dark else "#f7da85"
+	var ink := "#fff0cb" if dark and body.ac else "#78241e" if dark else "#f7da85"
 	var cream := "#78241e" if dark else "#f3edd6"
+	var speed_ink := "#fff0cb" if dark and body.ac else cream
 	var model := "model" if body.ac else "base_model"
 	var bureau := _svg(420,108,cream,lettering(str(shared.bureau),0,0,420,108))
 	var serial := _number(number,ink)
@@ -131,7 +132,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
 			_side(root,"Model",_stamp(model,ink),.428 if body.ac else .351,side,z+side*.345,1.604)
 			_side(root,"CarNumber",serial,.665,side,z-side*.231,1.604)
 			_side(root,"Class",_stamp("class",ink),.535,side,end*10.132,1.61)
-			_side(root,"Speed",_stamp("speed",cream),.325,side,z-side*.231,1.283)
+			_side(root,"Speed",_stamp("speed",speed_ink),.325,side,z-side*.231,1.283)
 			_side(root,"Order",plaque,.139,side,end*10.572,3.276)
 		_end(root,"Emblem",_stamp("emblem",cream),.113,side,-1.027,2.145)
 		_end(root,"Bureau",bureau,.266,side,-1.027,2.033)
