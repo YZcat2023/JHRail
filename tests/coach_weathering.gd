@@ -35,6 +35,28 @@ func check_open_ends(mesh: Mesh, limit: float) -> void:
 				ends[signf(point.z)]=true
 	assert(ends.size()==2)
 
+# Test the actual outward triangles, not the dark backing behind the vents.
+func check_hvac_jambs(car, mesh: Mesh, double_deck: bool) -> void:
+	var faces := mesh.get_faces()
+	for end: int in [-1,1]:
+		var center: float = car.roof_centers()[0 if end<0 else 1]
+		var fit := Transform3D.IDENTITY
+		if double_deck: fit=car._unit_transform(end)
+		for side: int in [-1,1]:
+			var point: Vector3 = fit*Vector3(side,car.DECK+.18,center+end*1.199)
+			var delta := Vector3.RIGHT*side*.009
+			var closed := false
+			for j in range(0,faces.size(),3):
+				var a := faces[j]
+				if absf(a.x-point.x)>.01 or absf(a.z-point.z)>.3: continue
+				var b := faces[j+1]
+				var c := faces[j+2]
+				if (c-a).cross(b-a).x*side<=0.: continue
+				if Geometry3D.segment_intersects_triangle(point+delta,point-delta,a,b,c)!=null:
+					closed=true
+					break
+			assert(closed, "Open side post between HVAC grille and end cap")
+
 func check() -> void:
 	for id in ["yz25k","yz25g","yz25b","yz25t","rz25z","syz25b","syz25b_bj"]:
 		var spec := VehicleRegistry.build(id)
@@ -58,6 +80,7 @@ func check() -> void:
 			if id in ["yz25t","rz25z"]:
 				check_open_ends(first.mesh,a.roof_centers()[1]+1.24)
 			var enamel := Color("c8c6c0" if id=="yz25t" else "a7adb6")
+			if id!="yz25b": check_hvac_jambs(a,first.mesh,id.begins_with("syz25b"))
 			var covers := 0
 			var types := {}
 			for i in first.mesh.get_surface_count():

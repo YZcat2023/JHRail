@@ -1156,8 +1156,13 @@ func _ac_unit(s: int, level: int) -> void:
 		box(AC_ALLOY,e*.983,DECK+.0385,ac,.034,.077,2.434)
 		box(AC_ALLOY,e*.989,DECK+.18625,cover,.02,.3725,1.138)
 		box("24282b",e*.948,DECK+.1775,grille,.015,.253,1.239)
-		for edge in [-1,1]:
-			box(AC_ALLOY,e*.984,DECK+.1775,grille+edge*.593,.032,.222,.09)
+		# The grille is offset toward the car end. Keep the clear opening
+		# unchanged, but run its outer jamb all the way to the curved cap.
+		for edge: int in [-1,1]:
+			var inner := grille+edge*.548
+			var outer := grille+edge*.638
+			if edge==s: outer=z1 if s>0 else z0
+			box(AC_ALLOY,e*.984,DECK+.1775,(inner+outer)*.5,.032,.222,absf(outer-inner))
 		var vent := vent_surface("slots")
 		for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
 			var u: float = k%2
