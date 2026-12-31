@@ -83,19 +83,40 @@ def build_underbody(level, box, tube, bridge, face, select):
  # Flat pressed floor with paired longitudinal channels, not the 25G ribbed pan.
  for s in (-1,1):
   box(steel,s*.204,.931,0,.065,.18,13.0)
-  box(steel,s*1.393,.972,0,.063,.098,12.96)
+  if s>0:
+   box(steel,s*1.393,.972,0,.063,.098,12.96)
+  else:
+   # Concealed channel behind the skin, exposed only at the ends.
+   for e in (-1,1):box(steel,-1.393,.972,e*5.87,.063,.098,1.22)
   if L<2:
    box(iron,s*.204,.834,0,.121,.016,13.02)
-   box(steel,s*1.393,.917,0,.093,.016,12.96)
+   if s>0:box(steel,s*1.393,.917,0,.093,.016,12.96)
+   else:
+    for e in (-1,1):box(steel,-1.393,.917,e*5.87,.093,.016,1.22)
  for z in (-6.43,-5.26,-3.15,-1.32,.23,1.38,3.51,4.12,6.43):
   if L==2 and abs(z)<6:continue
   for s in (-1,1):
+   if s<0 and abs(z)<=5.26:continue
    box(steel,s*.826,.976,z,1.169,.091,.055)
    if not L:
     box(iron,s*.826,.925,z,1.169,.012,.087)
     box(iron,s*.284,.904,z,.084,.088,.063)
  # The fixed generator hanger ends below the floor; tie it to the last crossmember.
  box(steel,1.05,.973,6.498,.273,.103,.187)
+ # Four-latch side: the smooth bottom skin spans the intermediate bearers.
+ # Terminate it at the two outer crossmembers. Fold the outboard edge up
+ # into the side sill; leave the cylinder, hangers and box below the sheet.
+ front,rear=-5.26,5.26
+ mid=(front+rear)*.5
+ span=rear-front
+ box(3,-.877,.905,mid,1.214,.016,span)
+ box(3,-1.492,.967,mid,.016,.126,span)
+ if L<2:
+  box(steel,-.262,.917,mid,.016,.038,span)
+  for z in (front+.008,rear-.008):
+   box(steel,-.877,.962,z,1.214,.098,.016)
+ if not L:
+  box(iron,-1.481,.897,mid,.038,.012,span)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
  elbow([(-.47,.938,-11.71),(-.47,1.025,-11.46),(-.47,1.025,-6.46),
@@ -117,7 +138,10 @@ def build_underbody(level, box, tube, bridge, face, select):
   box(steel,x,.977-h*.5,z,width,h,length)
   for k in (-1,1):
    az=z+k*(length*.5-.139)
-   box(iron,x,.995,az,width+.089,.056,.095)
+   if s<0:
+    box(iron,x,.939,az,width+.089,.094,.095)
+   else:
+    box(iron,x,.995,az,width+.089,.056,.095)
    if L<2:
     box(iron,x,y-.012,az,width+.036,.025,.072)
     for j in (-1,1):box(iron,x+j*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
@@ -1071,11 +1095,11 @@ def build(L,ac):
  palette.extend([('End door enamel','204e37',0,.48),('End door lining','869b90',0,.62),('End door seal','242727',0,.82)])
  under_base=len(palette)
  if not ac:
-  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69)])
+  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69),('Underfloor sheet','171a1c',.24,.67)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid','Underfloor sheet'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -1177,7 +1201,7 @@ def build(L,ac):
    surface_material=31 if m==4 and (name=='Body' or name.startswith(('Sash','Leaf'))) else m
    if name.startswith('EndDoor') and m in (15,22,3):surface_material=door_base+{15:0,22:1,3:2}[m]
    if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
-    surface_material=under_base+{6:0,9:1,17:2}[m]
+    surface_material=under_base+{6:0,9:1,17:2,3:3}[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):

@@ -63,6 +63,15 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir")])
         counts.append(len(parts))
+        # The four-handle side has a continuous lower sheet behind the tank.
+        frame = nodes["Underframe"]
+        skin = frame[np.isclose(frame[:, :, 1], .897, atol=1e-6).all(axis=1)]
+        skin = skin[(skin[:, :, 0].max(axis=1) < 0) & (np.ptp(skin[:, :, 2], axis=1) > 10)]
+        assert len(skin) >= 2
+        normal = np.cross(skin[:, 1] - skin[:, 0], skin[:, 2] - skin[:, 0])
+        assert (normal[:, 1] < 0).all()
+        np.testing.assert_allclose(-normal[:, 1].sum() / 2, 1.214 * 10.52, rtol=1e-5)
+        assert nodes["Reservoir"][:, :, 1].min() < .6
         boxes = nodes["EquipmentCase"].reshape(-1, 3)
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < .1
         for end in (-1, 1):
