@@ -16,7 +16,8 @@ func _initialize():
 	var forms := {}
 	var dir := OS.get_cmdline_user_args()[0]
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("manifest.json")))
-	assert(manifest.size()==30)
+	var east := OS.get_cmdline_user_args().has("--east-asia")
+	assert(manifest.size()==(20 if east else 30))
 	for species in manifest:
 		var id := "tg_"+String(species).to_lower().replace(" ","_")
 		forms[id] = manifest[species]
@@ -49,4 +50,5 @@ func _initialize():
 		tree.free()
 	bank.set_meta("forms",forms)
 	bank.set_meta("models",models)
-	quit(ResourceSaver.save(bank,"res://assets/treegen_library.res",ResourceSaver.FLAG_COMPRESS))
+	var output := "res://assets/treegen_east_asia.res" if east else "res://assets/treegen_library.res"
+	quit(ResourceSaver.save(bank,output,ResourceSaver.FLAG_COMPRESS))

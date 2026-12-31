@@ -110,7 +110,7 @@ var vegetation := {
 const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "auto_scatter", "keep_clear", "erase"]
 const VEG_DEFAULT_TOOL := {
 	"mode": "tree_brush", "tree_species": "", "tree_group": "", "grass_group": "",
-	"radius": 10.0, "density": 0.30, "scale": 1.0,
+	"radius": 10.0, "density": 0.30, "scale": 1.0, "size_jitter": 0.2,
 }
 var signal_layout := {"block_count": 6, "offset_ratio": 0.35}
 var env := {"time_hours": 6.5, "month": 1, "season": 3, "temp_c": -3.0, "weather": 0, "snow_cm": 8.0, "wind_pct": 20.0, "time_flow_x": 1.0}
@@ -726,6 +726,7 @@ func _load_vegetation(raw) -> void:
 		tool["radius"] = clampf(float(rt.get("radius", tool["radius"])), 1.5, 40.0)
 		tool["density"] = clampf(float(rt.get("density", tool["density"])), 0.0, 1.0)
 		tool["scale"] = clampf(float(rt.get("scale", tool["scale"])), 0.3, 3.0)
+		tool["size_jitter"] = clampf(float(rt.get("size_jitter",0.2)),0.0,0.8)
 	vegetation["tool"] = tool
 
 func vegetation_groups(kind: String = "") -> Array:

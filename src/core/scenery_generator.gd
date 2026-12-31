@@ -75,7 +75,25 @@ func reset_catalog(include_houses: bool = true) -> void:
 		SurfaceNormalManager.apply_builtin_metadata("house", catalog[id])
 	_pending_catalog_rebuild = true
 
-	var bank := preload("res://assets/treegen_library.res")
+	_register_flora(preload("res://assets/treegen_library.res"))
+	_register_flora(preload("res://assets/treegen_east_asia.res"),true)
+
+const EAST_NAMES := {
+	"longstalk_holly":"长梗冬青", "indian_almond":"榄仁树", "japanese_pagoda_tree":"国槐",
+	"mango":"芒果", "camphor_tree":"香樟", "tatar_maple":"鞑靼槭", "korean_pine":"红松",
+	"chinese_tallow_tree":"乌桕", "japanese_linden":"日本椴", "mongolian_oak":"蒙古栎",
+	"dwarf_stone_pine":"偃松", "japanese_spicebush":"三桠乌药", "dwarf_labrador_tea":"杜香",
+	"japanese_quince":"日本木瓜", "bridewort":"柳叶绣线菊", "alder_buckthorn":"桤叶鼠李",
+	"bigleaf_hydrangea":"大花绣球", "panicle_hydrangea":"圆锥绣球",
+	"japanese_rose":"玫瑰", "japanese_barberry":"日本小檗"
+}
+
+const PLANT_CATEGORIES := ["tree","bush","shrub","grass","vegetation"]
+
+static func is_plant(id: String, category: String) -> bool:
+	return id != "rock" and category in PLANT_CATEGORIES
+
+func _register_flora(bank: Resource, east := false) -> void:
 	var library: Dictionary = bank.get_meta("models")
 	var forms: Dictionary = bank.get_meta("forms")
 	for id in library:
@@ -84,6 +102,11 @@ func reset_catalog(include_houses: bool = true) -> void:
 		catalog[id] = {"category":form,"weight":1.0,"scale":Vector2(0.76,1.12),"shadow":true,
 			"builtin":true,"flora_form":form,"_mesh":levels[0],"_mesh_far":levels[1],"_distant":levels[2],
 			"name":String(id).trim_prefix("tg_").capitalize()}
+		if east:
+			var key := String(id).trim_prefix("tg_")
+			catalog[id]["display_name"] = EAST_NAMES[key]
+			catalog[id]["aliases"] = ["东亚",key.capitalize(),"灌木" if form=="shrub" else "乔木"]
+			catalog[id]["brush_only"] = true
 
 static func tree_range(item: MultiMeshInstance3D, level: int, limit: float) -> void:
 	var edges := [0.0,40.0,112.0,limit]
@@ -275,7 +298,7 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1") or node.name.ends_with("_LOD2"):
 			continue
 		var id := String(node.get_meta("tg_id",String(node.name).trim_prefix("MM_")))
-		var is_prop: bool = id == "rock" or catalog.get(id, {}).get("category", "") not in ["tree","bush","vegetation"]
+		var is_prop: bool = not is_plant(id,catalog.get(id, {}).get("category", ""))
 		if is_prop != props:
 			continue
 		var transforms: Array = batches.get(id, [])

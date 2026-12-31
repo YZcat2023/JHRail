@@ -520,12 +520,11 @@ func _pick_species(group_kind: String, group_id: String, species_id: String) -> 
 		return {"id": species_id, "abundance": 1.0}
 	return {"id": "", "abundance": 0.0}
 
-func _rand_scale(id: String) -> float:
-	if catalog.has(id):
-		var sr = catalog[id].get("scale", Vector2(0.8, 1.25))
-		if sr is Vector2:
-			return _rng.randf_range((sr as Vector2).x, (sr as Vector2).y)
-	return _rng.randf_range(0.8, 1.25)
+func _rand_scale() -> float:
+	var t := tool()
+	var size := clampf(float(t.get("scale",1.0)),0.3,3.0)
+	var spread := clampf(float(t.get("size_jitter",0.2)),0.0,0.8)
+	return _rng.randf_range(maxf(0.3,size*(1.0-spread)),minf(3.0,size*(1.0+spread)))
 
 func _paint_trees(at: Vector3, single: bool) -> void:
 	var t := tool()
@@ -554,7 +553,7 @@ func _paint_trees(at: Vector3, single: bool) -> void:
 		var id := String(pick.get("id", ""))
 		if id == "" or not catalog.has(id) or catalog[id].get("_mesh", null) == null:
 			continue
-		var rec := {"species": id, "x": x, "z": z, "scale": _rand_scale(id), "rot": _rng.randf() * TAU}
+		var rec := {"species": id, "x": x, "z": z, "scale": _rand_scale(), "rot": _rng.randf() * TAU}
 		doc.add_painted_tree(rec)
 		batch.append(rec)
 	var placed := batch.size()
@@ -579,7 +578,7 @@ func _plant_single(at: Vector3) -> void:
 	if not _valid_tree_spot(x, z):
 		status.emit("单株种植：这里不长树（轨道旁/坡面/禁植区/公路）")
 		return
-	var sc := clampf(float(t.get("scale", 1.0)), 0.3, 3.0) * _rng.randf_range(0.92, 1.08)
+	var sc := _rand_scale()
 	var rec := {"species": sid, "x": x, "z": z, "scale": sc, "rot": _rng.randf() * TAU}
 	doc.add_painted_tree(rec)
 	if layer != null:

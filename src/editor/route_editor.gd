@@ -29,10 +29,10 @@ const TAB_SUBTITLES := {
 }
 const CATEGORY_NAMES := {
 	"": "全部", "building": "建筑", "rock": "岩石", "near": "近轨杂物", "prop": "近轨杂物",
-	"tree": "树木", "bush": "灌木", "custom": "自定义",
+	"tree": "乔木", "shrub": "灌木", "grass":"草本", "bush": "灌木", "custom": "自定义",
 }
 ## 景物检索的分类控件不显示树木：树木归入「绿植」书签（2026-12-19 用户要求）。
-const SCENERY_FILTER_HIDDEN_CATEGORIES := ["tree"]
+const SCENERY_FILTER_HIDDEN_CATEGORIES := SceneryGenerator.PLANT_CATEGORIES
 ## 侧栏宽度恒定：切书签时不随内容变宽（2026-12-29 用户要求）。
 const COLUMN_MIN_WIDTH := 392.0
 const COLUMN_MAX_WIDTH := 468.0
@@ -1130,7 +1130,7 @@ func _fill_scenery_results() -> void:
 	for c in _scenery_results_host.get_children():
 		_scenery_results_host.remove_child(c)
 		c.queue_free()
-	var entries := _catalog_entries()
+	var entries := _prop_entries()
 	var q := scenery_search.strip_edges().to_lower()
 	var matched: Array = []
 	for e in entries:
@@ -1239,7 +1239,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 
 	# 只给当前刷子显示用得上的卡片：树刷只有树木，草刷只有草。
 	if kind == "tree":
-		var tree_sec := _make_section(parent, "树刷", "选择树种，或按树组成员的丰度随机种植。")
+		var tree_sec := _make_section(parent, "树刷", "乔灌木和草丛均可按株种植。搜「东亚」查看新增品种。每株随机朝向，大小限制在 0.3–3 倍。")
 		var species_row := JHRailEditorKit.make_hbox(tree_sec, 10, true)
 		species_row.add_child(JHRailEditorKit.make_label(fonts, "树种", 12, JHRailEditorKit.COL_MUTED))
 		_tree_picker_button(species_row, String(tool.get("tree_species", "")), "")
@@ -1250,6 +1250,8 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		group_row.add_child(JHRailEditorKit.make_label(fonts, "树组", 12, JHRailEditorKit.COL_MUTED))
 		_make_dropdown(group_row, tree_groups, String(tool.get("tree_group", "")), _on_veg_tree_group, 170)
 		_add_slider(tree_sec, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
+		_add_slider(tree_sec, "基础大小", 0.3, 3.0, 0.05, float(tool.get("scale",1.0)), "%.2f ×", _on_veg_scale)
+		_add_slider(tree_sec, "随机大小 ±%", 0, 80, 5, 100.0*float(tool.get("size_jitter",0.2)), "%.0f", func(v: float): _veg_ensure_tool()["size_jitter"] = v/100.0)
 		_add_slider(tree_sec, "丰度（密度）", 0.0, 1.0, 0.02, float(tool.get("density", 0.3)), "%.2f", _on_veg_density)
 
 	elif mode == "auto_scatter":
@@ -1261,7 +1263,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		scatter.pressed.connect(_apply_auto_scatter)
 		den.add_child(scatter)
 		var trees := _make_section(parent, "自动散布树种权重", "仅列出目录中归类为树木/灌木的景物；只影响自动随机部分，不影响画刷选种。")
-		var tree_entries: Array = _veg_tree_entries()
+		var tree_entries: Array = _veg_tree_entries().filter(func(e): return not e.def.get("brush_only",false) and e.category!="grass")
 		if tree_entries.is_empty():
 			trees.add_child(JHRailEditorKit.make_label(fonts, "当前景物目录没有独立树种条目；可通过「景物」书签查看全部条目。", 12, JHRailEditorKit.COL_MUTED, false, true))
 		else:
@@ -1349,11 +1351,14 @@ func _build_veg_stats(parent: VBoxContainer) -> void:
 	btn_clear_clear.pressed.connect(_on_veg_clear_keep_clear)
 	clr_row.add_child(btn_clear_clear)
 
+func _prop_entries() -> Array:
+	return _catalog_entries().filter(func(item): return not SceneryGenerator.is_plant(item.id,item.category))
+
 func _veg_tree_entries() -> Array:
 	var out: Array = []
 	for e in _catalog_entries():
 		var c := String(e["category"])
-		if c in ["tree","bush","vegetation"] and e.id != "rock":
+		if SceneryGenerator.is_plant(e.id,c):
 			out.append(e)
 	return out
 
@@ -2419,7 +2424,7 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 		for spec in VehicleRegistry.catalog():
 			entries.append({"id":spec.id,"display":spec.display_name,"search":(spec.display_name+" "+spec.id+" "+spec.model_name).to_lower(),"spec":spec})
 	else:
-		entries = _catalog_entries().filter(func(item): return item.id=="rock" or item.category not in ["tree","bush","vegetation"]) if props else _veg_tree_entries()
+		entries = _prop_entries() if props else _veg_tree_entries()
 	tree_picker = JHRailEditorKit.make_glass_panel(root,JHRailEditorKit.LOOK_PANEL,12,10)
 	tree_picker.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	tree_picker.offset_top = 58

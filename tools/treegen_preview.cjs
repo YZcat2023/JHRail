@@ -17,20 +17,37 @@ const nearScale={
  'Scots Pine':.115,'Ginkgo':.072,'Chinese Pistache':.19,'Japanese Zelkova':.073,
  'White Willow':.083,'Dawn Redwood':.11
 }
+const east=process.argv.includes('--east-asia')
+if(east){
+ let seed=20270101
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+ delete groups.grass
+ for(const kind of Object.keys(groups)){
+   const pool=list.filter(a=>a.kind===kind&&a.regions.some(r=>['china','japan','korea','taiwan'].includes(r))&&!groups[kind].split('|').includes(a.name)&&/^[A-Za-z ]+$/.test(a.name)&&a.height>=.5&&a.height<=30)
+   const picked=[]
+   for(let i=0;i<10;i++)picked.push(pool.splice(Math.floor(rand()*pool.length),1)[0].name)
+   groups[kind]=picked.join('|')
+ }
+}
 const manifest={}
 for(const [kind,names] of Object.entries(groups))for(const species of names.split('|')){
  try{
  const item=list.find(a=>a.name===species&&a.kind===kind)
  if(!item)throw Error('missing')
  const recipe={species,seed:413,resolution:256}
+ if(east) console.log(item.botanicalName,item.regions.join(','))
  if(kind==='tree')Object.assign(recipe,{height:10,radius:.18,branchCards:'crossed',cardLeaves:39,leafSize:.075})
  if(kind==='shrub')Object.assign(recipe,{height:1.55,branchCards:'crossed',cardLeaves:21})
+ if(east){
+   recipe.height=Math.min(item.height,kind==='tree'?11:2.6)
+   if(kind==='tree')recipe.radius=recipe.height*.017
+ }
  // Separate near atlas: individual leaves must not sample the branch-card texture.
  if(kind!=='grass'){
    const near={...recipe,branchCards:'off'}
    delete near.cardLeaves
    if(kind==='tree'){
-     near.leafSize=nearScale[species]
+     near.leafSize=east?(species==='Korean Pine'?.11:.075):nearScale[species]
      near.density=1.65
    }
    const bytes=Buffer.from(pack(gen(near),{profile:'game',count:1,system:'none',collision:'none'},{flutterHz:3}))

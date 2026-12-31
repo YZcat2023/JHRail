@@ -139,7 +139,7 @@ func _ids_in_category(cat: String) -> Array:
 	var out: Array = []
 	for id in catalog.keys():
 		var e: Dictionary = catalog[id]
-		if String(e["category"]) == cat and e.has("_mesh") and _prop_allowed_in_region(e):
+		if not e.get("brush_only",false) and String(e["category"]) == cat and e.has("_mesh") and _prop_allowed_in_region(e):
 			out.append(String(id))
 	out.sort()
 	return out
@@ -733,7 +733,7 @@ static func landscape(gen,ci: int,items: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 721+ci
 	var herbs: Array = gen.catalog.keys().filter(func(key): return gen.catalog[key].get("flora_form")=="grass")
-	var bushes: Array = gen.catalog.keys().filter(func(key): return gen.catalog[key].get("flora_form")=="shrub")
+	var bushes: Array = gen.catalog.keys().filter(func(key): return gen.catalog[key].get("flora_form")=="shrub" and not gen.catalog[key].get("brush_only",false))
 	assert(herbs.size()==10 and bushes.size()==10)
 	# Group neighbouring plants by species, varying the mix between chunks.
 	for side in [-1,1]:
