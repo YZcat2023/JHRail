@@ -124,7 +124,12 @@
       "display_name": "25B型双层硬座客车 SYZ25B (BJ)",
       "model_name": "SYZ25B (BJ)",
       "model_path": "res://plugins/vehicles/yz25k/syz25b_bj.tscn",
-      "show_in_catalog": true
+      "show_in_catalog": true,
+      "body_info": {
+        "digits": 6,
+        "min": 300000,
+        "max": 399999
+      }
     }
   }
 }

@@ -35,11 +35,11 @@ func lamp_positions() -> Array:
 
 func surface(color: String, group := "") -> SurfaceTool:
 	if color==BLUE: color=INDIGO
-	if color in [PORCELAIN,INDIGO,SAGE,SCARLET] and group in ["","door_panel"]: group="coach_paint"
+	if color in [PORCELAIN,INDIGO,SAGE,SCARLET,"c36b24","70847f"] and group=="": group="coach_paint"
 	return super.surface(color,group)
 
 func end_paint() -> String:
-	return PORCELAIN
+	return "c36b24" if series==Series.BJ else "70847f"
 
 func roof_centers() -> Array:
 	return [-11.233,11.233]
@@ -99,7 +99,7 @@ func cut_crown(level: int) -> void:
 						end_wall.set_normal(Vector3.BACK*end)
 						end_wall.add_vertex(v)
 		box(ROOF,0,4.087,side*11.1515,3.11,.056,3.197)
-		box(PORCELAIN,0,3.8345,side*12.71,.88,.449,.081)
+		box(end_paint(),0,3.8345,side*12.71,.88,.449,.081)
 		box("8e969b",side*1.559,4.054,0,.026,.035,25.5)
 
 func _z(u: float) -> float:
@@ -124,25 +124,42 @@ func build_side(side: int,level: int) -> void:
 		_window(wall,level,_z(bay[0]),2.469,bay[1],bay[2])
 	for end in [-1,1]:
 		wall.notch(end*12.15,.889,1.011,3.294)
+		# The upper grilles sit on the light band above the doorway.
+		var vent_z: float = end*12.15
+		box("6e716b",side*1.56,3.696,vent_z,.016,.25,.32)
+		if level<2:
+			for j in (9 if level==0 else 5):
+				var pitch := .026 if level==0 else .047
+				box("a7a89e",side*1.574,3.589+j*pitch,vent_z,.016,.012,.30)
 		vestibule_door(side,end,level)
 	wall.build(-12.75,12.75,1.011,SHOULDER)
 
 func build_leaf(side: int,end: int,level: int) -> void:
 	var z := end*12.15
 	var door = Shell.new(self,side,true)
-	door.opening(Vector2(z,2.6655),Vector2(.514,.986),.104,level)
+	door.opening(Vector2(z,2.603),Vector2(.529,1.148),.075,level)
 	door.build(z-.4445,z+.4445,.574,3.294)
 	for j in 3:
-		box("656765",side*1.537,2.46+j*.078,z,.035,.023,.48)
-	if level<2: box(ALLOY,side*1.565,1.82,z,.012,.15,.055)
-
-func end_door(end: int,level: int) -> void:
-	glazed_panel(Vector3(0,2.28,end*12.756),Vector3.BACK*end,
-			Vector2(.88,1.94),Vector2(.64,1.082),.109,.14,.298,INDIGO,level)
+		box("a6aaa2",side*1.568,2.432+j*.088,z,.021,.022,.531)
 	if level<2:
-		var latch := Vector3(-end*.324,2.03,end*12.83)
-		rod(ALLOY,latch,latch+Vector3.BACK*end*.04,.039,10)
-		grab(latch,latch+Vector3.RIGHT*end*.166,Vector3.BACK*end,.067,.014,.033,level)
+		box(ALLOY,side*1.565,1.35,z,.012,.123,.087)
+		var latch := Vector3(side*1.559,1.953,z-end*.336)
+		rod(IRON,latch,latch+Vector3.RIGHT*side*.032,.035,10)
+		grab(latch,latch+Vector3.DOWN*.158,Vector3.RIGHT*side,.057,.011,.026,level)
+
+# Keep the end door's unindexed contour vertices separate from indexed boxes.
+# Seen from outside, the handle is on the right and points into the leaf.
+func end_door(end: int,level: int) -> void:
+	var out := Vector3.BACK*end
+	var right := Vector3.RIGHT*end
+	var paint := end_paint()
+	glazed_panel(Vector3(0,2.28,end*12.756),out,
+			Vector2(.88,1.94),Vector2(.64,1.082),.109,.14,.298,paint,level)
+	if level<2:
+		for face: int in [-1,1]:
+			var latch := Vector3(end*.324,1.985,end*(12.756+.071*face))
+			rod(ALLOY,latch,latch+out*face*.04,.039,10)
+			grab(latch,latch-right*.166,out*face,.067,.014,.033,level)
 
 func end_side_wall(side: int,end: int,_level: int) -> void:
 	var wall := surface("ffffff","skin")
@@ -153,7 +170,7 @@ func end_side_wall(side: int,end: int,_level: int) -> void:
 			var y := .982 if k<2 else SHOULDER
 			var x: float = span[k%2]
 			wall.set_normal(n)
-			wall.set_uv(Vector2(27.5 if span[0]<1.43 else 23.9,y)/Vector2(28,4.375))
+			wall.set_uv(Vector2(27.5 if span[0]<1.43 or series==Series.BJ else 23.9,y)/Vector2(28,4.375))
 			wall.add_vertex(Vector3(side*x,y,end*12.751))
 	var a := Vector3(side*.44,.982,end*12.669)
 	var b := Vector3(side*1.465,.982,end*12.669)

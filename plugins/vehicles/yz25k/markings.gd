@@ -169,6 +169,28 @@ static func double_deck_number(number: String, door_right: bool) -> String:
 		svg += '<path transform="translate(%s 0)" d="%s"/>'%[x,digit[1]]
 	return svg+"</g></svg>"
 
+# BJ photo 345078: the two-line title takes 37% of the stencil.
+# The smaller, low 25B suffix ends just before the six variable digits.
+static func bj_number(number: String,door_right: bool) -> String:
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="132" fill="#974622">'
+	var seat := 628 if door_right else 0
+	var model := 0 if door_right else 390
+	for k in 5:
+		svg += lettering("双层硬座车"[k],seat+55+53*k,4,43,73)
+	svg += lettering("SHUANGCENGYINGZUOCHE",seat,83,369,34)
+	svg += lettering("SYZ",model,2,180,114)
+	svg += lettering("25B",model+179,56,79,48)
+	# Keep existing saved five-digit serials intact instead of inventing a digit.
+	var advance := 322.0/number.length()
+	for k in number.length():
+		var digit: Array = library.digits[number[k]]
+		var x: float = model+283.+advance*(k+.5)-.5*digit[0]
+		svg += '<path transform="translate(%s 18) scale(1 1.21)" d="%s"/>'%[x,digit[1]]
+	return svg+"</svg>"
+
+static func cd_speed() -> String:
+	return '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="114" fill="#085792">'+lettering("140",0,0,180,112)+lettering("km/h",181,40,176,66)+"</svg>"
+
 static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false, bj := false) -> void:
 	prepare()
 	if g and g_art.is_empty():
@@ -184,16 +206,15 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	var speed: String = t_art.speed if t else g_art.speed if g else marks["限速140kmh"]
 	var width := 1.36 if z else 1.31 if b else 1.39 if t else 1.48 if g else 1.34
 	var numbers := []
+	if bj: ink = "#974622"
 	for door_right in [false,true]:
-		if double_deck:
+		if bj:
+			numbers.append(sheet(bj_number(body.number,not door_right),1.79))
+		elif double_deck:
 			numbers.append(sheet(double_deck_number(body.number,door_right),1.79))
 		else:
 			numbers.append(sheet(number_svg(body.number,false,g,t,b,z,door_right),width))
-	if bj:
-		ink = "#94451d"
-		numbers = [sheet(double_deck_number(body.number,true).replace("#085792",ink),1.79),
-				sheet(double_deck_number(body.number,false).replace("#085792",ink),1.79)]
-	if double_deck: speed = speed.replace("#f0f0e5",ink)
+	if double_deck: speed = speed.replace("#f0f0e5",ink) if bj else cd_speed()
 	var bureau := bureau_svg(shared.bureau).replace("#f0f0e5",ink)
 	var proof := proof_svg(shared).replace("#f0f0e5",ink) if shared.get("technical_proof",true) else ""
 	var order := sheet(number_svg(str(int(body.order)),true,false,t),.202 if t else .142)
@@ -223,9 +244,9 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 		end_mark(root,"Bureau",bureau,.279,s,-1.022 if b or z else -1.183,2.48)
 		# The K-series vertical warning is not part of the B/Z end sheet.
 		# In particular it must not overwrite the B inspection dates.
-		if g or t or double_deck:
+		if g or t:
 			end_mark(root,"Warning",marks["双列警示"].replace("#f0f0e5",ink),.151,s,-1.267,2.975,12.895)
-		elif not b and not z:
+		elif not b and not z and not double_deck:
 			end_mark(root,"Warning",marks["双列警示"],.132,s,-1.45,1.505)
 		for edge in [-1,1]:
 			end_mark(root,"EndIndex",ends["1" if s>0 else "2"].replace("#18273A",ink),.038,s,edge*1.433,1.241 if b or z else 1.067)
@@ -236,7 +257,10 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			var number: Mesh = numbers[int(s*e<0)]
 			if double_deck:
 				mount(root,"CarNumber",number,s,e*10.67,1.278)
-				mount(root,"Speed",sheet(speed,.425),s,e*bogie_offset,1.272)
+				# On the CD the speed sits below the number, displaced
+				# toward the middle of the car, just above the sill.
+				if bj: mount(root,"Speed",sheet(speed,.425),s,e*bogie_offset,1.272)
+				else: mount(root,"Speed",sheet(speed,.395),s,e*(bogie_offset-.21),1.135)
 				mount(root,"Order",order,s,e*(7.94 if bj else 11.35),3.625)
 				continue
 			# G reference 351049: the serial sits over the outboard axle.

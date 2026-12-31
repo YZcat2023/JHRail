@@ -15,12 +15,13 @@ static func texture(bj: bool) -> Texture2D:
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="640" viewBox="0 0 28 4.375"><rect width="28" height="4.375" fill="#%s"/>'%("f4e9cb" if bj else "ebebe8")
 	if bj:
 		svg += '<path fill="#e28321" d="M0 0H28V1.048H0Z M0 1.91H28V2.96H0Z M0 3.075H28V3.225H0Z M26 0H27V1.048H26Z"/>'
+		svg += '<path fill="#c36b24" d="M27 0H28V4.375H27Z"/>'
 	else:
-		svg += '<path fill="#085792" d="M0 0H28V1.011H0Z M4.869 1.011H20.631V1.106H4.869Z M0 1.648H4.97L5.13 1.916H20.37L20.53 1.648H25.5V3.03H0Z"/>'
-		svg += '<path fill="#db1515" d="M4.869 1.106H20.631V1.143H4.869Z M0 1.59H4.94L4.975 1.648H0Z M20.525 1.648L20.56 1.59H25.5V1.648Z M0 3.03H25.5V3.19H0Z"/>'
-		svg += '<path fill="#97a49d" d="M0 2.046H25.5V2.891H0Z M26 1.011H28V4.375H26Z"/>'
-		svg += '<path fill="#ebebe8" d="M0 1.011H1.044V4.375H0Z M24.456 1.011H25.5V4.375H24.456Z"/>'
-	if bj: svg += '<path fill="#f4e9cb" d="M27 0H28V4.375H27Z"/>'
+		svg += '<path fill="#085792" d="M0 0H25.5V1.046H0Z M4.869 1.011H20.631V1.106H4.869Z M0 1.59H4.94L5.13 1.916H20.37L20.56 1.59H25.5V3.03H0Z"/>'
+		svg += '<path fill="#db1515" d="M4.869 1.106H20.631V1.143H4.869Z M0 1.616H4.95L4.984 1.674H0Z M20.516 1.674L20.55 1.616H25.5V1.674Z M0 3.03H25.5V3.19H0Z"/>'
+		svg += '<path fill="#97a49d" d="M0 2.046H25.5V2.891H0Z"/>'
+		svg += '<path fill="#70847f" d="M27 0H28V4.375H27Z"/>'
+		svg += '<path fill="#b0b6af" d="M26 0H27V4.375H26Z"/>'
 	var image := Image.new()
 	var error: int = image.load_svg_from_string(svg+"</svg>")
 	assert(error==OK)

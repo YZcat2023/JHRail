@@ -61,3 +61,63 @@ func advance_doors(delta: float) -> void:
 			var dz: float = end*HALF_LEAF*smoothstep(.25,1.,t)
 			leaves[key].position=Vector3(x,0,-dz)
 			partners[key].position=Vector3(x,0,end*HALF_LEAF+dz)
+
+# Recessed maker plate on the service panel inboard of each grille.
+# Bake the worn enamel into the small atlas too, so GLB previews retain it.
+static var badge: StandardMaterial3D
+
+static func _maker_plate() -> StandardMaterial3D:
+	if badge: return badge
+	var artwork := '<svg xmlns="http://www.w3.org/2000/svg" width="384" height="152"><rect width="384" height="152" fill="#705128"/><rect x="5" y="5" width="374" height="142" rx="4" fill="#bd9343" stroke="#dfbd73" stroke-width="3"/><g fill="#c62113">'
+	artwork += preload("markings.gd").lettering("JHRail",24,12,336,123)+"</g></svg>"
+	var im := Image.new()
+	var error := im.load_svg_from_string(artwork)
+	assert(error==OK)
+	var noise := FastNoiseLite.new()
+	noise.seed = 345078
+	noise.frequency = .045
+	noise.fractal_octaves = 4
+	for y in im.get_height():
+		for x in im.get_width():
+			var p := Vector2(x,y)
+			var pit := noise.get_noise_2dv(p*5.7)
+			var tarnish := noise.get_noise_2dv(p)
+			var edge := 1.-smoothstep(0.,17.,minf(mini(x,383-x),mini(y,151-y)))
+			var wear := clampf(.29+.36*edge+.35*tarnish+.23*pit,.035,.89)
+			var ink := im.get_pixel(x,y).lerp(Color("382e21"),wear)
+			if pit>.56: ink=ink.lerp(Color("655235"),.72)
+			im.set_pixel(x,y,ink)
+	im.generate_mipmaps()
+	badge=StandardMaterial3D.new()
+	badge.resource_name="JHRail_BurnishedBrass"
+	badge.albedo_texture=ImageTexture.create_from_image(im)
+	badge.texture_repeat=false
+	badge.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	badge.metallic=.32
+	badge.roughness=.72
+	return badge
+
+func roof_unit(end: int,level: int) -> void:
+	super.roof_unit(end,level)
+	var st: SurfaceTool = batches.get("maker_plate")
+	if not st:
+		st=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_material(_maker_plate())
+		batches["maker_plate"]=st
+	var z := end*(11.233-.648*AC_SCALE.z)
+	var y := AC_BASE+.19*AC_SCALE.y
+	for side: int in [-1,1]:
+		var n := Vector3.RIGHT*side
+		var center := Vector3(1.178*side,y,z)
+		if level<2: box("51432d",side*1.175,y,z,.007,.157,.394)
+		for k in [0,2,1,1,2,3]:
+			var u := float(k%2)
+			var v := float(k/2)
+			st.set_normal(n)
+			st.set_uv(Vector2(u,1.-v))
+			st.add_vertex(center+n*.002+Vector3.UP*(v-.5)*.15+Vector3.FORWARD*side*(u-.5)*.382)
+		if level==0:
+			for e in [-1,1]:
+				var p: Vector3 = center+Vector3.BACK*e*.176
+				rod("7e6d4e",p+n*.001,p+n*.005,.007,8)

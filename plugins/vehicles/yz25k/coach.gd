@@ -86,7 +86,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -103,6 +103,8 @@ func surface(color: String, group := "") -> SurfaceTool:
 					var eave := 4.059 if series in [Series.S,Series.BJ] else 3.61
 					var centers := roof_centers()
 					var units := Vector2.ZERO if series==Series.B else Vector2(centers[0],centers[1])
+					if series==Series.BJ and (roof or fitting):
+						mat.next_pass.set_shader_parameter("bj_roof",true)
 					mat.next_pass.set_shader_parameter("coach_finish",Vector4(eave,units.x,units.y,1. if roof else 2. if fitting else 0.))
 					mat.next_pass.set_shader_parameter("local_weathering",true)
 					mat.next_pass.set_shader_parameter("local_mask",weathering())
@@ -646,7 +648,7 @@ func end_details(s: int, level: int) -> void:
 		gangway_cheek(s,edge,level)
 		if level<2 and series not in [Series.B,Series.Z]:
 			end_socket(s,edge,false,level)
-	if level<2 and series not in [Series.B,Series.Z]:
+	if level<2 and series not in [Series.B,Series.Z,Series.BJ,Series.S]:
 		box(wall,-s*1.267,2.974,s*12.81,.334,.496,.14)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
@@ -808,6 +810,11 @@ func end_fittings(s: int, level: int) -> void:
 		var anchor := Vector3(x,h,12.741*s)
 		rod(STEEL,anchor,anchor+out*.076,.03)
 		rod(ALLOY,anchor+out*.074,anchor+out*.074+Vector3.UP*.026,.032)
+	if series in [Series.S,Series.BJ]:
+		if series==Series.BJ:
+			for h in [2.27,2.56,2.85,3.14,3.43,3.72]:
+				grab(Vector3(s*1.36,h,s*12.747),Vector3(s*1.07,h,s*12.747),out,.095,.012,.036,level)
+		return
 	box("183867",-s*1.267,2.974,s*12.884,.342,.503,.015)
 	for h in [2.813,3.142]:
 		rod(PISTON,Vector3(-s*1.428,h-.036,s*12.896),Vector3(-s*1.428,h+.036,s*12.896),.012,8)
@@ -1211,7 +1218,7 @@ func underframe(level: int) -> void:
 func vestibule_door(side: int, end: int, level: int) -> void:
 	var z := end*12.15
 	var bottom := .574
-	var apron := "282e33" if series==Series.T else BLUE
+	var apron := "272b2d" if series==Series.S else "282e33" if series==Series.T else BLUE
 	# Three steps descend from the saloon to the platform; side cheeks close the well.
 	for j in 3:
 		var high := 1.074-.237*j

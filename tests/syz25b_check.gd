@@ -5,6 +5,38 @@ const Info = preload("res://src/train/body_info.gd")
 func _initialize() -> void:
 	call_deferred("check")
 
+# Sample the final indexed geometry, not the input vertex buffer. A dropped
+# panel used to leave a floating handle and window in an otherwise empty opening.
+func check_end_doors(mesh: Mesh, bj: bool) -> void:
+	var paint := Color("c36b24" if bj else "70847f")
+	var probes := [Vector2(.07,1.71),Vector2(-.373,2.54),Vector2(.08,2.61)]
+	var hits := {}
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if not mat: continue
+		var glass := mat.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
+		if not glass and not mat.albedo_color.is_equal_approx(paint): continue
+		var data := mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		var ids = data[Mesh.ARRAY_INDEX]
+		if ids==null: ids=range(v.size())
+		for k in range(0,ids.size(),3):
+			var a := v[ids[k]]
+			if absf(a.x)>.441 or absf(absf(a.z)-12.756)>.075: continue
+			var b := v[ids[k+1]]
+			var c := v[ids[k+2]]
+			var end := signi(roundi(a.z))
+			var face := signi(roundi((c-a).cross(b-a).normalized().z))*end
+			if not face: continue
+			for j in probes.size():
+				var origin := Vector3(probes[j].x,probes[j].y,end*12.6)
+				var hit = Geometry3D.segment_intersects_triangle(origin,origin+Vector3.BACK*end*.31,a,b,c)
+				if hit==null: continue
+				assert(glass==(j==2), "Paint must surround the transparent opening")
+				assert(is_equal_approx(absf(hit.z),12.756+face*(.004 if glass else .07)))
+				hits[Vector3i(j,end,face)]=true
+	assert(hits.size()==12, "Missing inside or outside face on an end door")
+
 func check() -> void:
 	var spec := VehicleRegistry.build("syz25b")
 	assert(spec.id=="syz25b" and spec.variant_of=="yz25g" and not spec.used_fallback)
@@ -57,6 +89,26 @@ func check() -> void:
 	assert(bj_spec.variant_of=="syz25b" and not bj_spec.used_fallback)
 	assert(spec.model_name=="SYZ25B (CD)" and bj_spec.model_name=="SYZ25B (BJ)")
 	var bj=load(bj_spec.model_path).instantiate()
+	var bj_rules := Info.rules(bj_spec)
+	assert(bj_rules.digits==6 and Info.check_number("345078",bj_rules)=="")
+	bj.set_body_info({"number":"345078","order":18},Info.formation({}))
+	var speeds := car.get_node("Markings").find_children("Speed*","MeshInstance3D",false,false)
+	assert(speeds.size()==4)
+	for speed in speeds:
+		assert(is_equal_approx(absf(speed.position.z),9.04))
+		assert(is_equal_approx(speed.position.y,1.135) and speed.position.y-speed.mesh.size.y*.5>1.011)
+	for level in 3:
+		var mesh: Mesh = bj.get_node("Exterior/LOD%d"%level).mesh
+		var plaques := 0
+		for i in mesh.get_surface_count():
+			if mesh.surface_get_material(i).resource_name!="JHRail_BurnishedBrass": continue
+			var arrays:=mesh.surface_get_arrays(i)
+			var points: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+			for j in range(0,points.size(),3):
+				var n := (points[j+2]-points[j]).cross(points[j+1]-points[j])
+				assert(n.x*points[j].x>0.)
+			plaques+=points.size()/6
+		assert(plaques==4)
 	assert(bj.partners.size()==4)
 	bj.set_doors(1,true)
 	bj.advance_doors(2.)
@@ -65,6 +117,7 @@ func check() -> void:
 	for level in 3:
 		for coach in [car,bj]:
 			var outside: Mesh=coach.get_node("Exterior/LOD%d"%level).mesh
+			check_end_doors(outside,coach==bj)
 			var skins:=0
 			var count := 0
 			for part in coach.find_children("LOD%d"%level,"MeshInstance3D",true,false):

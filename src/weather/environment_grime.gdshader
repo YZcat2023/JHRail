@@ -4,6 +4,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular
 uniform float grime_strength : hint_range(0.0, 1.0) = 0.28;
 // Optional body-space weathering mask; generic vehicles only use the global coat.
 uniform bool local_weathering = false;
+uniform bool bj_roof = false;
 // Local eave height, two HVAC centres (zero for uncooled cars), finish class.
 uniform vec4 coach_finish = vec4(0.0);
 instance uniform float coach_pattern = 0.0;
@@ -66,6 +67,19 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 		float joint = 1.0-smoothstep(0.008,0.042,abs(fract(line/1.208+0.5)-0.5)*1.208);
 		float ac = min(abs(pos.z-coach_finish.y),abs(pos.z-coach_finish.z));
 		float foot = (1.0-smoothstep(0.02,0.16,abs(ac-1.23)))*step(0.1,coach_finish.z);
+		if (bj_roof) {
+			// Warm, broken tracks crossing the shoulder, not uniform freckling.
+			vec2 slope = vec2(pos.z,across+0.42*(coach_finish.x-pos.y));
+			float haze = texture(grime_mask,slope*vec2(0.18,0.31)+shift).b;
+			float trail = texture(grime_mask,slope*vec2(0.58,0.11)+shift.yx).g;
+			float bank = smoothstep(0.39,0.87,across)*(1.-0.64*gutter);
+			float patchy = smoothstep(0.28,0.63,0.52*haze+0.48*trail);
+			if (housing) return vec3(0.055+0.07*bloom,0.04*drip,0.012*rust);
+			float film = 0.048+0.062*haze+0.032*gutter+0.012*joint;
+			float flow = bank*(0.024+0.14*patchy)+0.048*gutter*drip;
+			float ochre = bank*age_gate*patchy*(0.038+0.14*bloom+0.03*grain.b);
+			return vec3(film,flow,ochre);
+		}
 		if (housing) return vec3(0.012+0.023*bloom,0.009*drip,0.);
 		float dirt = 0.012+0.019*bloom+gutter*(0.046+0.033*blot.r)+0.022*foot;
 		return vec3(dirt,0.049*gutter*drip,rust*(0.085*gutter*joint+0.035*foot));
@@ -162,6 +176,10 @@ void fragment() {
 			float total = film.r+film.g+film.b;
 			vec3 oxide = mix(vec3(0.124,0.039,0.009),vec3(0.34,0.115,0.033),a.r);
 			vec3 tint = film.r*vec3(0.096,0.085,0.067)+film.g*vec3(0.069,0.062,0.047)+film.b*oxide;
+			if (bj_roof) {
+				tint = film.r*vec3(.142,.129,.09)+film.g*vec3(.205,.168,.091)
+					+film.b*mix(vec3(.20,.093,.026),vec3(.32,.182,.065),a.b);
+			}
 			float base = ALPHA;
 			float cover_age = min(0.90,total*vehicle_weathering)*fade;
 			ALPHA = base+(1.0-base)*cover_age;
