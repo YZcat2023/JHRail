@@ -159,6 +159,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			noise.seed = 25
 			noise.frequency = .032
 			noise.fractal_octaves = 3
+			noise.fractal_gain = .42 # Soften fine grain without changing the panel scale.
 			var relief := noise.get_seamless_image(512,512,false,false,.15,true)
 			relief.convert(Image.FORMAT_RGBA8)
 			relief.bump_map_to_normal_map(1.8)
