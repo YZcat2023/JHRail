@@ -160,7 +160,6 @@ var _probe_sky: Sky = null
 
 var _sim_accum := 0.0
 var _hud_visible := true
-var android_asr := false
 var frame_stats := false
 var _stats_label: Label
 var _stats_last_us := 0
@@ -197,7 +196,6 @@ func _ready() -> void:
 			_android_boot_guard = scale_guard.is_valid_int()
 			if _android_boot_guard:
 				_android_scale_guard = scale_guard.to_int()
-		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
 	# 桌面插件管理使用原生子窗口，Android 只能嵌入主视口。
 	get_tree().root.gui_embed_subwindows = OS.has_feature("android")
@@ -242,7 +240,7 @@ func _ready() -> void:
 		get_tree().quit.call_deferred(2)
 		return
 	if _android_boot_guard and render_scale < 1.0 and _android_scale_guard < 2:
-		var enhanced := android_asr or (_android_scale_guard == 0 and bool(_prefs.get("zero_sgsr", true)))
+		var enhanced := (_android_scale_guard == 0 and bool(_prefs.get("zero_sgsr", true)))
 		OS.call("jh_zerofg", 130 if enhanced else 133)
 	_apply_quality_settings()
 	# Give scaling its own startup window before the first FG allocation.
@@ -1086,16 +1084,6 @@ func set_fsr(enabled: bool) -> void:
 	_apply_upscaling()
 	JHRailPrefs.save_patch({"fsr": fsr_active})
 
-func asr_effective() -> bool:
-	return android_asr and render_scale < 1.0 and _asr_build()
-
-func set_android_asr(enabled: bool) -> void:
-	if not _asr_build():
-		return
-	android_asr = enabled
-	_apply_upscaling()
-	JHRailPrefs.save_patch({"android_asr": enabled})
-
 func set_frame_stats(enabled: bool) -> void:
 	if not OS.has_feature("android"):
 		return
@@ -1153,16 +1141,6 @@ func _sample_frame(now_us: int) -> void:
 	_stats_sum_us = 0
 	_stats_times.clear()
 
-func _asr_build() -> bool:
-	if not OS.has_feature("android") or _android_scale_guard != 0 or not OS.has_feature("jh_arm_asr"):
-		return false
-	if RenderingServer.get_current_rendering_method() != "mobile" or RenderingServer.get_current_rendering_driver_name() != "vulkan":
-		return false
-	var rd := RenderingServer.get_rendering_device()
-	if rd == null or not ClassDB.class_has_integer_constant("RenderingDevice", "SUPPORTS_HALF_FLOAT"):
-		return false
-	return rd.call("has_feature", ClassDB.class_get_integer_constant("RenderingDevice", "SUPPORTS_HALF_FLOAT")) == true
-
 func _apply_upscaling() -> void:
 	var vp := get_viewport()
 	if vp == null or dlss_active:
@@ -1174,15 +1152,6 @@ func _apply_upscaling() -> void:
 		return
 	if fsr_available and vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	if _asr_build():
-		# The dedicated Android template routes the temporal slot to Arm ASR.
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if asr_effective() else Viewport.SCALING_3D_MODE_BILINEAR
-		if screen_trail != null:
-			screen_trail.set_trail(motion_persistence)
-		if asr_effective():
-			_apply_aa_mode("off")
-			vp.scaling_3d_scale = render_scale
-			return
 	_apply_aa_mode(aa_mode)
 	vp.scaling_3d_scale = 1.0 if _android_scale_guard == 2 else clampf(render_scale, _min_render_scale(), 1.0)
 
@@ -1226,7 +1195,7 @@ func apply_quality_preset(preset_id: String) -> void:
 		hud.show_toast("画质预设：%s" % String(p["name"]), "info")
 
 func set_quality_aa(mode: String) -> void:
-	if dlss_active or fsr_active or asr_effective():
+	if dlss_active or fsr_active:
 		return
 	if mode == aa_mode or not QUALITY_AA_MODES.has(mode):
 		return
@@ -1244,9 +1213,7 @@ func set_render_scale(v: float) -> void:
 	render_scale = clampf(v, _min_render_scale(), 1.0)
 	quality_preset = "custom"
 	var vp := get_viewport()
-	if _asr_build():
-		_apply_upscaling()
-	elif vp != null:
+	if vp != null:
 		vp.scaling_3d_scale = render_scale
 	_save_quality_prefs()
 
@@ -1721,7 +1688,6 @@ func _process(delta: float) -> void:
 		# 环绕/追车/车内锁定车体不参与暂留（旋转模型时车体保持锐利）；自由视角与路边视角照常按相对运动模糊车体。
 		var trail_lock := cam_rig.mode == CameraRig.Mode.CHASE or cam_rig.mode == CameraRig.Mode.CAB \
 				or cam_rig.mode == CameraRig.Mode.ORBIT or cam_rig.mode == CameraRig.Mode.INTERIOR
-		screen_trail.use_asr_velocity(cam_rig.cam, asr_effective() and motion_persistence > 0)
 		screen_trail.advance(cam_rig.cam, dt, trail_tf, trail_min, trail_max, trail_lock)
 
 	if grass != null:

@@ -80,7 +80,7 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	var turn := _basis_angle(_last_pose.basis, pose.basis)
 	var cut := not _have_pose or cam.get_instance_id() != _last_camera \
 			or _last_tex_size != tex_f or _canvas_size != canvas_size \
-			or dt <= 0.0 or dt > (0.25 if _tap != null or OS.has_feature("android") else 0.1) or absf(cam.fov - _last_fov) > 5.0 \
+			or dt <= 0.0 or dt > (0.25 if OS.has_feature("android") else 0.1) or absf(cam.fov - _last_fov) > 5.0 \
 			or has_train != _last_had_train \
 			or travel.length() > maxf(3.0, dt * 150.0) or turn > deg_to_rad(50.0)
 	if cut:
@@ -139,9 +139,6 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	_have_pose = true
 	_last_train = train_tf
 	_last_had_train = has_train
-	if _tap != null:
-		active = moving and _tap.target.texture_rd_rid.is_valid() and _tap.mask.texture_rd_rid.is_valid()
-		material.set_shader_parameter("follow_train",lock_train)
 	visible = active
 	if not active:
 		_held_pose = pose
@@ -155,9 +152,6 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 	material.set_shader_parameter(&"max_shift_px", maxf(3.0, tex_f.y * MAX_SHIFT_FRAC))
 	material.set_shader_parameter(&"min_shift_px", MIN_SHIFT_PX)
 	material.set_shader_parameter(&"pixel_size", Vector2.ONE / tex_f)
-	if _tap != null:
-		quad.global_transform = pose
-		return
 	material.set_shader_parameter(&"prev_view", prev_pose.affine_inverse())
 	material.set_shader_parameter(&"prev_focal", 1.0 / tan(deg_to_rad(prev_fov * 0.5)))
 	material.set_shader_parameter(&"prev_aspect", tex_f.x / tex_f.y)
@@ -181,60 +175,6 @@ func advance(cam: Camera3D, dt: float, train_tf := Transform3D.IDENTITY, box_min
 		_held_pose = _held_pose.interpolate_with(pose, 1.0 - decay)
 		if has_train:
 			_held_train = _held_train.interpolate_with(train_tf, 1.0 - decay)
-
-# Borrow the stable viewport texture, not a copy of previous-frame pixels.
-# Mobile writes this RID before opaque shading. Rebind only on buffer changes.
-class VelocityTap extends CompositorEffect:
-	var target := Texture2DRD.new()
-	var mask := Texture2DRD.new()
-	func _init() -> void:
-		effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
-	func _render_callback(_stage, data) -> void:
-		var buffers = data.get_render_scene_buffers()
-		if not buffers.has_texture(&"mobile",&"asr_reactive"):
-			return
-		var tag: RID = buffers.get_texture(&"mobile",&"asr_reactive")
-		if tag.is_valid() and mask.texture_rd_rid != tag:
-			mask.texture_rd_rid = tag
-		var rid: RID = buffers.get_velocity_texture()
-		if rid.is_valid() and target.texture_rd_rid != rid:
-			target.texture_rd_rid = rid
-
-var _tap: VelocityTap
-var _camera: Camera3D
-var _original: Compositor
-var _attached: Compositor
-
-func use_asr_velocity(cam: Camera3D, enabled: bool) -> void:
-	if _tap != null and (not enabled or cam != _camera):
-		if is_instance_valid(_camera) and _camera.compositor == _attached:
-			_camera.compositor = _original
-		_camera = null
-		_attached = null
-		_original = null
-		_tap = null
-		material.set_shader_parameter("train_mask", null)
-		material.set_shader_parameter("asr_velocity", null)
-		material.shader = SHADER
-		_have_pose = false
-	if enabled and cam != null and _tap == null:
-		_camera = cam
-		_original = cam.compositor
-		_attached = Compositor.new()
-		var effects: Array[CompositorEffect] = []
-		if _original != null:
-			effects.append_array(_original.compositor_effects)
-		_tap = VelocityTap.new()
-		effects.append(_tap)
-		_attached.compositor_effects = effects
-		cam.compositor = _attached
-		material.shader = preload("res://src/ui/screen_trail_asr.gdshader")
-		material.set_shader_parameter("asr_velocity", _tap.target)
-		material.set_shader_parameter("train_mask", _tap.mask)
-		_have_pose = false
-
-func _exit_tree() -> void:
-	use_asr_velocity(null,false)
 
 func _decay_tau() -> float:
 	return 0.035 + float(trail_ms) * 0.007
