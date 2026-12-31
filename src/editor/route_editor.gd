@@ -424,6 +424,7 @@ func _checkpoint() -> void:
 	if brush!=null and brush.doc==doc: brush.checkpoint()
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(root) and root.has_node("BodyInfoPanel"): return
 	if open_state and ((event is InputEventMouseButton and not event.pressed) or (event is InputEventScreenTouch and not event.pressed) or (event is InputEventKey and event.pressed and event.keycode==KEY_ENTER)):
 		_checkpoint.call_deferred()
 	if not open_state or not event is InputEventKey or not event.pressed or event.echo or not event.ctrl_pressed:
@@ -1964,20 +1965,28 @@ const VehicleMeshes := preload("res://src/train/vehicle_side_views.gd")
 var _vehicle_id := ""
 var _vehicle_reverse := false
 var _vehicle_mode := "place"   # place=放置 / move=移动 / erase=移除
-var _yz22_template: Dictionary = {}
-const CoachSettings := preload("res://assets/yz22_rebuilt/settings.gd")
+var _body_templates := {}
+const BodyPanel = preload("res://src/editor/body_info_panel.gd")
 
-func _edit_yz22(index: int) -> void:
-	if root.has_node("CoachOptions"): return
+func _edit_body(index: int) -> void:
+	if root.has_node("BodyInfoPanel"): return
 	var cars: Array = doc.scenery.get("vehicles",[])
-	var initial := _yz22_template if not _yz22_template.is_empty() else CoachSettings.saved()
-	if index >= 0: initial = cars[index].get("coach_options",initial)
-	CoachSettings.show_on(root, initial, func(data: Dictionary):
-		if index < 0:
-			_yz22_template = data.duplicate(true)
+	var key: String = cars[index].id if index>=0 else _vehicle_id
+	var spec := VehicleRegistry.build(key)
+	if spec==null or spec.used_fallback:
+		_set_status("车辆插件未安装："+key)
+		return
+	var members := Yard.group_indices(main_ref.track,cars,index) if index>=0 else [0]
+	var row: Dictionary = cars[index] if index>=0 else _body_templates.get(key,{"id":key})
+	BodyPanel.new().open(root,spec,row,members.size(),Yard.numbers(cars,index),func(data: Dictionary):
+		if index<0:
+			_body_templates[key] = data
 		else:
-			cars[index]["coach_options"] = data.duplicate(true)
+			cars[index] = data
+			Yard.Info.propagate(cars,members,data.formation)
 			main_ref.sync_static_vehicles(doc)
+			_checkpoint()
+			_set_status("已保存本车，配属和方向牌同步至 %d 辆"%members.size())
 		_rebuild_panel()
 	)
 
@@ -2021,13 +2030,12 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_vehicle_mode="place"
 		_rebuild_panel()
 	)
-	if _vehicle_id == "yz22" and _saved_set.is_empty():
-		_make_pill(sec, "单车配置 · 新放置", false, _edit_yz22.bind(-1))
+	if not _vehicle_id.is_empty() and _saved_set.is_empty():
+		_make_pill(sec,"车体信息 · 新放置 "+_vehicle_id.to_upper(),false,_edit_body.bind(-1))
 	var cars: Array = doc.scenery.get("vehicles",[])
 	for i in cars.size():
-		if cars[i].id == "yz22":
-			var info: Dictionary = cars[i].get("coach_options",CoachSettings.DEFAULT)
-			_make_pill(sec,"配置 %d · %s %d" % [i+1,"YZ22B" if info.ac else "YZ22",int(info.serial)],false,_edit_yz22.bind(i))
+		var label := "车体信息 · %d  %s  %s" % [i+1,str(cars[i].id).to_upper(),cars[i].get("body",{}).get("number","")]
+		_make_pill(sec,label,i==_picked_car,_edit_body.bind(i))
 	if not is_instance_valid(tree_picker):
 		_open_tree_picker(_vehicle_id,"",false,true)
 
@@ -2231,9 +2239,8 @@ func place_vehicle(point:Vector3)->void:
 	var batch:=_saved_set.duplicate(true)
 	if batch.is_empty():
 		if _vehicle_id.is_empty():return
-		var rec:={"id":_vehicle_id,"reverse":_vehicle_reverse}
-		if _vehicle_id=="yz22":
-			rec.coach_options=_yz22_template.duplicate(true) if not _yz22_template.is_empty() else CoachSettings.saved()
+		var rec: Dictionary = _body_templates.get(_vehicle_id,{"id":_vehicle_id}).duplicate(true)
+		rec.reverse = _vehicle_reverse
 		batch.append(rec)
 	elif _vehicle_reverse:
 		batch.reverse()

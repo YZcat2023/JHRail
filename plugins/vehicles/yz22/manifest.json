@@ -11,6 +11,7 @@
       "model_path": "res://assets/yz22_rebuilt/YZ22.tscn",
       "length_m": 23.5,
       "mass_t": 42.5,
+      "body_info": {"digits":6, "min":300000, "max":499999, "order":true, "legacy_coach":true},
       "max_speed_kmh": 120
     }
   }

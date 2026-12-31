@@ -7,6 +7,15 @@ const COUPLER_Y := 0.88
 const VEHICLE_GAP_M := 1.35
 const DEFAULT_TRAIN_NUMBER := "559"
 
+const Info = preload("body_info.gd")
+var formation: Dictionary = {}
+
+func set_formation(value: Dictionary) -> Consist:
+	formation = Info.formation(value)
+	for car in vehicles:
+		Info.assign_shared(car.raw,formation)
+	return self
+
 var train_number: String = DEFAULT_TRAIN_NUMBER
 var vehicles: Array[VehicleSpec] = []
 
@@ -20,6 +29,15 @@ func train_number_label() -> String:
 	return (cleaned if cleaned != "" else DEFAULT_TRAIN_NUMBER) + "次"
 
 func add(v: VehicleSpec) -> Consist:
+	# Splits inherit the original value. On coupling, the configured head wins.
+	if formation.is_empty() and v.raw.has("formation"):
+		set_formation(v.raw.formation)
+	if not formation.is_empty(): Info.assign_shared(v.raw,formation)
+	if v.raw.has("body_info") and not v.raw.has("body") and not Info.rules(v).get("legacy_coach",false):
+		var used := {}
+		for other in vehicles:
+			if other.raw.has("body"): used[other.raw.body.number] = true
+		Info.ensure(v.raw,Info.rules(v),used)
 	vehicles.append(v)
 	return self
 

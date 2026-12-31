@@ -14,7 +14,15 @@
       "bogey": [
         "bogey_A",
         "bogey_B"
-      ]
+      ],
+      "body_info": {
+        "digits": 6,
+        "min": 300000,
+        "max": 399999,
+        "order": true,
+        "board": true,
+        "technical_proof": true
+      }
     }
   }
 }

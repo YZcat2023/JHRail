@@ -3018,7 +3018,7 @@ func _route_view_contains(pos: Vector2) -> bool:
 		return false
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
-	if route_editor.root.has_node("CoachOptions"): return false
+	if route_editor.root.has_node("CoachOptions") or route_editor.root.has_node("BodyInfoPanel"): return false
 	for id in ["AIButton","AIStudio"]:
 		var widget := route_editor.root.get_node_or_null(id) as Control
 		if widget != null and widget.is_visible_in_tree() and widget.get_global_rect().has_point(pos):
@@ -4304,7 +4304,7 @@ func _collect_yard_set(events:Array) -> bool:
 		for row in group.rows:
 			var spec := VehicleRegistry.build(row.id)
 			if spec==null or spec.id!=row.id or spec.used_fallback:return false
-			spec.raw["coach_options"]=row.get("coach_options",{}).duplicate(true)
+			Yard.Info.bind_spec(spec,row)
 			spec.raw["yard_reverse"]=row.reverse
 			consist.add(spec)
 		train_node.join_parked(consist,events)
@@ -4360,20 +4360,22 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 		var records: Array = []
 		var keys: Array = []
 		var vehicles: Array = doc.scenery.get("vehicles",[])
+		Yard.reconcile(track,vehicles)
 		for index in vehicles.size():
 			var rec = vehicles[index]
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
-			if rec.id == "yz22": key.append(JSON.stringify(rec.get("coach_options",{})))
+			var identity := JSON.stringify([rec.get("body",{}),rec.get("formation",{}),rec.get("coach_options",{})])
+			key.append(identity)
 			if _static_cars.has(key) or _picked_up.has(key): continue
 			var lookup: Variant = key
-			if positions_only: lookup = index
+			if positions_only and pending.has(index) and pending[index].get_meta("identity","")==identity: lookup = index
 			var car: Node3D = pending.get(lookup)
 			if is_instance_valid(car):
 				pending.erase(lookup)
 			else:
 				var spec := VehicleRegistry.build(rec.id)
 				if spec == null or spec.used_fallback: continue
-				if rec.id == "yz22" and rec.has("coach_options"): spec.raw["coach_options"] = rec.coach_options.duplicate(true)
+				Yard.Info.bind_spec(spec,rec)
 				car = Node3D.new()
 				var stage := Node3D.new()
 				car.add_child(stage)
@@ -4383,6 +4385,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 					continue
 				car.set_meta("pick_bounds",bounds)
 				add_child(car)
+			car.set_meta("identity",identity)
 			car.set_meta("record_index",index)
 			var station := Yard.station(track,rec)
 			car.transform = track.sample_transform(station)
@@ -4400,7 +4403,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 				rows.append(records[row.i])
 			_yard_sets.append({"front":group[0].s+group[0].length*.5,
 				"rear":group[-1].s-group[-1].length*.5,
-				"collectable":rows.all(func(row):return row.id=="yz22"),"keys_list":ids,"rows":rows})
+				"collectable":rows.all(func(row):return Yard.couplable(row)),"keys_list":ids,"rows":rows})
 	for car in pending.values():
 		car.hide()
 		car.queue_free()

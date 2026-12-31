@@ -93,7 +93,7 @@ func _link_air_lines() -> void:
 				car.link_end(end,null)
 				continue
 			if neighbour != null and neighbour.has_method("link_end"):
-				car.link_end(end,neighbour)
+				car.link_end(end,neighbour,consist.vehicles[index].length_m*.5)
 				continue
 			var half := consist.vehicles[index].length_m*.5
 			if neighbour == null:
@@ -272,15 +272,14 @@ func _build_car(v: VehicleSpec) -> Node3D:
 	if v.raw.get("scene_trailer", false) and v.model_path.begins_with("res://plugins/vehicles/"):
 		var scene := load(v.model_path) as PackedScene
 		var car := scene.instantiate() as Node3D
-		if v.raw.has("number_svg") and car.has_method("set_number_svg"):
-			car.set_number_svg(String(v.raw.number_svg))
+		preload("body_info.gd").apply_to(car,v)
 		return car
 	if v.id == "yz22":
 		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
 		if not v.raw.has("coach_options"): v.raw["coach_options"] = settings.randomize_record(settings.saved())
 		var config: Dictionary = v.raw.coach_options.duplicate(true)
 		config.open = false
-		if consist != null and settings.valid_train(consist.train_number): config.train = consist.train_number
+		if not v.raw.has("formation") and consist != null and settings.valid_train(consist.train_number): config.train = consist.train_number
 		return preload("res://assets/yz22_rebuilt/factory.gd").create(config)
 	var root := Node3D.new()
 	root.name = "Trailer_" + v.id

@@ -139,6 +139,19 @@ static func build_meshes(v: VehicleSpec, stage: Node3D, garage := false) -> AABB
 		var body := _body(v)
 		if body == null:
 			return AABB()
+		preload("body_info.gd").apply_to(body,v)
+		if garage and v.raw.get("scene_trailer",false):
+			# Keep the plugin's LOD ranges, pivots, decals and material passes intact.
+			stage.add_child(body)
+			var bounds3 := AABB()
+			for item in body.find_children("LOD0","MeshInstance3D",true,false):
+				var transform3: Transform3D = item.transform
+				var parent: Node = item.get_parent()
+				while parent != body:
+					transform3 = parent.transform * transform3
+					parent = parent.get_parent()
+				bounds3 = bounds3.merge(transform3 * item.get_aabb())
+			return bounds3
 		_collect(body, Transform3D.IDENTITY, stage, boxes, ss1)
 		body.free()
 	if boxes.is_empty():

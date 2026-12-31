@@ -1032,35 +1032,12 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 		mi.visibility_range_end = [55,160,0][level]
 		parent.add_child(mi)
 
-# Optional paths from the shared 25-series SVG editor. Do not hardcode a number.
-func set_number_svg(svg: String) -> void:
-	var old := get_node_or_null("CarNumber")
+func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+	var old := get_node_or_null("Markings")
 	if old:
 		remove_child(old)
 		old.queue_free()
-	if svg.is_empty():
-		return
-	var image := Image.new()
-	if image.load_svg_from_string(svg,2.0)!=OK:
-		push_error("Invalid vehicle number SVG")
-		return
-	image.generate_mipmaps()
-	var decals := part(self,"CarNumber",Vector3.ZERO)
-	var paint := StandardMaterial3D.new()
-	paint.albedo_texture = ImageTexture.create_from_image(image)
-	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	paint.roughness = .46
-	var sheet := QuadMesh.new()
-	sheet.size = Vector2(1.32,1.32*image.get_height()/image.get_width())
-	sheet.material = paint
-	for side in [-1,1]:
-		for end in [-1,1]:
-			var mi := MeshInstance3D.new()
-			mi.mesh = sheet
-			mi.rotation.y = side*PI/2
-			mi.position = Vector3(side*1.559,1.543,end*10.49)
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			decals.add_child(mi)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared)
 
 func _init() -> void:
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)

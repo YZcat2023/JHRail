@@ -1,10 +1,12 @@
 extends RefCounted
 ## Editor records are plain JSON. Reconstruct connected components from coupler spacing.
+const Info=preload("res://src/train/body_info.gd")
 const GAP:=Consist.VEHICLE_GAP_M
 const LIMIT:=.12
 const MAGNET:=9.0
 const STORE:="user://editor/vehicle_sets.json"
 static var lengths:Dictionary={}
+static var can_couple:Dictionary={}
 
 ## 记录里的 id 可能带大小写或空格（旧线路存档），统一归一化后再查车长，
 ## 否则会返回 0 让点击命中、选组和删除全部失效。
@@ -19,6 +21,7 @@ static func size_of(rec:Dictionary)->float:
         if spec==null or spec.used_fallback:return 0.
         if str(spec.id).strip_edges().to_lower()!=key:return 0.
         lengths[key]=spec.length_m
+        can_couple[key]=spec.kind=="trailer" and (spec.raw.get("scene_trailer",false) or spec.raw.get("body_info",{}).get("legacy_coach",false))
     return float(lengths[key])
 
 ## 返回包含第 picked 辆车的整组索引（前端到列尾）。
@@ -63,6 +66,7 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         result[i]["rail_s"]=s
         result[i]["x"]=c.x
         result[i]["z"]=c.z
+    reconcile(rail,result,indices)
     return {"cars":result}
 
 ## 找到轨道里程 at 处最近的车（删除用），返回 [下标, 中心距]。
@@ -165,26 +169,57 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
         if absf(delta(rail,middle,existing.x))<length*.5+existing.y+GAP-.015:
             return {"error":"车位不足，已取消放置"}
     var result:=[]
-    var used:={}
-    for car in cars:
-        if car.has("coach_options"):used[int(car.coach_options.serial)]=true
+    var used:=numbers(cars)
+    for row in request:
+        if row.get("body",{}).get("mode")=="fixed":used[row.body.number]=true
     for i in request.size():
         var rec:Dictionary=request[i].duplicate(true)
-        if normalized_id(rec)=="yz22":
+        var profile:=Info.rules(VehicleRegistry.build(normalized_id(rec)))
+        if profile.get("legacy_coach",false):
             var settings:=preload("res://assets/yz22_rebuilt/settings.gd")
             var opts:Dictionary=rec.get("coach_options",settings.saved()).duplicate(true)
-            opts.serial=randi_range(300000,499999)
-            opts.paint=randi_range(0,settings.PAINTS.size()-1)
+            if not rec.has("body"): opts.paint=randi_range(0,settings.PAINTS.size()-1)
             rec.coach_options=opts
+        Info.ensure(rec,profile,used,true)
+        var reason:=Info.check_number(rec.body.number,profile)
+        if reason!="":return {"error":reason}
         var s:=rail.at_distance(middle+length*.5-float(offsets[i]))
         var center:=rail.sample_transform(s).origin
         rec.merge({"rail_s":s,"x":center.x,"z":center.z},true)
-        if rec.has("coach_options"):
-            var opts:Dictionary=rec.coach_options
-            while used.has(int(opts.serial)):opts.serial=randi_range(300000,499999)
-            used[int(opts.serial)]=true
         result.append(rec)
+    # Existing stock owns the formation on either end of a snap.
+    var merged:=cars.duplicate(true)
+    merged.append_array(result)
+    reconcile(rail,merged,range(cars.size(),merged.size()))
     return {"cars":result,"joined":not targets.is_empty()}
+
+static func numbers(cars:Array, except_index:=-1)->Dictionary:
+    var used:={}
+    for i in cars.size():
+        if i==except_index:continue
+        var car:Dictionary=cars[i]
+        if car.get("body",{}).has("number"):used[car.body.number]=true
+        elif car.has("coach_options"):used[str(int(car.coach_options.serial))]=true
+    return used
+
+static func reconcile(rail:TrackPath,cars:Array,incoming:Array=[])->void:
+    var used:=numbers(cars)
+    for car in cars:
+        if not car.get("body",{}).has("number") and size_of(car)>0:
+            Info.ensure(car,Info.rules(VehicleRegistry.build(normalized_id(car))),used)
+    for group in groups(rail,cars):
+        var members:=[]
+        var owner:Dictionary=group[0]
+        for row in group:
+            members.append(row.i)
+            if incoming.has(owner.i) and not incoming.has(row.i):owner=row
+        var lead:Dictionary=cars[owner.i]
+        Info.propagate(cars,members,lead.get("formation",lead.get("coach_options",{})))
+
+static func couplable(row:Dictionary)->bool:
+    var key:=normalized_id(row)
+    if not lengths.has(key):size_of(row)
+    return can_couple.get(key,false)
 
 static func library()->Dictionary:
     if not FileAccess.file_exists(STORE):return {}
