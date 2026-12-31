@@ -68,7 +68,7 @@ def test_underframe():
         longitudinal = frame[np.ptp(frame[:, :, 2], axis=1) > 3]
         assert np.abs(longitudinal[:, :, 0]).max() < .5
         boxes = nodes["EquipmentCase"].reshape(-1, 3)
-        for side, centre, length, height in [(-1, 2.47, 3.84, .663), (1, 2.36, 3.52, .692)]:
+        for side, centre, length, height in [(-1, 2.47, 3.84, .764), (1, 2.36, 3.52, .793)]:
             # Pull bars project beyond the face, not into the case or the aisle.
             grips = boxes[(boxes[:, 0]*side > 1.37) & (abs(boxes[:, 1]-height) < .02)]
             for bay in range(4):
@@ -83,6 +83,19 @@ def test_underframe():
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
             assert np.ptp(boxes[boxes[:, 0] * end > .8, 2]) > 3.4
+            bogie = nodes[f"Bogie{end}"]
+            # Both tie rods must span the centre spring pair outside the posts.
+            for side in (-1, 1):
+                tie = bogie[(side*bogie[:, :, 0]).min(axis=1) > 1.30]
+                tie = tie[np.ptp(tie[:, :, 2], axis=1) > .84]
+                assert len(tie) and np.allclose(tie[:, :, 1].mean(), .618, atol=.002)
+                for axle in (-1, 1):
+                    for spring in (-1, 1):
+                        z = end*8.5 + axle*1.142183 + spring*.266
+                        pts = bogie.reshape(-1, 3)
+                        hits = pts[(abs(pts[:, 2]-z)<.12) & (abs(pts[:, 1]-.49)<(.176 if level==2 else .135))
+                                   & (abs(pts[:, 0]-side*1.115)<.123)]
+                        assert len(hits) and np.ptp(hits[:, 0]) > .21, (level,side,axle,spring,len(hits))
             check_end(nodes[f"Apron{end}"], end)
             check_clearance(nodes, parts, end)
     assert counts[0] > counts[1] > counts[2]

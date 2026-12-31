@@ -109,7 +109,7 @@ def build_underbody(level, box, tube, bridge, face, select):
     for x,r,y in ((-.07,.036,.793),(.09,.026,.806)):
      pipe((x,y,z-.028),(x,y,z+.028),r,steel,10)
  select('EquipmentCase')
- # Different box lengths, but four outward-opening covers on each side.
+ # Different box lengths, but two broad covers with paired grips on each side.
  for s,z,length,x,width,h in ((-1,2.47,3.84,-.997,.621,.50),(1,2.36,3.52,1.063,.545,.471)):
   y=.977-h
   box(steel,x,.977-h*.5,z,width,h,length)
@@ -125,9 +125,21 @@ def build_underbody(level, box, tube, bridge, face, select):
     box(iron,x+j*(width*.5-.015),y-.008,z,.03,.019,length)
     box(iron,wall,y+h*.5+j*(h*.5-.023),z,.024,.035,length)
   pitch=(length-.386)/4
+  for k in (-1,1):
+   at=z+k*pitch
+   box(case,wall,y+h*.5,at,.014,h-.079,pitch*2-.024)
+   for dy in (.071,.149):
+    box(steel,wall+s*.012,y+dy,at,.019,.022,pitch*2-.033)
+   if L<2:
+    tube(steel,(wall,y+.258,at),(wall+s*.022,y+.258,at),.072,(16,10)[L])
+    for offset in (-.69,.69):
+     box(iron,wall+s*.022,y+h-.094,at+offset*pitch,.024,.078,.026)
+  box(steel,wall+s*.018,y+h*.5,z,.034,h-.024,.048)
+  if L<2:
+   box(iron,wall+s*.036,y+.205,z,.037,.061,.124)
+   box(iron,wall+s*.024,y+.218,z+s*pitch*.82,.018,.073,.123)
   for j in range(4):
    at=z+pitch*(j-1.5)
-   box(case,wall,y+h*.5,at,.014,h-.099,pitch-.026)
    if not L:
     for k in (-1,1):
      hinge=at+k*pitch*.33
@@ -135,7 +147,7 @@ def build_underbody(level, box, tube, bridge, face, select):
      box(steel,wall+s*.013,.897,hinge,.026,.065,.054)
      box(iron,wall+s*.025,y+.036,at+k*.25,.033,.052,.041)
    # Return both ends into the lid; retain the four grips even at distance.
-   height=y+.186
+   height=y+.287
    if L==2:
     box(iron,wall+s*.074,height,at,.024,.024,.206)
     for k in (-1,1):box(iron,wall+s*.037,height,at+k*.091,.074,.024,.024)
@@ -223,6 +235,86 @@ def build_underbody(level, box, tube, bridge, face, select):
  for z in (-1.09,-3.152):
   box(steel,-.418,.856,z,.038,.338,.045)
   pipe((-.454,.706,z),(-.382,.706,z),.029,steel,8)
+
+def build_22_suspension(L,center,box,tube,face,bridge):
+ """YZ22 side elevation; local Z runs between axles. Dimensions inferred
+ from the side view using 2.284366 m axle spacing, not a works drawing."""
+ steel,cast,rod=6,9,20
+ def coil(x,z,lo,hi,r,wire):
+  # A closed helical sweep. Retain a real air gap between adjacent turns.
+  turns=5.5
+  rise=(hi-lo-2*wire)/turns
+  assert rise>2*wire
+  if L==2:
+   tube(cast,(x,lo,z),(x,hi,z),r+wire,8)
+   return
+  n=(8,6)[L]
+  angles=np.arange(n)*2*pi/n
+  rings=[]
+  for t in np.linspace(0,2*pi*turns,(89,45)[L]):
+   radial=np.array([cos(t),0,sin(t)])
+   tangent=np.array([-r*sin(t),rise/(2*pi),r*cos(t)])
+   tangent/=np.linalg.norm(tangent)
+   origin=np.array([x,lo+wire+rise*t/(2*pi),z])+r*radial
+   cross_ring=origin+wire*(np.outer(np.cos(angles),radial)+np.outer(np.sin(angles),np.cross(tangent,radial)))
+   if rings:bridge(cast,rings[-1],cross_ring)
+   rings.append(cross_ring)
+  for i in range(1,n-1):
+   face(cast,rings[0][0],rings[0][i+1],rings[0][i])
+   face(cast,rings[-1][0],rings[-1][i],rings[-1][i+1])
+ def beam(x,stations,width):
+  # Rectangular stations normal to Z, with opposite end-cap windings.
+  strips=[]
+  for dz,lo,hi in stations:
+   cross_ring=[(x+dx,y,center+dz) for dx,y in [(-width/2,lo),(width/2,lo),(width/2,hi),(-width/2,hi)]]
+   if strips:bridge(steel,strips[-1],cross_ring)
+   strips.append(cross_ring)
+  face(steel,*strips[0][::-1])
+  face(steel,*strips[-1])
+ for side in (-1,1):
+  x=side*1.115
+  # Shallow tips and a raised crown over the centre spring cradle.
+  half=[(0,.754,.909),(.38,.754,.909),(.55,.695,.886),(.85,.694,.856),
+        (1.34,.694,.827),(1.55,.698,.789),(1.685,.708,.775)]
+  profile=[(-z,a,b) for z,a,b in half[:0:-1]]+half
+  beam(x,profile,.221)
+  if L<2:beam(x,[(z,b-.024,b+.009) for z,a,b in profile],.271)
+  box(steel,x,.259,center,.354,.078,.829)
+  box(cast,x,.732,center,.341,.053,.797)
+  for sign in (-1,1):
+   post=center+sign*.425
+   box(steel,x,.482,post,.194,.467,.071)
+   coil(x,center+sign*.193,.296,.707,.111,.029)
+   # Axle box flanked by two independent primary coils on one common shoe.
+   z=center+sign*1.142183
+   box(steel,x,.296,z,.279,.061,.826)
+   box(cast,x,.463,z,.251,.273,.229)
+   tube(cast,(side*1.187,.457,z),(side*1.305,.457,z),.139,(16,12,8)[L])
+   tube(cast,(side*1.303,.457,z),(side*1.338,.457,z),.11,(16,12,8)[L])
+   for k in (-1,1):
+    q=z+k*.266
+    box(steel,x,.681,q,.264,.043,.246)
+    coil(x,q,.325,.661,.094,.0245)
+    dz=z+k*.413
+    tube(steel,(x,.294,dz),(x,.705,dz+k*.034),.033,(10,8,6)[L])
+    if L<2:
+     for y in (.326,.66):
+      tube(steel,(x,y-.009,q),(x,y+.009,q),.122,12)
+   # Pinned longitudinal tie in front of the centre springs, independent
+   # of the deeper load-bearing frame. Its pins tie into the two hangers.
+   tube(steel,(side*1.17,.618,post),(side*1.361,.618,post),.061,(12,10,8)[L])
+   if L<2:
+    tube(rod,(side*1.357,.618,post),(side*1.383,.618,post),.031,8)
+    tube(cast,(side*1.187,.266,post),(side*1.282,.266,post),.048,10)
+   if not L:
+    tube(steel,(side*1.173,.781,center+sign*.55),(side*1.254,.781,center+sign*.55),.056,10)
+  tube(cast,(side*1.335,.618,center-.425),(side*1.335,.618,center+.425),.022,(12,8,6)[L])
+  tube(cast,(side*1.278,.304,center),(side*1.278,.737,center),.034,(12,8,6)[L])
+  for y in (.311,.721):
+   box(steel,side*1.232,y,center,.188,.043,.121)
+   if not L:tube(rod,(side*1.278,y-.019,center),(side*1.278,y+.019,center),.052,10)
+ # The transverse bolster bears against the floor at the central pivot.
+ tube(steel,(0,.909,center),(0,.983,center),.238,(24,14,8)[L])
 
 def build(L,ac):
  # Keep the source high-detail recipe available; never overwrite shipped LODs with it.
@@ -402,16 +494,32 @@ def build(L,ac):
    box(m,s*1.514,(low+hi)/2,0,.072,hi-low,21.56)
   # Form the two narrow longitudinal beads in the painted bands.
   # Leave the green/red panels of the fixed-window variant alone.
-  for y0 in (1.985,3.090):
-   bead=33 if ac and y0<2. else 1
-   nodes=[(-.015,0.),(-.009,.007),(0.,.011),(.009,.007),(.015,0.)] if not L else [(-.015,0.),(0.,.011),(.015,0.)]
-   for (dy,offset),(dy2,offset2) in zip(nodes,nodes[1:]):
-    edge=[(s*(1.550+off),y0+h,z0) for h,off,z0 in [(dy,offset,-10.78),(dy2,offset2,-10.78),(dy2,offset2,10.78),(dy,offset,10.78)]]
-    face(bead,*(edge if s>0 else edge[::-1]))
-   for e in (-1,1):
-    ends=[(s*(1.550+off),y0+h,e*10.78) for h,off in nodes]
-    if s!=e:ends.reverse()
-    for k in range(1,len(ends)-1):face(bead,ends[0],ends[k],ends[k+1])
+  if not ac:
+   for y0 in (2.0105,3.103):
+    # Closed section with the rear sunk into the enamel. The yellow paint
+    # continues all the way to the jamb, the raised edge terminates short.
+    n=(12,8,6)[L]
+    ends=[(10.735,1.),(10.745,.86),(10.752,.48),(10.754,.14)] if not L else [(10.735,1.),(10.754,.2)]
+    profile=[(-z,f) for z,f in ends[::-1]]+ends
+    rings=[]
+    for z,f in profile:
+     cross_ring=[(s*1.548+.016*f*cos(a),y0+.016*f*sin(a),z) for a in np.arange(n)*2*pi/n]
+     if rings:bridge(1,rings[-1],cross_ring)
+     rings.append(cross_ring)
+    for k in range(1,n-1):
+     face(1,rings[0][0],rings[0][k+1],rings[0][k])
+     face(1,rings[-1][0],rings[-1][k],rings[-1][k+1])
+  else:
+   for y0 in (1.985,3.090):
+    bead=33 if ac and y0<2. else 1
+    nodes=[(-.015,0.),(-.009,.007),(0.,.011),(.009,.007),(.015,0.)] if not L else [(-.015,0.),(0.,.011),(.015,0.)]
+    for (dy,offset),(dy2,offset2) in zip(nodes,nodes[1:]):
+     edge=[(s*(1.550+off),y0+h,z0) for h,off,z0 in [(dy,offset,-10.78),(dy2,offset2,-10.78),(dy2,offset2,10.78),(dy,offset,10.78)]]
+     face(bead,*(edge if s>0 else edge[::-1]))
+    for e in (-1,1):
+     ends=[(s*(1.550+off),y0+h,e*10.78) for h,off in nodes]
+     if s!=e:ends.reverse()
+     for k in range(1,len(ends)-1):face(bead,ends[0],ends[k],ends[k+1])
   last=-10.78
   for j,(z,w) in enumerate(openings):
    gap=z-w/2-last
@@ -674,16 +782,16 @@ def build(L,ac):
   for side in (-1,1):
    plate(0,[(.275,.712),(.552,.712),(1.524,1.083),(1.524,1.198),(.275,1.198)],11.759,.082)
    box(6,side*.463,.922,e*11.596,.365,.391,.173)
-   box(15,side*1.265,.993,e*11.59,.335,.209,.128)
+   if ac:box(15,side*1.265,.993,e*11.59,.335,.209,.128)
    # Flared steel cheek with a straight toe, and folded riser at its upper edge.
    for station in (11.647,10.827):
-    plate(6,[(1.279,.332),(1.616,.332),(1.481,.686),(1.481,1.082),(.986,1.082),(.986,.781)],station,.024)
+    plate(6 if ac else 20,[(1.279,.332),(1.616,.332),(1.481,.686),(1.481,1.082),(.986,1.082),(.986,.781)],station,.024)
     if L<2:
-     plate(20,[(1.279,.332),(1.616,.332),(1.481,.686),(1.047,.686)],station+.005,.006)
+     if ac:plate(20,[(1.279,.332),(1.616,.332),(1.481,.686),(1.047,.686)],station+.005,.006)
      plate(9,[(1.279,.327),(1.616,.327),(1.616,.348),(1.279,.348)],station+.009,.012)
-     box(9,side*1.261,.698,e*(station+.004),.446,.027,.02)
+     if ac:box(9,side*1.261,.698,e*(station+.004),.446,.027,.02)
      if not L:
-      for xx in (1.107,1.207,1.307,1.407):
+      for xx in ((1.107,1.207,1.307,1.407) if ac else ()):
        tube(20,(side*xx,.729,e*station),(side*xx,.729,e*(station+.011)),.012,8)
       for xx in (1.312,1.442,1.572):
        tube(9,(side*xx,.365,e*station),(side*xx,.365,e*(station+.012)),.011,8)
@@ -694,7 +802,7 @@ def build(L,ac):
      for step in range(4):
       x=side*(outer-.031-.047*step)
       box(6,x,level+.022,e*11.225,.018,.005,.751)
-   if L<2:
+   if ac and L<2:
     tube(9,(side*1.448,.736,e*11.67),(side*1.448,.945,e*11.67),.017,8)
     for y in (.78,.917):
      tube(9,(side*1.448,y,e*11.62),(side*1.448,y,e*11.68),.023,8)
@@ -936,75 +1044,101 @@ def build(L,ac):
  for e in (-1,1):
   center=e*8.5
   group='Bogie'+str(e)
-  def spring(x,z,bottom,top,r,wire):
-   if L:
-    tube(9,(x,bottom,z),(x,top,z),r+wire,10)
-    return
-   prev=None
-   for t in np.linspace(0,12*pi,61 if lite else 97):
-    radial=np.array([cos(t),0,sin(t)])
-    c=np.array([x,bottom+wire+(top-bottom-2*wire)*t/(12*pi),z])+r*radial
-    section=[c+wire*(radial*cos(u)+np.array([0,sin(u),0])) for u in np.arange(5 if lite else 8)*2*pi/(5 if lite else 8)]
-    if prev is not None:bridge(9,prev,section)
-    prev=section
-  for s in (-1,1):
-   x=s*1.115
-   # Tapered side beam and return flanges
-   stations=[(-1.72,.755,.835),(-1.49,.726,.879),(-.64,.727,.91),(0,.73,.983),(.64,.727,.91),(1.49,.726,.879),(1.72,.755,.835)]
-   sections=[[(x+dx,y,center+z) for dx,y in [(-.102,lo),(.102,lo),(.102,hi),(-.102,hi)]] for z,lo,hi in stations]
-   for u,v in zip(sections,sections[1:]):bridge(6,u,v)
-   for u in (sections[0],sections[-1]):face(6,*u)
-   box(6,x,.726,center,.238,.028,3.37)
-   box(9,x,.271,center,.37,.055,.77)
-   for k in (-1,1):
-    box(6,x,.494,center+k*.41,.13,.48,.052)
-    spring(x,center+k*.182,.3,.711,.132,.022)
-    z=center+k*1.142183
-    box(9,x,.457,z,.243,.26,.245)
-    tube(9,(s*1.19,.457,z),(s*1.312,.457,z),.142)
-    tube(9,(s*1.31,.457,z),(s*1.34,.457,z),.103)
-    for h in (-1,1):
-     q=z+h*.276
-     box(9,x,.687,q,.265,.05,.248)
-     box(9,x,.31,q,.24,.044,.24)
-     box(9,x,.311,z+h*.126,.19,.054,.25)
-     if L<2:spring(x,q,.33,.665,.088,.017)
-     if not L:
-      for d in (-1,1):
-       tube(7,(x+s*.075,.695,q+d*.082),(x+s*.075,.73,q+d*.082),.019,6)
-    if L<2:
-     # Separate the projecting speed drive from the closed four-lug axle cover.
-     if k==e and s==e:
-      tube(6,(s*1.33,.457,z),(s*1.396,.457,z),.162,N)
-      tube(4,(s*1.394,.457,z),(s*1.417,.457,z),.137,N)
-      tube(9,(s*1.415,.457,z),(s*1.46,.457,z),.094,N)
-      tube(7,(s*1.458,.457,z),(s*1.476,.457,z),.05,8)
-     else:
-      for dy in (-.106,.106):
-       for dz in (-.105,.105):
-        tube(9,(s*1.276,.457+dy,z+dz),(s*1.339,.457+dy,z+dz),.036,10)
-        tube(20,(s*1.337,.457+dy,z+dz),(s*1.351,.457+dy,z+dz),.019,6)
-     for sign in (-1,1):
-      p=z+sign*.482
-      tube(6,(s*.946,.71,p),(s*.946,.281,p-sign*.037),.03,9)
-      box(9,s*.808,.432,p-sign*.018,.147,.225,.053)
-      tube(9,(s*.793,.69,p),(s*1.057,.69,p),.05,10)
+  if not ac:
+   build_22_suspension(L,center,box,tube,face,bridge)
+   for s in (-1,1):
+    for k in (-1,1):
+     z=center+k*1.142183
+     if L<2:
+      # Separate the projecting speed drive from the closed four-lug axle cover.
+      if k==e and s==e:
+       tube(6,(s*1.33,.457,z),(s*1.396,.457,z),.162,N)
+       tube(4,(s*1.394,.457,z),(s*1.417,.457,z),.137,N)
+       tube(9,(s*1.415,.457,z),(s*1.46,.457,z),.094,N)
+       tube(7,(s*1.458,.457,z),(s*1.476,.457,z),.05,8)
+      else:
+       for dy in (-.106,.106):
+        for dz in (-.105,.105):
+         tube(9,(s*1.276,.457+dy,z+dz),(s*1.339,.457+dy,z+dz),.036,10)
+         tube(20,(s*1.337,.457+dy,z+dz),(s*1.351,.457+dy,z+dz),.019,6)
+      for sign in (-1,1):
+       p=z+sign*.482
+       tube(6,(s*.946,.71,p),(s*.946,.281,p-sign*.037),.03,9)
+       box(9,s*.808,.432,p-sign*.018,.147,.225,.053)
+       tube(9,(s*.793,.69,p),(s*1.057,.69,p),.05,10)
+       if not L:
+        tube(20,(s*.91,.29,p),(s*.997,.29,p),.051,12)
+        tube(7,(s*.995,.29,p),(s*1.023,.29,p),.021,6)
+  else:
+   def spring(x,z,bottom,top,r,wire):
+    if L:
+     tube(9,(x,bottom,z),(x,top,z),r+wire,10)
+     return
+    prev=None
+    for t in np.linspace(0,12*pi,61 if lite else 97):
+     radial=np.array([cos(t),0,sin(t)])
+     c=np.array([x,bottom+wire+(top-bottom-2*wire)*t/(12*pi),z])+r*radial
+     section=[c+wire*(radial*cos(u)+np.array([0,sin(u),0])) for u in np.arange(5 if lite else 8)*2*pi/(5 if lite else 8)]
+     if prev is not None:bridge(9,prev,section)
+     prev=section
+   for s in (-1,1):
+    x=s*1.115
+    # Tapered side beam and return flanges
+    stations=[(-1.72,.755,.835),(-1.49,.726,.879),(-.64,.727,.91),(0,.73,.983),(.64,.727,.91),(1.49,.726,.879),(1.72,.755,.835)]
+    sections=[[(x+dx,y,center+z) for dx,y in [(-.102,lo),(.102,lo),(.102,hi),(-.102,hi)]] for z,lo,hi in stations]
+    for u,v in zip(sections,sections[1:]):bridge(6,u,v)
+    for u in (sections[0],sections[-1]):face(6,*u)
+    box(6,x,.726,center,.238,.028,3.37)
+    box(9,x,.271,center,.37,.055,.77)
+    for k in (-1,1):
+     box(6,x,.494,center+k*.41,.13,.48,.052)
+     spring(x,center+k*.182,.3,.711,.132,.022)
+     z=center+k*1.142183
+     box(9,x,.457,z,.243,.26,.245)
+     tube(9,(s*1.19,.457,z),(s*1.312,.457,z),.142)
+     tube(9,(s*1.31,.457,z),(s*1.34,.457,z),.103)
+     for h in (-1,1):
+      q=z+h*.276
+      box(9,x,.687,q,.265,.05,.248)
+      box(9,x,.31,q,.24,.044,.24)
+      box(9,x,.311,z+h*.126,.19,.054,.25)
+      if L<2:spring(x,q,.33,.665,.088,.017)
       if not L:
-       tube(20,(s*.91,.29,p),(s*.997,.29,p),.051,12)
-       tube(7,(s*.995,.29,p),(s*1.023,.29,p),.021,6)
-    if not L:
-     for dz in (k*.405,):
-      tube(9,(s*1.227,.236,center+dz),(s*1.307,.236,center+dz),.059,12)
-      tube(7,(s*1.302,.236,center+dz),(s*1.321,.236,center+dz),.029,8)
-    if not L:
-     for t in np.arange(6)*pi/3:
-      y=.457+.117*sin(t)
-      q=z+.117*cos(t)
-      tube(7,(s*1.305,y,q),(s*1.335,y,q),.016,6)
-   if L<2:
-    tube(9,(s*1.29,.27,center),(s*1.29,.617,center),.05)
-    tube(7,(s*1.29,.612,center),(s*1.29,.724,center),.026)
-    for y in (.279,.72):box(6,s*1.23,y,center,.26,.03,.134)
+       for d in (-1,1):
+        tube(7,(x+s*.075,.695,q+d*.082),(x+s*.075,.73,q+d*.082),.019,6)
+     if L<2:
+      # Separate the projecting speed drive from the closed four-lug axle cover.
+      if k==e and s==e:
+       tube(6,(s*1.33,.457,z),(s*1.396,.457,z),.162,N)
+       tube(4,(s*1.394,.457,z),(s*1.417,.457,z),.137,N)
+       tube(9,(s*1.415,.457,z),(s*1.46,.457,z),.094,N)
+       tube(7,(s*1.458,.457,z),(s*1.476,.457,z),.05,8)
+      else:
+       for dy in (-.106,.106):
+        for dz in (-.105,.105):
+         tube(9,(s*1.276,.457+dy,z+dz),(s*1.339,.457+dy,z+dz),.036,10)
+         tube(20,(s*1.337,.457+dy,z+dz),(s*1.351,.457+dy,z+dz),.019,6)
+      for sign in (-1,1):
+       p=z+sign*.482
+       tube(6,(s*.946,.71,p),(s*.946,.281,p-sign*.037),.03,9)
+       box(9,s*.808,.432,p-sign*.018,.147,.225,.053)
+       tube(9,(s*.793,.69,p),(s*1.057,.69,p),.05,10)
+       if not L:
+        tube(20,(s*.91,.29,p),(s*.997,.29,p),.051,12)
+        tube(7,(s*.995,.29,p),(s*1.023,.29,p),.021,6)
+     if not L:
+      for dz in (k*.405,):
+       tube(9,(s*1.227,.236,center+dz),(s*1.307,.236,center+dz),.059,12)
+       tube(7,(s*1.302,.236,center+dz),(s*1.321,.236,center+dz),.029,8)
+     if not L:
+      for t in np.arange(6)*pi/3:
+       y=.457+.117*sin(t)
+       q=z+.117*cos(t)
+       tube(7,(s*1.305,y,q),(s*1.335,y,q),.016,6)
+    if L<2:
+     tube(9,(s*1.29,.27,center),(s*1.29,.617,center),.05)
+     tube(7,(s*1.29,.612,center),(s*1.29,.724,center),.026)
+     for y in (.279,.72):box(6,s*1.23,y,center,.26,.03,.134)
   box(6,0,.828,center,2.14,.18,.32)
   for j in (-1,1):
    z=center+j*1.142183
@@ -1119,11 +1253,11 @@ def build(L,ac):
  palette.extend([('End door enamel','204e37',0,.48),('End door lining','869b90',0,.62),('End door seal','242727',0,.82)])
  under_base=len(palette)
  if not ac:
-  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69)])
+  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69),('Frame casting','313232',.26,.73),('Spring steel','41403e',.34,.62),('Keeper','514c45',.32,.64),('Pin','49484a',.4,.52),('Drive cover','646464',.51,.45)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid','Frame casting','Spring steel','Keeper','Pin','Drive cover'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -1164,7 +1298,7 @@ def build(L,ac):
     length=np.linalg.norm(normal,axis=1)
     assert length.min()>1e-10
    normals=np.repeat(normal/length[:,None],3,axis=0)
-   if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
+   if not ac and (name in ('Underframe','EquipmentCase','Reservoir') or name.startswith('Bogie')):
     # Average around curved fittings only. Keep lid edges and pipe caps sharp.
     _,ids=np.unique(pos.round(6),axis=0,return_inverse=True)
     ids=ids.ravel()
@@ -1226,6 +1360,8 @@ def build(L,ac):
    if name.startswith('EndDoor') and m in (15,22,3):surface_material=door_base+{15:0,22:1,3:2}[m]
    if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
     surface_material=under_base+{6:0,9:1,17:2}[m]
+   if not ac and name.startswith('Bogie'):
+    surface_material=under_base+{6:3,9:4,20:5,7:6,4:7}[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):
