@@ -13,7 +13,11 @@ const ORANGE_G := "e99031"
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
 const IVORY_G := "e6e5df"
-var is_g := false
+enum Series { K, G, T }
+var series := Series.K
+var is_g: bool:
+	get: return series==Series.G
+
 const WHITE := "f4f4ef"
 const STEEL := "343942"
 const GLASS := "19344985"
@@ -56,7 +60,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(color)
 		mat.roughness = .38
-		if not is_g and color in ["a7adb6","858d99"]:
+		if not is_g and color in ["a7adb6","858d99","c8c6c0","b6b4ae"]:
 			mat.roughness = .81
 			mat.metallic_specular = .18
 		if color == RIM:
@@ -77,7 +81,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if color in [CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if group in ["coach_paint","paint_break"] or (series==Series.T and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -113,6 +117,7 @@ func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
 	var n := Vector3(side,0,0)
 	var points := [outer,next,inner,next_inner]
 	var colors := [Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE]
+	if series==Series.T: colors.fill(Color("38434d"))
 	if u0 > .5:
 		colors.fill(Color("343b43"))
 	var order := [0,1,2,2,1,3] if side > 0 else [0,2,1,2,3,1]
@@ -123,14 +128,15 @@ func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
 		st.set_tangent(Plane(Vector3(0,dir.y,dir.x),1.0))
 		st.set_uv(Vector2(u0 if i<2 else u1,0.0 if i%2==0 else 1.0))
 		st.set_color(colors[i])
-		st.add_vertex(Vector3(side*1.558,q.y,q.x))
+		st.add_vertex(Vector3(side*(1.564 if series==Series.T else 1.558),q.y,q.x))
 
-func window_trim(side: int, z: float, width: float, split: bool, lod: int) -> void:
+func window_trim(side: int, z: float, width: float, split: bool, lod: int,
+		height := .99, depth := .058, center_y := 2.635, radius := .0) -> void:
 	var st := surface(RIM)
-	var depth := minf(.058,width*.14)
-	var radius := depth*1.47
-	var center := Vector2(z,2.635)
-	var half := Vector2(width,.99)*.5
+	depth = minf(depth,width*.14)
+	if radius<=0.: radius = depth*1.47
+	var center := Vector2(z,center_y)
+	var half := Vector2(width,height)*.5
 	var arc_steps := 4 if lod==0 else 1
 	var outer := PackedVector2Array()
 	var inside := PackedVector2Array()
@@ -150,7 +156,7 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int) -> vo
 	if split or is_g:
 		var left := z-width*.5+depth
 		var right := z+width*.5-depth
-		var seam := 2.799 if is_g else 2.631
+		var seam := 2.799 if is_g or series==Series.T else 2.631
 		rim_quad(st,side,Vector2(left,seam),Vector2(right,seam),
 				Vector2(left,seam+.038),Vector2(right,seam+.038),0,1)
 
@@ -548,7 +554,7 @@ func gangway_cheek(end: int, side: int, level: int) -> void:
 			rod("989085",boss,boss+out*.013,.012,6)
 
 func end_details(s: int, level: int) -> void:
-	var wall := IVORY_G if is_g else BLUE
+	var wall := end_paint()
 	var z := s*12.71
 	# Split the original end wall AND its rubber backing around the opening.
 	for side in [-1,1]:
@@ -868,6 +874,12 @@ const OUTBOARD := 1.295
 const SEAL := "494c4b"
 const COWL := "b6b7b3"
 
+func end_paint() -> String:
+	return IVORY_G if is_g else BLUE
+
+func roof_centers() -> Array:
+	return AC_CENTERS
+
 func crown_y(x: float) -> float:
 	return 3.61+.725*sqrt(maxf(0.,1.-x*x/(1.555*1.555)))
 
@@ -880,7 +892,7 @@ func roof_quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: V
 
 func cut_crown(level: int) -> void:
 	var top := surface("a7adb6","crown")
-	var cap := surface(IVORY_G if is_g else BLUE,"end")
+	var cap := surface(end_paint(),"end")
 	var edge := surface("717477","cut")
 	var steps: int = [40,20,8][level]
 	var angles: Array[float] = []
@@ -896,10 +908,10 @@ func cut_crown(level: int) -> void:
 		angles.append(PI-paint_limit)
 		band = surface(CROWN_G,"crown")
 	angles.sort()
-	var a: float = AC_CENTERS[0]-OUTBOARD
-	var b: float = AC_CENTERS[0]+INBOARD
-	var c: float = AC_CENTERS[1]-INBOARD
-	var d: float = AC_CENTERS[1]+OUTBOARD
+	var a: float = roof_centers()[0]-OUTBOARD
+	var b: float = roof_centers()[0]+INBOARD
+	var c: float = roof_centers()[1]-INBOARD
+	var d: float = roof_centers()[1]+OUTBOARD
 	for j in angles.size()-1:
 		var t0 := angles[j]
 		var t1 := angles[j+1]
@@ -980,7 +992,7 @@ func roof_fairing(end: int, ac: float, level: int) -> void:
 		tube("c3beb4",rim,.01)
 
 func roof_unit(s: int, level: int) -> void:
-	var ac: float = AC_CENTERS[0 if s<0 else 1]
+	var ac: float = roof_centers()[0 if s<0 else 1]
 	roof_fairing(s,ac,level)
 	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
@@ -1133,6 +1145,7 @@ func underframe(level: int) -> void:
 func vestibule_door(side: int, end: int, level: int) -> void:
 	var z := end*12.15
 	var bottom := .574
+	var apron := "282e33" if series==Series.T else BLUE
 	# Three steps descend from the saloon to the platform; side cheeks close the well.
 	for j in 3:
 		var high := 1.074-.237*j
@@ -1147,15 +1160,15 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 					Vector3.BACK*end*signf(12.15-edge),.098,.015,.043,level)
 	box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
 	box("343b44",side*1.573,3.325,z,.068,.055,1.024)
-	box(BLUE,side*1.48,.778,end*12.667,.15,.406,.166)
-	box(BLUE,side*1.483,.778,end*11.638,.144,.406,.137)
+	box(apron,side*1.48,.778,end*12.667,.15,.406,.166)
+	box(apron,side*1.483,.778,end*11.638,.144,.406,.137)
 	box(RUBBER,side*1.504,.561,z,.145,.067,.963)
 	box(STEEL,side*1.507,.522,z,.134,.023,.892)
 	for edge in [11.698,12.602]:
 		box(RUBBER,side*1.562,1.943,end*edge,.019,2.738,.023)
 	box(STEEL,side*1.563,3.306,z,.018,.022,.925)
 	# Diagonal fairing and inner return below the main side rail.
-	var skin := surface(BLUE,"skirt")
+	var skin := surface(apron,"skirt")
 	var tri := [Vector3(side*1.555,.981,end*11.354),Vector3(side*1.555,.981,end*11.57),
 		Vector3(side*1.555,bottom,end*11.57)]
 	var normal := Vector3.RIGHT*side
@@ -1171,6 +1184,7 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 			Vector3(side*1.448,.478,end*11.627)][k])
 	var bolt := Vector3(side*1.435,.62,end*11.43)
 	rod(PISTON,bolt,bolt+normal*.032,.031,8)
+	if series==Series.T: return
 	for edge in [11.646,12.654]:
 		var grip := Vector3(side*1.548,1.371,end*edge)
 		grab(grip,grip+Vector3.UP*.993,normal,.078,.016,.043,level)
@@ -1294,7 +1308,7 @@ func body(level: int) -> void:
 		# Separate roof hoops, not flat painted lines.
 		for j in range(-8,9):
 			var z := j*1.208
-			if (z>AC_CENTERS[1]-INBOARD and z<AC_CENTERS[1]+OUTBOARD) or (z>AC_CENTERS[0]-OUTBOARD and z<AC_CENTERS[0]+INBOARD):
+			if (z>roof_centers()[1]-INBOARD and z<roof_centers()[1]+OUTBOARD) or (z>roof_centers()[0]-OUTBOARD and z<roof_centers()[0]+INBOARD):
 				continue
 			var arc := PackedVector3Array()
 			for k in 25:
@@ -1303,68 +1317,71 @@ func body(level: int) -> void:
 			tube("858d99",arc,.008)
 	for s in [-1,1]:
 		end_details(s,level)
-		if not is_g: stripes(s)
-		# Painted drip rail beneath the roof skin; the roof hoops are not stripes.
-		box("c38d4e" if is_g else BLUE,s*1.564,3.605,0,.052,.052,25.51)
-		if level<2:
-			box("ba864a" if is_g else "173354",s*1.583,3.585,0,.026,.016,25.51)
-		var x: float = 1.51*s
-		if is_g:
-			for band in g_bands(.98):
-				for z_l in [[0.,23.413],[-12.672,.156],[12.672,.156]]:
-					box(band[0],x,(band[1]+band[2])*.5,z_l[0],.09,band[2]-band[1],z_l[1])
-			box(RED_G,x,2.0975,0,.09,.085,23.413)
-			box(RED_G,x,3.21,0,.09,.16,23.413)
-			for e in [-1,1]:
-				box(RED_G,x,2.0975,e*12.672,.09,.085,.156)
-				box(RED_G,x,3.21,e*12.672,.09,.16,.156)
-				box(IRON,s*1.562,1.742,e*11.418,.021,.12,.106)
-				box(ALLOY,s*1.575,1.745,e*11.418,.009,.104,.095)
-			box(IVORY_G,x,3.45,0,.09,.32,25.5)
-		else:
-			# The end segments are painted on separate bands, not a decal over red.
-			box("bd2637",x,1.858,0,.09,.088,20.56)
-			for e in [-1,1]:
-				box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
-			for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
-				box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
-				if band[1]<3.29:
-					for e in [-1,1]:
-						var lo: float = 1.902 if band[1]==1.814 else band[1]
-						var hi: float = 1.902 if band[2]==1.814 else band[2]
-						box(band[0],x,(lo+hi)/2,e*12.672,.09,hi-lo,.156)
-		var last := -11.706
-		for index in range(1,WINDOWS.size()-1):
-			var win: Array = WINDOWS[index]
-			var a: float = (win[0]-256)*25.5/512
-			var b: float = (win[1]-256)*25.5/512
-			var slot := SIDE_CENTERS.size()-1-index
-			var split: bool = win[0] in [29,53,79,240,438,469]
-			if s>0:
-				var center: float = (885-SIDE_CENTERS[slot])*25.5/1770
-				var half := .263 if slot in [0,16] else (.318 if slot in [1,2,15] else .527)
-				a = center-half
-				b = center+half
-				split = slot in [1,2,3,9,15]
-			var z := (a+b)/2
-			curtain(s,z,b-a,DRAPES[slot] if s>0 else 0,level)
-			if (s>0 and slot in [1,2,15]) or (s<0 and index in [1,2,15]):
-				box("98acaf",s*1.423,2.635,z,.021,.97,b-a-.04)
-			var inset := minf(.058,(b-a)*.14)*.80
-			box(BLUE,x,2.635,(last+a+inset)/2,.09,.99,a+inset-last)
-			last = b-inset
-			var clear_width := b-a-2*inset
-			for y in [2.14+inset*.5,3.13-inset*.5]:
-				box(BLUE,x,y,z,.09,inset,clear_width)
-			box(GLASS if level<2 else "233a49",x,2.635,z,.016,.99-2*inset,clear_width)
-			if level<2:
-				window_trim(s,z,b-a,split,level)
-		box(BLUE,x,2.635,(last+11.706)/2,.09,.99,11.706-last)
-		for e in [-1,1]:
-			box(BLUE,x,2.635,e*12.672,.09,.99,.156)
-			vestibule_door(s,e,level)
+		build_side(s,level)
 	cut_crown(level)
 	box("ded9ca",0,3.635,0,3.01,.05,25.38)
+
+func build_side(s: int, level: int) -> void:
+	if not is_g: stripes(s)
+	# Painted drip rail beneath the roof skin; the roof hoops are not stripes.
+	box("c38d4e" if is_g else BLUE,s*1.564,3.605,0,.052,.052,25.51)
+	if level<2:
+		box("ba864a" if is_g else "173354",s*1.583,3.585,0,.026,.016,25.51)
+	var x: float = 1.51*s
+	if is_g:
+		for band in g_bands(.98):
+			for z_l in [[0.,23.413],[-12.672,.156],[12.672,.156]]:
+				box(band[0],x,(band[1]+band[2])*.5,z_l[0],.09,band[2]-band[1],z_l[1])
+		box(RED_G,x,2.0975,0,.09,.085,23.413)
+		box(RED_G,x,3.21,0,.09,.16,23.413)
+		for e in [-1,1]:
+			box(RED_G,x,2.0975,e*12.672,.09,.085,.156)
+			box(RED_G,x,3.21,e*12.672,.09,.16,.156)
+			box(IRON,s*1.562,1.742,e*11.418,.021,.12,.106)
+			box(ALLOY,s*1.575,1.745,e*11.418,.009,.104,.095)
+		box(IVORY_G,x,3.45,0,.09,.32,25.5)
+	else:
+		# The end segments are painted on separate bands, not a decal over red.
+		box("bd2637",x,1.858,0,.09,.088,20.56)
+		for e in [-1,1]:
+			box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
+		for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
+			box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
+			if band[1]<3.29:
+				for e in [-1,1]:
+					var lo: float = 1.902 if band[1]==1.814 else band[1]
+					var hi: float = 1.902 if band[2]==1.814 else band[2]
+					box(band[0],x,(lo+hi)/2,e*12.672,.09,hi-lo,.156)
+	var last := -11.706
+	for index in range(1,WINDOWS.size()-1):
+		var win: Array = WINDOWS[index]
+		var a: float = (win[0]-256)*25.5/512
+		var b: float = (win[1]-256)*25.5/512
+		var slot := SIDE_CENTERS.size()-1-index
+		var split: bool = win[0] in [29,53,79,240,438,469]
+		if s>0:
+			var center: float = (885-SIDE_CENTERS[slot])*25.5/1770
+			var half := .263 if slot in [0,16] else (.318 if slot in [1,2,15] else .527)
+			a = center-half
+			b = center+half
+			split = slot in [1,2,3,9,15]
+		var z := (a+b)/2
+		curtain(s,z,b-a,DRAPES[slot] if s>0 else 0,level)
+		if (s>0 and slot in [1,2,15]) or (s<0 and index in [1,2,15]):
+			box("98acaf",s*1.423,2.635,z,.021,.97,b-a-.04)
+		var inset := minf(.058,(b-a)*.14)*.80
+		box(BLUE,x,2.635,(last+a+inset)/2,.09,.99,a+inset-last)
+		last = b-inset
+		var clear_width := b-a-2*inset
+		for y in [2.14+inset*.5,3.13-inset*.5]:
+			box(BLUE,x,y,z,.09,inset,clear_width)
+		box(GLASS if level<2 else "233a49",x,2.635,z,.016,.99-2*inset,clear_width)
+		if level<2:
+			window_trim(s,z,b-a,split,level)
+	box(BLUE,x,2.635,(last+11.706)/2,.09,.99,11.706-last)
+	for e in [-1,1]:
+		box(BLUE,x,2.635,e*12.672,.09,.99,.156)
+		vestibule_door(s,e,level)
 
 func gear(kind: int, level: int, original: Array) -> void:
 	if kind==1 and level<2:
@@ -1420,7 +1437,7 @@ func gear(kind: int, level: int, original: Array) -> void:
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# Share precisely the running gear and interior. Body/leaf caches include livery.
-	var key := Vector2i(kind,int(is_g and (kind==0 or kind>=4)))
+	var key := Vector2i(kind,series if kind==0 or kind>=4 else Series.K)
 	if not cache.has(key):
 		cache[key] = []
 		var original: Array = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/running_gear.json"))
@@ -1534,10 +1551,10 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T)
 
-func _init(g_variant := false) -> void:
-	is_g = g_variant
+func _init(variant: Series = Series.K) -> void:
+	series = variant
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
 	add_lods(part(self,"Interior",Vector3.ZERO),3)
 	for side in [-1,1]:

@@ -33,6 +33,14 @@
       "model_name": "YZ25G",
       "model_path": "res://plugins/vehicles/yz25k/yz25g.tscn",
       "max_speed_kmh": 120
+    },
+    "yz25t": {
+      "role": "variant",
+      "base": "yz25k",
+      "display_name": "25T型硬座客车 YZ25T",
+      "model_name": "YZ25T",
+      "model_path": "res://plugins/vehicles/yz25k/yz25t.tscn",
+      "max_speed_kmh": 160
     }
   }
 }
