@@ -147,6 +147,22 @@ func _window(wall,level: int,z: float,y: float,width: float,split: bool) -> void
 	if level<2: window_trim(wall.side,z,width+.048,false,level,.659,.043,y,.098)
 	if split: box("7c8587",wall.side*1.535,y+.092,z,.035,.031,width-.039)
 
+func _side_vent(wall: Shell,end: int,level: int) -> void:
+	# Cut both skins in the sweep. A notch has jambs and a head but no sill.
+	var z := end*12.15
+	var side := wall.side
+	wall.notch(z,.32,3.571,3.821)
+	wall._return(Vector2(z-.16,3.571),Vector2(z+.16,3.571),Vector3.UP)
+	var count: int = [9,5,3][level]
+	var pitch := .25/count
+	var blade := BoxMesh.new()
+	blade.size = Vector3(.035,.003,.32)
+	var tilt := Basis(Vector3.BACK,-side*.51)
+	var st := surface("a7a89e")
+	for j in count:
+		var center := Vector3(side*(wall.front-.022),3.571+(j+.5)*pitch,z)
+		st.append_from(blade,0,Transform3D(tilt,center))
+
 func build_side(side: int,level: int) -> void:
 	var wall = Shell.new(self,side)
 	for u in [182.5,832.5]: _window(wall,level,_z(u),3.589,.566,false)
@@ -158,13 +174,7 @@ func build_side(side: int,level: int) -> void:
 		_window(wall,level,_z(bay[0]),2.469,bay[1],bay[2])
 	for end in [-1,1]:
 		wall.notch(end*12.15,.889,1.011,3.294)
-		# The upper grilles sit on the light band above the doorway.
-		var vent_z: float = end*12.15
-		box("6e716b",side*1.56,3.696,vent_z,.016,.25,.32)
-		if level<2:
-			for j in (9 if level==0 else 5):
-				var pitch := .026 if level==0 else .047
-				box("a7a89e",side*1.574,3.589+j*pitch,vent_z,.016,.012,.30)
+		_side_vent(wall,end,level)
 		vestibule_door(side,end,level)
 	wall.build(-END_Z,END_Z,1.011,SHOULDER)
 

@@ -154,6 +154,7 @@ func check() -> void:
 				var corners:=.074*.074*(4.-2.*steps*sin(PI*.5/steps))
 				expected-=2.*(clear-corners*(24 if coach==car else 25))
 				expected+=2.*(13.33*.761 if coach==bj else (7.184+7.361)*.26+(7.361+7.649)*.425+(7.649+7.881)*.076)
+				expected-=4.*.32*.25 # Four through-cut side vents
 				expected+=4.*coach.CORNER*(coach.SHOULDER-1.011)
 				print(coach.name," LOD",level," projected skin ",projected," expected ",expected)
 				assert(absf(expected-projected)<.005)
