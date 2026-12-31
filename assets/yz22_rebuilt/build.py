@@ -729,15 +729,17 @@ def build(L,ac):
   group='Coolers'
   for end in (-1,1):
    z=end*9.952
+   # 25K-derived machine only: a short roof foot, rounded condenser shell,
+   # recessed side grilles and two fan guards.  Deliberately omit the 25K
+   # roof_fairing/wind-reduction skirts; YZ22B keeps its own exposed roof.
    box(6,0,4.289,z,2.064,.166,3.152)
-   box(28,0,4.524,z,2.138,.383,3.142)
-   # Curved outer cover, recessed condenser grilles and fan guards.
+   pad(28,0,4.505,z,2.138,.382,3.142,.105)
    for sign in (-1,1):
-    x=sign*1.073
-    for offset in (-1.,1.):
-     box(6,x,4.521,z+offset,.021,.251,.852)
-     if L<2:
-      for y in np.linspace(4.414,4.619,7):box(28,x*1.016,y,z+offset,.026,.012,.846)
+    x=sign*1.035
+    box(6,x,4.505,z,.028,.245,2.28)
+    if L<2:
+     for y in np.linspace(4.405,4.605,7):
+      box(28,x*1.014,y,z,.031,.012,2.20)
     for shift in (-.496,.496):
      x0=sign*.49
      tube(6,(x0,4.707,z+shift),(x0,4.731,z+shift),.405,N)
@@ -745,9 +747,9 @@ def build(L,ac):
       for angle in np.arange(6)*pi/3:
        tube(9,(x0,4.743,z+shift),(x0+.389*cos(angle),4.743,z+shift+.389*sin(angle)),.012,6)
       tube(28,(x0,4.728,z+shift),(x0,4.767,z+shift),.079,12)
-    if not L:
-     for j in range(10):
-      box(6,0,4.724,z+sign*(1.013+j*.051),1.83,.022,.027)
+   if not L:
+    for j in range(10):
+     box(6,0,4.724,z+(-1 if j%2 else 1)*(1.013+(j//2)*.102),1.83,.022,.027)
  if not ac:
   group='Dynamo'
   zz=7.357817
