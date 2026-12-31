@@ -1,6 +1,7 @@
 extends RefCounted
 const Board = preload("res://plugins/direction_board/express.gd")
 static var library: Dictionary = {}
+static var b_art: Dictionary = {}
 static var t_art: Dictionary = {}
 static var g_art: Dictionary = {}
 static var ends: Dictionary = {}
@@ -11,7 +12,7 @@ static func prepare() -> void:
 		ends = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/end_marks.json"))
 		library = JSON.parse_string(FileAccess.get_file_as_string("res://assets/rail_marks_25.json"))
 
-static func number_svg(number: String, order := false, g := false, t := false) -> String:
+static func number_svg(number: String, order := false, g := false, t := false, b := false) -> String:
 	prepare()
 	var layout: Dictionary = library.layout
 	# YZ25K / number / class. Retain the V3 glyphs, change block order for this livery.
@@ -22,12 +23,13 @@ static func number_svg(number: String, order := false, g := false, t := false) -
 	code = code.replace('<g id="suffix">','<g transform="translate(-221 0)">')
 	if g and not order: code = g_art.prefix
 	if t and not order: code = t_art.prefix
+	if b and not order: code = b_art.prefix
 	if order:
 		code = '<svg xmlns="http://www.w3.org/2000/svg" width="142" height="100" viewBox="0 0 142 100"><rect width="142" height="100" fill="#ffffff"/><g fill="#ae2027" transform="translate(71 0) scale(1.4)">'
 		if t: code = code.replace("#ae2027","#196144")
 	for i in number.length():
 		var digit: Array = library.digits[number[i]]
-		var x: float = (i-(number.length()-1)*.5)*layout.advance if order else layout.firstCenterX-(0 if g or t else 220)+i*layout.advance
+		var x: float = (i-(number.length()-1)*.5)*layout.advance if order else layout.firstCenterX-(0 if g or t or b else 220)+i*layout.advance
 		x += layout.offsetX.get(number[i],0.) - .5*digit[0]
 		code += '<path transform="translate(%s %s)" d="%s"/>' % [x,3 if order else layout.top,digit[1]]
 	return code + ("</g>" if order else "") + "</svg>"
@@ -74,16 +76,18 @@ static func end_mark(root: Node3D, title: String, svg: String, width: float, end
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi,true)
 
-static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false) -> void:
+static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false) -> void:
 	prepare()
 	if g and g_art.is_empty():
 		g_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25g_marks.json"))
 	if t and t_art.is_empty():
 		t_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25t_marks.json"))
+	if b and b_art.is_empty():
+		b_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25b_marks.json"))
 	var marks: Dictionary = library.marks
-	var ink := "#22262a" if t else "#962f2d" if g else "#f0f0e5"
+	var ink := "#f5e6a0" if b else "#22262a" if t else "#962f2d" if g else "#f0f0e5"
 	var speed: String = t_art.speed if t else g_art.speed if g else marks["限速140kmh"]
-	var number := sheet(number_svg(body.number,false,g,t),1.39 if t else 1.48 if g else 1.34)
+	var number := sheet(number_svg(body.number,false,g,t,b),1.31 if b else 1.39 if t else 1.48 if g else 1.34)
 	var order := sheet(number_svg(str(int(body.order)),true,false,t),.202 if t else .142)
 	var board := sheet(Board.svg(shared),1.2)
 	var raised: bool = shared.mount=="raised"
@@ -110,6 +114,11 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			end_mark(root,"Proof",marks["技术参数"].replace("#f0f0e5",ink),.232,s,-1.185,2.275)
 			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau].replace("#f0f0e5",ink),.516,s,1.199,2.067)
 		for e in [-1,1]:
+			if b:
+				mount(root,"CarNumber",number,s,e*10.015,1.558)
+				mount(root,"Order",order,s,e*11.4,3.415)
+				mount(root,"Water",sheet(marks["注水口组合"].replace("#f0f0e5",ink),.2),s,e*10.93,1.065)
+				continue
 			if t:
 				mount(root,"CarNumber",number,s,e*9.98,1.596)
 				mount(root,"Speed",sheet(speed,.32),s,e*bogie_offset,1.105)

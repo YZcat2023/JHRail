@@ -1,0 +1,75 @@
+extends SceneTree
+
+func _initialize() -> void:
+	call_deferred("_check")
+
+func _check() -> void:
+	var spec := VehicleRegistry.build("yz25b")
+	assert(spec.id=="yz25b" and not spec.used_fallback and spec.variant_of=="yz25k")
+	var manager := JHRailPluginManagerWindow.new()
+	var matches := 0
+	for entry in manager._collect_entries():
+		if entry.dir!=spec.manifest_path.get_base_dir(): continue
+		for model in ["YZ25K","YZ25G","YZ25T","YZ25B"]: assert(entry.name.contains(model))
+		print("Plugin manager: ",entry.name)
+		matches += 1
+	manager.free()
+	assert(matches==1)
+	var track := TrackPath.new()
+	track.from_control_points([Vector2.ZERO,Vector2(120,0),Vector2(240,80),
+		Vector2(310,200),Vector2(320,340)],TrackPath.BASE_Y,true)
+	var tv := TrailerVisual.new()
+	root.add_child(tv)
+	tv.setup(track,Consist.new().add(spec).add(VehicleRegistry.build("yz25k")),true)
+	var car: Variant = tv.get_vehicle_node(0)
+	var k: Variant = tv.get_vehicle_node(1)
+	assert(car.series==car.Series.B and car.leaves.size()==4)
+	assert(car.has_node("Markings/DirectionBoard") and car.has_node("Markings/CarNumber"))
+	assert(not car.has_node("TailSignal") and k.has_node("TailSignal"))
+	assert(car.hoses.size()==2 and car.cabin_lights.size()==8)
+	for level in 3:
+		var lod := "/LOD%d"%level
+		var shell: MeshInstance3D = car.get_node("Exterior"+lod)
+		assert(shell.mesh!=k.get_node("Exterior"+lod).mesh)
+		assert(car.get_node("bogey_A"+lod).mesh==k.get_node("bogey_A"+lod).mesh)
+		var palette := []
+		var roofs := 0
+		for i in shell.mesh.get_surface_count():
+			var mat := shell.mesh.surface_get_material(i) as StandardMaterial3D
+			if not mat: continue
+			var tint := mat.albedo_color.to_html(false)
+			palette.append(tint)
+			if tint==car.ROOF:
+				var pts: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+				var peaks := {}
+				for pt in pts:
+					if pt.y<=4.34: continue
+					# Count the actual dome tips; rounding the whole rim to metres
+					# can split a single vent straddling a half-metre boundary.
+					for j in car.VENT_Z.size():
+						if absf(pt.z-car.VENT_Z[j])<.001 and absf(absf(pt.x)-.836)<.012:
+							peaks[Vector2i(signf(pt.x),j)] = true
+				roofs += peaks.size()
+		assert(roofs==16,"two rows of eight cowls")
+		assert(shell.mesh.get_aabb().end.y<4.5)
+		for paint in [car.GREEN,car.STRAW,car.ROOF]: assert(paint in palette)
+		assert(car.BLUE not in palette and car.RED_G not in palette)
+	var s := track.length*.45
+	tv.sync_to_track(s)
+	var item: Dictionary = tv._items[0]
+	assert(item.bogies.size()==2 and item.wheels.size()==4)
+	assert(absf(item.bogies[0].node.rotation.y-item.bogies[1].node.rotation.y)>.00001)
+	for ds in [.25,.25,0.,-.25]:
+		tv.sync_to_track(s+ds)
+		for wheel in item.wheels: assert(absf(wheel.node.rotation.y-wheel.rest_y+ds/wheel.radius)<.001)
+	car.set_doors(1,true)
+	car.advance_doors(2.)
+	assert(car.leaves[Vector2i(1,1)].position.z<-.9)
+	car.set_sun_height(-.1)
+	assert(car.night and car.cabin_lights[0].visible and car.cabin_glow[0].emission_enabled)
+	assert(not k.night)
+	car.set_sun_height(.1)
+	assert(not car.cabin_lights[0].visible)
+	tv.free()
+	print("PASS YZ25B registry, roof, rolling gear, doors, lights and mixed consist")
+	quit()

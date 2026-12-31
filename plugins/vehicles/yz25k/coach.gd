@@ -13,7 +13,7 @@ const ORANGE_G := "e99031"
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
 const IVORY_G := "e6e5df"
-enum Series { K, G, T }
+enum Series { K, G, T, B }
 var series := Series.K
 var is_g: bool:
 	get: return series==Series.G
@@ -60,7 +60,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(color)
 		mat.roughness = .38
-		if not is_g and color in ["a7adb6","858d99","c8c6c0","b6b4ae"]:
+		if not is_g and color in ["b7c1c9","a2aeb7","a7adb6","858d99","c8c6c0","b6b4ae"]:
 			mat.roughness = .81
 			mat.metallic_specular = .18
 		if color == RIM:
@@ -81,7 +81,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if group in ["coach_paint","paint_break"] or (series==Series.T and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if group in ["coach_paint","paint_break"] or (series in [Series.T,Series.B] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -1551,7 +1551,7 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T,series==Series.B)
 
 func _init(variant: Series = Series.K) -> void:
 	series = variant
