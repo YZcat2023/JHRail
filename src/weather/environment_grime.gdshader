@@ -50,6 +50,21 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 	float across = abs(pos.x);
 	float flank = step(0.0,pos.x);
 	vec2 shift = vec2(7.31,13.43)*coach_pattern;
+	// The roof runoff projection collapses on upright panels. Weight
+	// three square-metre projections by the local face normal instead.
+	if (housing) {
+		vec3 weights = pow(abs(normal),vec3(4.0));
+		weights /= max(dot(weights,vec3(1.0)),0.0001);
+		vec3 local = pos+vec3(shift,shift.x+shift.y);
+		vec3 broad = deposits(local*.46,weights);
+		vec3 fine = deposits(local*2.17,weights);
+		float soil = smoothstep(.24,.61,broad.b*.82+broad.r*.27);
+		float film = .073+.13*soil+.064*fine.g+.035*broad.g;
+		float wash = .10*smoothstep(.27,.83,broad.r*.65+fine.r*.31)*(.4+.6*soil);
+		float spots = smoothstep(.54,.89,fine.r*.36+broad.g*.49+broad.r*.39);
+		float oxide = smoothstep(.06,1.7,age)*(.13*spots+(bj_roof ? .04*soil : 0.));
+		return vec3(film,wash,oxide);
+	}
 	vec2 uv = roof ? vec2(pos.z,pos.x+0.44*pos.y) : vec2(pos.z,pos.y)+flank*0.39;
 	vec3 grain = texture(grime_mask,uv*2.17+shift).rgb;
 	vec3 blot = texture(grime_mask,uv*0.41+shift.yx).rgb;
@@ -80,14 +95,6 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 		float flow = .28*wash+.075*bank*drip+.058*foot+.054*joint*(.25+patch);
 		float oxide = age_gate*(.08+.92*bank)*(.13*pits+.29*joint*trail+.19*foot*pits);
 		if (bj_roof) oxide += .11*age_gate*bank*patch*(.25+trail);
-		if (housing) {
-			// Use the same deposits and enamel age as the adjacent skin, without
-			// projecting barrel seams or the mounting footprint onto the covers.
-			float wall = 1.-smoothstep(.28,.87,abs(normal.y));
-			flow = .25*wash+.065*bank*drip+.09*wall*trail;
-			oxide = age_gate*pits*(.065+.09*bank+.06*wall);
-			if (bj_roof) oxide += .095*age_gate*bank*patch*(.25+trail);
-		}
 		return vec3(film,flow,oxide);
 	}
 	float drop = coach_finish.x-pos.y;

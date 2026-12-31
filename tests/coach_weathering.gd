@@ -57,6 +57,31 @@ func check_hvac_jambs(car, mesh: Mesh, double_deck: bool) -> void:
 					break
 			assert(closed, "Open side post between HVAC grille and end cap")
 
+# Count transparent spans on each scan line. A clipped top or bottom
+# slot, a shortened row, or a half-hole at a jamb must fail the check.
+func check_slots(mask: Image) -> void:
+	var heights := PackedInt32Array()
+	var active := false
+	var first := -1
+	var last := -1
+	for y in mask.get_height():
+		var count := 0
+		var hole := false
+		for x in mask.get_width():
+			var clear := mask.get_pixel(x,y).a<.5
+			if clear and not hole: count+=1
+			if clear: assert(x>0 and x<mask.get_width()-1)
+			hole=clear
+		if count and not active: heights.append(0)
+		active=count>0
+		if active:
+			if first<0: first=y
+			last=y
+			assert(count==16-(heights.size()-1)%2)
+			heights[heights.size()-1]+=1
+	assert(heights.size()==7 and first>0 and first==mask.get_height()-last-1)
+	for height in heights: assert(height==14)
+
 func check() -> void:
 	for id in ["yz25k","yz25g","yz25b","yz25t","rz25z","syz25b","syz25b_bj"]:
 		var spec := VehicleRegistry.build(id)
@@ -81,11 +106,15 @@ func check() -> void:
 				check_open_ends(first.mesh,a.roof_centers()[1]+1.24)
 			var enamel := Color("c8c6c0" if id=="yz25t" else "a7adb6")
 			if id!="yz25b": check_hvac_jambs(a,first.mesh,id.begins_with("syz25b"))
+			var slot_surfaces := 0
 			var covers := 0
 			var types := {}
 			for i in first.mesh.get_surface_count():
 				var paint := first.get_active_material(i) as StandardMaterial3D
 				if not paint: continue
+				if paint.resource_name=="HVACSideSlots":
+					if level==0 and slot_surfaces==0: check_slots(paint.albedo_texture.get_image())
+					slot_surfaces+=1
 				var coat := paint.next_pass as ShaderMaterial
 				if not coat or coat.shader!=PropMeshFactory.GRIME: continue
 				if not coat.get_shader_parameter("local_weathering"): continue
@@ -103,7 +132,8 @@ func check() -> void:
 				types[int(profile.w)]=true
 				assert(is_equal_approx(profile.x,4.059 if id.begins_with("syz25b") else 3.61))
 			assert(types.has(0) and types.has(1))
-			if id!="yz25b": assert(covers>=2)
+			if id!="yz25b":
+				assert(covers>=2 and slot_surfaces>0)
 		a.set_body_info({"number":number,"order":9},shared)
 		for level in 3:
 			var part: MeshInstance3D = a.get_node("Exterior/LOD%d"%level)

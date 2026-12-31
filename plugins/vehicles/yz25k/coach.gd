@@ -835,7 +835,27 @@ func end_fittings(s: int, level: int) -> void:
 
 # Single shared RGBA tile per grille style; opaque border and punched openings.
 static var vent_maps := {}
+# Seven complete rows, with a half-pitch stagger and uncut end slots.
+# Half-texel centres give both outer rows the same painted margin.
+static func _side_slots() -> ImageTexture:
+	var mask := Image.create(1024,192,false,Image.FORMAT_RGBA8)
+	mask.fill(Color.WHITE)
+	for row in 7:
+		var stagger := row%2
+		var cy := 15+row*27
+		for col in range(16-stagger):
+			var cx := 32+stagger*32+col*64
+			for dy in range(-7,7):
+				for dx in range(-26,26):
+					var corner := maxf(0.,absf(dx+.5)-19.)
+					if corner*corner+(dy+.5)*(dy+.5)<=49.:
+						mask.set_pixel(cx+dx,cy+dy,Color(1,1,1,0))
+	mask.generate_mipmaps()
+	return ImageTexture.create_from_image(mask)
+
 func vent_surface(style: String) -> SurfaceTool:
+	if style=="slots" and not vent_maps.has(style):
+		vent_maps[style] = _side_slots()
 	if batches.has(style):
 		return batches[style]
 	if not vent_maps.has(style):
@@ -851,11 +871,6 @@ func vent_surface(style: String) -> SurfaceTool:
 					var dx := (x+5*((y/10)%2))%10-5
 					var dy := y%10-5
 					hole = dx*dx+dy*dy<=10 and abs(y-360)>5
-				elif style=="slots":
-					var px := (x+16*((y/14)%2))%32-16
-					var py := y%14-7
-					var corner := maxi(0,absi(px)-10)
-					hole = corner*corner+py*py<=12
 				else:
 					hole = y%12<7 and abs(x-128)>5 and y%85>4
 				if hole:
@@ -864,6 +879,9 @@ func vent_surface(style: String) -> SurfaceTool:
 		vent_maps[style] = ImageTexture.create_from_image(img)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = vent_maps[style]
+	if style=="slots":
+		mat.resource_name = "HVACSideSlots"
+		mat.texture_repeat = false
 	mat.albedo_color = roof_enamel().darkened(.16 if style=="perforated" else .055)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	## Preserve area coverage when subpixel holes merge in the mip chain.
@@ -1169,7 +1187,8 @@ func _ac_unit(s: int, level: int) -> void:
 			var v: float = 1 if k>=2 else 0
 			vent.set_normal(Vector3(e,0,0))
 			vent.set_uv(Vector2(u,v))
-			vent.add_vertex(Vector3(e,DECK+.0755+.20*v,lerpf(a+.041,b-.041,u)))
+			# Map only the visible rectangle between the rails and jambs.
+			vent.add_vertex(Vector3(e,DECK+lerpf(.077,.2745,v),grille+lerpf(-.548,.548,u)))
 		if level<2:
 			ac_patch(shell,-.997,.997,z-.015,z+.015,.009,steps)
 			box(AC_ALLOY,e*.991,DECK+.3645,ac,.022,.023,2.433)
