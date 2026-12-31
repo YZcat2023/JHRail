@@ -6,7 +6,7 @@ const HALF_LEAF := .615
 var partners := {}
 
 # One finish per coach, not per door, camera distance or animation frame.
-var solid_doors := randf()<.5
+var door_finish := randi_range(1,3)
 
 func _init() -> void:
 	super(Series.BJ)
@@ -24,7 +24,8 @@ func _init() -> void:
 
 func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	super.set_body_info(body_data,shared)
-	solid_doors = (hash("BJ-door:"+str(body_data.number)) & 1)==1
+	door_finish = int(body_data.get("door_finish",0))
+	if door_finish==0: door_finish = 1+posmod(hash("BJ-door:"+str(body_data.number)),3)
 	_apply_door_finish()
 
 func _apply_door_finish() -> void:
@@ -34,12 +35,16 @@ func _apply_door_finish() -> void:
 			for i in lod.mesh.get_surface_count():
 				var mat = lod.mesh.surface_get_material(i)
 				if mat.resource_name!="CoachSkin": continue
-				if not solid_doors:
+				if door_finish==2:
 					lod.set_surface_override_material(i,null)
 					continue
 				var finish := mat.duplicate() as StandardMaterial3D
 				finish.albedo_texture = null
 				finish.albedo_color = Color("b54926")
+				if door_finish==3:
+					finish.albedo_color = Color("bcbab4")
+					finish.metallic = .65
+					finish.roughness = .44
 				lod.set_surface_override_material(i,finish)
 
 func surface(color: String,group := "") -> SurfaceTool:

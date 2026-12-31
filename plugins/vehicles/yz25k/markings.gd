@@ -147,14 +147,14 @@ static func end_mark(root: Node3D, title: String, svg: String, width: float, end
 
 # Rectified from the CD side stencil. 25B shares the model baseline, not
 # its cap height. The class and pinyin move together towards the nearest door.
-static func double_deck_number(number: String, door_right: bool) -> String:
+static func double_deck_number(number: String, door_right: bool, soft := false) -> String:
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="152" fill="#085792">'
 	var seat := 496 if door_right else 0
 	var model := 0 if door_right else 555
-	var title := "双层硬座车"
+	var title := "双层软座车" if soft else "双层硬座车"
 	for k in title.length():
 		svg += lettering(title[k],seat+82+k*78,0,56,72)
-	svg += lettering("SHUANGCENGYINGZUOCHE",seat,88,504,31)
+	svg += lettering("SHUANGCENGRUANZUOCHE" if soft else "SHUANGCENGYINGZUOCHE",seat,88,504,31)
 	svg += '<g transform="translate(%s 0)" fill="none" stroke="#085792" stroke-linejoin="round">'%model
 	# Thin, upright single-line railway lettering. The model and suffix are
 	# separate paths to keep a visible gap before the variable serial.
@@ -167,18 +167,22 @@ static func double_deck_number(number: String, door_right: bool) -> String:
 		var digit: Array = library.digits[number[i]]
 		var x: float = 22.5+46.*i-.5*digit[0]
 		svg += '<path transform="translate(%s 0)" d="%s"/>'%[x,digit[1]]
+	if soft:
+		var tail := svg.substr(svg.find('<g transform="translate(%s 25)'%[model+242]))
+		svg = svg.left(svg.find('<g transform="translate(%s 0)'%model))
+		svg += lettering("SRZ",model,20,155,80)+lettering("25B",model+159,60,70,38)+tail
 	return svg+"</g></svg>"
 
 # BJ photo 345078: the two-line title takes 37% of the stencil.
 # The smaller, low 25B suffix ends just before the six variable digits.
-static func bj_number(number: String,door_right: bool) -> String:
+static func bj_number(number: String,door_right: bool,soft := false) -> String:
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="132" fill="#974622">'
 	var seat := 628 if door_right else 0
 	var model := 0 if door_right else 390
 	for k in 5:
-		svg += lettering("双层硬座车"[k],seat+55+53*k,4,43,73)
-	svg += lettering("SHUANGCENGYINGZUOCHE",seat,83,369,34)
-	svg += lettering("SYZ",model,2,180,114)
+		svg += lettering(("双层软座车" if soft else "双层硬座车")[k],seat+55+53*k,4,43,73)
+	svg += lettering("SHUANGCENGRUANZUOCHE" if soft else "SHUANGCENGYINGZUOCHE",seat,83,369,34)
+	svg += lettering("SRZ" if soft else "SYZ",model,2,180,114)
 	svg += lettering("25B",model+179,56,79,48)
 	# Keep existing saved five-digit serials intact instead of inventing a digit.
 	var advance := 322.0/number.length()
@@ -209,9 +213,9 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	if bj: ink = "#974622"
 	for door_right in [false,true]:
 		if bj:
-			numbers.append(sheet(bj_number(body.number,not door_right),1.79))
+			numbers.append(sheet(bj_number(body.number,not door_right,body.get("deck_class",0)==1),1.79))
 		elif double_deck:
-			numbers.append(sheet(double_deck_number(body.number,door_right),1.79))
+			numbers.append(sheet(double_deck_number(body.number,door_right,body.get("deck_class",0)==1),1.79))
 		else:
 			numbers.append(sheet(number_svg(body.number,false,g,t,b,z,door_right),width))
 	if double_deck: speed = speed.replace("#f0f0e5",ink) if bj else cd_speed()

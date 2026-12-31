@@ -325,3 +325,39 @@ func cabin(level: int) -> void:
 		for y in [2.157,4.31]:
 			for z in [1.58,4.74]: box(LAMP,0,y,z*end,.289,.037,2.55)
 		box(LAMP,0,3.971,9.675*end,.289,.037,5.938)
+
+
+func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+	var old := get_node_or_null("BodyOptions")
+	if old: old.free()
+	var ribs: bool = body_data.get("side_ribs",false)
+	var boxes: bool = body_data.get("end_boxes",false)
+	if ribs or boxes:
+		var fittings := part(self,"BodyOptions",Vector3.ZERO)
+		for level in 3:
+			batches.clear()
+			for side: int in [-1,1]:
+				if boxes:
+					box(end_paint(),-side*1.26,3.12,side*12.806,.31,.42,.11)
+					if level<2: box(STEEL,-side*1.26,3.12,side*12.865,.285,.395,.009)
+					if level==0: box(end_paint(),-side*1.26,3.12,side*12.872,.277,.387,.009)
+				if ribs:
+					var tone := "ba502b" if series==Series.BJ else SAGE
+					for h in [2.35,2.60,2.83]:
+						var a := Vector3(side*1.553,h,-6.53)
+						rod(tone,a,a+Vector3.BACK*13.06,.018,[12,8,5][level])
+					if series==Series.BJ:
+						for end in [-1,1]:
+							for h in [1.20,1.46,1.72]:
+								var start := Vector3(side*1.553,h,end*8.09)
+								rod(PORCELAIN,start,start+Vector3.BACK*end*4.39,.018,[12,8,5][level])
+			var mesh := ArrayMesh.new()
+			for st in batches.values(): st.commit(mesh)
+			var mi := MeshInstance3D.new()
+			mi.name = "LOD%d"%level
+			mi.mesh = mesh
+			mi.visibility_range_begin = [0,55,160][level]
+			mi.visibility_range_end = [55,160,0][level]
+			fittings.add_child(mi)
+		batches.clear()
+	super.set_body_info(body_data,shared)

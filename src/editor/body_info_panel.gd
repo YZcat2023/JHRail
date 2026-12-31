@@ -120,6 +120,8 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 	theme.set_color("font_uneditable_color","LineEdit",Color("abd1ec"))
 	draft = source.duplicate(true)
 	profile = Info.rules(spec)
+	var fixed := str(draft.get("_fixed_bureau",profile.get("fixed_bureau","")))
+	draft.erase("_fixed_bureau")
 	used = occupied.duplicate()
 	accepted = save
 	if profile.get("legacy_coach",false):
@@ -128,6 +130,7 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		draft.coach_options = options
 	Info.ensure(draft,profile,used)
 	shared = Info.formation(draft.get("formation",draft.get("coach_options",{})))
+	if not fixed.is_empty(): shared.bureau = fixed
 	service_policy = str(profile.get("service_policy",""))
 	initial_board = shared.duplicate()
 	initial_board.origin_en = shared.get("origin_en",Info.Express.roman(shared.origin))
@@ -175,6 +178,12 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		redraw.disabled = number.editable
 		if index==0: _redraw_number()
 	)
+	if spec.id in ["syz25b","syz25b_bj"]:
+		_choice(local,"席别标识","deck_class",["双层硬座车 · SYZ","双层软座车 · SRZ"],int(draft.body.get("deck_class",0)))
+		_toggle(local,"端面电器盒 · 两端对称","end_boxes",draft.body.get("end_boxes",false))
+		_toggle(local,"侧墙加强筋","side_ribs",draft.body.get("side_ribs",false))
+		if spec.id=="syz25b_bj":
+			_choice(local,"双扇门外观","door_finish",["按车号随机","橙红色","贯通腰带","银色金属"],int(draft.body.get("door_finish",0)))
 	if profile.get("weathering",false):
 		var row := _row(local,"旧化程度")
 		var slider := HSlider.new()
@@ -218,6 +227,7 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 	)
 	var controls := Kit.make_vbox(Kit.make_card(group,10,8),7)
 	var bureau := _entry(controls,"所属局 / 段","bureau",shared.bureau)
+	bureau.editable = fixed.is_empty()
 	bureau.placeholder_text = "手动输入，如呼局包段"
 	if profile.get("order",false) or count>1:
 		var row := _row(controls,"编组起始号")
@@ -398,6 +408,10 @@ func _save() -> void:
 		message.text = number_error
 		message.tooltip_text = message.text
 		return
+	for option in ["deck_class","door_finish"]:
+		if inputs.has(option): draft.body[option] = inputs[option].selected
+	for option in ["end_boxes","side_ribs"]:
+		if inputs.has(option): draft.body[option] = inputs[option].button_pressed
 	draft.body.number = value
 	draft.body.mode = "fixed" if inputs.mode.selected==1 else "random"
 	if inputs.has("order"):
