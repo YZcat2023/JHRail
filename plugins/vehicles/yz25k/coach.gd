@@ -38,7 +38,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.vertex_color_use_as_albedo = true
 			mat.metallic = .32
 			mat.roughness = .31
-		if color in [ALLOY,IRON,PISTON]:
+		if color in [ALLOY,IRON,PISTON,AC_ALLOY]:
 			mat.metallic = .58
 			mat.roughness = .27 if color==PISTON else .55
 		if color in [RUBBER,STEEL]:
@@ -105,6 +105,7 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int) -> vo
 		rim_quad(st,side,Vector2(left,2.631),Vector2(right,2.631),
 				Vector2(left,2.669),Vector2(right,2.669),0,1)
 
+const AC_ALLOY := "666c72"
 const ALLOY := "a1a8b0"
 const IRON := "504d49"
 const RUBBER := "26262a"
@@ -221,7 +222,6 @@ func end_details(s: int, level: int) -> void:
 			rod(IRON,Vector3(edge*.767,1.097,s*12.862),Vector3(edge*.767,2.748,s*12.862),.034)
 			box(BLUE,edge*.765,2.746,s*12.866,.138,.168,.18)
 			end_socket(s,edge,false,level)
-			end_socket(s,edge,true,level)
 	if level<2:
 		box(BLUE,-s*1.267,2.974,s*12.81,.334,.496,.14)
 		for y in [1.16,1.83,2.276,3.476]:
@@ -246,33 +246,90 @@ func end_details(s: int, level: int) -> void:
 			for y in [1.42,2.4]:
 				rod(ALLOY,Vector3(sign_x*.87,y,z),Vector3(sign_x*.87,y,s*12.86),.022)
 	box(ALLOY,0,3.44,s*13.16,1.24,.084,.065)
-	box(IRON,0,1.27,s*13.04,1.21,.091,.498)
+	# Gangway landing: folded front apron with a central coupler relief.
+	box(IRON,0,1.274,s*13.04,1.21,.08,.498)
+	box(IRON,0,1.206,s*13.265,1.21,.061,.048)
+	for side in [-1,1]:
+		box(IRON,side*.489,1.136,s*13.265,.232,.081,.048)
+		var cheek := surface(IRON,"apron")
+		var verts := [Vector3(side*.373,1.095,s*13.289),Vector3(side*.373,1.176,s*13.289),
+				Vector3(side*.303,1.176,s*13.289)]
+		for idx in ([0,2,1] if side==s else [0,1,2]):
+			cheek.set_normal(Vector3.BACK*s)
+			cheek.add_vertex(verts[idx])
 	if level==0:
-		for j in 12:
-			rod(PISTON,Vector3((j-5.5)*.094,1.312,s*12.92),Vector3((j-5.5)*.094,1.312,s*13.25),.008,6)
+		# Staggered raised tread and fasteners batched into the platform.
+		var tread := surface("77736c","tread")
+		for row in 6:
+			for k in 15:
+				var x := (k-7)*.076+.016*(row%2)
+				var pos := Vector3(x,1.318,s*(12.85+row*.077))
+				var dx := Vector3.RIGHT*.012
+				var dz := Vector3.BACK*.024
+				var corners := [pos+dx,pos+dz,pos-dx,pos-dz]
+				for h in 4:
+					var a: Vector3 = corners[h]-Vector3.UP*.005
+					var b: Vector3 = corners[(h+1)%4]-Vector3.UP*.005
+					tread.set_normal((b-pos).cross(a-pos).normalized())
+					for point in [pos,a,b]:
+						tread.add_vertex(point)
+		for row in 2:
+			for k in 15:
+				var stud := Vector3((k-7)*.08,1.203+row*.064,s*13.286)
+				rod("77736c",stud,stud+Vector3.BACK*s*.009,.009,6)
 	roof_unit(s,level)
 	if level<2:
 		end_fittings(s,level)
 
-# Upper and lower fittings have different covers, hinge axes and outlets.
-func end_socket(s: int, side: int, lower: bool, level: int) -> void:
+# Electrical insertion is independent of the train pipe and the coupling.
+# Only the selected lower fitting swaps meshes; the coach cache stays shared.
+static var socket_meshes := {}
+var sockets := {}
+
+func set_lower_plug(end: int, side: int, inserted: bool) -> void:
+	var key := Vector2i(end,side)
+	var node: Node3D = sockets[key]
+	for lod in 2:
+		var variant := Vector4i(end,side,lod,int(inserted))
+		if not socket_meshes.has(variant):
+			batches.clear()
+			end_socket(end,side,true,lod,inserted)
+			var mesh := ArrayMesh.new()
+			for st in batches.values():
+				st.commit(mesh)
+			socket_meshes[variant] = mesh
+		node.get_child(lod).mesh = socket_meshes[variant]
+
+func add_lower_socket(end: int, side: int) -> void:
+	var node := part(self,"Socket_%d_%d"%[end,side],Vector3.ZERO)
+	sockets[Vector2i(end,side)] = node
+	for lod in 2:
+		var mi := MeshInstance3D.new()
+		mi.name = "LOD%d"%lod
+		mi.visibility_range_begin = 0 if lod==0 else 55
+		mi.visibility_range_end = 55 if lod==0 else 160
+		node.add_child(mi)
+	set_lower_plug(end,side,false)
+
+
+func end_socket(s: int, side: int, lower: bool, level: int, inserted := false) -> void:
 	var out := Vector3.BACK*s
 	var up := Vector3.UP
 	var across := Vector3.RIGHT
 	var wall := Vector3(side*(.985 if lower else 1.208),1.085 if lower else 1.52,s*12.747)
-	var nose := wall+out*(.157 if lower else .114)
+	var nose := wall+out*(.157 if inserted else .114)
 	var count := 18 if level==0 else 10
 	var casting := "726b61"
 	var trim := "918778"
 	rod(IRON,wall,wall+out*.027,.115,count)
 	rod(RUBBER,wall+out*.027,wall+out*.042,.098,count)
-	rod(casting,wall+out*.042,nose-out*(.037 if lower else 0.),.094 if lower else .087,count)
+	rod(casting,wall+out*.042,nose-out*(.037 if inserted else 0.),.094 if inserted else .087,count)
 	var pivot := nose+up*.001
-	if lower:
+	if inserted:
 		var stem := nose-out*.052
 		var axis := (up+out*.408).normalized()
 		var cap := stem+axis*.102
-		# The exposed lower casting has a tapered neck, two raised cheeks and
+		# The inserted plug casting has a tapered neck, two raised cheeks and
 		# a narrow recessed slot. Keep the top ring distinct from the upper lid.
 		rod(casting,stem-up*.048,cap,.077,count)
 		var boot := CylinderMesh.new()
@@ -394,8 +451,9 @@ func vent_surface(style: String) -> SurfaceTool:
 		vent_maps[style] = ImageTexture.create_from_image(img)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = vent_maps[style]
-	mat.albedo_color = Color("b5b7b6")
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.albedo_color = Color(AC_ALLOY)
+	## Preserve area coverage when subpixel holes merge in the mip chain.
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if style=="perforated" else BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = .5
 	mat.metallic = .38
 	mat.roughness = .48
@@ -424,6 +482,19 @@ func ac_patch(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float,
 # angular sweep, half-chord and pitch (in metres and radians).
 func condenser(center: Vector3, level: int) -> void:
 	var segments: int = [32,18,10][level]
+	# Close the four corners of each half-bay with sheet metal up to
+	# the circular inlet. Sample the rectangle corners explicitly.
+	var plate := surface("80878b","fan_deck")
+	var corners := [Vector3(.327,0,.304),Vector3(-.327,0,.304),
+			Vector3(-.327,0,-.304),Vector3(.327,0,-.304)]
+	var divisions: int = [10,6,3][level]
+	for face in 4:
+		for j in divisions:
+			for k in [0,2,1,1,2,3]:
+				var along: float = float(j+k%2)/divisions
+				var edge: Vector3 = corners[face].lerp(corners[(face+1)%4],along)
+				plate.set_normal(Vector3.UP)
+				plate.add_vertex(center+Vector3.UP*.014+(edge.normalized()*.271 if k<2 else edge))
 	var ring := TorusMesh.new()
 	ring.inner_radius = .264
 	ring.outer_radius = .287
@@ -458,9 +529,9 @@ func condenser(center: Vector3, level: int) -> void:
 
 func roof_unit(s: int, level: int) -> void:
 	var ac := -10.07 if s<0 else 8.98
-	var shell := surface("c6c7c4","arched")
+	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
-	var caps := surface("a9aba9","caps")
+	var caps := surface(AC_ALLOY,"caps")
 	var steps: int = [28,14,7][level]
 	var z0 := ac-1.217
 	var z1 := ac+1.217
@@ -488,9 +559,9 @@ func roof_unit(s: int, level: int) -> void:
 				var x: float = -1.+2.*(j+k%2)/steps
 				caps.set_normal(Vector3(0,0,e))
 				caps.add_vertex(Vector3(x,ac_y(x) if k<2 else 4.11,z))
-		box("999b9a",e*.967,4.29,ac,.035,.37,2.434)
+		box(AC_ALLOY,e*.967,4.29,ac,.035,.37,2.434)
 		box(STEEL,e*.96,4.099,ac,.08,.098,2.434)
-		box("b6b8b7",e*.992,4.291,cover,.016,.366,1.194)
+		box(AC_ALLOY,e*.992,4.291,cover,.016,.366,1.194)
 		box("282c2f",e*.99,4.287,grille,.01,.217,1.108)
 		var vent := vent_surface("louvres")
 		for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
@@ -501,8 +572,8 @@ func roof_unit(s: int, level: int) -> void:
 			vent.add_vertex(Vector3(e,4.173+.224*v,lerpf(a,b,u)))
 		if level<2:
 			ac_patch(shell,-.997,.997,z-.015,z+.015,.009,steps)
-			box(ALLOY,e*.991,4.467,ac,.026,.023,2.433)
-			box(ALLOY,e*.991,4.141,ac,.026,.064,2.433)
+			box(AC_ALLOY,e*.991,4.467,ac,.026,.023,2.433)
+			box(AC_ALLOY,e*.991,4.141,ac,.026,.064,2.433)
 	if level<2:
 		ac_patch(shell,-.923,.923,ac-s*.625-.499,ac-s*.625+.499,.014,steps)
 		ac_patch(shell,-1,1,a-.016,a+.016,.012,steps)
@@ -525,7 +596,6 @@ func underframe(level: int) -> void:
 	for side in [-1,1]:
 		box(STEEL,side*1.31,.965,0,.108,.11,22.6)
 		for e in [-1,1]:
-			box(BLUE,side*1.507,.857,e*12.092,.092,.25,1.315)
 			box(IRON,side*1.026,.515,e*11.243,.52,.646,.66)
 			if level<2:
 				box("68747a",side*1.3,.515,e*11.243,.04,.538,.569)
@@ -559,6 +629,50 @@ func underframe(level: int) -> void:
 			rod(STEEL,Vector3(side*1.054,.708,-1.47),Vector3(side*1.054,.708,-.38),.105)
 			for j in 4:
 				box(STEEL,side*1.07,.783,-.232-j*.189,.16,.102,.064)
+
+# Closed, flush vestibule: the waist stripe continues across the leaf.
+func vestibule_door(side: int, end: int, level: int) -> void:
+	var z := end*12.15
+	var bottom := .574
+	for band in [[BLUE,bottom,1.155],[WHITE,1.155,1.814],["c62737",1.814,1.99],
+			[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.294]]:
+		box(band[0],side*1.548,(band[1]+band[2])*.5,z,.024,band[2]-band[1],.889)
+	box(BLUE,side*1.48,.778,end*12.667,.15,.406,.166)
+	box(BLUE,side*1.483,.778,end*11.638,.144,.406,.137)
+	box(RUBBER,side*1.504,.561,z,.145,.067,.963)
+	box(STEEL,side*1.507,.522,z,.134,.023,.892)
+	for edge in [11.698,12.602]:
+		box(RUBBER,side*1.562,1.943,end*edge,.019,2.738,.023)
+	box(STEEL,side*1.563,3.306,z,.018,.022,.925)
+	# Diagonal fairing and inner return below the main side rail.
+	var skin := surface(BLUE,"skirt")
+	var tri := [Vector3(side*1.555,.981,end*11.354),Vector3(side*1.555,.981,end*11.57),
+		Vector3(side*1.555,bottom,end*11.57)]
+	var normal := Vector3.RIGHT*side
+	for k in ([0,2,1] if side==end else [0,1,2]):
+		skin.set_normal(normal)
+		skin.add_vertex(tri[k])
+	if level==2:
+		return
+	var brace := surface(IRON,"sill")
+	for k in ([0,1,2] if side==end else [0,2,1]):
+		brace.set_normal(normal)
+		brace.add_vertex([Vector3(side*1.448,.973,end*11.354),Vector3(side*1.448,.478,end*11.354),
+			Vector3(side*1.448,.478,end*11.627)][k])
+	var bolt := Vector3(side*1.435,.62,end*11.43)
+	rod(PISTON,bolt,bolt+normal*.032,.031,8)
+	for edge in [11.646,12.654]:
+		var grip := Vector3(side*1.617,1.371,end*edge)
+		rod(ALLOY,grip,grip+Vector3.UP*.993,.016,8)
+		for dy in [0.,.993]:
+			var tip: Vector3 = grip+Vector3.UP*dy
+			rod(WHITE,tip-normal*.079,tip,.022,8)
+	for h in [1.279,1.574]:
+		box(RUBBER,side*1.564,h,end*11.876,.01,.123,.047)
+		if level==0:
+			box(STEEL,side*1.571,h,end*11.886,.009,.105,.012)
+	if level==0:
+		box(IRON,side*1.582,.56,z,.019,.026,.878)
 
 func body(level: int) -> void:
 	box(STEEL,0,1.18,0,3.03,.21,25.5)
@@ -610,19 +724,7 @@ func body(level: int) -> void:
 				window_trim(s,z,b-a,split,level)
 		box(BLUE,x,2.635,(last+12.75)/2,.09,.99,12.75-last)
 		for e in [-1,1]:
-			box(BLUE,s*1.561,1.555,e*12.15,.02,1.16,.94)
-			box(BLUE,s*1.559,2.16,e*12.69,.01,2.34,.12)
-			for z in [11.68,12.62]:
-				box(STEEL,s*1.57,2.21,e*z,.025,2.4,.027)
-			if level==0:
-				box("ced0d4",s*1.59,1.96,e*11.79,.034,.23,.038)
-				for j in 3:
-					box(STEEL,s*1.38,.93-.18*j,e*12.15,.36,.055,.85)
-			box(BLUE,s*1.561,3.28,e*12.15,.019,.296,.94)
-			if level<2:
-				rod(ALLOY,Vector3(s*1.619,1.31,e*11.64),Vector3(s*1.619,2.37,e*11.64),.019)
-				for y in [1.31,2.37]:
-					rod(ALLOY,Vector3(x,y,e*11.64),Vector3(s*1.619,y,e*11.64),.018)
+			vestibule_door(s,e,level)
 		if level==0:
 			for j in 20:
 				var z := (j-9.5)*1.04
@@ -709,6 +811,8 @@ func add_lods(parent: Node3D,kind: int) -> void:
 func _init() -> void:
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
 	for s in [-1,1]:
+		for side in [-1,1]:
+			add_lower_socket(s,side)
 		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*9))
 		add_lods(bog,1)
 		for e in [-1,1]:
