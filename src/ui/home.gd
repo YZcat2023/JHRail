@@ -135,6 +135,13 @@ func close_home() -> void:
 	show_page("")
 
 func enter_driving() -> void:
+	if main_ref != null and main_ref.has_method("prepare_driving") and not main_ref.prepare_driving():
+		notice = "没有可接管的机车领头编组，请在线路编辑器检查车辆"
+		if page != "":
+			_build_page()
+		elif dock_meta != null:
+			dock_meta.text = notice
+		return
 	close_home()
 	# 进入驾驶强制显示 HUD：首页打开时保存的可见性可能正好是隐藏（例如用过编辑器或 HUD 快捷键），
 	# 原样恢复会让仪表盘与控制控件不出现。
@@ -725,7 +732,7 @@ func _refresh_display_state() -> void:
 	if dock_code != null:
 		dock_code.text = _recent_code
 	if dock_meta != null:
-		dock_meta.text = "%s · %s" % [_recent_number, JHCatalog.vehicle_name()]
+		dock_meta.text = "进入驾驶时接管或创建列车" if _recent_number == "" else "%s · %s" % [_recent_number, JHCatalog.vehicle_name()]
 	if dock_route != null:
 		dock_route.text = "%s · 当前线路" % _recent_route_name
 	if brand_sub != null:
@@ -746,6 +753,10 @@ func _collect_recent_consist() -> void:
 		if main_ref.train_sim != null:
 			var cls: Dictionary = main_ref.train_sim.classification()
 			actual_number = String(cls.get("train_number_label", "559次"))
+			if int(cls.get("vehicle_count", 0)) == 0:
+				actual_short = "未接管"
+				actual_code = "未接管列车"
+				actual_number = ""
 		if main_ref.current_route_id != "":
 			var preset := JHCatalog.route_by_id(String(main_ref.current_route_id))
 			if not preset.is_empty():

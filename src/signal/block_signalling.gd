@@ -117,10 +117,13 @@ func _mark_train_segment(head_s: float, train_length: float, out_bits: PackedByt
 				out_bits[i] = 1
 				break
 
+var player_present := true
+
 func update_train_occupancy(head_s: float, train_length: float = 0.0) -> void:
 	for i in block_count:
 		train_occupied[i] = 0
-	_mark_train_segment(head_s, train_length, train_occupied)
+	if player_present:
+		_mark_train_segment(head_s, train_length, train_occupied)
 	for item in extra_segments:
 		if item is Dictionary:
 			var seg: Dictionary = item

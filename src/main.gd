@@ -434,6 +434,73 @@ func _sync_blank_scene() -> void:
 		cam_rig.free_yaw = 0.0
 		cam_rig._apply_free_pose()
 
+# 首页只保留相机和天气引用的空锚点，不加载机车、灯光或音频。
+func _bind_empty_train() -> void:
+	train_node.sim = train_sim
+	train_node.track = track
+	train_node.set_process(false)
+	train_node.global_transform = track.sample_transform(train_sim.s)
+
+func _bind_driver_lamps() -> void:
+	if train_node.vehicle_count() == 0: return
+	hud.lamp_changed.connect(train_node.switch_lamp)
+	for i in hud.lamps.size():
+		train_node.switch_lamp(i, bool(hud.lamps[i]))
+
+func _reset_player() -> void:
+	_picked_up.clear()
+	_branch_run.clear()
+	_sim_accum = 0.0
+	if train_node.vehicle_count() > 0:
+		if hud.lamp_changed.is_connected(train_node.switch_lamp):
+			hud.lamp_changed.disconnect(train_node.switch_lamp)
+		remove_child(train_node)
+		train_node.queue_free()
+		train_node = TrainNode.new()
+		train_node.name = "Train"
+		add_child(train_node)
+		cam_rig.train_node = train_node
+		weather.attach_world(track, train_node, field)
+	train_sim.reset()
+	train_sim.set_consist(Consist.new())
+	if not track.curve.closed: train_sim.s = _start_m()
+	_bind_empty_train()
+	signal_system.signalling.player_present = false
+	signal_system.set_parked_segments([])
+	signal_system.reset_runtime(train_sim.s, 0.0)
+
+func prepare_driving() -> bool:
+	if train_node.vehicle_count() > 0: return true
+	sync_static_vehicles(current_route_doc)
+	var records: Array = current_route_doc.scenery.get("vehicles", []) if current_route_doc != null else []
+	var chosen := Consist.new()
+	if records.is_empty():
+		chosen = Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset)
+	else:
+		if _static_cars.size() != records.size(): return false
+		for group in _yard_sets:
+			var first := VehicleRegistry.build(Yard.normalized_id(group.rows[0]))
+			if first == null or first.used_fallback or first.kind != "powered": continue
+			for row in group.rows:
+				var spec := VehicleRegistry.build(Yard.normalized_id(row))
+				if spec == null or spec.used_fallback: return false
+				Yard.Info.bind_spec(spec, row)
+				spec.raw["yard_reverse"] = row.reverse
+				chosen.add(spec)
+			train_sim.s = Yard.station(track, group.rows[0])
+			_take_parked_group(group)
+			break
+	if chosen.vehicles.is_empty(): return false
+	train_sim.set_consist(chosen)
+	train_node.setup(train_sim, track)
+	train_node.set_process(true)
+	train_node.show()
+	_bind_driver_lamps()
+	cam_rig.handle_consist_changed()
+	signal_system.signalling.player_present = true
+	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
+	return true
+
 func _start_m() -> float:
 	if current_route_id == "blank": return track.length*0.5
 	return track.length*(0.06 if current_route_id=="xihe" else 0.03)
@@ -456,7 +523,7 @@ func _build_live_world() -> void:
 	scenery.name = "Scenery"
 	add_child(scenery)
 	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
-	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
+	train_sim = TrainSim.new(Consist.new())
 	driver_controller = DriverController.new()
 	driver_controller.setup(train_sim)
 	if not track.curve.closed: train_sim.s = _start_m()
@@ -465,12 +532,14 @@ func _build_live_world() -> void:
 	train_node = TrainNode.new()
 	train_node.name = "Train"
 	add_child(train_node)
-	train_node.setup(train_sim, track)
+	_bind_empty_train()
+	sync_static_vehicles(current_route_doc)
 
 	signal_system = SignalSystem.new()
 	signal_system.name = "SignalSystem"
 	add_child(signal_system)
 	signal_system.setup(track)
+	signal_system.signalling.player_present = false
 	if current_route_doc != null: signal_system.apply_layout(current_route_doc.signal_layout)
 	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 
@@ -735,9 +804,7 @@ func _build_ui() -> void:
 	hud.name = "HUD"
 	add_child(hud)
 	hud.driver_sim = train_sim
-	hud.lamp_changed.connect(train_node.switch_lamp)
-	for lamp_index in hud.lamps.size():
-		train_node.switch_lamp(lamp_index, bool(hud.lamps[lamp_index]))
+	_bind_driver_lamps()
 	hud.setup(plugins)
 	hud.attach_key_bindings(key_bindings)
 	hud.attach_weather_model(weather_model)
@@ -871,7 +938,6 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	if _mobile_route != null:
 		_mobile_route.release(scenery)
 	_mobile_route = next_route
-	var was_return := current_route_id == "qingling"
 	if current_route_id == "blank" and target_id != "blank": cam_rig.set_mode(CameraRig.Mode.ORBIT)
 	current_route_id = target_id
 	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
@@ -890,28 +956,16 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		city_system = null
 		_load_scenery_config()
 		_mobile_route.mount(self)
-	_reset_route_runtime(was_return, t0)
+	_reset_route_runtime(t0)
 
-func _reset_route_runtime(was_return: bool, t0: int) -> void:
-	_picked_up.clear()
-	_branch_run.clear()
+func _reset_route_runtime(t0: int) -> void:
 	if snow_field != null:
 		snow_field.reset_for_track(track, field)
-	train_sim.reset()
 	_emergency_latched = false
 	_emergency_moved = false
-	if not track.curve.closed:
-		train_sim.s = _start_m()
-		if track_nodes.has("stream"): track_nodes.stream.restart()
-	if was_return or current_route_id == "qingling":
-		consist_preset = "solo" if current_route_id=="qingling" else String(args.get("consist", "solo"))
-		train_sim.set_consist(Consist.single_ss1("单5700") if current_route_id=="qingling" else Consist.by_preset(consist_preset))
-		train_node.trailer_visual.setup(track, train_sim.consist)
-		train_node.tag_mobile_train()
-		train_node._dress_trailer_visual(train_node.trailer_visual)
-		cam_rig.handle_consist_changed()
-	train_node.clear_detached_cuts()
-	train_node.set_track(track)
+	if not track.curve.closed and track_nodes.has("stream"): track_nodes.stream.restart()
+	_reset_player()
+	sync_static_vehicles(current_route_doc)
 	if remote_trains != null:
 		remote_trains.clear_all()
 		remote_trains.attach(track)
@@ -923,6 +977,7 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 			hud.show_toast("切换线路后已退出联机房间，请重新进房", "warning")
 	if signal_system != null:
 		signal_system.reset_for_track(track)
+		signal_system.signalling.player_present = false
 		signal_system.set_parked_segments([])
 		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
 	weather.attach_world(track, train_node, field)
@@ -1585,7 +1640,7 @@ func _process(delta: float) -> void:
 		_fps_measured = float(_fps_frames) / _fps_accum
 		_fps_accum = 0.0
 		_fps_frames = 0
-	if not _capture_running and not _paused:
+	if train_node.vehicle_count() > 0 and not _capture_running and not _paused:
 		_update_emergency_latch(dt)
 		_handle_continuous_input(dt)
 	if not _capture_running:
@@ -1594,7 +1649,8 @@ func _process(delta: float) -> void:
 			cam_rig.free_height_input(dt)
 		_flush_vegetation_grass(false)
 		_flush_vegetation_keep_clear(false)
-	if not _paused:
+	var driving := train_node.vehicle_count() > 0
+	if driving and not _paused:
 		_sim_accum += dt
 	var step := 1.0 / 60.0
 	var guard := 0
@@ -1634,15 +1690,15 @@ func _process(delta: float) -> void:
 	# 补上余量后每帧位移严格正比于帧时长，物理与信号系统仍只看 sim.s。
 	var render_accum := clampf(_sim_accum, 0.0, step)
 	var s_render := float(train_sim.s) + float(train_sim.v) * float(train_sim.travel_sign) * render_accum
-	if _branch_run.main == null and not _yard_sets.is_empty():
+	if driving and _branch_run.main == null and not _yard_sets.is_empty():
 		s_render = _yard_limit(train_sim.s,s_render)
-	_branch_run.render(train_node,s_render)
+	if driving: _branch_run.render(train_node,s_render)
 	if not _paused:
 		weather.update(dt)
 	train_node.set_wiper_intensity(clampf(float(weather_model.current.get("rain", 0.0)), 0.0, 1.0))
 	var darkness := clampf(1.0 - weather_model.daylight(weather_model.time_hours) * 1.2, 0.0, 1.0)
 	var gloom := float(weather_model.current.get("cloud", 0.0)) * 0.6 + float(weather_model.current.get("fog", 0.0)) * 30.0
-	train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
+	if driving: train_node.set_headlight(2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_voice(dt, 2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
@@ -2813,9 +2869,8 @@ func _enter_editor_mode() -> void:
 		cam_rig.hover_target = -1
 	if train_node != null:
 		train_node.visible = false
-	for node in _static_cars.values():
-		if node != null and is_instance_valid(node) and String(node.get_meta("vehicle_id", "")).to_lower().contains("ss1"):
-			node.visible = false
+	_reset_player()
+	sync_static_vehicles(current_route_doc)
 	_clear_coupler_hover()
 	if home != null and home.is_open():
 		home.close_home()
@@ -3490,7 +3545,7 @@ func _world_overlay_show(route_id: String) -> void:
 func _overlay_vehicles() -> Array[VehicleSpec]:
 	if train_sim != null and train_sim.consist != null and not train_sim.consist.vehicles.is_empty():
 		return train_sim.consist.vehicles
-	return VehicleRegistry.catalog()
+	return []
 
 func _world_overlay_clear() -> void:
 	if _world_overlay != null and is_instance_valid(_world_overlay):
@@ -4136,6 +4191,7 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 			train_node.set_track(track)
 		if signal_system != null:
 			signal_system.reset_for_track(track)
+			signal_system.signalling.player_present = train_node.vehicle_count() > 0
 			signal_system.apply_layout(doc.signal_layout)
 			signal_system.reset_runtime(train_sim.s,train_sim.train_length_m)
 	if hud != null:
@@ -4316,6 +4372,15 @@ func _add_yz22() -> void:
 	train_node.join_parked(Consist.new().add(spec),events)
 	_on_detached_couple_events(events)
 
+func _take_parked_group(group: Dictionary) -> void:
+	for key in group.keys_list:
+		_picked_up[key] = true
+		var node: Node3D = _static_cars[key]
+		node.hide()
+		node.queue_free()
+		_static_cars.erase(key)
+	_yard_sets.erase(group)
+
 func _collect_yard_set(events:Array) -> bool:
 	var tail := train_sim.s - train_sim.consist.tail_behind_first_m()
 	for group in _yard_sets:
@@ -4330,13 +4395,7 @@ func _collect_yard_set(events:Array) -> bool:
 			spec.raw["yard_reverse"]=row.reverse
 			consist.add(spec)
 		train_node.join_parked(consist,events)
-		for key in group.keys_list:
-			_picked_up[key]=true
-			var node:Node3D=_static_cars[key]
-			node.hide()
-			node.queue_free()
-			_static_cars.erase(key)
-		_yard_sets.erase(group)
+		_take_parked_group(group)
 		return true
 	return false
 

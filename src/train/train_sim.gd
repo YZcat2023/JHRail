@@ -122,7 +122,7 @@ func set_consist(p_consist = null) -> void:
 		for item in p_consist:
 			if item is VehicleSpec:
 				next.add(item as VehicleSpec)
-	if next.vehicles.is_empty():
+	if next.vehicles.is_empty() and not (p_consist is Consist):
 		push_warning("TrainSim: 空编组，自动加入单台韶山一型电力机车")
 		next = Consist.single_ss1()
 	consist = next
@@ -216,7 +216,7 @@ func terminal_limits(line_length: float) -> Vector2:
 	return Vector2(train_length_m - nose + 1.0, line_length - nose - 1.0)
 
 func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void:
-	if dt <= 0.0:
+	if dt <= 0.0 or consist.vehicles.is_empty():
 		return
 	if speed_kmh() >= limit_kmh:
 		throttle = 0.0
