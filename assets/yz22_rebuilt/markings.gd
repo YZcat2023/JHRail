@@ -3,6 +3,7 @@ extends RefCounted
 # 22-series stencils are independent of the 25-series artwork.
 const Art = preload("yz22_art.gd").SHAPES
 const FontFace = preload("res://src/ui/noto_sc.gd")
+const Board = preload("res://plugins/direction_board/express.gd")
 const Info = preload("res://src/train/body_info.gd")
 static var cache: Dictionary = {}
 const YELLOW := "#f7da85"
@@ -144,7 +145,45 @@ static func _end(root: Node3D, title: String, svg: String, width: float, end: in
 	root.add_child(item, true)
 
 
+# The two-line label shares the serial's visible height, not its aspect ratio.
+# Recover the width from the traced sheet before the transparent margins were fitted.
+static func _class_width() -> float:
+	var bounds: Vector2 = INK_BOUNDS["class"]
+	return ROW_HEIGHT*.92*float(Art["class"][0])/(bounds.y-bounds.x)
+
+static func _boards(root: Node3D, shared: Dictionary) -> void:
+	var data := Board.service_board(shared,"green_default")
+	var board := _sheet(Board.svg(data),1.2)
+	if not board: return
+	var raised: bool = shared.mount=="raised"
+	# The lower cream bead projects to x=1.561. Clear it on both mounting
+	# styles and keep the top of the plate below the sill at 2.074.
+	var height := 2.074-.024-board.size.y*.5
+	var frame := BoxMesh.new()
+	frame.size=Vector3(board.size.x+.010,board.size.y+.010,.014)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color=Color("55594c")
+	steel.roughness=.66
+	frame.material=steel
+	for side: int in [-1,1]:
+		if raised:
+			var rim := MeshInstance3D.new()
+			rim.name="BoardFrame"
+			rim.mesh=frame
+			rim.rotation.y=side*PI*.5
+			rim.position=Vector3(side*1.558,height,0)
+			rim.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(rim,true)
+		var panel := MeshInstance3D.new()
+		panel.name="DirectionBoard"
+		panel.mesh=board
+		panel.rotation.y=side*PI*.5
+		panel.position=Vector3(side*(1.567 if raised else 1.563),height,0)
+		panel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(panel,true)
+
 static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
+	_boards(root,shared)
 	var number := str(body.number)
 	var order := str(body.order)
 	var dark := int(body.paint)==2
@@ -162,7 +201,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
 			var z := 9.25*end
 			_side(root,"Model",_stamp(model,ink),.428 if body.ac else .351,side,z+side*.345,ROW_CENTER)
 			_side(root,"CarNumber",serial,.665,side,z-side*.231,ROW_CENTER)
-			_side(root,"Class",_stamp("class",ink),.535,side,end*10.132,ROW_CENTER)
+			_side(root,"Class",_stamp("class",ink),_class_width(),side,end*(9.865+_class_width()*.5),ROW_CENTER)
 			_side(root,"Speed",_stamp("speed",speed_ink),.325,side,z-side*.231,1.283)
 			_side(root,"Order",plaque,.139,side,end*10.572,3.276)
 		_end(root,"Emblem",_stamp("emblem",YELLOW),.113,side,-1.027,2.145)

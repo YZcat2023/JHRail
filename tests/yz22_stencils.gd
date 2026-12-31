@@ -12,6 +12,9 @@ func check_ink(marks: Node3D) -> void:
 		var cells := 6 if title=="CarNumber" else 1
 		var width := img.get_width()/cells
 		var height: float = label.mesh.size.y*label.scale.y
+		if title=="Class":
+			# Source ink is 233 units tall on a 672-unit wide canvas.
+			assert(absf(label.mesh.size.x/(height*.92)-672./233.)<.002)
 		for i in cells:
 			var cell := img.get_region(Rect2(i*width,0,width,img.get_height()))
 			var ink := cell.get_used_rect()
@@ -69,6 +72,19 @@ func check() -> void:
 			for order in orders: assert(order.position.y>3.16)
 			assert(marks.find_children("EndSpeed*","MeshInstance3D",false,false).is_empty())
 			assert(marks.find_children("Proof*","MeshInstance3D",false,false).size()==2)
+		var raised: Array = car.markings_root.find_children("DirectionBoard*","MeshInstance3D",false,false)
+		assert(raised.size()==2)
+		var old: Texture2D = raised[0].mesh.material.albedo_texture
+		assert(car.markings_root.find_children("BoardFrame*","MeshInstance3D",false,false).size()==2)
+		for panel in raised:
+			assert(panel.position.x*panel.basis.z.x>1.561)
+			assert(panel.position.y+panel.mesh.size.y*.5<2.074)
+			assert(is_zero_approx(panel.position.z))
+		car.set_body_info({"number":"337945","order":6},{"origin":"天津","dest":"南京","train":"K33","mount":"flat"})
+		var flat: Array = car.markings_root.find_children("DirectionBoard*","MeshInstance3D",false,false)
+		assert(flat.size()==2 and flat[0].mesh.material.albedo_texture!=old)
+		assert(car.markings_root.find_children("BoardFrame*","MeshInstance3D",false,false).is_empty())
+		assert(flat[0].mesh==flat[1].mesh)
 		car.free()
 	print("PASS 22 series: both skins, three LODs and four editable serials")
 	quit()

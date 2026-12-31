@@ -129,12 +129,9 @@ func install_markings(body_data:Dictionary={}, shared:Dictionary={}) -> void:
         "order":int(body_data.get("order",options.get("order",1)))}
     body.ac=options.ac
     body.paint=options.paint
-    var formation:Dictionary={
-        "bureau":str(shared.get("bureau",options.get("bureau","京局京段"))),
-        "service_level":str(shared.get("service_level",options.get("service_level","普快"))),
-        "service_color":str(shared.get("service_color",options.get("service_color","#2d7d46")))}
-    formation.technical_proof=shared.get("technical_proof",true)
-    if shared.has("inspection"):formation.inspection=shared.inspection
+    var route := options.duplicate()
+    route.merge(shared,true)
+    var formation := preload("res://src/train/body_info.gd").formation(route)
     preload("markings.gd").install(markings_root,body,formation)
     markings_root.visible=exterior_enabled and lod_index==0
 

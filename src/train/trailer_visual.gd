@@ -288,6 +288,8 @@ func _build_car(v: VehicleSpec) -> Node3D:
 		if not v.raw.has("coach_options"): v.raw["coach_options"] = settings.randomize_record(settings.saved())
 		var config: Dictionary = v.raw.coach_options.duplicate(true)
 		config.open = false
+		if v.raw.has("formation"):
+			config.merge(v.raw.formation,true)
 		if not v.raw.has("formation") and consist != null and settings.valid_train(consist.train_number): config.train = consist.train_number
 		return preload("res://assets/yz22_rebuilt/factory.gd").create(config)
 	var root := Node3D.new()
