@@ -17,7 +17,7 @@ materials=[
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
 def build_underbody(level, box, tube, bridge, face, select):
- """YZ22 only. Dynamo on the outer axle of the negative-Z truck.
+ """YZ22 only. Dynamo on the centre-facing axle of the negative-Z truck.
  Metres, rail top datum. Inner axles (+/-7.358) set the photo scale;
  the obscured rear connections are schematic, not measured fittings.
  """
@@ -229,10 +229,10 @@ def build_underbody(level, box, tube, bridge, face, select):
    pipe((x,rod_y,start),(x,rod_y,start+e*.62),.021,iron)
    pipe((x,rod_y,start+e*.96),(x,rod_y,cross),.021,iron)
   adjuster(x,start+e*.79)
-  rocker(-.719,.719,cross)
+  rocker(-.719,.719 if e>0 else .436,cross)
   pin(x,cross,.031)
   for side in (-1,1):
-   sx=side*.719
+   sx=.436 if side>0 and e<0 else side*.719
    pipe((sx,rod_y,cross),(sx,rod_y,e*6.39),.019,iron)
    box(steel,sx,.961,e*6.39,.068,.303,.079)
   if L<2:
@@ -309,6 +309,17 @@ def build_22_suspension(L,center,box,tube,face,bridge):
   half=[(0,.754,.909),(.38,.754,.909),(.55,.695,.886),(.85,.694,.856),
         (1.34,.694,.827),(1.55,.698,.789),(1.685,.708,.775)]
   profile=[(-z,a,b) for z,a,b in half[:0:-1]]+half
+  if side==1 and center<0:
+   # Driven end: form the seat in the existing side beam. The upper
+   # surface flattens gradually; the underside rolls into the casing.
+   z0,lo0,hi0=profile[-2]
+   profile.pop()
+   for t in np.linspace(0.,1.,(13,8,5)[L])[1:]:
+    z=z0+.565*t
+    blend=t*t*(3.-2.*t)
+    hi=hi0-.038*(1.-(1.-t)**2)
+    lo=lo0+.008*t-.079*blend
+    profile.append((z,lo,hi))
   beam(x,profile,.221)
   if L<2:beam(x,[(z,b-.024,b+.009) for z,a,b in profile],.271)
   box(steel,x,.259,center,.354,.078,.829)
@@ -1238,11 +1249,11 @@ def build(L,ac):
     for j in range(10):
      box(6,0,4.724,z+(-1 if j%2 else 1)*(1.013+(j//2)*.102),1.83,.022,.027)
  if not ac:
-  # The dynamo is on the +X flank of Bogie-1, driven by its end axle.
+  # The dynamo is on the +X flank of Bogie-1, driven by the wheel nearest the coach centre.
   # Keep every bracket under the optional Dynamo node, not the fixed floor.
   group='Dynamo'
-  drive_y,drive_z=.456823,-8.5-1.142183
-  gen_y,gen_z=.523,-10.416
+  drive_y,drive_z=.456823,-8.5+1.142183
+  gen_y,gen_z=.523,-6.455
   large,small=.229,.088
   belt_x=1.411
   segments=(32,20,12)[L]
@@ -1254,20 +1265,6 @@ def build(L,ac):
    rings=[[(x,y+r*cos(u),z+r*sin(u)) for u in t]
           for x,r in ((x0,ro),(x1,ro),(x1,ri),(x0,ri))]
    for k in range(4):bridge(m,rings[k-1],rings[k])
-  # Cantilever from the truck side member, not the floor. Two arms
-  # reach back into the end of the side frame; a crosspin supports the case.
-  root_z=-10.005
-  box(6,1.115,.744,root_z,.289,.096,.165)
-  for x in (1.003,1.227):
-   box(6,x,.744,(root_z+gen_z)*.5,.063,.079,root_z-gen_z+.102)
-   box(9,x,.683,gen_z,.074,.15,.128)
-   if L<2:
-    tube(6,(x,.711,root_z),(x,.622,gen_z),.027,(10,7)[L])
-  shaft(6,.959,1.276,.741,gen_z,.052)
-  if not L:
-   for at in (root_z,gen_z):
-    shaft(9,1.245,1.293,.741,at,.034,8)
-    shaft(4,1.29,1.306,.741,at,.019,6)
   shaft(9,.873,1.311,gen_y,gen_z,.15)
   shaft(6,.851,.885,gen_y,gen_z,.127)
   shaft(6,1.302,1.338,gen_y,gen_z,.138)

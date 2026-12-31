@@ -77,6 +77,26 @@ def check_clearance(nodes, parts, end):
     span = line[(end*line[:, :, 2]).min(axis=1) < 8.5]
     span = span[(end*span[:, :, 2]).max(axis=1) > 10.8]
     assert len(span) and span[:, :, 1].min() > 1.11 and span[:, :, 1].max() < 1.20
+    if end == -1:
+        extension = truck[:, 2] > -6.815
+        # Full-width comparison below is for the main frame. The narrow
+        # beam extension is above the low brake links and outside the sills.
+        fixed = parts[(parts[:, :, 2].min(1)<-5.80) & (parts[:, :, 1].min(1)<.82)
+                      & (parts[:, :, 0].max(1)>.47)]
+        frame = nodes["Bogie-1"]
+        tip = np.vstack((frame[frame[:, :, 2].max(1)>-6.815], nodes["Dynamo"]))
+        # The slide over 0.125 degree (half a sample) is under 6 mm.
+        for yaw in np.deg2rad(np.arange(-9, 9.01, .25)):
+            x1 = tip[:, :, 0]*np.cos(yaw)+(tip[:, :, 2]+8.5)*np.sin(yaw)
+            z1 = -8.5+(tip[:, :, 2]+8.5)*np.cos(yaw)-tip[:, :, 0]*np.sin(yaw)
+            assert x1.min()>.48 and z1.max() < -5.80
+            rotated = np.stack([x1,tip[:, :, 1],z1],axis=2)
+            low,high = rotated.min(1)-.006,rotated.max(1)+.006
+            for tri in fixed:
+                if tri[:, 0].max() < low[:, 0].min() or tri[:, 2].min() > high[:, 2].max(): continue
+                overlap = ((low<=tri.max(0)) & (high>=tri.min(0))).all(axis=1)
+                assert not overlap.any(), (yaw, tri, rotated[overlap][0])
+        truck = truck[~extension]
     x = abs(truck[:, 0])
     z = end * truck[:, 2] - 8.5
 
@@ -98,27 +118,29 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir", "EquipmentCaseMounts")])
         counts.append(len(parts))
-        # Same +X flank, outside the -Z truck. The case rests on the
-        # side frame and sweeps with it, including the pulley and both strands.
+        # From +X: box at left, small pulley left of the red wheel on the
+        # right-hand truck. Check world geometry, not just a node name.
         pulley = nodes["DynamoWheel"].reshape(-1, 3)
         dynamo = nodes["Dynamo"].reshape(-1, 3)
-        axle_z = -8.5 - 1.142183
+        axle_z = -8.5 + 1.142183
         assert np.isclose((pulley[:, 2].min()+pulley[:, 2].max())/2, axle_z)
         assert np.isclose((pulley[:, 1].min()+pulley[:, 1].max())/2, .456823)
         assert np.ptp(pulley[:, 1]) > .47 and pulley[:, 0].min() > 1.30
-        assert dynamo[:, 0].min() > .8 and dynamo[:, 1].max() < .81
-        assert dynamo[:, 2].min() < axle_z-.85 and dynamo[:, 2].max() < -9.38
-        seat = dynamo[(dynamo[:, 1] > .69) & (dynamo[:, 2] > -10.085)]
-        assert len(seat) and seat[:, 2].max() > -9.98
-        # Minimum station of the inner step cheek is 10.803 m. Bound
-        # every swept vertex over the entire +/-9 degree yaw interval.
-        drive = np.vstack([pulley, dynamo])
-        extent = np.abs(drive[:, 2]+8.5)
-        horizontal = abs(drive[:, 0])
-        theta = np.minimum(np.arctan2(horizontal, extent), np.deg2rad(9))
-        swept = 8.5 + extent*np.cos(theta) + horizontal*np.sin(theta)
-        assert swept.max() < 10.803, swept.max()
-        print("LOD",level,"step margin (mm)",round(1000*(10.803-swept.max()),1))
+        assert dynamo[:, 0].min() > .8 and dynamo[:, 1].max() < .71
+        assert dynamo[:, 2].min() > -7.62
+        case = dynamo[(dynamo[:, 0]<1.32)]
+        assert case[:, 2].min() > axle_z+.70
+        assert nodes["EquipmentCase"][:, :, 2].min() > case[:, 2].max() > axle_z
+        frame = nodes["Bogie-1"].reshape(-1, 3)
+        seat = frame[frame[:, 2] > -6.8]
+        assert len(seat) and abs(seat[:, 0]-1.115).max() < .14
+        assert seat[:, 2].max() > -6.455 and seat[:, 1].min() < case[:, 1].max()
+        # At maximum yaw, low moving parts must stay outside the centrally
+        # routed brake gear. The floor clearance is checked separately.
+        moving = np.vstack((seat, dynamo, pulley))
+        theta = np.deg2rad(9)
+        inner = moving[:, 0].min()*np.cos(theta) - abs(moving[:, 2]+8.5).max()*np.sin(theta)
+        assert inner > .48
         # The old floor hanger must not remain even with the dynamo disabled.
         frame_pts = nodes["Underframe"].reshape(-1, 3)
         assert not ((frame_pts[:, 2]>6.55) & (frame_pts[:, 0]>.9) & (frame_pts[:, 1]<.95)).any()
@@ -173,7 +195,7 @@ def test_underframe():
         assert len(mid) and mid[:, :, 1].min() > .89
         for direction in (-1, 1):
             beam = gear[np.isclose(gear[:, :, 2].mean(axis=1), direction*5.97, atol=.045)]
-            assert np.ptp(beam[:, :, 0]) > 1.4 and beam[:, :, 1].min() > .55
+            assert np.ptp(beam[:, :, 0]) > (1.4 if direction>0 else 1.15) and beam[:, :, 1].min() > .55
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
             assert np.isclose(np.ptp(boxes[boxes[:, 0] * end > 1.40, 2]), 3.24)
