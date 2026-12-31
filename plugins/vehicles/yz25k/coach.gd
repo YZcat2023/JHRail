@@ -63,6 +63,11 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if not is_g and color in ["b7c1c9","a2aeb7","a7adb6","858d99","c8c6c0","b6b4ae"]:
 			mat.roughness = .81
 			mat.metallic_specular = .18
+		# Matte, dusted castings; leave the polished damper rod distinct.
+		var bg_cast := gear_batch and series in [Series.B,Series.G] and color in [BG_STEEL,BG_EDGE,BG_SHADOW,BG_PLANK,BG_WIRE,"59544e","37342f"]
+		if bg_cast:
+			mat.roughness = .86
+			mat.metallic_specular = .17
 		if color == RIM:
 			mat.normal_enabled = true
 			mat.normal_texture = PROFILE
@@ -96,7 +101,9 @@ func surface(color: String, group := "") -> SurfaceTool:
 					mat.next_pass.set_shader_parameter("local_weathering",true)
 					mat.next_pass.set_shader_parameter("local_mask",weathering())
 					mat.next_pass.set_shader_parameter("local_extent",Vector4(-12.75,0,25.5,4.5))
-				if gear_batch:
+				if bg_cast:
+					strength = .38 if color in [BG_PLANK,"59544e"] else .26
+				elif gear_batch:
 					strength = .055 if color in [HUB,PISTON,"635e58"] else .135
 				elif color in [FRAME,IRON,LINK,STEEL,RUBBER,ALLOY]:
 					strength = .16
@@ -822,8 +829,7 @@ func ac_patch(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float,
 			st.set_normal(Vector3(.416*x,1,0).normalized())
 			st.add_vertex(Vector3(x,ac_y(x)+lift,lerpf(z0,z1,v)))
 
-# Six swept blades below the curved mesh. Span stations set radius,
-# angular sweep, half-chord and pitch (in metres and radians).
+# Only the stationary deck, spindle and rim are batched with the roof.
 func condenser(center: Vector3, level: int) -> void:
 	var segments: int = [32,18,10][level]
 	# Close the four corners of each half-bay with sheet metal up to
@@ -851,26 +857,6 @@ func condenser(center: Vector3, level: int) -> void:
 		for bolt in 4:
 			var p := center+Vector3.UP*.04+Vector3.RIGHT.rotated(Vector3.UP,bolt*PI/2)*.058
 			rod(STEEL,p,p+Vector3.UP*.006,.009,6)
-	var stations := [[.078,0.,.028,.017],[.142,.045,.048,.015],[.219,.19,.063,.012],[.245,.28,.053,.01]]
-	var st := surface("acb7bb","rotor")
-	var spans: Array = [[0,1,2,3],[0,2,3],[0,3]][level]
-	for i in 6:
-		var previous := PackedVector3Array()
-		for idx in spans:
-			var section: Array = stations[idx]
-			var radial := Vector3.RIGHT.rotated(Vector3.UP,i*TAU/6+section[1])
-			var tangent := Vector3.UP.cross(radial)
-			var mid := center+radial*float(section[0])
-			var chord := tangent*float(section[2])+Vector3.UP*float(section[3])
-			var edge := PackedVector3Array([mid-chord,mid+chord])
-			if not previous.is_empty():
-				for tri in [[previous[0],previous[1],edge[0]],[edge[0],previous[1],edge[1]]]:
-					var normal: Vector3 = (tri[2]-tri[0]).cross(tri[1]-tri[0]).normalized()
-					for point in tri:
-						st.set_normal(normal)
-						st.add_vertex(point)
-			previous = edge
-
 # The crown is trimmed at both installation footprints, not hidden behind a box.
 const AC_CENTERS := [-10.07,8.98]
 const POCKET_HALF := 1.244
@@ -1278,21 +1264,28 @@ func advance_doors(delta: float) -> void:
 			var leaf: Node3D = leaves[Vector2i(side,e)]
 			leaf.position = Vector3(side*.169*smoothstep(0.,.25,t),0,-e*.962*smoothstep(.25,1.,t))
 
+var _sun_height := 1.
+var _lighting := true
 func set_sun_height(height: float) -> void:
-	if night==(height<0.):
+	_sun_height = height
+	if night==(_lighting and height<0.):
 		return
-	night = height<0.
+	night = _lighting and height<0.
 	for lamp in cabin_lights:
 		lamp.visible = night
 		lamp.light_energy = 5.6 if night else 0.
 	for mat in cabin_glow: mat.emission_enabled = night
 
+# The tallest saloon aperture is the B (2.626 + 1.105 / 2).
+# Keep both sides of the shared lining and the entire rack outside the glazing.
+const RACK_BOTTOM := 3.230
+const CEILING := 3.610
 func cabin(level: int) -> void:
 	var saloon := 23.36
 	box("635d55",0,1.295,0,2.93,.046,saloon)
 	for side in [-1,1]:
-		box("dfd5bd",side*1.449,1.722,0,.021,.817,saloon)
-		box("dfd5bd",side*1.449,3.365,0,.021,.451,saloon)
+		box("dfd5bd",side*1.449,1.689,0,.021,.748,saloon)
+		box("dfd5bd",side*1.449,(3.192+CEILING)*.5,0,.021,CEILING-3.192,saloon)
 		box("827768",0,1.295,side*12.196,1.639,.046,1.032)
 		box(LAMP,0,3.54,side*12.085,.35,.041,.626)
 		for j in 20:
@@ -1306,9 +1299,12 @@ func cabin(level: int) -> void:
 		if level==0:
 			for j in 10:
 				var center := (j-4.5)*2.05
-				box("c3b199",side*1.164,2.93,center,.53,.056,2.028)
-				box("b9a189",side*.901,2.99,center,.034,.111,2.028)
-				box("d0c5ae",side*1.219,3.218,center,.05,.53,.03)
+				var shelf_top := RACK_BOTTOM+.04
+				box("c3b199",side*1.169,RACK_BOTTOM+.02,center,.54,.04,2.028)
+				box("b9a189",side*.901,RACK_BOTTOM+.053,center,.034,.106,2.028)
+				box("d0c5ae",side*1.219,(shelf_top+CEILING)*.5,center,.05,CEILING-shelf_top,.03)
+		elif level==1:
+			box("c3b199",side*1.163,RACK_BOTTOM+.03,0,.552,.06,20.48)
 		if level>0: box(LAMP,side*.55,3.56,0,.15,.04,20.6)
 
 func body(level: int) -> void:
@@ -1331,7 +1327,7 @@ func body(level: int) -> void:
 		end_details(s,level)
 		build_side(s,level)
 	cut_crown(level)
-	box("ded9ca",0,3.635,0,3.01,.05,25.38)
+	box("ded9ca",0,CEILING+.025,0,3.01,.05,25.38)
 
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
@@ -1395,8 +1391,127 @@ func build_side(s: int, level: int) -> void:
 		box(BLUE,x,2.635,e*12.672,.09,.99,.156)
 		vestibule_door(s,e,level)
 
+# YZ25G 351049 side elevation: axle centres 2.50 m apart, with paired
+# primary coils and a dropped swing plank. Y values relative to bogie pivot.
+const BG_STEEL := "514e49"
+const BG_EDGE := "645f57"
+const BG_PLANK := "544b40"
+const BG_WIRE := "5c5954"
+const BG_SHADOW := "34312e"
+
+func _coil(x: float, z: float, bottom: float, top: float, radius: float, turns: int, level: int) -> void:
+	var base := Vector3(x,bottom,z)
+	var cap := Vector3(x,top,z)
+	var wire := radius*.201
+	var n := 12 if level==0 else 8
+	if level==2:
+		rod(BG_STEEL,base,cap,radius,n)
+		return
+	rod(BG_SHADOW,base,cap,radius*.63,n)
+	for p in [base,cap]:
+		rod(BG_EDGE,p-Vector3.UP*.016,p+Vector3.UP*.016,radius+wire+.009,n)
+	if level==0:
+		var path := PackedVector3Array()
+		for i in range(turns*12+1):
+			var a := i*TAU/12
+			var y := lerpf(bottom+wire,top-wire,float(i)/(turns*12))
+			path.append(Vector3(x+radius*cos(a),y,z+radius*sin(a)))
+		tube(BG_WIRE,path,wire)
+	else:
+		for i in turns:
+			var p := base.lerp(cap,(i+.5)/turns)
+			rod(BG_WIRE,p-Vector3.UP*wire,p+Vector3.UP*wire,radius+wire,n)
+
+func _bg_suspension(side: int, level: int) -> void:
+	var out := Vector3.RIGHT*side
+	var x := side*1.104
+	var n: int = [24,12,8][level]
+	plate(BG_STEEL,x,.264,PackedVector2Array([
+		Vector2(-1.736,.163),Vector2(-1.736,.286),Vector2(-1.16,.398),
+		Vector2(1.16,.398),Vector2(1.736,.286),Vector2(1.736,.163),
+		Vector2(.62,.172),Vector2(.46,.207),Vector2(-.46,.207),Vector2(-.62,.172)]))
+	plate(BG_PLANK,x,.395,PackedVector2Array([
+		Vector2(-.49,-.194),Vector2(.49,-.194),Vector2(.49,-.288),
+		Vector2(.246,-.318),Vector2(-.246,-.318),Vector2(-.49,-.288)]))
+	for e: int in [-1,1]:
+		var z := e*1.25
+		var axle := Vector3(side*1.24,-.048,z)
+		var face := axle+out*.092
+		rod(BG_STEEL,axle-out*.415,axle,.185,n)
+		rod(BG_EDGE,axle,axle+out*.027,.163,n)
+		rod(BG_STEEL,axle+out*.027,face,.137,n)
+		if level<2:
+			rod("59544e",face,face+out*.012,.117,n)
+			face+=out*.012
+		plate(BG_PLANK,x,.303,PackedVector2Array([
+			Vector2(z-.458,-.157),Vector2(z-.204,-.157),Vector2(z-.131,.022),
+			Vector2(z+.131,.022),Vector2(z+.204,-.157),Vector2(z+.458,-.157),
+			Vector2(z+.399,-.218),Vector2(z+.176,-.261),Vector2(z-.176,-.261),
+			Vector2(z-.399,-.218)]))
+		for offset in [-.311,.311]:
+			_coil(x,z+offset,-.149,.163,.114,5,level)
+		_coil(x,e*.211,-.184,.213,.129,6,level)
+		var hook := Vector3(side*1.316,.192,e*.474)
+		var pivot := Vector3(side*1.316,-.243,e*.474)
+		box(BG_EDGE,hook.x,-.024,hook.z,.061,.478,.069)
+		for pin in [hook,pivot]:
+			rod(BG_STEEL,pin-out*.142,pin+out*.047,.067,n)
+			if level<2: rod("777269",pin+out*.047,pin+out*.071,.032,6)
+		if level==2: continue
+		box(BG_STEEL,x,.161,z,.31,.031,.919)
+		box(BG_EDGE,side*1.247,.177,z,.021,.017,.912)
+		box(BG_STEEL,side*1.279,.293,hook.z,.205,.11,.142)
+		rod(BG_EDGE,hook+out*.058,hook+out*.093,.084,n)
+		rod("918c81",hook+out*.093,hook+out*.106,.052,n)
+		for a in [-1,1]:
+			for b in [-1,1]:
+				var bolt := axle+Vector3(0,a*.12,b*.12)
+				rod(BG_STEEL,bolt-out*.065,bolt+out*.051,.036,8)
+				rod("857f76",bolt+out*.051,bolt+out*.071,.019,6)
+		if level==0:
+			var lead := PackedVector3Array([Vector3(side*1.29,.391,z+e*.209),
+				Vector3(side*1.29,.193,z+e*.197),Vector3(side*1.29,.096,z+e*.167),
+				Vector3(side*1.29,.078,z+e*.12)])
+			tube("2d2b28",lead,.009)
+			rod("aab3bc",Vector3(x,.241,z+e*.311),Vector3(side*1.27,.241,z+e*.311),.024,6)
+			# White axle index stencilled directly on the cap.
+			var digit := ("2" if e==1 else "4") if side>0 else ("1" if e==1 else "3")
+			var path: Array = preload("markings.gd").library.digits[digit]
+			var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="76"><path transform="translate(%s 5)" fill="#d5cfc1" d="%s"/></svg>'%[(64.-path[0])*.5,path[1]]
+			var quad := preload("markings.gd").sheet(svg,.08)
+			var index := SurfaceTool.new()
+			index.begin(Mesh.PRIMITIVE_TRIANGLES)
+			index.set_material(quad.material)
+			index.append_from(quad,0,Transform3D(Basis(Vector3.UP,side*PI*.5),face+out*.0015))
+			batches["axle%d_%s"%[side,digit]] = index
+		# Equal dampers at the inboard primary seat on both axles.
+		var damper := Vector3(side*1.309,-.229,e*.9)
+		rod("37342f",damper,damper+Vector3.UP*.534,.051,n)
+		rod("79766f",damper+Vector3.UP*.534,damper+Vector3(0,.613,-e*.072),.03,n)
+		box(BG_STEEL,side*1.26,.384,e*.828,.128,.041,.096)
+		for h in [.044,.181,.459,.524]:
+			rod(BG_STEEL,damper+Vector3.UP*h,damper+Vector3.UP*(h+.017),.056,n)
+		box(BG_STEEL,side*1.253,-.08,e*.962,.15,.065,.21)
+	# Centre the tie rod, including both end sleeves and bushings.
+	var middle := Vector3(side*1.382,.192,0)
+	rod("9b978f",middle-Vector3.BACK*.451,middle+Vector3.BACK*.451,.031,n)
+	if level==2: return
+	for e: int in [-1,1]:
+		var axis := Vector3.BACK*e
+		rod(BG_SHADOW,middle+axis*.314,middle+axis*.446,.043,n)
+		rod("857e73",middle+axis*.385,middle+axis*.401,.052,n)
+	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
+
 func gear(kind: int, level: int, original: Array) -> void:
-	if kind==1 and level<2:
+	if kind==1 and series in [Series.B,Series.G]:
+		preload("markings.gd").prepare()
+		for side in [-1,1]:
+			_bg_suspension(side,level)
+			box(BG_SHADOW,0,.247,side*.568,2.07,.164,.158)
+		box(BG_STEEL,0,-.246,0,2.012,.093,.672)
+		box(BG_SHADOW,0,.36,0,2.05,.135,.513)
+		if level<2: bogie_cradle(level)
+	elif kind==1 and level<2:
 		for side in [-1,1]:
 			suspension(side,level)
 		bogie_cradle(level)
@@ -1448,8 +1563,10 @@ func gear(kind: int, level: int, original: Array) -> void:
 			st.append_from(m,0,Transform3D(Basis(Vector3.BACK,PI/2),Vector3(.72*s,0,0)))
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
-	# Share precisely the running gear and interior. Body/leaf caches include livery.
-	var key := Vector2i(kind,series if kind==0 or kind>=4 else Series.K)
+	# The wheelsets are common. B/G alone share the coil-sprung frame.
+	var family := series if kind==0 or kind>=4 else Series.K
+	if kind==1 and series in [Series.B,Series.G]: family = Series.G
+	var key := Vector2i(kind,family)
 	if not cache.has(key):
 		cache[key] = []
 		var original: Array = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/running_gear.json"))
@@ -1559,6 +1676,11 @@ func _make_signal(level: int) -> void:
 	batches.clear()
 
 func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+	_lighting = body_data.get("lighting",true)
+	set_sun_height(_sun_height)
+	var amount := 2.*clampf(body_data.get("weathering",.5),0.,1.)
+	for part_mesh: MeshInstance3D in find_children("LOD*","MeshInstance3D",true,false):
+		part_mesh.set_instance_shader_parameter("vehicle_weathering",amount)
 	var old := get_node_or_null("Markings")
 	if old:
 		remove_child(old)
@@ -1569,6 +1691,12 @@ func _init(variant: Series = Series.K) -> void:
 	series = variant
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
 	add_lods(part(self,"Interior",Vector3.ZERO),3)
+	if series!=Series.B:
+		var fans := preload("res://src/train/ac_rotors.gd").new()
+		add_child(fans)
+		for ac in roof_centers():
+			for shift in [-.304,.304]:
+				fans.add_rotor(Vector3(0,DECK+.4845,ac+signf(ac)*.535+shift))
 	for side in [-1,1]:
 		for e in [-1,1]:
 			var leaf := part(self,"Door_%d_%d"%[side,e],Vector3.ZERO)

@@ -11,6 +11,7 @@ uniform bool vehicle_mode = false;
 instance uniform vec4 grime_row0 = vec4(1.,0.,0.,0.);
 instance uniform vec4 grime_row1 = vec4(0.,1.,0.,0.);
 instance uniform vec4 grime_row2 = vec4(0.,0.,1.,0.);
+instance uniform float vehicle_weathering = 1.0;
 instance uniform float grime_floor = 0.0;
 instance uniform vec3 grime_eave = vec3(0.0);
 uniform sampler2D ledge_map : hint_default_black, repeat_disable, filter_nearest;
@@ -113,10 +114,10 @@ void fragment() {
 		ALBEDO = mix(mix(powder, pale_dust, 0.68*veil), dark_dust, dense*(0.38 + 0.62*fines));
 		ROUGHNESS = 0.93 + 0.06*thickness;
 		SPECULAR = 0.10;
-		ALPHA = min(amount * (1.08 - 0.22*veil + 0.10*dense), 0.80) * fade;
+		ALPHA = min(amount * vehicle_weathering * (1.08 - 0.22*veil + 0.10*dense), 0.80) * fade;
 
 		// Screen derivatives of the same deposit give sub-mm relief without UVs.
-		float height = relief_mm * 0.001 * thickness;
+		float height = relief_mm * 0.001 * thickness * vehicle_weathering;
 		vec3 dx = dFdx(view_pos);
 		vec3 dy = dFdy(view_pos);
 		vec3 tx = cross(dy, NORMAL);

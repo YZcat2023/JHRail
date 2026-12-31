@@ -22,7 +22,8 @@
         "max": 399999,
         "order": true,
         "board": true,
-        "technical_proof": true,
+        "weathering": true,
+        "lighting": true,
         "service_policy": "red_blue"
       },
       "show_in_catalog": true
@@ -40,7 +41,8 @@
         "max": 399999,
         "order": true,
         "board": true,
-        "technical_proof": true,
+        "weathering": true,
+        "lighting": true,
         "service_policy": "red_default"
       }
     },
@@ -57,7 +59,8 @@
         "max": 399999,
         "order": true,
         "board": true,
-        "technical_proof": true,
+        "weathering": true,
+        "lighting": true,
         "service_policy": ""
       }
     },
@@ -75,25 +78,27 @@
         "max": 399999,
         "order": true,
         "board": true,
-        "technical_proof": true,
+        "weathering": true,
+        "lighting": true,
         "service_policy": "green_only"
       }
     },
     "rz25z": {
       "role": "variant",
       "base": "yz25b",
-      "display_name": "25Z型软座客车 RZ25Z",
+      "display_name": "25Z型一等座车 RZ25Z",
       "model_name": "RZ25Z",
       "model_path": "res://plugins/vehicles/yz25k/rz25z.tscn",
       "max_speed_kmh": 140,
-      "cargo": "软座客车",
+      "cargo": "一等座车",
       "body_info": {
         "digits": 6,
         "min": 100000,
         "max": 199999,
         "order": true,
         "board": true,
-        "technical_proof": false,
+        "weathering": true,
+        "lighting": true,
         "service_policy": ""
       }
     }

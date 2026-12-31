@@ -35,7 +35,7 @@ func _check() -> void:
 		var shell: MeshInstance3D = a.get_node("Exterior"+lod)
 		var other: MeshInstance3D = b.get_node("Exterior"+lod)
 		assert(shell.mesh!=other.mesh)
-		assert(a.get_node("bogey_A"+lod).mesh==b.get_node("bogey_A"+lod).mesh)
+		assert(a.get_node("bogey_A"+lod).mesh!=b.get_node("bogey_A"+lod).mesh)
 		assert(a.get_node("bogey_B/Axle0/wheel_0/Hub"+lod).mesh==b.get_node("bogey_B/Axle0/wheel_0/Hub"+lod).mesh)
 		var corners := {}
 		for i in shell.mesh.get_surface_count():
@@ -54,6 +54,22 @@ func _check() -> void:
 				roof = true
 				assert(mat.roughness>.75 and mat.metallic_specular<.2)
 		assert(roof)
+	var b_spec := VehicleRegistry.build("yz25b")
+	var bg=load(b_spec.model_path).instantiate()
+	for level in 3:
+		var frame: Mesh = a.get_node("bogey_A/LOD%d"%level).mesh
+		assert(frame==bg.get_node("bogey_B/LOD%d"%level).mesh)
+		var seen := {}
+		for i in frame.get_surface_count():
+			var mat := frame.surface_get_material(i) as StandardMaterial3D
+			if mat.albedo_color.to_html(false)==a.BG_STEEL:
+				assert(mat.roughness>.8 and mat.albedo_color.r>=mat.albedo_color.b)
+			if mat.albedo_color.to_html(false)=="37342f":
+				for pt in frame.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+					seen[Vector2(signf(pt.x),signf(pt.z))]=true
+		if level<2: assert(seen.size()==4)
+	assert(not bg.has_node("ACRotors"))
+	bg.free()
 	var s := path.length*.45
 	tv.sync_to_track(s)
 	for item in tv._items:
@@ -64,7 +80,7 @@ func _check() -> void:
 		for item in tv._items:
 			for wheel in item.wheels:
 				assert(absf(wheel.node.rotation.y-wheel.rest_y+ds/wheel.radius)<.001)
-	print("PASS curved track, stop and reverse, shared gear and roof paint on three LODs")
+	print("PASS curved track, stop and reverse, dedicated frame, shared wheelsets and roof paint on three LODs")
 
 	var garage := preload("res://src/ui/garage_view.gd").new()
 	garage.display_car = a
@@ -81,6 +97,16 @@ func _check() -> void:
 	garage.viewport.free()
 	garage.rig.free()
 	garage.free()
+	for car in [a,b]:
+		for level in 2:
+			var cabin: Mesh = car.get_node("Interior/LOD%d"%level).mesh
+			var found_shelf := false
+			for i in cabin.get_surface_count():
+				if cabin.surface_get_material(i).albedo_color.to_html(false) not in ["c3b199","b9a189","d0c5ae"]: continue
+				for pt in cabin.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+					assert(pt.y>3.1785 and pt.y<3.611)
+					found_shelf=true
+			assert(found_shelf)
 	tv.free()
 	print("PASS garage display and neighbour, dusk and dawn")
 	quit()

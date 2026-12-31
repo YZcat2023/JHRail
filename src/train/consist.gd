@@ -9,12 +9,20 @@ const DEFAULT_TRAIN_NUMBER := "559"
 
 const Info = preload("body_info.gd")
 var formation: Dictionary = {}
+var _numbered := 0
 
 func set_formation(value: Dictionary) -> Consist:
 	formation = Info.formation(value)
+	_numbered = 0
 	for car in vehicles:
 		Info.assign_shared(car.raw,formation)
+		_assign_position(car)
 	return self
+
+func _assign_position(car: VehicleSpec) -> void:
+	if not car.raw.get("body_info",{}).get("order",false): return
+	Info.assign_order(car.raw,_numbered)
+	_numbered += 1
 
 var train_number: String = DEFAULT_TRAIN_NUMBER
 var vehicles: Array[VehicleSpec] = []
@@ -32,12 +40,16 @@ func add(v: VehicleSpec) -> Consist:
 	# Splits inherit the original value. On coupling, the configured head wins.
 	if formation.is_empty() and v.raw.has("formation"):
 		set_formation(v.raw.formation)
+	if v.raw.get("body_info",{}).get("legacy_coach",false) and not v.raw.has("coach_options"):
+		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
+		v.raw.coach_options = settings.randomize_record(settings.saved())
 	if not formation.is_empty(): Info.assign_shared(v.raw,formation)
 	if v.raw.has("body_info") and not v.raw.has("body") and not Info.rules(v).get("legacy_coach",false):
 		var used := {}
 		for other in vehicles:
 			if other.raw.has("body"): used[other.raw.body.number] = true
 		Info.ensure(v.raw,Info.rules(v),used)
+	_assign_position(v)
 	vehicles.append(v)
 	return self
 

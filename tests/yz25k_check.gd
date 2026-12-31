@@ -25,6 +25,18 @@ func _check():
 	tv._items.append({"node":car})
 	var coach: Variant = car
 	assert(coach.leaves.size()==4)
+	var fans = car.get_node("ACRotors")
+	assert(fans.get_child_count()==4 and fans.running)
+	for season in [0,1,2,3]:
+		sky.model.set_season(season)
+		var before: float = fans.get_child(0).rotation.y
+		fans._process(.025)
+		assert(fans.running==(season in [1,3]))
+		for rotor in fans.get_children():
+			assert((rotor.rotation.y!=before)==fans.running)
+			for level in 3:
+				assert(rotor.get_child(level).mesh.get_faces().size()==(3-level)*36)
+	print("PASS four seasonal rotors, three levels")
 	var input := InputEventKey.new()
 	input.keycode = KEY_COMMA
 	input.pressed = true

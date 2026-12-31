@@ -5,6 +5,7 @@ func _initialize() -> void:
 func _check() -> void:
 	var spec := VehicleRegistry.build("rz25z")
 	assert(spec.id=="rz25z" and not spec.used_fallback and spec.variant_of=="yz25b")
+	assert(spec.model_name=="RZ25Z" and spec.display_name.contains("一等座车") and spec.raw.cargo=="一等座车")
 	assert(spec.kind=="trailer" and is_equal_approx(spec.max_speed_kmh(),140.))
 	var manager := JHRailPluginManagerWindow.new()
 	var hits := 0
@@ -30,7 +31,7 @@ func _check() -> void:
 		var suffix := "/LOD%d"%level
 		var shell: MeshInstance3D = car.get_node("Exterior"+suffix)
 		assert(shell.mesh!=base_car.get_node("Exterior"+suffix).mesh)
-		assert(car.get_node("bogey_A"+suffix).mesh==base_car.get_node("bogey_A"+suffix).mesh)
+		assert(car.get_node("bogey_A"+suffix).mesh!=base_car.get_node("bogey_A"+suffix).mesh)
 		var vents := {}
 		var treads := {}
 		var palette := []
@@ -50,10 +51,12 @@ func _check() -> void:
 		assert(car.COWL not in palette)
 	var proof := preload("res://src/train/body_info.gd").DEFAULT.duplicate()
 	for enabled in [false,true]:
-		car.set_body_info({"number":"110805","order":6,"technical_proof":enabled},proof)
+		proof.technical_proof = enabled
+		car.set_body_info({"number":"110805","order":6},proof)
 		var marks: Node = car.get_node("Markings")
 		assert(marks.find_children("Warning*","",false,false).is_empty())
-		assert(marks.find_children("InspectionProof*","",false,false).size()==0)
+		for key in ["Proof","InspectionProof"]:
+			assert(marks.find_children(key+"*","",false,false).size()==(2 if enabled else 0))
 		assert(marks.find_children("Emblem*","",false,false).size()==2)
 	print("PASS end markings with and without technical proof")
 	tv.sync_to_track(path.length*.45)

@@ -31,7 +31,7 @@ func _check() -> void:
 		var lod := "/LOD%d"%level
 		var shell: MeshInstance3D = car.get_node("Exterior"+lod)
 		assert(shell.mesh!=k.get_node("Exterior"+lod).mesh)
-		assert(car.get_node("bogey_A"+lod).mesh==k.get_node("bogey_A"+lod).mesh)
+		assert(car.get_node("bogey_A"+lod).mesh!=k.get_node("bogey_A"+lod).mesh)
 		_check_end(shell.mesh)
 		var palette := []
 		var roofs := 0
@@ -65,7 +65,8 @@ func _check() -> void:
 		assert(car.BLUE not in palette and car.RED_G not in palette)
 	var proof := preload("res://src/train/body_info.gd").DEFAULT.duplicate()
 	for enabled in [false,true]:
-		car.set_body_info({"number":"348600","order":6,"technical_proof":enabled},proof)
+		proof.technical_proof = enabled
+		car.set_body_info({"number":"348600","order":6},proof)
 		var marks: Node = car.get_node("Markings")
 		assert(marks.find_children("Warning*","",false,false).is_empty())
 		assert(marks.find_children("InspectionProof*","",false,false).size()==(2 if enabled else 0))

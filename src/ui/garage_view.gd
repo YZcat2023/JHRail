@@ -127,6 +127,7 @@ func toggle_time() -> void:
 	_refresh_clock()
 
 var _cabin_night := false
+var _active_rotors: Array[Node] = []
 var _cabin_clock_ready := false
 
 func _sync_cabins(force_update := false) -> void:
@@ -134,6 +135,11 @@ func _sync_cabins(force_update := false) -> void:
 	var hour := _seconds / 3600.0
 	var dark := hour<6.0 or hour>=18.0
 	if not force_update and _cabin_clock_ready and dark==_cabin_night: return
+	if force_update:
+		_active_rotors.clear()
+		if display_car: _active_rotors.append_array(display_car.find_children("ACRotors","",true,false))
+		for entry in _parked.values():
+			_active_rotors.append_array(entry.car.find_children("ACRotors","",true,false))
 	_cabin_night = dark
 	_cabin_clock_ready = true
 	var height := -1.0 if dark else 1.0
@@ -159,6 +165,10 @@ func _process(delta: float) -> void:
 		return
 	_seconds = fposmod(_seconds + delta * (FAST_SPEED if fast_time else 1.0), DAY_SECONDS)
 	_refresh_clock()
+	for fans in _active_rotors:
+		if is_instance_valid(fans) and fans.running and fans.is_visible_in_tree():
+			_redraw()
+			break
 	if free_view:
 		if not input_blocked and not (get_viewport().gui_get_focus_owner() is LineEdit):
 			rig.free_height_input(delta)

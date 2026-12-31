@@ -38,7 +38,7 @@ func _check() -> void:
 		for other in [g,k]:
 			assert(shell.mesh!=other.get_node("Exterior"+lod).mesh)
 			assert(car.get_node("Door_1_1"+lod).mesh!=other.get_node("Door_1_1"+lod).mesh)
-			assert(car.get_node("bogey_B"+lod).mesh==other.get_node("bogey_B"+lod).mesh)
+			assert((car.get_node("bogey_B"+lod).mesh==other.get_node("bogey_B"+lod).mesh)==(other==k))
 		# Check the solid navy shoulder above every aperture, on both sides.
 		for side in [-1,1]:
 			var faces := shell.mesh.get_faces()

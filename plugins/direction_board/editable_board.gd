@@ -130,6 +130,16 @@ func slots() -> Array:
 			else: list.append([box,key,-1])
 		return list
 	match int(data.layout_id):
+		preload("express.gd").STACKED:
+			var pair := "dest" if ";" in data.dest else "origin"
+			for key in ["origin","dest"]:
+				var x := 0 if key=="origin" else 476
+				if key==pair:
+					for i in 2:
+						list.append([Rect2(x,75*i,324,46),key,i])
+						list.append([Rect2(x,75*i+46,324,29),key+"_en",i])
+				else: _station(list,key,-1,x,324)
+			_badge(list,400,152,"both")
 		1:
 			for i in 3:
 				_station(list,"origin" if i<2 else "dest",i if i<2 else -1,2+304*i,188)

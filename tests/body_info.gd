@@ -27,7 +27,8 @@ func run():
 		Info.propagate(cars,[0,1],data.formation))
 	assert(ui.preview.texture!=null)
 	ui.inputs.mode.selected = 1
-	ui.inputs.bureau.selected = 2
+	assert(ui.inputs.bureau is LineEdit)
+	ui.inputs.bureau.text = " 呼局包段 "
 	ui.inputs.mount.selected = 1
 	ui.inputs.number.text = "03-211"
 	ui._save()
@@ -68,7 +69,7 @@ func run():
 	ui.preview.edit.text_changed.emit("杭州")
 	ui.preview.finish()
 	ui._save()
-	assert(cars[0].formation.bureau=="上局浦段" and cars[1].formation==cars[0].formation)
+	assert(cars[0].formation.bureau=="呼局包段" and cars[1].formation==cars[0].formation)
 	assert(cars[0].body.number==first and cars[1].body.number=="030211")
 	assert(cars[0].formation.origin_en=="HANGZHOU")
 	var rng := RandomNumberGenerator.new()
@@ -103,6 +104,8 @@ func run():
 	var reloaded: Array = saved.scenery.vehicles
 	Yard.reconcile(track,reloaded)
 	assert(reloaded[1].formation.paper_color=="#fff1ce" and reloaded[0].formation.band==1)
+	assert(reloaded[0].formation.bureau=="呼局包段")
+	assert(reloaded[0].body.order==1 and reloaded[1].body.order==2)
 	assert(reloaded[0].body.number==first and reloaded[1].body.number=="030211")
 	var packed := Yard.pack(reloaded,Yard.groups(track,reloaded)[0])
 	var copy: Array = Yard.place(track,cars,packed,track.length*.8).cars
@@ -111,6 +114,13 @@ func run():
 		var at: float = cars[0 if end==1 else 1].rail_s + end*26
 		var added := Yard.place(track,cars,[request],at)
 		assert(added.joined and added.cars[0].formation==cars[0].formation)
+		var linked := cars.duplicate(true)
+		linked.append_array(added.cars)
+		Yard.reconcile(track,linked)
+		var positions := []
+		for item in Yard.groups(track,linked)[0]: positions.append(linked[item.i].body.order)
+		assert(positions==[1,2,3])
+		assert(linked[0].body.number==first and linked[1].body.number=="030211")
 	var app = load("res://src/main.gd").new()
 	app.track = track
 	app.sync_static_vehicles(saved)
@@ -141,6 +151,7 @@ func run():
 	other.raw.formation = Info.DEFAULT.duplicate()
 	runtime.add(other)
 	assert(other.raw.formation==runtime.formation and runtime.formation.mount=="flat")
+	assert(runtime.vehicles[0].raw.body.order==1 and runtime.vehicles[1].raw.body.order==2 and other.raw.body.order==3)
 	var split := Consist.new().add(other)
 	assert(split.formation==runtime.formation)
 	var stage := Node3D.new()
@@ -163,7 +174,7 @@ func run():
 	for bureau in Info.BUREAUS:
 		var cfg := Info.DEFAULT.duplicate()
 		cfg.bureau = bureau
-		other.raw.body.technical_proof = true
+		cfg.technical_proof = true
 		car.set_body_info(other.raw.body,cfg)
 		assert(car.has_node("Markings/InspectionProof"))
 		var warnings := car.get_node("Markings").find_children("Warning*","",false,false)

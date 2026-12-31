@@ -107,7 +107,7 @@ func _toggle(column: Control, title: String, key: String, value: bool) -> CheckB
 	inputs[key] = toggle
 	return toggle
 
-func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupied: Dictionary, save: Callable) -> void:
+func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occupied: Dictionary, save: Callable) -> void:
 	name = "BodyInfoPanel"
 	color = Color(0.02,0.035,0.06,.76)
 	host.add_child(self)
@@ -118,7 +118,7 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 	for type in ["Label","Button","OptionButton","LineEdit","CheckBox"]:
 		theme.set_color("font_color",type,Color("edf6ff"))
 	theme.set_color("font_uneditable_color","LineEdit",Color("abd1ec"))
-	draft = row.duplicate(true)
+	draft = source.duplicate(true)
 	profile = Info.rules(spec)
 	used = occupied.duplicate()
 	accepted = save
@@ -175,41 +175,26 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		redraw.disabled = number.editable
 		if index==0: _redraw_number()
 	)
-	if profile.get("order",false):
-		var order := SpinBox.new()
-		order.min_value = 1
-		order.max_value = 10 if profile.get("legacy_coach",false) else 99
-		order.value = draft.body.order
-		_row(local,"车厢顺序号").add_child(order)
-		inputs.order = order
-	if profile.get("technical_proof",false):
-		_toggle(local,"显示 V4 技术参数及检修图样","technical_proof",draft.body.get("technical_proof",true))
+	if profile.get("weathering",false):
+		var row := _row(local,"旧化程度")
+		var slider := HSlider.new()
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.value = roundf(100.*float(draft.body.get("weathering",.5)))
+		row.add_child(slider)
+		inputs.weathering = slider
+		var readout := _label(row,"%d%%"%slider.value)
+		readout.custom_minimum_size.x = 50
+		slider.value_changed.connect(func(value): readout.text = "%d%%"%value)
+		if profile.get("lighting",false):
+			_toggle(local,"客室照明 · 日落后自动开启","lighting",draft.body.get("lighting",true))
 	if profile.get("legacy_coach",false):
 		_choice(local,"车身涂装","paint",Settings.PAINTS,int(draft.coach_options.paint))
 		var equipment := {"ac":"车顶空调 · 固定窗","fans":"客室吊扇","dynamo":"轴带发电机","open":"打开侧门（静态）"}
 		for k in equipment: _toggle(local,equipment[k],k,draft.coach_options[k])
-	if profile.get("board",false):
-		var summary := Kit.make_vbox(Kit.make_card(local),6)
-		var author := _label(summary,"")
-		author.modulate = Color("8cdddc")
-		var board := _label(summary,"")
-		board.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		var update := func():
-			author.text = "全编组配属    "+shared.bureau+"    ·    "+shared.train
-			board.text = "方向牌    "+shared.origin+"  —  "+shared.dest+"    /    "+("平贴" if shared.mount=="flat" else "凸起")
-		update.call()
-		tabs.tab_changed.connect(func(index):
-			if index==0:
-				_refresh()
-				update.call()
-		)
-		_button(summary,"编辑编组水牌",func():tabs.current_tab=1)
-	else:
-		_label(local,"配属和水牌随编组保存。未设挂点的模型不贴牌。")
 	var intro := Kit.make_hbox(group)
 	intro.add_child(Kit.make_label(fonts,"直接点击水牌上的文字编辑",14,Kit.COL_ACCENT,true))
 	intro.add_child(Kit.make_spacer())
-	_button(intro,"对调两站",_swap)
+	_button(intro,"对调两侧",_swap)
 	preview.custom_minimum_size.y = clampf(stack.custom_minimum_size.x*.1875,68,127)
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -232,7 +217,17 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		_refresh()
 	)
 	var controls := Kit.make_vbox(Kit.make_card(group,10,8),7)
-	_choice(controls,"所属局 / 段","bureau",Info.BUREAUS,Info.BUREAUS.find(shared.bureau))
+	var bureau := _entry(controls,"所属局 / 段","bureau",shared.bureau)
+	bureau.placeholder_text = "手动输入，如呼局包段"
+	if profile.get("order",false) or count>1:
+		var row := _row(controls,"编组起始号")
+		var order := SpinBox.new()
+		order.min_value = 1
+		order.max_value = 99
+		order.value = int(shared.get("first_order",1))
+		inputs.order = order
+		row.add_child(order)
+		_label(row,"按客车顺序自动递增")
 	_choice(controls,"安装方式","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
 	_choice(controls,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(_layout_changed)
 	var grades := _choice(controls,"服务等级","band",Info.Express.GRADES,int(shown.band))
@@ -248,6 +243,30 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		_refresh()
 	)
 	_toggle(controls,"显示套跑车次","relay",shared.relay).toggled.connect(func(on):_refresh())
+	var repairs := Kit.make_vbox(Kit.make_card(group,10,8),7)
+	_toggle(repairs,"显示技术参数及检修标记","technical_proof",shared.get("technical_proof",true))
+	var record: Dictionary = shared.get("inspection",Info.inspection(shared))
+	_label(repairs,"检修日期（年.月）                              检修地点")
+	for i in 2:
+		var line := Kit.make_hbox(repairs,5)
+		_label(line,"上栏" if i==0 else "下栏")
+		for j in 3:
+			var key := "site%d"%i if j==2 else "date%d"%(2*i+j)
+			var field := Kit.make_line_edit(fonts,record.places[i] if j==2 else record.dates[2*i+j],58,14)
+			field.placeholder_text = "地点" if j==2 else "年.月"
+			field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			line.add_child(field)
+			inputs[key] = field
+	bureau.text_changed.connect(func(value):
+		var places: Array = Info.BUREAUS.get(value.strip_edges(),["",""])
+		for i in 2:
+			var field: LineEdit = inputs["site%d"%i]
+			if not field.has_meta("manual"): field.text = places[i]
+	)
+	for i in 2:
+		var site: LineEdit = inputs["site%d"%i]
+		if shared.has("inspection"): site.set_meta("manual",true)
+		site.text_changed.connect(func(_value):site.set_meta("manual",true))
 	var details := Kit.make_vbox(group)
 	details.visible = false
 	var expand := _button(group,"展开文字字段",func():details.visible=not details.visible)
@@ -295,10 +314,19 @@ func _swap() -> void:
 
 func _layout_changed(index: int) -> void:
 	preview.finish()
+	if index==Info.Express.STACKED:
+		inputs.relay.button_pressed = true
 	_refresh()
 
 func _preview_incomplete(index: int) -> void:
-	if index in [1,2]:
+	if index==Info.Express.STACKED:
+		var sample := shared.duplicate()
+		var key := "dest" if ";" in sample.dest else "origin"
+		if not ";" in sample[key]:
+			sample[key] += ";站"
+			sample[key+"_en"] += ";"
+		_render_board(sample)
+	elif index in [1,2]:
 		# Show the empty target slots immediately instead of requiring a valid
 		# multi-stop string before the user can click the second station.
 		var draft_board := shared.duplicate()
@@ -314,9 +342,14 @@ func _refresh() -> void:
 		shared[key] = inputs[key].text.strip_edges()
 	shared.layout_id = inputs.layout_id.selected
 	shared.relay = inputs.relay.button_pressed
-	shared.bureau = Info.BUREAUS[inputs.bureau.selected]
+	shared.bureau = inputs.bureau.text.strip_edges()
 	shared.mount = "flat" if inputs.mount.selected==1 else "raised"
 	message.text = Info.Express.validate(shared)
+	if shared.bureau.is_empty(): message.text = "请填写所属局 / 段"
+	for ch in shared.bureau:
+		if not preload("res://src/ui/noto_sc.gd").FACE.has_char(ch.unicode_at(0)):
+			message.text = "配属缺少字形："+ch
+			break
 	message.tooltip_text = message.text
 	if message.text!="":
 		_preview_incomplete(shared.layout_id)
@@ -331,9 +364,30 @@ func _render_board(value: Dictionary) -> void:
 		preview.texture = ImageTexture.create_from_image(image)
 	else: message.text = "水牌渲染失败"
 
+func _save_inspection() -> String:
+	var record := {"dates":[],"places":[]}
+	for i in 4:
+		var date: String = inputs["date%d"%i].text.strip_edges()
+		var parts := date.split(".")
+		if parts.size()!=2 or parts[0].length() not in [2,4] or parts[1].length() not in [1,2] or not (parts[0]+parts[1]).is_valid_int() or date.contains("-") or date.contains("+") or int(parts[1])<1 or int(parts[1])>12:
+			inputs["date%d"%i].grab_focus()
+			return "检修日期请填年.月，例如 07.11 或 2026.11"
+		record.dates.append(parts[0]+"."+parts[1].pad_zeros(2))
+	for i in 2:
+		var site: String = inputs["site%d"%i].text.strip_edges()
+		for ch in site:
+			if not preload("res://src/ui/noto_sc.gd").FACE.has_char(ch.unicode_at(0)):
+				return "检修地点缺少字形："+ch
+		record.places.append(site)
+	shared.technical_proof = inputs.technical_proof.button_pressed
+	if record==Info.inspection(shared): shared.erase("inspection")
+	else: shared.inspection = record
+	return ""
+
 func _save() -> void:
 	preview.finish()
 	_refresh()
+	if message.text.is_empty(): message.text = _save_inspection()
 	if message.text!="" or preview.texture==null:
 		tabs.current_tab = 1
 		return
@@ -346,14 +400,19 @@ func _save() -> void:
 		return
 	draft.body.number = value
 	draft.body.mode = "fixed" if inputs.mode.selected==1 else "random"
-	if inputs.has("order"): draft.body.order = int(inputs.order.value)
-	if inputs.has("technical_proof"): draft.body.technical_proof = inputs.technical_proof.button_pressed
+	if inputs.has("order"):
+		shared.first_order = int(inputs.order.value)
+		if profile.get("order",false) and not draft.has("rail_s"): draft.body.order = shared.first_order
+	draft.body.erase("technical_proof")
+	if inputs.has("weathering") and (draft.body.has("weathering") or inputs.weathering.value!=50):
+		draft.body.weathering = inputs.weathering.value/100.
+	if inputs.has("lighting"): draft.body.lighting = inputs.lighting.button_pressed
 	if inputs.has("paint"):
 		draft.coach_options.paint = inputs.paint.selected
 		for key in ["ac","fans","dynamo","open"]: draft.coach_options[key] = inputs[key].button_pressed
 	Info.ensure(draft,profile)
 	Info.propagate([draft],[0],shared)
-	if (shared!=initial_board or tabs.current_tab==1) and not Info.remember_board(shared,board_store):
+	if (Info.board_data(shared)!=Info.board_data(initial_board) or tabs.current_tab==1) and not Info.remember_board(shared,board_store):
 		message.text = "无法写入最近水牌设置"
 		return
 	accepted.call(draft)

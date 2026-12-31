@@ -7,6 +7,7 @@ const MAGNET:=9.0
 const STORE:="user://editor/vehicle_sets.json"
 static var lengths:Dictionary={}
 static var can_couple:Dictionary={}
+static var numbered:Dictionary={}
 
 ## 记录里的 id 可能带大小写或空格（旧线路存档），统一归一化后再查车长，
 ## 否则会返回 0 让点击命中、选组和删除全部失效。
@@ -21,6 +22,7 @@ static func size_of(rec:Dictionary)->float:
         if spec==null or spec.used_fallback:return 0.
         if str(spec.id).strip_edges().to_lower()!=key:return 0.
         lengths[key]=spec.length_m
+        numbered[key]=Info.rules(spec).get("order",false)
         can_couple[key]=spec.kind=="trailer" and (spec.raw.get("scene_trailer",false) or spec.raw.get("body_info",{}).get("legacy_coach",false))
     return float(lengths[key])
 
@@ -215,6 +217,13 @@ static func reconcile(rail:TrackPath,cars:Array,incoming:Array=[])->void:
             if incoming.has(owner.i) and not incoming.has(row.i):owner=row
         var lead:Dictionary=cars[owner.i]
         Info.propagate(cars,members,lead.get("formation",lead.get("coach_options",{})))
+        # groups() is in coupler order, including runs spanning a closed line's seam.
+        var position:=0
+        for index in members:
+            var rec:Dictionary=cars[index]
+            if numbered.get(normalized_id(rec),false):
+                Info.assign_order(rec,position)
+                position+=1
 
 static func couplable(row:Dictionary)->bool:
     var key:=normalized_id(row)

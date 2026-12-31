@@ -13,6 +13,7 @@ static func create(data:Dictionary) -> Node3D:
     variation.seed=int(options.serial)
     coach.pattern_seed=variation.randi_range(1,9999)
     var age:=variation.randf_range(.12,.85)
+    if options.has("weathering"): age=clampf(options.weathering,0.,1.)
     coach.dust=age
     coach.streaks=age*variation.randf_range(.4,1.)
     coach.rust=age*variation.randf_range(.2,.8)
@@ -44,6 +45,13 @@ static func create(data:Dictionary) -> Node3D:
         stage.name=["Near","Medium","Far"][level]
         stage.visible=level==0
         coach.add_child(stage)
+    if options.ac:
+        var fans:=preload("res://src/train/ac_rotors.gd").new()
+        coach.add_child(fans)
+        for end in [-9.952,9.952]:
+            for x in [-.49,.49]:
+                for dz in [-.496,.496]:
+                    fans.add_rotor(Vector3(x,4.7315,end+dz),Vector3(1.5,.023,1.5))
     return coach
 
 static func get_script_path()->String:

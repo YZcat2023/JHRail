@@ -6,7 +6,8 @@ const STATIONS = preload("board.gd").STATIONS
 const EXTRA = {"北京西":"BEIJINGXI","乌鲁木齐":"WULUMUQI","大连":"DALIAN","成都":"CHENGDU","大庆":"DAQING","东胜西":"DONGSHENGXI","呼和浩特东":"HUHEHAOTEDONG","哈尔滨":"HAERBIN","加格达奇":"JIAGEDAQI","漠河":"MOHE","上海南":"SHANGHAINAN","南京西":"NANJINGXI","广州东":"GUANGZHOUDONG"}
 const PAPER := "#fffcf3"
 const COLORS = ["#083cae","#cd2430","#1d71bb","#2d7d46"]
-const LAYOUTS = ["单程","三站双徽","两组区间","分行合并"]
+const LAYOUTS = ["单程","三站双徽","两组区间","分行合并","三站单徽 · 两站上下排"]
+const STACKED := 4
 static func roman(station: String) -> String:
 	var lines := PackedStringArray()
 	for part in station.split(";"):
@@ -60,6 +61,12 @@ static func validate(b: Dictionary) -> String:
 	if b.origin == b.dest: return "两站不能相同"
 	if b.relay and str(b.next).strip_edges().is_empty(): return "请填写套跑车次"
 	var layout := int(b.get("layout_id",0))
+	if layout==STACKED:
+		var counts := [b.origin.count(";"),b.dest.count(";")]
+		if counts not in [[1,0],[0,1]]: return "三站单徽：点击空行补充第二站"
+		var stops := (str(b.origin)+";"+str(b.dest)).split(";")
+		if stops[0]==stops[1] or stops[1]==stops[2] or stops[0]==stops[2]:
+			return "两站不能相同"
 	if layout==1 and b.origin.count(";")!=1: return "三站双徽：始发栏填「上海;大连」，终到栏填「大庆」"
 	if layout==2 and (b.origin.count(";")!=1 or b.dest.count(";")!=1): return "两组区间：始发和终到各填两站，用 ; 分隔"
 	var values := fields(b)
@@ -74,7 +81,7 @@ static func validate(b: Dictionary) -> String:
 				if ch!=" " and not art.glyphs.has(ch): return "水牌缺少矢量字形：" + ch
 	return ""
 
-static func label(value: String, x: float, y: float, width: float, height: float, gap: float, ink: String, service := false) -> String:
+static func label(value: String, x: float, y: float, width: float, height: float, gap: float, ink: String, service := false, stretch := 1.) -> String:
 	var lines := value.to_upper().split(";")
 	var result := ""
 	var h := height / lines.size()
@@ -92,7 +99,7 @@ static func label(value: String, x: float, y: float, width: float, height: float
 				path += '<path transform="translate(%s 0)" d="%s"/>' % [cursor,g[1]]
 				cursor += g[0]
 			cursor += spacing
-		var sx := minf(height/art.em,width/(cursor-spacing))
+		var sx := minf(stretch*height/art.em,width/(cursor-spacing))
 		var cy := y + (i-.5*(lines.size()-1)+.38)*h
 		result += '<g fill="%s" transform="translate(%s %s) scale(%s %s) translate(%s 0)">%s</g>' % [ink,x,cy,sx,-h/art.em,(spacing-cursor)/2,path]
 	return result
@@ -102,8 +109,8 @@ static func station(name: String, en: String, x: float, y: float, w: float, h: f
 	out += '<rect x="%s" y="%s" width="%s" height="%s" fill="%s"/>' % [x-w*.5,y+h*.70,w,h*.30,color]
 	return out + label(en,x,y+h*.845,w*.935,h*.169,1.8,"#ffffff")
 
-static func emblem(b: Dictionary, x: float, width: float, service: String) -> String:
-	var size := minf(width*.65,119. if service!="" else 128.)
+static func emblem(b: Dictionary, x: float, width: float, service: String, diameter := 0.) -> String:
+	var size := diameter if diameter>0. else minf(width*.65,119. if service!="" else 128.)
 	var tint := Color("f7d73e").lerp(Color("f5a524"),clampf(float(b.get("gold",.55)),0.,1.))
 	var paths: String = art.logo.replace("@wheat","#"+tint.to_html(false))
 	var out := '<g transform="translate(%s 4) scale(%s)">%s</g>' % [x-size*.5,size/566.93,paths]
@@ -121,6 +128,22 @@ static func svg(board: Dictionary) -> String:
 	code += '<rect width="800" height="150" fill="%s"/>' % paper
 	var services := [str(board.train),str(board.next) if board.relay else ""]
 	match layout:
+		STACKED:
+			for i in 2:
+				var count: int = v[i].count(";")+1
+				var x := 162+476*i
+				for j in count:
+					var y := 75*j
+					var cn: String = v[i].get_slice(";",j)
+					var en: String = v[i+2].get_slice(";",j)
+					var top := y+46 if count==2 else 105
+					code += label(cn,x,y+23 if count==2 else 52,308,42 if count==2 else 76,4,"#121114",false,1.15)
+					code += '<rect x="%s" y="%s" width="324" height="%s" fill="%s"/>'%[x-162,top,27 if count==2 else 43,band]
+					code += label(en,x,top+(13 if count==2 else 22),310,22 if count==2 else 30,1.5,"#ffffff")
+			code += emblem(board,400,152,"",117.)
+			if board.relay:
+				for i in 2: code += label(services[i],363+74*i,139,70,15,0,"#10131a",true)
+			else: code += label(services[0],400,139,146,15,0,"#10131a",true)
 		1:
 			for i in 3:
 				var name: String = v[0].get_slice(";",i) if i<2 else v[1]
