@@ -104,6 +104,8 @@ func build_leaf(side: int, end: int, level: int) -> void:
 	for y in [THRESHOLD-.006,3.349]:
 		box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return
+	# Small pressed strip low on the outside of the hinged door.
+	box("4c7058",side*.039,1.633,z,.007,.023,.17)
 	for k in [-1,1]:
 		var center: float = z+k*.192
 		box("767569",-side*.051,1.55,center,.01,.23,.292)
@@ -123,7 +125,7 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 	# Fixed open stairwell: no moving lower skirt, sliding track or plug-door lip.
 	var z := end*DOOR_Z
 	var out := Vector3.RIGHT*side
-	box(GREEN,side*1.514,1.14,z,.082,.32,.887)
+	box(GREEN,side*1.514,1.152,z,.082,.296,.887)
 	box(STEEL,side*1.18,1.289,z,.755,.052,.885)
 	box(IRON,side*1.539,1.306,z,.077,.016,.85)
 	box(GREEN,side*1.514,3.453,z,.082,.194,.887)
@@ -133,23 +135,94 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 		# Leave the hinge-side return clear of the inward swing and lever.
 		var cheek := z+end*edge*(.539 if edge>0 else .469)
 		box("bcb7ac",side*1.13,2.331,cheek,.68,2.03,.024)
-		box(STEEL,side*1.191,.906,z+edge*.442,.68,.803,.033)
 		if level<2:
 			var foot := Vector3(side*1.549,1.275,z+edge*.456)
 			grab(foot,foot+Vector3.UP*1.202,out,.061,.016,.036,level)
-	for j in 3:
-		var high := 1.074-.237*j
-		var x := side*(.946+.225*j)
-		box(STEEL,x,high,z,.229,.045,.858)
-		if level<2:
-			box("999590",x+side*.106,high+.016,z,.032,.022,.852)
-			box(LINK,x-side*.112,high+.118,z,.023,.244,.85)
+	_boarding_steps(side,z,level)
 	if level<2:
 		box(GREEN,side*1.58,3.369,z,.11,.029,.955)
 		for y in [1.44,2.34,3.185]:
 			var pin := Vector3(side*1.536,y,end*HINGE_Z)
 			rod(IRON,pin-Vector3.UP*.052,pin+Vector3.UP*.052,.014,10)
 			if level==0: box(IRON,side*1.535,y,end*(HINGE_Z+.015),.014,.068,.06)
+
+# B-series steps are open below the side sill. The two folded cheeks flare
+# out towards the lower tread; neither cheek is a solid rectangular apron.
+func _step_cheek(side: int, z: float, level: int) -> void:
+	var st := surface(GREEN,"coach_paint")
+	var sections := PackedVector2Array([Vector2(1.252,.997),Vector2(1.456,.997),
+		Vector2(1.456,.833),Vector2(1.638,.526),Vector2(1.638,.48),Vector2(1.318,.48)])
+	var ids := Geometry2D.triangulate_polygon(sections)
+	var depth := .014
+	for face: int in [-1,1]:
+		var normal := Vector3.BACK*face
+		for j in range(0,ids.size(),3):
+			var triangle := PackedVector3Array()
+			for k in 3:
+				var q := sections[ids[j+k]]
+				triangle.append(Vector3(q.x*side,q.y,z+face*depth))
+			if (triangle[2]-triangle[0]).cross(triangle[1]-triangle[0]).dot(normal)<0:
+				triangle.reverse()
+			st.set_normal(normal)
+			for point in triangle: st.add_vertex(point)
+	for i in sections.size():
+		var a := sections[i]
+		var b := sections[(i+1)%sections.size()]
+		var u := Vector3(side*a.x,a.y,z-depth)
+		var v := Vector3(side*b.x,b.y,z-depth)
+		var offset := Vector3.BACK*2.*depth
+		var n := Vector3(side*(a.y-b.y),b.x-a.x,0).normalized()
+		roof_quad(st,u,v,u+offset,v+offset,n)
+	if level==0:
+		for h in [.932,.862]:
+			var boss := Vector3(side*1.459,h,z)
+			rod(IRON,boss,boss+Vector3.RIGHT*side*.009,.011,8)
+
+func _boarding_steps(side: int, z: float, level: int) -> void:
+	for edge in [-1,1]:
+		_step_cheek(side,z+edge*.437,level)
+	# A green rolled front lip and narrower intermediate footboard. Leave
+	# daylight between the steps and terminate both treads at the cheek faces.
+	for row in [[1.478,.503,.32],[1.335,.755,.241]]:
+		var x: float = row[0]*side
+		var y: float = row[1]
+		var w: float = row[2]
+		box(GREEN,x,y,z,w,.046,.846)
+		if level<2:
+			box("434e45",x,y+.025,z,w-.04,.006,.822)
+			box("416a50",x+side*(w*.5-.009),y+.024,z,.018,.014,.846)
+			if level==0:
+				for j in 4:
+					box("697268",x+side*(j-1.5)*.042,y+.03,z,.009,.004,.812)
+	box(GREEN,side*1.427,.982,z,.256,.045,.906)
+	box("27392f",side*1.237,.854,z,.036,.255,.844)
+
+func end_door(s: int, level: int) -> void:
+	# One clear light across the centreline, without the K-series centre seal.
+	var out := Vector3.BACK*s
+	glazed_panel(Vector3(0,2.28,s*12.756),out,Vector2(.88,1.94),
+		Vector2(.568,.889),.063,.108,.314,GREEN,level)
+	for y in [1.445,1.618]:
+		box("365e47",0,y,s*12.823,.787,.035,.032)
+	if level<2:
+		for x in [-.409,.409]:
+			box("214430",x,2.28,s*12.817,.032,1.902,.022)
+		box(IRON,s*.332,2.055,s*12.82,.042,.127,.024)
+		var a := Vector3(s*.331,2.085,s*12.829)
+		rod(ALLOY,a,a+out*.04,.016,8)
+		rod(ALLOY,a+out*.04,a+out*.04-Vector3.RIGHT*s*.121,.012,8)
+
+func end_fittings(s: int, level: int) -> void:
+	var out := Vector3.BACK*s
+	for h in [1.304,1.918,2.463]:
+		var a := Vector3(-s*1.465,h,s*12.748)
+		grab(a,a+Vector3.RIGHT*s*.316,out,.071,.012,.03,level)
+	for h in [1.69,2.19]:
+		var pin := Vector3(s*1.393,h,s*12.747)
+		rod(GREEN,pin,pin+out*.069,.036,8)
+		rod(IRON,pin+out*.069,pin+out*.085,.027,8)
+	for side in [-1,1]:
+		box("244b36",side*1.528,2.315,s*12.763,.041,2.59,.033)
 
 func _bay(side: int, z: float, width: float, level: int) -> void:
 	var center := Vector3(side*1.51,BELT_Y,z)

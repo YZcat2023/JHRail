@@ -102,17 +102,19 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 		mount(root,"DirectionBoard",board,s,0,2.011,1.596 if raised else 1.561)
 		# End wall, not the side sheet. Keep the stencil clear of the vertical
 		# cable, ladder rungs and socket housings on both mirrored ends.
-		end_mark(root,"Emblem",marks["路徽"].replace("#f0f0e5",ink),.111,s,-1.183,2.626)
-		end_mark(root,"Bureau",marks[shared.bureau].replace("#f0f0e5",ink),.279,s,-1.183,2.48)
-		if g or t:
+		end_mark(root,"Emblem",marks["路徽"].replace("#f0f0e5",ink),.111,s,-1.022 if b else -1.183,2.626)
+		end_mark(root,"Bureau",marks[shared.bureau].replace("#f0f0e5",ink),.279,s,-1.022 if b else -1.183,2.48)
+		if b:
+			end_mark(root,"Warning",marks["双列警示"].replace("#f0f0e5",ink),.225,s,1.109,2.167)
+		elif g or t:
 			end_mark(root,"Warning",marks["双列警示"].replace("#f0f0e5",ink),.151,s,-1.267,2.975,12.895)
 		else:
 			end_mark(root,"Warning",marks["双列警示"],.132,s,-1.45,1.505)
 		for edge in [-1,1]:
 			end_mark(root,"EndIndex",ends["1" if s>0 else "2"].replace("#18273A",ink),.038,s,edge*1.433,1.067)
 		if body.get("technical_proof",true):
-			end_mark(root,"Proof",marks["技术参数"].replace("#f0f0e5",ink),.232,s,-1.185,2.275)
-			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau].replace("#f0f0e5",ink),.516,s,1.199,2.067)
+			end_mark(root,"Proof",marks["技术参数"].replace("#f0f0e5",ink),.285 if b else .232,s,-1.025 if b else -1.185,2.212)
+			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau].replace("#f0f0e5",ink),.424 if b else .516,s,1.115 if b else 1.199,1.891 if b else 2.067)
 		for e in [-1,1]:
 			if b:
 				mount(root,"CarNumber",number,s,e*10.015,1.558)

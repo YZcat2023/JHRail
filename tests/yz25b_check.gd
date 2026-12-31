@@ -32,6 +32,7 @@ func _check() -> void:
 		var shell: MeshInstance3D = car.get_node("Exterior"+lod)
 		assert(shell.mesh!=k.get_node("Exterior"+lod).mesh)
 		assert(car.get_node("bogey_A"+lod).mesh==k.get_node("bogey_A"+lod).mesh)
+		_check_end(shell.mesh)
 		var palette := []
 		var roofs := 0
 		for i in shell.mesh.get_surface_count():
@@ -103,3 +104,20 @@ func _check() -> void:
 	tv.free()
 	print("PASS YZ25B registry, roof, rolling gear, doors, lights and mixed consist")
 	quit()
+
+func _check_end(mesh: Mesh) -> void:
+	var apertures := {}
+	var flares := {}
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if not mat: continue
+		var glass := mat.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
+		for v in pts:
+			if absf(v.z)>12.73 and absf(v.z)<12.78 and absf(v.x)<.015 and v.y>2.49 and v.y<2.72 and glass:
+				apertures[signf(v.z)]=true
+			if absf(v.x)>1.63 and v.y<.54 and absf(v.z)>11.63 and mat.albedo_color.to_html(false)=="28513c":
+				flares[Vector2(signf(v.x),signf(v.z))]=true
+	assert(apertures.size()==2,"both green end doors need centre glazing")
+	assert(flares.size()==4,"all four steps need the turned-out lower tread")

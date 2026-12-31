@@ -553,6 +553,14 @@ func gangway_cheek(end: int, side: int, level: int) -> void:
 			var boss := Vector3(side*.685,y,end*12.785)
 			rod("989085",boss,boss+out*.013,.012,6)
 
+func end_door(s: int, level: int) -> void:
+	box(RUBBER,0,2.28,s*12.785,.014,1.94,.04)
+	for leaf in [-1,1]:
+		var x: float = leaf*.221
+		glazed_panel(Vector3(x,2.28,s*12.756),Vector3.BACK*s,
+			Vector2(.438,1.94),Vector2(.356,1.055),.049,.14,.276,"77776c",level)
+		box(ALLOY,x,1.973,s*12.843,.175,.024,.041)
+
 func end_details(s: int, level: int) -> void:
 	var wall := end_paint()
 	var z := s*12.71
@@ -563,12 +571,7 @@ func end_details(s: int, level: int) -> void:
 	box(wall,0,1.146,z,.88,.328,.081)
 	box(wall,0,3.43,z,.88,.36,.081)
 	box(RUBBER,0,3.325,s*12.77,.88,.15,.04)
-	box(RUBBER,0,2.28,s*12.785,.014,1.94,.04)
-	for leaf in [-1,1]:
-		var x: float = leaf*.221
-		glazed_panel(Vector3(x,2.28,s*12.756),Vector3.BACK*s,
-			Vector2(.438,1.94),Vector2(.356,1.055),.049,.14,.276,"77776c",level)
-		box(ALLOY,x,1.973,s*12.843,.175,.024,.041)
+	end_door(s,level)
 	box(RUBBER,0,3.717,s*12.842,1.52,.255,.202)
 	box(FRAME,0,3.608,s*13.132,.818,.129,.127)
 	for k in [-1,1]:
@@ -586,9 +589,9 @@ func end_details(s: int, level: int) -> void:
 	rod(RUBBER,Vector3(-.709,3.455,s*13.14),Vector3(.709,3.455,s*13.14),.136,[24,14,8][level])
 	for edge in [-1,1]:
 		gangway_cheek(s,edge,level)
-		if level<2:
+		if level<2 and series!=Series.B:
 			end_socket(s,edge,false,level)
-	if level<2:
+	if level<2 and series!=Series.B:
 		box(wall,-s*1.267,2.974,s*12.81,.334,.496,.14)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
@@ -1563,8 +1566,9 @@ func _init(variant: Series = Series.K) -> void:
 			leaves[Vector2i(side,e)] = leaf
 			add_lods(leaf,4+leaves.size(),side,e)
 	for s in [-1,1]:
-		for side in [-1,1]:
-			add_lower_socket(s,side)
+		if series!=Series.B:
+			for side in [-1,1]:
+				add_lower_socket(s,side)
 		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*BOGIE_OFFSET))
 		add_lods(bog,1)
 		for e in [-1,1]:
