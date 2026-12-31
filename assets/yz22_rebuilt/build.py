@@ -80,43 +80,20 @@ def build_underbody(level, box, tube, bridge, face, select):
      at=z+e*half
      pipe((x,y,at-.012),(x,y,at+.012),r+.005,iron,20)
  select('Underframe')
- # Flat pressed floor with paired longitudinal channels, not the 25G ribbed pan.
+ # Only the centre sills run lengthwise. Keep the outer floor edge clear
+ # above the access doors on both sides; no drop rail or one-sided skirt.
  for s in (-1,1):
   box(steel,s*.204,.931,0,.065,.18,13.0)
-  if s>0:
-   box(steel,s*1.393,.972,0,.063,.098,12.96)
-  else:
-   # Concealed channel behind the skin, exposed only at the ends.
-   for e in (-1,1):box(steel,-1.393,.972,e*5.87,.063,.098,1.22)
-  if L<2:
-   box(iron,s*.204,.834,0,.121,.016,13.02)
-   if s>0:box(steel,s*1.393,.917,0,.093,.016,12.96)
-   else:
-    for e in (-1,1):box(steel,-1.393,.917,e*5.87,.093,.016,1.22)
+  if L<2:box(iron,s*.204,.834,0,.121,.016,13.02)
  for z in (-6.43,-5.26,-3.15,-1.32,.23,1.38,3.51,4.12,6.43):
   if L==2 and abs(z)<6:continue
   for s in (-1,1):
-   if s<0 and abs(z)<=5.26:continue
-   box(steel,s*.826,.976,z,1.169,.091,.055)
+   box(steel,s*.779,.976,z,1.10,.091,.055)
    if not L:
-    box(iron,s*.826,.925,z,1.169,.012,.087)
+    box(iron,s*.779,.925,z,1.10,.012,.087)
     box(iron,s*.284,.904,z,.084,.088,.063)
  # The fixed generator hanger ends below the floor; tie it to the last crossmember.
  box(steel,1.05,.973,6.498,.273,.103,.187)
- # Four-latch side: the smooth bottom skin spans the intermediate bearers.
- # Terminate it at the two outer crossmembers. Fold the outboard edge up
- # into the side sill; leave the cylinder, hangers and box below the sheet.
- front,rear=-5.26,5.26
- mid=(front+rear)*.5
- span=rear-front
- box(3,-.877,.905,mid,1.214,.016,span)
- box(3,-1.492,.967,mid,.016,.126,span)
- if L<2:
-  box(steel,-.262,.917,mid,.016,.038,span)
-  for z in (front+.008,rear-.008):
-   box(steel,-.877,.962,z,1.214,.098,.016)
- if not L:
-  box(iron,-1.481,.897,mid,.038,.012,span)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
  elbow([(-.47,.938,-11.71),(-.47,1.025,-11.46),(-.47,1.025,-6.46),
@@ -131,44 +108,44 @@ def build_underbody(level, box, tube, bridge, face, select):
     for x,r,y in ((-.07,.036,.793),(.09,.026,.806)):
      pipe((x,y,z-.028),(x,y,z+.028),r,steel,10)
  select('EquipmentCase')
- # Two independent longitudinal boxes. The near box is longer and has
- # four recessed access panels; the opposite side has a plain cover.
+ # Different box lengths, but four outward-opening covers on each side.
  for s,z,length,x,width,h in ((-1,2.47,3.84,-.997,.621,.50),(1,2.36,3.52,1.063,.545,.471)):
   y=.977-h
   box(steel,x,.977-h*.5,z,width,h,length)
   for k in (-1,1):
    az=z+k*(length*.5-.139)
-   if s<0:
-    box(iron,x,.939,az,width+.089,.094,.095)
-   else:
-    box(iron,x,.995,az,width+.089,.056,.095)
+   box(iron,x,.995,az,width+.089,.056,.095)
    if L<2:
     box(iron,x,y-.012,az,width+.036,.025,.072)
     for j in (-1,1):box(iron,x+j*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
-  if L==2: continue
   wall=x+s*(width*.5+.003)
-  for j in (-1,1):
-   box(iron,x+j*(width*.5-.015),y-.008,z,.03,.019,length)
-   box(iron,wall,y+h*.5+j*(h*.5-.023),z,.024,.035,length)
-  bays=4 if s<0 else 2
-  pitch=(length-.386)/bays
-  for j in range(bays):
-   at=z+pitch*(j-(bays-1)*.5)
+  if L<2:
+   for j in (-1,1):
+    box(iron,x+j*(width*.5-.015),y-.008,z,.03,.019,length)
+    box(iron,wall,y+h*.5+j*(h*.5-.023),z,.024,.035,length)
+  pitch=(length-.386)/4
+  for j in range(4):
+   at=z+pitch*(j-1.5)
    box(case,wall,y+h*.5,at,.014,h-.099,pitch-.026)
    if not L:
     for k in (-1,1):
      hinge=at+k*pitch*.33
      pipe((wall+s*.022,.923,hinge-.052),(wall+s*.022,.923,hinge+.052),.017,iron,8)
      box(steel,wall+s*.013,.897,hinge,.026,.065,.054)
-    if s<0:
-     # Four U-shaped pull handles with visible returns into the lid.
-     elbow([(wall,y+.186,at-.103),(wall+s*.079,y+.186,at-.103),
-            (wall+s*.079,y+.186,at+.103),(wall,y+.186,at+.103)],.012)
-     for k in (-1,1):box(iron,wall+s*.025,y+.036,at+k*.25,.033,.052,.041)
-    else:
-     pipe((x,y,at),(x,y-.024,at),.046,iron,10)
-  elbow([(x,.806,z-length*.5),(x,.806,z-length*.5-.125),
-         (s*.36,.806,z-length*.5-.125),(s*.36,1.026,z-length*.5-.125)],.021)
+     box(iron,wall+s*.025,y+.036,at+k*.25,.033,.052,.041)
+   # Return both ends into the lid; retain the four grips even at distance.
+   height=y+.186
+   if L==2:
+    box(iron,wall+s*.074,height,at,.024,.024,.206)
+    for k in (-1,1):box(iron,wall+s*.037,height,at+k*.091,.074,.024,.024)
+   else:
+    elbow([(wall,height,at-.103),(wall+s*.079,height,at-.103),
+           (wall+s*.079,height,at+.103),(wall,height,at+.103)],.012)
+   if s>0 and not L and j in (1,2):
+    pipe((x,y,at),(x,y-.024,at),.046,iron,10)
+  if L<2:
+   elbow([(x,.806,z-length*.5),(x,.806,z-length*.5-.125),
+          (s*.36,.806,z-length*.5-.125),(s*.36,1.026,z-length*.5-.125)],.021)
  select('Reservoir')
  tank(-.835,.706,-2.36,.994,.205,steel)
  tank(.905,.71,-2.008,.615,.173,iron)
@@ -1095,11 +1072,11 @@ def build(L,ac):
  palette.extend([('End door enamel','204e37',0,.48),('End door lining','869b90',0,.62),('End door seal','242727',0,.82)])
  under_base=len(palette)
  if not ac:
-  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69),('Underfloor sheet','171a1c',.24,.67)])
+  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid','Underfloor sheet'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -1201,7 +1178,7 @@ def build(L,ac):
    surface_material=31 if m==4 and (name=='Body' or name.startswith(('Sash','Leaf'))) else m
    if name.startswith('EndDoor') and m in (15,22,3):surface_material=door_base+{15:0,22:1,3:2}[m]
    if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
-    surface_material=under_base+{6:0,9:1,17:2,3:3}[m]
+    surface_material=under_base+{6:0,9:1,17:2}[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):

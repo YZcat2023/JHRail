@@ -63,16 +63,18 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir")])
         counts.append(len(parts))
-        # The four-handle side has a continuous lower sheet behind the tank.
+        # The long rails belong only beside the centre pipe chase.
         frame = nodes["Underframe"]
-        skin = frame[np.isclose(frame[:, :, 1], .897, atol=1e-6).all(axis=1)]
-        skin = skin[(skin[:, :, 0].max(axis=1) < 0) & (np.ptp(skin[:, :, 2], axis=1) > 10)]
-        assert len(skin) >= 2
-        normal = np.cross(skin[:, 1] - skin[:, 0], skin[:, 2] - skin[:, 0])
-        assert (normal[:, 1] < 0).all()
-        np.testing.assert_allclose(-normal[:, 1].sum() / 2, 1.214 * 10.52, rtol=1e-5)
-        assert nodes["Reservoir"][:, :, 1].min() < .6
+        longitudinal = frame[np.ptp(frame[:, :, 2], axis=1) > 3]
+        assert np.abs(longitudinal[:, :, 0]).max() < .5
         boxes = nodes["EquipmentCase"].reshape(-1, 3)
+        for side, centre, length, height in [(-1, 2.47, 3.84, .663), (1, 2.36, 3.52, .692)]:
+            # Pull bars project beyond the face, not into the case or the aisle.
+            grips = boxes[(boxes[:, 0]*side > 1.37) & (abs(boxes[:, 1]-height) < .02)]
+            for bay in range(4):
+                at = centre + (bay-1.5)*(length-.386)/4
+                grip = grips[abs(grips[:, 2]-at) < .14]
+                assert len(grip) and np.ptp(grip[:, 2]) > .15, (level, side, bay)
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < .1
         for end in (-1, 1):
             assert np.ptp(boxes[boxes[:, 0] * end > .8, 2]) > 3.4
