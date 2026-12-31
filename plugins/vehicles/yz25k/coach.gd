@@ -13,7 +13,7 @@ const ORANGE_G := "e99031"
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
 const IVORY_G := "e6e5df"
-enum Series { K, G, T, B, Z, S }
+enum Series { K, G, T, B, Z, S, BJ }
 var series := Series.K
 var is_g: bool:
 	get: return series==Series.G
@@ -64,7 +64,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.roughness = .81
 			mat.metallic_specular = .18
 		# Matte, dusted castings; leave the polished damper rod distinct.
-		var bg_cast := gear_batch and series in [Series.B,Series.G,Series.S] and color in [BG_STEEL,BG_EDGE,BG_SHADOW,BG_PLANK,BG_WIRE,"59544e","37342f"]
+		var bg_cast := gear_batch and series in [Series.B,Series.G,Series.S,Series.BJ] and color in [BG_STEEL,BG_EDGE,BG_SHADOW,BG_PLANK,BG_WIRE,"59544e","37342f"]
 		if bg_cast:
 			mat.roughness = .86
 			mat.metallic_specular = .17
@@ -86,7 +86,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if group in ["coach_paint","paint_break"] or (series in [Series.T,Series.B,Series.Z] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -98,12 +98,12 @@ func surface(color: String, group := "") -> SurfaceTool:
 			if mat.next_pass is ShaderMaterial:
 				var strength := .31
 				if mat.has_meta("jhrail_vehicle_paint") or group=="fairing":
-					var roof := group in ["crown","vault"] or color=="b7c1c9"
-					var fitting := color in [AC_ALLOY,COWL,"a2aeb7"] or group=="fairing"
-					var eave := 4.059 if series==Series.S else 3.61
+					var roof := group in ["crown","vault"]
+					var fitting := color in [AC_ALLOY,COWL,"a2aeb7","b7c1c9"] or group=="fairing"
+					var eave := 4.059 if series in [Series.S,Series.BJ] else 3.61
 					var centers := roof_centers()
 					var units := Vector2.ZERO if series==Series.B else Vector2(centers[0],centers[1])
-					mat.next_pass.set_shader_parameter("coach_finish",Vector4(eave,units.x,units.y,2. if fitting else 1. if roof else 0.))
+					mat.next_pass.set_shader_parameter("coach_finish",Vector4(eave,units.x,units.y,1. if roof else 2. if fitting else 0.))
 					mat.next_pass.set_shader_parameter("local_weathering",true)
 					mat.next_pass.set_shader_parameter("local_mask",weathering())
 					mat.next_pass.set_shader_parameter("local_extent",Vector4(-12.75,0,25.5,4.5))
@@ -114,9 +114,53 @@ func surface(color: String, group := "") -> SurfaceTool:
 				elif color in [FRAME,IRON,LINK,STEEL,RUBBER,ALLOY]:
 					strength = .16
 				mat.next_pass.set_shader_parameter("grime_strength",strength)
+		if group in ["crown","vault"]:
+			_roof_finish(mat)
+		if group=="skin":
+			mat.albedo_texture = paint_skin()
+			mat.texture_repeat = false
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			mat.resource_name = "CoachSkin"
 		st.set_material(mat)
 		batches[key] = st
 	return batches[key]
+
+func paint_skin() -> Texture2D:
+	return null
+
+const JOINT_PITCH := 1.208
+static var joint_normal: ImageTexture
+static var joint_color: ImageTexture
+
+# A shallow valley: the negative-Z shoulder faces +Z, the far one -Z.
+# UV1 follows the longitudinal axis. Existing enamel microtexture stays on UV2.
+func _roof_finish(mat: StandardMaterial3D) -> void:
+	if not joint_normal:
+		var bump := Image.create(512,4,false,Image.FORMAT_RGB8)
+		var albedo := Image.create(512,4,false,Image.FORMAT_RGB8)
+		for i in 512:
+			var t := (i+.5-256.)*JOINT_PITCH/512./.008
+			var profile := exp(-t*t)
+			var slope := Vector2(-.86*t*profile,1.).normalized()
+			var tint := 1.-.32*profile
+			for j in 4:
+				bump.set_pixel(i,j,Color(.5+.5*slope.x,.5,.5+.5*slope.y))
+				albedo.set_pixel(i,j,Color(tint,tint,tint))
+		bump.generate_mipmaps()
+		albedo.generate_mipmaps()
+		joint_normal = ImageTexture.create_from_image(bump)
+		joint_color = ImageTexture.create_from_image(albedo)
+	mat.normal_enabled = true
+	mat.normal_texture = joint_normal
+	mat.albedo_texture = joint_color
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.resource_name = "RecessedRoof"
+
+func roof_vertex(st: SurfaceTool,p: Vector3,n: Vector3) -> void:
+	st.set_normal(n)
+	st.set_tangent(Plane(Vector3.BACK,1.))
+	st.set_uv(Vector2(.5+p.z/JOINT_PITCH,.5+p.x*.25))
+	st.add_vertex(p)
 
 func box(c: String,x: float,y: float,z: float,w: float,h: float,l: float) -> void:
 	var m := BoxMesh.new()
@@ -917,8 +961,8 @@ func _ac_roof(level: int) -> void:
 		for span in ranges:
 			for k in [0,2,1,2,3,1]:
 				var t := angles[j+k%2]
-				skin.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
-				skin.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]))
+				roof_vertex(skin,Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]),
+					Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
 		for end in [-1,1]:
 			for q in ([-1,j,j+1] if end<0 else [-1,j+1,j]):
 				var t := angles[q] if q>=0 else 0.
@@ -1015,7 +1059,7 @@ func roof_unit(s: int, level: int) -> void:
 
 func _ac_unit(s: int, level: int) -> void:
 	var ac: float = roof_centers()[0 if s<0 else 1]
-	if series not in [Series.Z,Series.S]: roof_fairing(s,ac,level)
+	if series not in [Series.Z,Series.S,Series.BJ]: roof_fairing(s,ac,level)
 	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
 	var caps := surface(AC_ALLOY,"caps")
@@ -1191,7 +1235,7 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 			box("686965",side*1.581,3.427,z,.048,.015,.956)
 	else:
 		box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
-		if series in [Series.G,Series.S]:
+		if series in [Series.G,Series.S,Series.BJ]:
 			box(IVORY_G,side*1.593,3.36,z,.082,.025,.988)
 			if level<2:
 				box(IVORY_G,side*1.629,3.347,z,.017,.037,.988)
@@ -1355,17 +1399,6 @@ func body(level: int) -> void:
 	for e in [-1,1]:
 		box(STEEL,0,1.17,e*12.193,1.65,.21,1.026)
 	underframe(level)
-	if level<2:
-		# Separate roof hoops, not flat painted lines.
-		for j in range(-8,9):
-			var z := j*1.208
-			if (z>roof_centers()[1]-INBOARD and z<roof_centers()[1]+OUTBOARD) or (z>roof_centers()[0]-OUTBOARD and z<roof_centers()[0]+INBOARD):
-				continue
-			var arc := PackedVector3Array()
-			for k in 25:
-				var t := PI*k/24
-				arc.append(Vector3(1.556*cos(t),3.61+.727*sin(t),z))
-			tube("858d99",arc,.008)
 	for s in [-1,1]:
 		end_details(s,level)
 		build_side(s,level)
@@ -1374,7 +1407,7 @@ func body(level: int) -> void:
 
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
-	# Painted drip rail beneath the roof skin; the roof hoops are not stripes.
+	# Painted drip rail beneath the roof skin; recessed joints are in the roof normal map.
 	box("c38d4e" if is_g else "9da3a3",s*1.564,3.605,0,.052,.052,25.51)
 	if level<2:
 		box("ba864a" if is_g else "606a6e",s*1.583,3.585,0,.026,.016,25.51)
@@ -1561,7 +1594,7 @@ func _bg_suspension(side: int, level: int) -> void:
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:
-	if kind==1 and series in [Series.B,Series.G,Series.S]:
+	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]:
 		preload("markings.gd").prepare()
 		for side in [-1,1]:
 			_bg_suspension(side,level)
@@ -1622,8 +1655,8 @@ func gear(kind: int, level: int, original: Array) -> void:
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
-	var family := series if kind==0 or (kind>=4 and kind<=8) or (kind==3 and series==Series.S) else Series.K
-	if kind==1 and series in [Series.B,Series.G,Series.S]: family = Series.G
+	var family := series if kind==0 or (kind>=4 and kind<=8) or (kind==3 and series in [Series.S,Series.BJ]) else Series.K
+	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]: family = Series.G
 	var key := Vector2i(kind,family)
 	if not cache.has(key):
 		cache[key] = []
@@ -1649,7 +1682,9 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				gear(kind,level,original)
 				gear_batch = false
 			var mesh := ArrayMesh.new()
-			for st in batches.values():
+			for key_name in batches:
+				var st: SurfaceTool = batches[key_name]
+				if key_name=="ffffffskin" or key_name=="d9d2c3liner": st.index()
 				st.commit(mesh)
 			cache[key].append(mesh)
 	for level in 3:
@@ -1755,7 +1790,7 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 		remove_child(old)
 		old.queue_free()
 	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,
-			bogie_spacing(),is_g,series==Series.T,series==Series.B,series==Series.Z,series==Series.S)
+			bogie_spacing(),is_g,series==Series.T,series==Series.B,series==Series.Z,series in [Series.S,Series.BJ],series==Series.BJ)
 
 func bogie_spacing() -> float:
 	return BOGIE_OFFSET
@@ -1795,7 +1830,7 @@ func _init(variant: Series = Series.K) -> void:
 		for j: Vector2 in lamp_positions():
 			var lamp := OmniLight3D.new()
 			lamp.position = Vector3(0,j.y,j.x*s)
-			lamp.omni_range = 2.55 if series==Series.S else 3.65
+			lamp.omni_range = 2.55 if series in [Series.S,Series.BJ] else 3.65
 			lamp.light_color = Color(LAMP)
 			lamp.light_cull_mask = CABIN_LAYER
 			lamp.light_energy = 0

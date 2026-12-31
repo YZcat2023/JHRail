@@ -26,14 +26,14 @@ func surface(color: String, group := "") -> SurfaceTool:
 
 # Use a continuous barrel, not a lid laid over the two AC recesses.
 func cut_crown(level: int) -> void:
-	var shell := surface(ROOF,"coach_paint")
+	var shell := surface(ROOF,"crown")
 	var wall := surface(GREEN,"end")
 	var steps: int = [48,24,12][level]
 	for j in steps:
 		for k in [0,2,1,2,3,1]:
 			var t: float = PI*(j+k%2)/steps
-			shell.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
-			shell.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),-12.75 if k<2 else 12.75))
+			roof_vertex(shell,Vector3(1.555*cos(t),3.61+.725*sin(t),-12.75 if k<2 else 12.75),
+					Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
 		for e in [-1,1]:
 			for q in ([-1,j,j+1] if e<0 else [-1,j+1,j]):
 				var t: float = PI*q/steps

@@ -17,7 +17,7 @@ func check() -> void:
 	for item in manager._collect_entries():
 		if item.dir==spec.manifest_path.get_base_dir():
 			print("Plugin manager: ",item.name)
-			found=item.enabled and item.name.contains("SYZ25B") and item.name.contains("YZ25G")
+			found=item.enabled and item.name.contains("SYZ25B (BJ)") and item.name.contains("SYZ25B (CD)") and item.name.contains("YZ25G")
 	manager.free()
 	assert(found)
 	var route := TrackPath.new()
@@ -53,6 +53,47 @@ func check() -> void:
 		assert(item.bogies.size()==2 and item.wheels.size()==4)
 		assert(absf(item.bogies[0].node.rotation.y-item.bogies[1].node.rotation.y)>.00001)
 		for wheel in item.wheels: assert(absf(wheel.node.rotation.y-wheel.rest_y+ds/wheel.radius)<.001)
+	var bj_spec := VehicleRegistry.build("syz25b_bj")
+	assert(bj_spec.variant_of=="syz25b" and not bj_spec.used_fallback)
+	assert(spec.model_name=="SYZ25B (CD)" and bj_spec.model_name=="SYZ25B (BJ)")
+	var bj=load(bj_spec.model_path).instantiate()
+	assert(bj.partners.size()==4)
+	bj.set_doors(1,true)
+	bj.advance_doors(2.)
+	assert(bj.partners[Vector2i(1,1)].position.z>1.2)
+	assert(bj.leaves[Vector2i(1,1)].position.z<-.60)
+	for level in 3:
+		for coach in [car,bj]:
+			var outside: Mesh=coach.get_node("Exterior/LOD%d"%level).mesh
+			var skins:=0
+			var count := 0
+			for part in coach.find_children("LOD%d"%level,"MeshInstance3D",true,false):
+				count+=part.mesh.get_faces().size()/3
+			print("Geometry ",coach.name," LOD",level," ",count)
+			for i in outside.get_surface_count():
+				var mat=outside.surface_get_material(i)
+				if mat.resource_name!="CoachSkin": continue
+				skins+=1
+				var arrays := outside.surface_get_arrays(i)
+				assert(arrays[Mesh.ARRAY_INDEX]!=null)
+				assert(mat.albedo_texture!=null)
+				var projected := 0.
+				var v: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+				var ids: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+				for k in range(0,ids.size(),3):
+					var a:=v[ids[k]]
+					var b:=v[ids[k+1]]
+					var c:=v[ids[k+2]]
+					projected+=absf((b-a).cross(c-a).x)*.5
+				var expected:=2.*(25.5*3.048-2.*(.889*2.283 if coach==car else 1.23*1.919))
+				var clear:=.611*(19.*1.075+5.*.566 if coach==car else 7.*1.065+2.*.655+8.*1.03+8.*.827)
+				var steps: int=[8,4,2][level]
+				var corners:=.074*.074*(4.-2.*steps*sin(PI*.5/steps))
+				expected-=2.*(clear-corners*(24 if coach==car else 25))
+				print(coach.name," LOD",level," projected skin ",projected," expected ",expected)
+				assert(absf(expected-projected)<.005)
+			assert(skins==1)
+	bj.free()
 	var previous := 1000000
 	for level in 3:
 		var suffix := "/LOD%d"%level

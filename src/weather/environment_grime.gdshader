@@ -57,30 +57,24 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 	float runs = texture(grime_mask,vec2(line*0.95,uv.y*0.14)+shift).r;
 	float bloom = smoothstep(0.42,0.84,blot.r*0.64+blot.g*0.47+grain.b*0.26);
 	float age_gate = smoothstep(0.06,1.7,age);
-	float rust = smoothstep(0.76-0.19*age_gate,1.08-0.21*age_gate,fleck);
+	float rust = smoothstep(0.88,1.13,fleck)*age_gate;
+	float drip = smoothstep(0.51,0.9,runs)*(0.34+0.66*blot.g);
 	if (roof) {
-		// Rib pitch in metres. Break up corrosion at the rib feet and roof gutters;
-		// do not stamp roof joint shapes onto the HVAC cowls.
-		float joint = abs(fract(line/1.208+0.5)-0.5)*1.208;
-		float rib = 1.0-smoothstep(0.012,0.094,joint);
-		float gutter = smoothstep(1.27,1.54,across);
+		// Leave the crown light. Rain collects at the rolled shoulder and runs
+		// off at the gutter; oxidation is confined to occasional seam ends.
+		float gutter = smoothstep(1.34,1.555,across);
+		float joint = 1.0-smoothstep(0.008,0.042,abs(fract(line/1.208+0.5)-0.5)*1.208);
 		float ac = min(abs(pos.z-coach_finish.y),abs(pos.z-coach_finish.z));
-		float foot = (1.0-smoothstep(0.06,0.26,abs(ac-1.23)))*step(0.1,coach_finish.z);
-		float seam = housing ? 0.14 : max(rib,max(gutter,foot));
-		float catchment = smoothstep(0.03,0.74,across);
-		float wash = smoothstep(0.46,0.79,runs)*catchment*(0.27+0.73*blot.r);
-		float soot = (0.05+0.28*bloom+0.12*seam)*(0.58+grain.b);
-		float spots = rust*(0.055+0.69*seam+0.19*bloom)*age_gate;
-		return vec3(soot,0.28*wash,spots)*(housing ? 0.45 : 1.0);
+		float foot = (1.0-smoothstep(0.02,0.16,abs(ac-1.23)))*step(0.1,coach_finish.z);
+		if (housing) return vec3(0.012+0.023*bloom,0.009*drip,0.);
+		float dirt = 0.012+0.019*bloom+gutter*(0.046+0.033*blot.r)+0.022*foot;
+		return vec3(dirt,0.049*gutter*drip,rust*(0.085*gutter*joint+0.035*foot));
 	}
 	float drop = coach_finish.x-pos.y;
 	float face = smoothstep(0.82,0.99,abs(normal.x))*smoothstep(1.45,1.55,across);
-	float trail = smoothstep(0.45,0.81,runs)*(0.38+0.62*blot.g);
-	float runoff = (1.0-smoothstep(0.06,0.42+1.03*blot.r,drop))*step(0.0,drop);
-	float sill = 1.0-smoothstep(0.015,0.16,abs(pos.y-1.04));
-	float doorway = 1.0-smoothstep(0.014,0.084,abs(abs(pos.z)-11.706));
-	float edge = max(sill,max(doorway,runoff*0.69));
-	return face*vec3(0.026*bloom,trail*(0.085+0.30*runoff),rust*age_gate*(0.034+0.42*edge));
+	float runoff = (1.0-smoothstep(0.02,0.10+0.37*blot.r,drop))*step(0.,drop);
+	float sill = 1.0-smoothstep(0.015,0.10,abs(pos.y-1.04));
+	return face*vec3(0.006*bloom,runoff*(0.032+0.085*drip),rust*0.035*sill);
 }
 
 void vertex() {
@@ -148,6 +142,7 @@ void fragment() {
 		stain += marks*(0.42+0.48*a.g+0.26*b.b);
 	}
 	amount += stain;
+	if (local_weathering) { amount *= coach_finish.w>0.5 ? 0.22 : 0.42; }
 	float deposit = max(mud, stain / max(amount, 0.001));
 	if (vehicle_mode) {
 		// Dust colour varies independently of coverage, using the same frozen samples.

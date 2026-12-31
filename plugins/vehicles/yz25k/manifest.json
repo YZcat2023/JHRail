@@ -105,8 +105,8 @@
     "syz25b": {
       "role": "variant",
       "base": "yz25g",
-      "display_name": "25B型双层硬座客车 SYZ25B",
-      "model_name": "SYZ25B",
+      "display_name": "25B型双层硬座客车 SYZ25B (CD)",
+      "model_name": "SYZ25B (CD)",
       "model_path": "res://plugins/vehicles/yz25k/syz25b.tscn",
       "max_speed_kmh": 140,
       "cargo": "双层硬座客车",
@@ -117,6 +117,14 @@
         "max": 49999,
         "service_policy": "red_blue"
       }
+    },
+    "syz25b_bj": {
+      "role": "variant",
+      "base": "syz25b",
+      "display_name": "25B型双层硬座客车 SYZ25B (BJ)",
+      "model_name": "SYZ25B (BJ)",
+      "model_path": "res://plugins/vehicles/yz25k/syz25b_bj.tscn",
+      "show_in_catalog": true
     }
   }
 }

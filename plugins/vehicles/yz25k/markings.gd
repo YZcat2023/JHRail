@@ -156,7 +156,7 @@ static func double_deck_number(number: String, door_right: bool) -> String:
 		svg += '<path transform="translate(%s 20)" d="%s"/>'%[model+294+i*59-digit[0]*.5,digit[1]]
 	return svg+"</svg>"
 
-static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false) -> void:
+static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false, bj := false) -> void:
 	prepare()
 	if g and g_art.is_empty():
 		g_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25g_marks.json"))
@@ -176,6 +176,10 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			numbers.append(sheet(double_deck_number(body.number,door_right),1.63))
 		else:
 			numbers.append(sheet(number_svg(body.number,false,g,t,b,z,door_right),width))
+	if bj:
+		ink = "#94451d"
+		numbers = [sheet(double_deck_number(body.number,true).replace("#085792",ink),1.63),
+				sheet(double_deck_number(body.number,false).replace("#085792",ink),1.63)]
 	if double_deck: speed = speed.replace("#f0f0e5",ink)
 	var bureau := bureau_svg(shared.bureau).replace("#f0f0e5",ink)
 	var proof := proof_svg(shared).replace("#f0f0e5",ink) if shared.get("technical_proof",true) else ""
@@ -186,7 +190,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	# Use the lower edge of the actual opening, not a common centre height.
 	# Leave clearance above the metal lip even looking up from the platform.
 	var sill := 2.0735 if b else 2.1265 if z else 2.1665 if t else 2.14
-	var board_y := 2.59 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
+	var board_y := 2.33 if bj else 2.59 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
 	var frame: BoxMesh
 	if raised:
 		frame = BoxMesh.new()
@@ -220,7 +224,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			if double_deck:
 				mount(root,"CarNumber",number,s,e*10.67,1.278)
 				mount(root,"Speed",sheet(speed,.425),s,e*bogie_offset,1.272)
-				mount(root,"Order",order,s,e*11.35,3.625)
+				mount(root,"Order",order,s,e*(7.94 if bj else 11.35),3.625)
 				continue
 			# G reference 351049: the serial sits over the outboard axle.
 			var center: float = e*(10.2 if g else 11.706-.32-width*.5)
