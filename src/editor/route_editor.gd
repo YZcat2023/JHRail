@@ -777,15 +777,20 @@ func uses_box() -> bool:
 func _build_ground_panel(parent: VBoxContainer) -> void:
 	var row := HFlowContainer.new()
 	parent.add_child(row)
-	for pair in [["extend","铺地面"],["cut","擦地面"],["dig","挖坑"],["raise","抬高"],[last_paint,"地表涂色"]]:
+	for pair in [["extend","铺地面"],["cut","擦地面"],["dig","挖坑"],["raise","抬高"],["flatten","平整"],[last_paint,"地表涂色"]]:
 		var key := String(pair[0])
 		_make_pill(row,pair[1],surface_tool==key,_on_ground_type_selected.bind(key))
-	var sculpt: bool = surface_tool in ["dig","raise"]
+	var sculpt: bool = surface_tool in ["dig","raise","flatten"]
 	if drawing_ground():
 		var brush := _make_section(parent,"铺地面" if surface_tool=="extend" else "擦地面","每格 10 × 10 米。右键拖动铺设或擦除整格，松开后生效，Ctrl+Z 撤销。")
 		_area_mode(brush)
 		if not box_mode:
 			_add_slider(brush,"画刷直径",10,250,10,ground_radius*2,"%.0f 米",func(v: float): ground_radius = v*0.5)
+		return
+	if surface_tool == "flatten":
+		var panel := _make_section(parent,"平整","以落笔点的地面高度为准，削高填低。框选以起始角为准。")
+		_area_mode(panel)
+		if not box_mode: _brush_size(panel)
 		return
 	var sec := _make_section(parent,("挖坑" if surface_tool=="dig" else "抬高") if sculpt else "地表涂色")
 	_area_mode(sec)
@@ -835,11 +840,11 @@ func _build_ground_panel(parent: VBoxContainer) -> void:
 
 func _on_ground_type_selected(id: String) -> void:
 	surface_tool = id
-	if id not in ["dig","raise","extend","cut"]: last_paint = id
+	if id not in ["dig","raise","flatten","extend","cut"]: last_paint = id
 	_rebuild_panel()
 
 func _brush_size(parent: Control) -> void:
-	var minimum := 1.5 if active_tab=="ground" and surface_tool in ["dig","raise"] else 8.0
+	var minimum := 1.5 if active_tab=="ground" and surface_tool in ["dig","raise","flatten"] else 8.0
 	_add_slider(parent,"画刷半径",minimum,40,0.5,water_radius,"%.1f 米",func(v: float): water_radius = v)
 
 func _paint_rail(path: Array) -> void:
@@ -1788,7 +1793,7 @@ func finish_water_path(path: Array, box := false) -> void:
 		if main_ref!=null: main_ref.refresh_ground_coverage(doc)
 		return
 	path = JHRailRouteDoc.compact_path(path,water_radius)
-	if active_tab=="ground" and surface_tool not in ["dig","raise"]:
+	if active_tab=="ground" and surface_tool not in ["dig","raise","flatten"]:
 		if not doc.ground.has("paint"): doc.ground.paint = []
 		doc.ground.paint.append({"box":box,"id":surface_tool,"path":path,"radius":water_radius})
 		if main_ref!=null and main_ref.has_method("refresh_ground_paint"): main_ref.refresh_ground_paint()
@@ -1812,6 +1817,8 @@ func finish_water_path(path: Array, box := false) -> void:
 		_set_status("此处没有水系笔画")
 	else:
 		var base := float(first[2])
+		if kind == "flatten" and box and main_ref != null:
+			base = main_ref.field.height_at(first[0],first[1])
 		strokes.append({"box":box,"kind":kind,"path":path.duplicate(true),"radius":water_radius,"depth":earth_amount.get(kind,water_depth),"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if kind=="river" else 0.0})
 		water_selected = doc.merge_water_bodies()
 		if main_ref != null and main_ref.has_method("refresh_route_water"):

@@ -4072,7 +4072,7 @@ func refresh_route_water() -> void:
 		return
 	for i in strokes.size():
 		var body: Dictionary = strokes[i]
-		if body.kind in ["raise","dig"]: continue
+		if body.kind in ["raise","dig","flatten"]: continue
 		var depths := {}
 		var weights := {}
 		var directions := {}

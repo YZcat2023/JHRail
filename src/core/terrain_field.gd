@@ -506,7 +506,7 @@ var sculpt := {}
 var sculpt_paths := []
 
 func set_sculpt(strokes: Array) -> bool:
-	var paths := strokes.filter(func(b): return b.kind in ["dig","raise"])
+	var paths := strokes.filter(func(b): return b.kind in ["dig","raise","flatten"])
 	if paths == sculpt_paths: return false
 	sculpt_paths = paths.duplicate(true)
 	sculpt.clear()
@@ -524,22 +524,28 @@ func set_sculpt(strokes: Array) -> bool:
 			for x in range(a.x,b.x+1):
 				for z in range(a.y,b.y+1):
 					var bucket: Dictionary = sculpt.get_or_add(Vector2i(x,z),{})
-					var stroke: Dictionary = bucket.get_or_add(i,{"points":[],"radius":r,"box":box,"rect":rect,"amount":float(body.depth)*(1 if body.kind=="raise" else -1)})
+					var stroke: Dictionary = bucket.get_or_add(i,{"points":[],"radius":r,"box":box,"rect":rect,"flatten":body.kind=="flatten","base":float(body.get("base",0.0)),"amount":float(body.depth)*(1 if body.kind=="raise" else -1)})
 					stroke.points.append(p)
 	version += 1
 	return true
 
-func sculpt_height(p: Vector2) -> float:
+func sculpt_height(p: Vector2, ground := NAN) -> float:
 	var offset := 0.0
 	var cell := Vector2i((p/CELL_SIZE).floor())
 	if not sculpt.has(cell): return offset
 	for stroke in sculpt[cell].values():
+		var weight := 1.0
 		if stroke.box:
-			if stroke.rect.has_point(p): offset += stroke.amount
-			continue
-		var distance := float(stroke.radius)
-		for center in stroke.points: distance = minf(distance,p.distance_to(center))
-		offset += stroke.amount*(1.0-smoothstep(0.35,1.0,distance/stroke.radius))
+			if not stroke.rect.has_point(p): continue
+		else:
+			var distance := float(stroke.radius)
+			for center in stroke.points: distance = minf(distance,p.distance_to(center))
+			weight = 1.0-smoothstep(0.35,1.0,distance/stroke.radius)
+		if stroke.flatten:
+			if is_nan(ground): ground = natural_height_at(p.x,p.y)
+			offset = lerpf(offset,stroke.base-ground,weight)
+		else:
+			offset += stroke.amount*weight
 	return offset
 
 var water_offsets := {}
@@ -548,8 +554,8 @@ func set_water_offsets(offsets: Dictionary) -> void:
 	water_offsets = offsets
 	version += 1
 
-func _edit_offset(x: float, z: float) -> float:
-	var raised := 0.0 if sculpt.is_empty() else sculpt_height(Vector2(x,z))
+func _edit_offset(x: float, z: float, ground := NAN) -> float:
+	var raised := 0.0 if sculpt.is_empty() else sculpt_height(Vector2(x,z),ground)
 	if water_offsets.is_empty(): return raised
 	var uv := Vector2(x,z) / CELL_SIZE
 	var cell := Vector2i(uv.floor())
@@ -561,8 +567,8 @@ func edited_height_at(x: float,z: float) -> float:
 	return natural_height_at(x,z) + _edit_offset(x,z)
 
 func ungraded_height(x: float, z: float) -> float:
-	var offset := _edit_offset(x,z)
 	var h := _corridor_height(natural_height_at(x, z), x, z)
+	var offset := _edit_offset(x,z,h)
 	# 填土从现有地表起算，受轨道净空与切坡约束。水体挖深仍在整平后执行。
 	if offset > 0 and track.seed_value != TrackPath.BLANK:
 		var d := _main_distance(x,z)

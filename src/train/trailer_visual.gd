@@ -218,44 +218,18 @@ func _local_transform_in(root: Node3D, n: Node3D) -> Transform3D:
 	return tr
 
 func _build_powered_visual(v: VehicleSpec) -> Node3D:
-	# 仅当编组里有第二台及以上可动车辆时使用；首台可动车辆由 TrainNode 的 GLB 显示。
-	var root := Node3D.new()
-	root.name = "Powered_" + v.id
-	var L := v.length_m
-	var ext := Node3D.new()
-	ext.name = "Exterior"
-	root.add_child(ext)
-	_box(ext, Vector3(3.05, 2.85, L - 0.7), Vector3(0, 2.25, 0), Color(0.07, 0.28, 0.17), 0.45, 0.35, true)
-	_box(ext, Vector3(3.10, 0.48, L - 0.9), Vector3(0, 1.28, 0), Color(0.86, 0.84, 0.76), 0.5, 0.1, true)
-	_box(ext, Vector3(2.45, 0.32, maxf(L - 4.2, 3.0)), Vector3(0, 3.82, 0.3), Color(0.08, 0.08, 0.09), 0.7, 0.3, true)
-	var bogie_index := 0
-	for bz in [-L * 0.33, 0.0, L * 0.33]:
-		var bogie := Node3D.new()
-		bogie.name = "bogey_%d" % bogie_index
-		bogie.position = Vector3(0, 0, bz)
-		ext.add_child(bogie)
-		_box(bogie, Vector3(2.1, 0.42, 2.4), Vector3(0, 0.72, 0), Color(0.075, 0.075, 0.08), 0.7, 0.4)
-		var axle_index := 0
-		for wz in [-0.72, 0.72]:
-			for sx in [-0.74, 0.74]:
-				var axle := Node3D.new()
-				axle.rotation.z = PI * 0.5
-				axle.position = Vector3(sx, 0.58, wz)
-				bogie.add_child(axle)
-				var wheel := MeshInstance3D.new()
-				wheel.name = "wheel_%d_%d" % [bogie_index, axle_index]
-				var wm := CylinderMesh.new()
-				wm.top_radius = 0.58
-				wm.bottom_radius = 0.58
-				wm.height = 0.15
-				wm.radial_segments = 14
-				wheel.mesh = wm
-				wheel.material_override = _mat(Color(0.07, 0.07, 0.075), 0.65, 0.5)
-				wheel.set_meta("roll_radius", 0.58)
-				axle.add_child(wheel)
-				axle_index += 1
-		bogie_index += 1
-	return root
+	# Use the same model normalization and plugin pivots as the lead unit.
+	var unit := TrainNode.new()
+	unit.name = "Powered_" + v.id
+	unit.remote_silent = true
+	unit.sim = TrainSim.new(Consist.new().add(v))
+	unit._load_model()
+	if not unit.model_loaded:
+		push_error("无法加载编组机车模型：" + v.id)
+	else:
+		unit._setup_plugin_parts()
+	unit.set_process(false)
+	return unit
 
 func _mat(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
