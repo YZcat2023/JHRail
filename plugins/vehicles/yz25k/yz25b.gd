@@ -149,7 +149,8 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 # B-series steps are open below the side sill. The two folded cheeks flare
 # out towards the lower tread; neither cheek is a solid rectangular apron.
 func _step_cheek(side: int, z: float, level: int) -> void:
-	var st := surface(GREEN,"coach_paint")
+	# Keep raw triangles out of the indexed BoxMesh batch.
+	var st := surface(GREEN,"paint_break")
 	var sections := PackedVector2Array([Vector2(1.252,.997),Vector2(1.456,.997),
 		Vector2(1.456,.833),Vector2(1.638,.526),Vector2(1.638,.48),Vector2(1.318,.48)])
 	var ids := Geometry2D.triangulate_polygon(sections)
@@ -183,7 +184,7 @@ func _boarding_steps(side: int, z: float, level: int) -> void:
 		_step_cheek(side,z+edge*.437,level)
 	# A green rolled front lip and narrower intermediate footboard. Leave
 	# daylight between the steps and terminate both treads at the cheek faces.
-	for row in [[1.478,.503,.32],[1.335,.755,.241]]:
+	for row in [[1.478,.503,.32],[1.338,.755,.241]]:
 		var x: float = row[0]*side
 		var y: float = row[1]
 		var w: float = row[2]
@@ -214,9 +215,9 @@ func end_door(s: int, level: int) -> void:
 
 func end_fittings(s: int, level: int) -> void:
 	var out := Vector3.BACK*s
-	for h in [1.304,1.918,2.463]:
+	for h in [1.304,1.918,2.365]:
 		var a := Vector3(-s*1.465,h,s*12.748)
-		grab(a,a+Vector3.RIGHT*s*.316,out,.071,.012,.03,level)
+		grab(a,a+Vector3.RIGHT*s*.265,out,.071,.012,.03,level)
 	for h in [1.69,2.19]:
 		var pin := Vector3(s*1.393,h,s*12.747)
 		rod(GREEN,pin,pin+out*.069,.036,8)

@@ -108,16 +108,23 @@ func _check() -> void:
 func _check_end(mesh: Mesh) -> void:
 	var apertures := {}
 	var flares := {}
+	var brackets := {}
 	for i in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(i)
 		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var mat := mesh.surface_get_material(i) as StandardMaterial3D
 		if not mat: continue
 		var glass := mat.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
-		for v in pts:
+		var ids = arrays[Mesh.ARRAY_INDEX]
+		if ids==null or ids.is_empty(): ids = range(pts.size())
+		for idx in ids:
+			var v := pts[idx]
+			if absf(absf(v.x)-1.456)<.001 and absf(v.y-.833)<.001 and absf(v.z)>11.6:
+				brackets[Vector3(signf(v.x),signf(v.z),signf(absf(v.z)-12.15))]=true
 			if absf(v.z)>12.73 and absf(v.z)<12.78 and absf(v.x)<.015 and v.y>2.49 and v.y<2.72 and glass:
 				apertures[signf(v.z)]=true
 			if absf(v.x)>1.63 and v.y<.54 and absf(v.z)>11.63 and mat.albedo_color.to_html(false)=="28513c":
 				flares[Vector2(signf(v.x),signf(v.z))]=true
+	assert(brackets.size()==8,"all eight step cheeks must be referenced by drawn triangles")
 	assert(apertures.size()==2,"both green end doors need centre glazing")
 	assert(flares.size()==4,"all four steps need the turned-out lower tread")
