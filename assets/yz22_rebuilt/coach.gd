@@ -52,6 +52,8 @@ func tint(src:StandardMaterial3D)->Color:
     var palette:Array=[["24583e","f2d454"],["1f4936","ead598"],["e5d6bd","861928"],["286657","f7da67"]][int(options.paint)]
     var paint:=src.resource_name.get_slice(" | ",0)
     if paint in ["Enamel","Door paint","DoorPaint","Door"]:return Color(palette[0])
+    if paint=="Lower panel":return Color(palette[1 if int(options.paint)==2 else 0])
+    if paint=="Window stripe":return Color(palette[0 if int(options.paint)==2 else 1])
     if paint=="Ivory":return Color(palette[1])
     return src.albedo_color
 
@@ -70,6 +72,10 @@ func _ready() -> void:
         for i in item.mesh.get_surface_count():
             var src := item.mesh.surface_get_material(i) as StandardMaterial3D
             if not src or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or src.emission_enabled:
+                continue
+            # Keep the imported single-sided, silver frame and the frosted pane.
+            # The car paint shader disables culling and would conceal reversed faces.
+            if src.resource_name.get_slice(" | ",0) in ["Window aluminium","Privacy glass"]:
                 continue
             var body_part := String(item.name)
             var roof_mode:=0
@@ -121,11 +127,16 @@ func install_markings(body_data:Dictionary={}, shared:Dictionary={}) -> void:
     var body:Dictionary={
         "number":str(body_data.get("number",options.get("serial",471025))),
         "order":int(body_data.get("order",options.get("order",1)))}
+    body.ac=options.ac
+    body.paint=options.paint
     var formation:Dictionary={
         "bureau":str(shared.get("bureau",options.get("bureau","京局京段"))),
         "service_level":str(shared.get("service_level",options.get("service_level","普快"))),
         "service_color":str(shared.get("service_color",options.get("service_color","#2d7d46")))}
+    formation.technical_proof=shared.get("technical_proof",true)
+    if shared.has("inspection"):formation.inspection=shared.inspection
     preload("markings.gd").install(markings_root,body,formation)
+    markings_root.visible=exterior_enabled and lod_index==0
 
 func set_body_info(body_data:Dictionary, shared:Dictionary) -> void:
     install_markings(body_data,shared)

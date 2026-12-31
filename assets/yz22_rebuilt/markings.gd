@@ -1,45 +1,68 @@
 extends RefCounted
 
-## YZ22-only vector markings.  This file intentionally does not depend on the
-## YZ25K/YZ25G marking library: the 22 series has its own glyph layout and its
-## default service grade is green 普快.
-const SIGN_DIR := "res://assets/yz22_rebuilt/signs/"
-const INK := "#f6d765"
-const DEFAULT_GREEN := "#2d7d46"
+# 22-series stencils are independent of the 25-series artwork.
+const Art = preload("yz22_art.gd").SHAPES
+const FontFace = preload("res://src/ui/noto_sc.gd")
+const Info = preload("res://src/train/body_info.gd")
 static var cache: Dictionary = {}
 
-static func _body(svg: String) -> String:
-	var start := svg.find(">")
-	if start < 0:
-		return ""
-	return svg.substr(start + 1).replace("</svg>", "")
+# Noto Sans SC is a TrueType face. Consecutive conic control points have
+# an implicit on-curve midpoint. Emit paths, not user-provided XML or SVG text.
+static func lettering(value: String, x: float, y: float, w: float, h: float) -> String:
+	if value.is_empty(): return ""
+	var ts := TextServerManager.get_primary_interface()
+	var rid := FontFace.at_weight(780).get_rids()[0]
+	var cursor := 0.
+	var code := ""
+	for ch in value:
+		var id := ts.font_get_glyph_index(rid,100,ch.unicode_at(0),0)
+		var outline := ts.font_get_glyph_contours(rid,100,id)
+		var pts: PackedVector3Array = outline.get("points",PackedVector3Array())
+		var d := ""
+		var first := 0
+		for last: int in outline.get("contours",[]):
+			var a := pts[first]
+			var b := pts[last]
+			var origin := a if a.z==1. else b if b.z==1. else (a+b)*.5
+			d += "M%.2f %.2f"%[origin.x,origin.y]
+			for k in range(first+int(a.z==1.),last+1):
+				var p := pts[k]
+				if p.z==1.:
+					d += "L%.2f %.2f"%[p.x,p.y]
+				else:
+					var to := pts[k+1] if k<last else origin
+					if k<last and to.z==0.: to=(p+to)*.5
+					d += "Q%.2f %.2f %.2f %.2f"%[p.x,p.y,to.x,to.y]
+			d += "Z"
+			first = last+1
+		if not d.is_empty(): code += '<path transform="translate(%s 0)" d="%s"/>'%[cursor,d]
+		cursor += ts.font_get_glyph_advance(rid,100,id).x+6.
+	var width := maxf(1.,cursor-6.)
+	var sx := minf(w/width,h*.011)
+	return '<g transform="translate(%s %s) scale(%s %s)">%s</g>'%[x+(w-sx*width)*.5,y+h*.88,sx,h*.01,code]
 
-static func _sign(name: String, color := INK) -> String:
-	var path := SIGN_DIR + name + ".svg"
-	if not FileAccess.file_exists(path):
-		return ""
-	return FileAccess.get_file_as_string(path).replace(INK, color)
 
-static func _digits(value: String, color := INK) -> String:
-	var body := ""
-	var advance := 15.0
-	for i in value.length():
-		var digit := value[i]
-		var path := SIGN_DIR + digit + ".svg"
-		if not FileAccess.file_exists(path):
-			continue
-		var glyph := _body(FileAccess.get_file_as_string(path)).replace(INK, color)
-		body += '<g transform="translate(%s 0) scale(.86)">%s</g>' % [8.0 + i * advance, glyph]
-	var width: float = 16.0 + max(1, value.length()) * advance
-	return '<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="96" viewBox="0 0 %s 12">%s</svg>' % [width * 8.0, width, body]
+static func _svg(w: int, h: int, color: String, paths: String) -> String:
+	return '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" fill="%s" fill-rule="evenodd">%s</svg>'%[w,h,w,h,color,paths]
 
-static func _label(value: String, color: String, size := 12.0, weight := "600") -> String:
-	var width: float = max(24.0, value.length() * size * .92 + 8.0)
-	return '<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="96" viewBox="0 0 %s 12"><text x="%s" y="9" text-anchor="middle" font-family="Source Han Serif SC, Noto Serif CJK SC, SimSun, serif" font-size="%s" font-weight="%s" fill="%s">%s</text></svg>' % [width * 8.0, width, width * .5, size, weight, color, value]
+static func _shape(key: String, x: float, y: float, w: float, h: float) -> String:
+	var art: Array = Art[key]
+	return '<path transform="translate(%s %s) scale(%s %s)" d="%s"/>'%[x,y,w/art[0],h/art[1],art[2]]
 
-static func _grade(value: String, color := DEFAULT_GREEN) -> String:
-	var width := 38.0
-	return '<svg xmlns="http://www.w3.org/2000/svg" width="304" height="96" viewBox="0 0 38 12"><rect x="1" y="1" width="36" height="10" rx="1.4" fill="none" stroke="%s" stroke-width=".8"/><text x="19" y="8.8" text-anchor="middle" font-family="Source Han Serif SC, Noto Serif CJK SC, SimSun, serif" font-size="7.2" font-weight="700" fill="%s">%s</text></svg>' % [color, color, value]
+static func _stamp(key: String, ink: String) -> String:
+	var art: Array = Art[key]
+	return _svg(art[0],art[1],ink,_shape(key,0,0,art[0],art[1]))
+
+static func _number(number: String, ink: String) -> String:
+	var paths := ""
+	for i in number.length():
+		var key := "digit"+number[i]
+		# The flat-topped 3 is specific to 22B. Repeat it in any position.
+		if Art.has(key):
+			paths+=_shape(key,i*72.,0.,66.,100.)
+		else:
+			paths+=lettering(number[i],i*72.-3.,-6.,72.,121.)
+	return _svg(72*number.length(),100,ink,paths)
 
 static func _sheet(svg: String, width: float) -> QuadMesh:
 	var key := [svg, width]
@@ -59,6 +82,7 @@ static func _sheet(svg: String, width: float) -> QuadMesh:
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(width, width * image.get_height() / image.get_width())
 	mesh.material = material
+	if cache.size()>=96: cache.erase(cache.keys()[0])
 	cache[key] = mesh
 	return mesh
 
@@ -70,12 +94,12 @@ static func _side(root: Node3D, title: String, svg: String, width: float, side: 
 	item.name = title
 	item.mesh = mesh
 	item.rotation.y = side * PI / 2.0
-	item.position = Vector3(side * 1.568, y, z)
+	item.position = Vector3(side * 1.553, y, z)
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	item.visibility_range_end = 85.0
 	root.add_child(item, true)
 
-static func _end(root: Node3D, title: String, svg: String, width: float, end: int, x: float, y: float) -> void:
+static func _end(root: Node3D, title: String, svg: String, width: float, end: int, x: float, y: float, depth := 12.052) -> void:
 	var mesh := _sheet(svg, width)
 	if mesh == null:
 		return
@@ -83,30 +107,41 @@ static func _end(root: Node3D, title: String, svg: String, width: float, end: in
 	item.name = title
 	item.mesh = mesh
 	item.rotation.y = 0.0 if end > 0 else PI
-	item.position = Vector3(end * x, y, end * 12.754)
+	item.position = Vector3(end * x, y, end * depth)
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	item.visibility_range_end = 75.0
 	root.add_child(item, true)
 
+
 static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
-	var number := str(body.get("number", "471025"))
-	var order := str(body.get("order", 1))
-	var bureau := str(shared.get("bureau", "京局京段"))
-	var grade := str(shared.get("service_level", "普快"))
-	var grade_color := str(shared.get("service_color", DEFAULT_GREEN))
-	for side in [-1, 1]:
-		# Side sheet: model, class, editable number and the 120 km/h stencil.
-		_side(root, "Model", _sign("YZ22B"), .82, side, -.72, 2.63)
-		_side(root, "Class", _sign("硬座车"), .78, side, .40, 2.63)
-		_side(root, "CarNumber", _digits(number), .88, side, 1.55, 2.63)
-		_side(root, "Speed", _sign("120km_h"), .62, side, -1.72, 2.63)
-		_side(root, "Service", _grade(grade, grade_color), .52, side, .40, 2.37)
-		# The small order number is kept separate so body_info can change it.
-		_side(root, "Order", _digits(order), .26, side, 2.06, 2.63)
-		# End wall: bureau and technical marks are vector text, not a YZ25K decal.
-		_end(root, "EndModel", _sign("YZ22B"), .47, side, -.98, 2.72)
-		_end(root, "Bureau", _label(bureau, INK, 7.0, "700"), .56, side, -.97, 2.46)
-		_end(root, "EndSpeed", _sign("120km_h"), .53, side, -.98, 2.19)
-		_end(root, "EndNumber", _digits(number), .62, side, .78, 1.57)
-		_end(root, "EndOrder", _digits(order), .22, side, 1.19, 1.10)
-		_end(root, "Service", _grade(grade, grade_color), .47, side, .72, 2.74)
+	var number := str(body.number)
+	var order := str(body.order)
+	var dark := int(body.paint)==2
+	var ink := "#78241e" if dark else "#f7da85"
+	var cream := "#78241e" if dark else "#f3edd6"
+	var model := "model" if body.ac else "base_model"
+	var bureau := _svg(420,108,cream,lettering(str(shared.bureau),0,0,420,108))
+	var serial := _number(number,ink)
+	var plaque := _svg(144,169,"#9f3a20",'<rect width="144" height="169" rx="8" fill="#faf0cc"/>'+lettering(order,6,9,132,151))
+	for side: int in [-1,1]:
+		for end: int in [-1,1]:
+			# Put class next to the vestibule. Model + serial read left to right
+			# on either flank, without flipping the glyphs or reversing the digits.
+			var z := 9.25*end
+			_side(root,"Model",_stamp(model,ink),.428 if body.ac else .351,side,z+side*.345,1.604)
+			_side(root,"CarNumber",serial,.665,side,z-side*.231,1.604)
+			_side(root,"Class",_stamp("class",ink),.535,side,end*10.132,1.61)
+			_side(root,"Speed",_stamp("speed",cream),.325,side,z-side*.231,1.283)
+			_side(root,"Order",plaque,.139,side,end*10.572,3.276)
+		_end(root,"Emblem",_stamp("emblem",cream),.113,side,-1.027,2.145)
+		_end(root,"Bureau",bureau,.266,side,-1.027,2.033)
+		if shared.get("technical_proof",true):
+			_end(root,"Proof",_stamp("proof",cream),.304,side,-1.027,1.792)
+			var record: Dictionary=shared.get("inspection",Info.inspection(shared))
+			var lines := '<path d="M0 104H580V110H0Z"/>'
+			for i in 2:
+				lines+=lettering(str(record.dates[2*i]),0,115*i,180,88)
+				lines+=lettering(str(record.dates[2*i+1]),192,115*i,180,88)
+				lines+=lettering(str(record.places[i]),387,115*i,190,88)
+			_end(root,"Inspection",_svg(580,216,cream,lines),.326,side,1.027,1.724)
+		_end(root,"EndIndex",_stamp("1" if side>0 else "2",cream),.031 if side>0 else .045,side,-1.365,1.248,11.753)

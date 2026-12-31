@@ -10,7 +10,7 @@ materials=[
  ('Enamel','24583e',0,.34),('Ivory','ead598',0,.42),('Roof','bebdab',.08,.62),
  ('Seal','242727',0,.82),('Sash','aba897',.64,.37),('Glass','56726f',0,.1),
  ('Chassis','363333',.35,.66),('Tread','939292',.84,.31),('Seat','244739',0,.39),
- ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','899890',.03,.57),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67),
+ ('Cast iron','57504a',.56,.62),('Interior','d6ccb1',0,.65),('Linoleum','733f36',0,.48),('Bronze','a58a63',.55,.39),('Wood','69432a',0,.44),('Privacy glass','c8cabb',.01,.68),('Door paint','204e37',0,.39),('Roof joint','837f75',.23,.69),('Case panel','494542',.24,.67),
  ('Bottle green cloth','16352b',0,.94),('Turned hem','102a21',0,.9),
  ('Worn bridge steel','69594c',.4,.69),('Opal light','ffe9c4',0,.31),
  ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57),('Vent enamel','c9c7b9',.06,.54),('Fan blue','203959',.34,.38),('Generator red','943a31',.4,.5),('A/C shell','acaead',.45,.45),('Belt','181818',0,.92)]
@@ -88,27 +88,37 @@ def build(L,ac):
   radius={'door':.085,'saloon':.102,'washroom':.078}[kind]
   def loop(depth,inset):
    return ring(s*depth,y,z,w-2*inset,h-2*inset,max(.019,radius-inset))
+  # In YZ the same loop runs clockwise as viewed from +X. Mirror
+  # the winding, not just the normal. Keep the opening and its return.
+  def out(m,a,b,c):
+   if s>0:face(m,a,c,b)
+   else:face(m,a,b,c)
+  def surround(m,outer,inner):
+   for j in range(len(outer)):
+    a,b,c,d=outer[j-1],outer[j],inner[j],inner[j-1]
+    out(m,a,b,c)
+    out(m,a,c,d)
   edge=loop(x,0)
   for i,(a,b,c) in enumerate(edge):
    if (edge[i-1][1]-y)*(b-y)>0 and (edge[i-1][2]-z)*(c-z)>0:
-    face(15 if kind=='door' else 0,(a,y+np.sign(b-y)*h/2,z+np.sign(c-z)*w/2),edge[i-1],edge[i])
+    corner=(a,y+np.sign(b-y)*h/2,z+np.sign(c-z)*w/2)
+    out(15 if kind=='door' else 0,corner,edge[i],edge[i-1])
   # Rolled steel lip, dark gasket, inset channels, stepped sash.
   if kind=='door':
    profile=[(15,.005,.009),(3,.008,.019),(4,.001,.026),(3,-.012,.035)]
   else:
-   profile=[(0,.006,.009),(3,.008,.017),(4,.004,.029),(4,-.009,.039),(3,-.015,.047)]
-  if L==2:profile=[(3,.001,.019),profile[-1]]
+   profile=[(0,.004,.004),(3,.005,.009),(4,.009,.015),(4,.008,.035),(4,-.008,.042),(3,-.015,.047)]
+  if L==2:profile=[(3,.001,.008),(4,.005,.037 if kind!='door' else .027),profile[-1]]
   prev=edge
   for m,dx,d in profile:
    nxt=loop(x+dx,d)
-   bridge(m,prev,nxt)
+   surround(m,prev,nxt)
    prev=nxt
   inset=profile[-1][2]
   depth=x+profile[-1][1]
-  if L<2:
-   bridge(13 if kind=='saloon' else 4,prev,loop(1.463,inset))
+  surround(4,prev,loop(1.463,inset))
   def fill(poly,m):
-   for i in range(1,len(poly)-1):face(m,poly[0],poly[i],poly[i+1])
+   for i in range(1,len(poly)-1):out(m,poly[0],poly[i],poly[i+1])
   # A formed sill raises the clear opening to the datum of the reference pane.
   if kind!='door':
    box(4,s*1.507,y-h/2+.068,z,.075,.048,w-.094)
@@ -116,6 +126,10 @@ def build(L,ac):
     box(3,s*1.543,y-h/2+.092,z,.012,.009,w-.127)
     box(4,s*1.551,y-h/2+.014,z,.016,.027,w-.049)
   if kind!='saloon':
+   if kind=='washroom':
+    inner=loop(depth-.006,inset)
+    fill(inner[::-1],14)
+    # The existing reveal forms the edge of the frosted pane.
    fill(prev,14 if kind=='washroom' else 5)
    return
   if ac:
@@ -137,8 +151,8 @@ def build(L,ac):
   upper=top-.024
   rebate=ring(s*1.541,(lower+upper)/2,z,span-.053,upper-lower,.042)
   glass=ring(s*1.524,(lower+upper)/2,z,span-.068,upper-lower-.015,.035)
-  bridge(4,fixed,rebate)
-  bridge(3,rebate,glass)
+  surround(4,fixed,rebate)
+  surround(3,rebate,glass)
   fill(glass,30)
   box(4,s*1.527,split+.032,z,.025,.064,span)
   if L<2:
@@ -156,8 +170,8 @@ def build(L,ac):
   rail_height=.046
   assert pane_top<top-.024
   half=span/2-.022
-  face(5,(s*1.497,foot+rail_height,z-half),(s*1.497,pane_top,z-half),
-         (s*1.497,pane_top,z+half),(s*1.497,foot+rail_height,z+half))
+  fill([(s*1.497,foot+rail_height,z-half),(s*1.497,foot+rail_height,z+half),
+        (s*1.497,pane_top,z+half),(s*1.497,pane_top,z-half)],5)
   box(4,s*1.495,foot+rail_height*.5,z,.026,rail_height,2*half)
   if L<2:
    box(3,s*1.499,foot+.045,z,.018,.006,2*half-.008)
@@ -173,9 +187,23 @@ def build(L,ac):
   centres=[(i-5.5)*1.594-.008-.020*s for i in range(12)]
   openings=[(-10.055,.526)]+[(z,.998) for z in centres]+[(10.04,.526)]
   assert len(openings)==14 and all(b-u/2>a+w/2 for (a,w),(b,u) in zip(openings,openings[1:]))
-  lower=[(1.11,1.318,1),(1.318,1.512,0),(1.512,1.91,1),(1.91,2.074,0)] if ac else [(1.11,1.947,0),(1.947,2.074,1)]
+  lower=[(1.11,1.947,0),(1.947,2.074,1)]
+  if ac:
+   lower=[(1.11,1.318,32),(1.318,1.512,0),(1.512,1.91,32),(1.91,1.947,0),(1.947,2.074,33)]
   for low,hi,m in lower+[(3.01,3.048,0),(3.048,3.158,1),(3.158,3.57,0)]:
    box(m,s*1.514,(low+hi)/2,0,.072,hi-low,21.56)
+  # Form the two narrow longitudinal beads in the painted bands.
+  # Leave the green/red panels of the fixed-window variant alone.
+  for y0 in (1.985,3.090):
+   bead=33 if ac and y0<2. else 1
+   nodes=[(-.015,0.),(-.009,.007),(0.,.011),(.009,.007),(.015,0.)] if not L else [(-.015,0.),(0.,.011),(.015,0.)]
+   for (dy,offset),(dy2,offset2) in zip(nodes,nodes[1:]):
+    edge=[(s*(1.550+off),y0+h,z0) for h,off,z0 in [(dy,offset,-10.78),(dy2,offset2,-10.78),(dy2,offset2,10.78),(dy,offset,10.78)]]
+    face(bead,*(edge if s>0 else edge[::-1]))
+   for e in (-1,1):
+    ends=[(s*(1.550+off),y0+h,e*10.78) for h,off in nodes]
+    if s!=e:ends.reverse()
+    for k in range(1,len(ends)-1):face(bead,ends[0],ends[k],ends[k+1])
   last=-10.78
   for j,(z,w) in enumerate(openings):
    gap=z-w/2-last
@@ -812,11 +840,13 @@ def build(L,ac):
  g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[])],nodes=[],meshes=[],materials=[],accessors=[],bufferViews=[])
  # Keep YZ22B glazing unchanged. The fixed light has a darker reflection
  # than the clear lower pane, so the opposite car side does not read as a sash.
- palette=materials+[('Guard mesh','57504a',.56,.62)] if lite else materials if ac else materials+[('Fixed light','384642',0,.19)]
+ palette=materials+[('Guard mesh','57504a',.56,.62)] if ac else materials+[('Fixed light','384642',0,.19)]
+ palette.append(('Window aluminium','c5c8c6',.22,.46))
+ if ac:palette.extend([('Lower panel','861928',0,.42),('Window stripe','e5d6bd',0,.42)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=True,alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -904,7 +934,8 @@ def build(L,ac):
     uv=np.array(uv_map[key,m])
     assert len(uv)==len(pos)
     attributes["TEXCOORD_0"]=attr(uv)
-   prim.append(dict(material=m,attributes=attributes))
+   surface_material=31 if m==4 and (name=='Body' or name.startswith(('Sash','Leaf'))) else m
+   prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):
   array=np.asarray(values,'<f4')
