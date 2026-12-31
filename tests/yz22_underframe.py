@@ -89,7 +89,7 @@ def test_underframe():
     counts = []
     for level in range(3):
         nodes = geometry(root / f"Coach{level}.glb")
-        parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir")])
+        parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir", "EquipmentCaseMounts")])
         counts.append(len(parts))
         body = nodes["Body"].reshape(-1, 3)
         for side in (-1, 1):
@@ -112,24 +112,40 @@ def test_underframe():
         longitudinal = frame[np.ptp(frame[:, :, 2], axis=1) > 3]
         assert np.abs(longitudinal[:, :, 0]).max() < .5
         boxes = nodes["EquipmentCase"].reshape(-1, 3)
-        for side, centre, length, height in [(-1, 2.47, 3.84, .764), (1, 2.36, 3.52, .793)]:
+        for side, centre, length, height in [(-1, 3.94, 3.24, .743), (1, 3.94, 3.24, .743)]:
             # Pull bars project beyond the face, not into the case or the aisle.
-            grips = boxes[(boxes[:, 0]*side > 1.37) & (abs(boxes[:, 1]-height) < .02)]
+            grips = boxes[(boxes[:, 0]*side > 1.49) & (abs(boxes[:, 1]-height) < .02)]
             for bay in range(4):
-                at = centre + (bay-1.5)*(length-.386)/4
+                at = centre + (bay-1.5)*(length-.172)/4
                 grip = grips[abs(grips[:, 2]-at) < .14]
                 assert len(grip) and np.ptp(grip[:, 2]) > .15, (level, side, bay)
         # Brake beams span both sides at each end and stop before the trucks.
         gear = nodes["Reservoir"]
         assert gear[:, :, 1].min() > .62
-        hangers = boxes[(boxes[:, 1] > 1.) & (abs(boxes[:, 0]) > .5)]
-        assert len(hangers) and abs(hangers[:, 0]).max() < 1.23
+        mounts = nodes["EquipmentCaseMounts"].reshape(-1, 3)
+        for side in (-1, 1):
+            bracket = mounts[mounts[:, 0]*side > 0]
+            assert len(bracket) and abs(bracket[:, 0]).max() < 1.25
+            assert bracket[:, 1].min() > .29 and bracket[:, 1].max() >= 1.11
+            assert bracket[:, 2].min() > 2.4 and bracket[:, 2].max() < 5.4
+            shell = boxes[boxes[:, 0]*side > .7]
+            assert np.isclose(shell[:, 1].min(), .29) and np.isclose(shell[:, 1].max(), 1.04)
+            assert 1.51 < abs(shell[:, 0]).max() < 1.55
+            # Only the long skin spans both ends; the jamb at 10.78 is square.
+            skin = nodes["Body"][np.ptp(nodes["Body"][:, :, 2], axis=1) > 21.55].reshape(-1, 3)
+            rolled = skin[(skin[:, 0]*side >= 1.52399) & (skin[:, 1] < 1.13601)
+                          & np.isclose(abs(skin[:, 2]),10.78)]
+            assert len(np.unique(rolled[:, 1])) >= [9, 5, 3][level]
+            np.testing.assert_allclose(np.hypot(rolled[:, 0]*side-1.524,rolled[:, 1]-1.136),.026,atol=1e-6)
+        assert .67 < gear[:, :, 1].min() < .72, gear[:, :, 1].min()
+        mid = longitudinal[abs(longitudinal[:, :, 2]).max(axis=1) < 6.5]
+        assert len(mid) and mid[:, :, 1].min() > .89
         for direction in (-1, 1):
             beam = gear[np.isclose(gear[:, :, 2].mean(axis=1), direction*5.97, atol=.045)]
             assert np.ptp(beam[:, :, 0]) > 1.4 and beam[:, :, 1].min() > .55
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
-            assert np.ptp(boxes[boxes[:, 0] * end > .8, 2]) > 3.4
+            assert np.isclose(np.ptp(boxes[boxes[:, 0] * end > 1.40, 2]), 3.24)
             bogie = nodes[f"Bogie{end}"]
             # No transverse bar end should protrude over either axle box.
             for axle in (-1, 1):
