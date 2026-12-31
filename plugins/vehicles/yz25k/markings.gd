@@ -145,16 +145,29 @@ static func end_mark(root: Node3D, title: String, svg: String, width: float, end
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi,true)
 
+# Rectified from the CD side stencil. 25B shares the model baseline, not
+# its cap height. The class and pinyin move together towards the nearest door.
 static func double_deck_number(number: String, door_right: bool) -> String:
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="880" height="110" fill="#085792">'
-	var seat := 580 if door_right else 0
-	var model := 0 if door_right else 305
-	svg += lettering("双层硬座车",seat,0,292,65)+lettering("SHUANGCENGYINGZUOCHE",seat,72,292,32)
-	svg += lettering("SYZ",model,0,161,102)+lettering("25B",model+161,42,100,62)
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="152" fill="#085792">'
+	var seat := 455 if door_right else 0
+	var model := 0 if door_right else 578
+	var title := "双层硬座车"
+	for k in title.length():
+		svg += lettering(title[k],seat+106+k*75,0,55,89)
+	svg += lettering("SHUANGCENGYINGZUOCHE",seat,99,545,44)
+	svg += '<g transform="translate(%s 0)" fill="none" stroke="#085792" stroke-linejoin="round">'%model
+	# Thin, upright single-line railway lettering. The model and suffix are
+	# separate paths to keep a visible gap before the variable serial.
+	svg += '<path stroke-width="8" d="M44 42 C42 18 7 19 7 40 C7 61 45 52 45 76 C45 100 6 101 4 76 M55 24 L77 60 L98 24 M77 60 V96 M109 27 H150 L109 92 H152"/>'
+	svg += '<path stroke-width="3.6" d="M166 72 C166 60 181 60 181 71 C181 77 166 84 166 92 H182 M203 65 H190 L189 77 C208 68 207 99 191 92 L188 88 M211 93 V65 H219 C229 65 229 78 219 78 H211 M219 78 C230 78 230 93 219 93 H211"/>'
+	# Reuse the project digit outlines, compressing the advance rather than
+	# replacing the editable number with the sample 46781 from the photo.
+	svg += '</g><g transform="translate(%s 25) scale(.76 1.02)">'%(model+242)
 	for i in number.length():
 		var digit: Array = library.digits[number[i]]
-		svg += '<path transform="translate(%s 20)" d="%s"/>'%[model+294+i*59-digit[0]*.5,digit[1]]
-	return svg+"</svg>"
+		var x: float = 22.5+46.*i-.5*digit[0]
+		svg += '<path transform="translate(%s 0)" d="%s"/>'%[x,digit[1]]
+	return svg+"</g></svg>"
 
 static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false, bj := false) -> void:
 	prepare()
@@ -173,13 +186,13 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	var numbers := []
 	for door_right in [false,true]:
 		if double_deck:
-			numbers.append(sheet(double_deck_number(body.number,door_right),1.63))
+			numbers.append(sheet(double_deck_number(body.number,door_right),1.79))
 		else:
 			numbers.append(sheet(number_svg(body.number,false,g,t,b,z,door_right),width))
 	if bj:
 		ink = "#94451d"
-		numbers = [sheet(double_deck_number(body.number,true).replace("#085792",ink),1.63),
-				sheet(double_deck_number(body.number,false).replace("#085792",ink),1.63)]
+		numbers = [sheet(double_deck_number(body.number,true).replace("#085792",ink),1.79),
+				sheet(double_deck_number(body.number,false).replace("#085792",ink),1.79)]
 	if double_deck: speed = speed.replace("#f0f0e5",ink)
 	var bureau := bureau_svg(shared.bureau).replace("#f0f0e5",ink)
 	var proof := proof_svg(shared).replace("#f0f0e5",ink) if shared.get("technical_proof",true) else ""
