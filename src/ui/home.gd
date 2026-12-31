@@ -1718,6 +1718,13 @@ func _build_quality_card(body: VBoxContainer) -> void:
 		)
 		stats.name = "QualityFrameStats"
 		mobile_tools.add_child(stats)
+		var feedback := _make_label("", 14, COL_TEXT)
+		var copy_log := _quality_btn("复制诊断日志", false, 178, func():
+			feedback.text = preload("res://src/ui/android_diagnostics.gd").copy_log(JHRailPrefs.load_data())
+		)
+		copy_log.name = "CopyAndroidDiagnostics"
+		mobile_tools.add_child(copy_log)
+		mobile_tools.add_child(feedback)
 		if OS.has_feature("jh_zero_test"):
 			_zero_panel(v)
 		else:
