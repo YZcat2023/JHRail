@@ -153,6 +153,18 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if group in ["crown","vault"]:
 			_roof_finish(mat)
 		if group=="skin":
+			# Keep the paint atlas on UV1. Use a separate local-space
+			# normal so the pressed sheets do not stretch over 25.5 m.
+			var noise := FastNoiseLite.new()
+			noise.seed = 25
+			noise.frequency = .026
+			noise.fractal_octaves = 3
+			var relief := noise.get_image(256,256,false,false,true)
+			relief.bump_map_to_normal_map(1.4)
+			relief.generate_mipmaps()
+			mat.normal_enabled = true
+			mat.normal_texture = ImageTexture.create_from_image(relief)
+			mat.normal_scale = .70
 			mat.albedo_texture = paint_skin()
 			mat.texture_repeat = false
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -1765,7 +1777,7 @@ func _bg_suspension(side: int, level: int) -> void:
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:
-	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]:
+	if kind==1 and series in [Series.B,Series.G,Series.BJ]:
 		preload("markings.gd").prepare()
 		for side in [-1,1]:
 			_bg_suspension(side,level)
@@ -1827,7 +1839,7 @@ func gear(kind: int, level: int, original: Array) -> void:
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
 	var family := series if kind==0 or (kind>=4 and kind<=8) or kind==3 else Series.K
-	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]: family = Series.G
+	if kind==1 and series in [Series.B,Series.G,Series.BJ]: family = Series.G
 	# G plug and hinged coaches share the running gear, not the shell or leaves.
 	var key: Variant = Vector2i(kind,family)
 	if is_g and (kind==0 or (kind>=5 and kind<=8)):
@@ -1866,6 +1878,8 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 			var mesh := ArrayMesh.new()
 			for key_name in batches:
 				var st: SurfaceTool = batches[key_name]
+				if key_name=="ffffffskin":
+					st.generate_tangents()
 				if key_name=="ffffffskin" or key_name=="d9d2c3liner": st.index()
 				st.commit(mesh)
 			if kind==0 and level==0:

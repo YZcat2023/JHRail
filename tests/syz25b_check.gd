@@ -78,7 +78,7 @@ func check() -> void:
 	car.advance_doors(2.)
 	for bog in [car.get_node("bogey_A"),car.get_node("bogey_B")]:
 		assert(is_equal_approx(absf(bog.position.z),9.25))
-		assert(is_equal_approx(bog.get_node("Axle2").position.z-bog.get_node("Axle0").position.z,2.4))
+		assert(is_equal_approx(bog.get_node("Axle2").position.z-bog.get_node("Axle0").position.z,2.5))
 	for ds in [0.,.5,.5,-.5]:
 		tv.sync_to_track(route.length*.45+ds)
 		var item: Dictionary=tv._items[0]
@@ -86,6 +86,16 @@ func check() -> void:
 		assert(absf(item.bogies[0].node.rotation.y-item.bogies[1].node.rotation.y)>.00001)
 		for wheel in item.wheels: assert(absf(wheel.node.rotation.y-wheel.rest_y+ds/wheel.radius)<.001)
 	var bj_spec := VehicleRegistry.build("syz25b_bj")
+	assert(Info.rules(spec).fixed_bureau=="成局成段")
+	assert(Info.rules(bj_spec).get("fixed_bureau","")=="")
+	var mixed := Consist.new().add(VehicleRegistry.build("yz25g")).add(VehicleRegistry.build("syz25b"))
+	mixed.set_formation({"bureau":"京局京段"})
+	for member in mixed.vehicles: assert(member.raw.formation.bureau=="成局成段")
+	var rows := [{"id":"yz25g"},{"id":"syz25b"},{"id":"syz25b_bj"}]
+	Info.propagate(rows,[0,1],Info.DEFAULT)
+	Info.propagate(rows,[2],Info.DEFAULT)
+	assert(rows[0].formation.bureau=="成局成段" and rows[1].formation.bureau=="成局成段")
+	assert(rows[2].formation.bureau=="京局京段")
 	assert(bj_spec.variant_of=="syz25b" and not bj_spec.used_fallback)
 	assert(spec.model_name=="SYZ25B (CD)" and bj_spec.model_name=="SYZ25B (BJ)")
 	var bj=load(bj_spec.model_path).instantiate()
@@ -95,8 +105,8 @@ func check() -> void:
 	var speeds := car.get_node("Markings").find_children("Speed*","MeshInstance3D",false,false)
 	assert(speeds.size()==4)
 	for speed in speeds:
-		assert(is_equal_approx(absf(speed.position.z),9.04))
-		assert(is_equal_approx(speed.position.y,1.135) and speed.position.y-speed.mesh.size.y*.5>1.011)
+		assert(is_equal_approx(absf(speed.position.z),9.25))
+		assert(is_equal_approx(speed.position.y,1.202) and speed.position.y-speed.mesh.size.y*.5>1.011)
 	for level in 3:
 		var mesh: Mesh = bj.get_node("Exterior/LOD%d"%level).mesh
 		var plaques := 0
@@ -129,7 +139,7 @@ func check() -> void:
 				skins+=1
 				var arrays := outside.surface_get_arrays(i)
 				assert(arrays[Mesh.ARRAY_INDEX]!=null)
-				assert(mat.albedo_texture!=null)
+				assert(mat.albedo_texture!=null and mat.normal_enabled and mat.normal_texture!=null)
 				var projected := 0.
 				var v: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 				var ids: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
@@ -152,7 +162,7 @@ func check() -> void:
 	for level in 3:
 		var suffix := "/LOD%d"%level
 		assert(car.get_node("Interior"+suffix).mesh!=other.get_node("Interior"+suffix).mesh)
-		assert(car.get_node("bogey_A"+suffix).mesh==other.get_node("bogey_A"+suffix).mesh)
+		assert(car.get_node("bogey_A"+suffix).mesh!=other.get_node("bogey_A"+suffix).mesh)
 		var total := 0
 		var seen := {}
 		for mi: MeshInstance3D in car.find_children("LOD%d"%level,"MeshInstance3D",true,false):

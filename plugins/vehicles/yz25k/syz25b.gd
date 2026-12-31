@@ -21,6 +21,7 @@ func _init(kind: Series = Series.S) -> void:
 	for fan: Node3D in get_node("ACRotors").get_children():
 		fan.position = _unit_transform(signi(int(fan.position.z)))*fan.position
 		fan.scale = Vector3(AC_SCALE.x,AC_SCALE.y,AC_SCALE.x)
+	if kind!=Series.BJ: return
 	for bog in [get_node("bogey_A"),get_node("bogey_B")]:
 		for child in bog.get_children():
 			if child is MeshInstance3D: child.scale.z = .96

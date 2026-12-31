@@ -149,12 +149,12 @@ static func end_mark(root: Node3D, title: String, svg: String, width: float, end
 # its cap height. The class and pinyin move together towards the nearest door.
 static func double_deck_number(number: String, door_right: bool) -> String:
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="152" fill="#085792">'
-	var seat := 455 if door_right else 0
-	var model := 0 if door_right else 578
+	var seat := 496 if door_right else 0
+	var model := 0 if door_right else 555
 	var title := "双层硬座车"
 	for k in title.length():
-		svg += lettering(title[k],seat+106+k*75,0,55,89)
-	svg += lettering("SHUANGCENGYINGZUOCHE",seat,99,545,44)
+		svg += lettering(title[k],seat+82+k*78,0,56,72)
+	svg += lettering("SHUANGCENGYINGZUOCHE",seat,88,504,31)
 	svg += '<g transform="translate(%s 0)" fill="none" stroke="#085792" stroke-linejoin="round">'%model
 	# Thin, upright single-line railway lettering. The model and suffix are
 	# separate paths to keep a visible gap before the variable serial.
@@ -162,7 +162,7 @@ static func double_deck_number(number: String, door_right: bool) -> String:
 	svg += '<path stroke-width="3.6" d="M166 72 C166 60 181 60 181 71 C181 77 166 84 166 92 H182 M203 65 H190 L189 77 C208 68 207 99 191 92 L188 88 M211 93 V65 H219 C229 65 229 78 219 78 H211 M219 78 C230 78 230 93 219 93 H211"/>'
 	# Reuse the project digit outlines, compressing the advance rather than
 	# replacing the editable number with the sample 46781 from the photo.
-	svg += '</g><g transform="translate(%s 25) scale(.76 1.02)">'%(model+242)
+	svg += '</g><g transform="translate(%s 25) scale(.81 1.08)">'%(model+242)
 	for i in number.length():
 		var digit: Array = library.digits[number[i]]
 		var x: float = 22.5+46.*i-.5*digit[0]
@@ -224,7 +224,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	# Use the lower edge of the actual opening, not a common centre height.
 	# Leave clearance above the metal lip even looking up from the platform.
 	var sill := 1.9975 if b else 2.0415 if z else 2.0785 if t else 2.03
-	var board_y := 2.33 if bj else 2.59 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
+	var board_y := 2.33 if bj else 2.040 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
 	var frame: BoxMesh
 	if raised:
 		frame = BoxMesh.new()
@@ -256,11 +256,11 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 		for e in [-1,1]:
 			var number: Mesh = numbers[int(s*e<0)]
 			if double_deck:
-				mount(root,"CarNumber",number,s,e*10.67,1.278)
+				mount(root,"CarNumber",number,s,e*10.67,1.278 if bj else 1.37)
 				# On the CD the speed sits below the number, displaced
 				# toward the middle of the car, just above the sill.
 				if bj: mount(root,"Speed",sheet(speed,.425),s,e*bogie_offset,1.272)
-				else: mount(root,"Speed",sheet(speed,.395),s,e*(bogie_offset-.21),1.135)
+				else: mount(root,"Speed",sheet(speed,.395),s,e*bogie_offset,1.202)
 				mount(root,"Order",order,s,e*(7.94 if bj else 11.35),3.625)
 				continue
 			# G reference 351049: the serial sits over the outboard axle.
