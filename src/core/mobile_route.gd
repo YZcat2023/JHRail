@@ -121,7 +121,7 @@ func mount(w) -> void:
 	print("[route] 动态车流初始化 %d ms" % (Time.get_ticks_msec() - traffic_start))
 
 static func _woody(id: String) -> bool:
-	return id.begins_with("flora_") or id.begins_with("cosmo_") or id.begins_with("rail_scrub_")
+	return id.begins_with("tg_") or id.begins_with("flora_") or id.begins_with("cosmo_") or id.begins_with("rail_scrub_")
 
 func bind_scenery(w) -> void:
 	var cut := 0
@@ -166,7 +166,7 @@ func bind_scenery(w) -> void:
 			var id := String(node.name).trim_prefix("MM_")
 			var far := id.ends_with("_LOD1")
 			id = id.trim_suffix("_LOD1")
-			if gen.catalog.has(id):
+			if gen.catalog.has(id) and not id.begins_with("tg_"):
 				gen.catalog[id]["_mesh_far" if far else "_mesh"] = node.multimesh.mesh
 				_catalog_meshes[id] = true
 		gen.chunks.append(c)
@@ -207,7 +207,7 @@ func release(gen: SceneryGenerator) -> void:
 		for m in data.weather.lights[id]:
 			_lit_plugins[id].materials.erase(m)
 	for id in _catalog_meshes:
-		if gen.catalog.has(id):
+		if gen.catalog.has(id) and not id.begins_with("tg_"):
 			gen.catalog[id].erase("_mesh")
 			gen.catalog[id].erase("_mesh_far")
 	var table: Dictionary = data.weather

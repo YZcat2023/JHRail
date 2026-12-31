@@ -467,6 +467,13 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 		if list.is_empty():
 			continue
 		var entry: Dictionary = catalog[t]
+		if entry.has("_distant"):
+			tree_batch(root,t,entry,list,load_distance)
+			count += list.size()
+			for xf in list:
+				layout.append({"type":String(t),"transform":xf})
+				sig_parts.append("%s:%s" % [t,xf])
+			continue
 		var use_scrub_tint := bool(entry.get("trackside_scrub", false))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -741,9 +748,8 @@ static func landscape(gen,ci: int,items: Dictionary) -> void:
 		[2280,2700,1,14,5,"bush",0.64],[2900,2980,1,14,7,"spruce",0.86]]
 	for band in belts:
 		var pool := []
-		for suffix in ["","_b"]:
-			var id := "cosmo_%s%s" % [band[5],suffix]
-			if gen.catalog.get(id,{}).has("_mesh"): pool.append(id)
+		for id in {"ash":["tg_golden_ash","tg_siberian_elm","tg_black_locust","tg_white_poplar"],"spruce":["tg_scots_pine"],"bush":[]}[band[5]]:
+			if gen.catalog.has(id): pool.append(id)
 		if pool.is_empty(): continue
 		for u in range(band[0],band[1],band[4]):
 			if floori(u/gen.chunk_len)!=ci: continue

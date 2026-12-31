@@ -61,7 +61,7 @@ func _init() -> void:
 func reset_catalog(include_houses: bool = true) -> void:
 	catalog.clear()
 	_builtin_ids = PackedStringArray()
-	# 树 / 灌木 / 草全部来自第三方：树 = plugins/cosmo_trees（addons/cosmo_tree_gen），草 = OpenGrass。
+	# 树 / 灌木 / 草全部来自第三方：树 = TreeGen Studio 离线资源，草 = OpenGrass。
 	# 这里只保留非植物道具。
 	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
 	if not include_houses:
@@ -75,6 +75,44 @@ func reset_catalog(include_houses: bool = true) -> void:
 		catalog[id]["display_name"] = styles[kind]
 		SurfaceNormalManager.apply_builtin_metadata("house", catalog[id])
 	_pending_catalog_rebuild = true
+
+	var library: Dictionary = preload("res://assets/treegen_library.res").get_meta("models")
+	for id in library:
+		var levels: Array = library[id]
+		catalog[id] = {"category":"tree","weight":1.0,"scale":Vector2(0.76,1.12),"shadow":true,
+			"builtin":true,"flora_form":"tree","_mesh":levels[0],"_mesh_far":levels[1],"_distant":levels[2],
+			"name":{"tg_siberian_elm":"榆树","tg_white_poplar":"白杨","tg_black_locust":"刺槐","tg_golden_ash":"金枝白蜡","tg_scots_pine":"欧洲赤松"}[id]}
+
+static func tree_range(item: MultiMeshInstance3D, level: int, limit: float) -> void:
+	var edges := [0.0,40.0,112.0,limit]
+	item.visibility_range_begin = edges[level]
+	item.visibility_range_end = edges[level+1]
+	item.visibility_range_begin_margin = 0
+	item.visibility_range_end_margin = 0
+	item.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	item.set_instance_shader_parameter("flow",Vector2(.65,.25))
+
+static func tree_batch(parent: Node3D, id: String, entry: Dictionary, transforms: Array, limit: float) -> void:
+	var bounds := AABB()
+	var levels := [entry._mesh,entry._mesh_far,entry._distant]
+	for mesh in levels:
+		for xf in transforms:
+			var box: AABB = xf * mesh.get_aabb()
+			bounds = bounds.merge(box) if bounds.has_volume() else box
+	for level in 3:
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = levels[level]
+		batch.instance_count = transforms.size()
+		for i in transforms.size(): batch.set_instance_transform(i,transforms[i])
+		var item := MultiMeshInstance3D.new()
+		item.name = "MM_"+id+["","_LOD1","_LOD2"][level]
+		item.multimesh = batch
+		item.custom_aabb = bounds.grow(.65)
+		item.set_meta("tg_level",level)
+		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if level==2 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		tree_range(item,level,limit)
+		parent.add_child(item)
 
 func _register_builtin(id: String, builder: Callable, weight: float, category: String, scale_range: Vector2, shadow: bool, far_builder: Callable = Callable()) -> void:
 	var def := {"builder": builder, "weight": weight, "category": category, "scale": scale_range, "shadow": shadow, "builtin": true}
@@ -205,7 +243,7 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 		for rec in layout:
 			batches.get_or_add(rec.type, []).append(rec.transform)
 	for node in root.get_children():
-		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1"):
+		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1") or node.name.ends_with("_LOD2"):
 			continue
 		var id := String(node.name).trim_prefix("MM_")
 		var is_prop: bool = id == "rock" or catalog.get(id, {}).get("category", "") not in ["tree","bush","vegetation"]
@@ -217,6 +255,8 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 		var far := root.get_node_or_null(NodePath(String(node.name) + "_LOD1")) as MultiMeshInstance3D
 		if far != null:
 			_mask_batch(far, hidden, transforms, id, ci)
+		var distant := root.get_node_or_null(NodePath(String(node.name)+"_LOD2")) as MultiMeshInstance3D
+		if distant != null: _mask_batch(distant,hidden,transforms,id,ci)
 	if root.has_node("MobileTreeCells"):
 		preload("res://src/core/mobile_rail_draw.gd").trees(root, load_distance)
 
@@ -298,7 +338,9 @@ func set_load_distance(m: float) -> void:
 			if mmi == null:
 				continue
 			var nm := String(mmi.name)
-			if nm == "LeafLitter":
+			if mmi.has_meta("tg_level"):
+				tree_range(mmi,mmi.get_meta("tg_level"),load_distance)
+			elif nm == "LeafLitter":
 				mmi.visibility_range_end = _litter_end()
 				mmi.visibility_range_end_margin = _lod_margin(36.0)
 			elif nm.ends_with("_LOD1"):
@@ -361,7 +403,7 @@ func get_stats() -> Dictionary:
 			if child is MultiMeshInstance3D:
 				var mmi := child as MultiMeshInstance3D
 				var name := String(mmi.name)
-				if name.begins_with("MM_") and not name.ends_with("_LOD1"):
+				if name.begins_with("MM_") and not name.ends_with("_LOD1") and not name.ends_with("_LOD2"):
 					per_type[name.substr(3)] = int(per_type.get(name.substr(3), 0)) + mmi.multimesh.instance_count
 	return {
 		"seed": base_seed,

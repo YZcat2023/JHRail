@@ -78,7 +78,6 @@ func _bake(route: Dictionary, desktop: bool = false) -> Dictionary:
 	gen.generate(w.track, w.field, seed_value, w.scenery_overrides)
 	var chunks := {}
 	for c in gen.chunks:
-		if not desktop: preload("res://src/core/mobile_rail_draw.gd").trees(c.root,400.0)
 		chunks[c.index] = _chunk(c, gen.rain_eaves)
 	var pads := gen.building_pads
 	w.field.set_pads(pads)

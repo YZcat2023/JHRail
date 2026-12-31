@@ -1,0 +1,33 @@
+extends SceneTree
+# Development machine only: node addons/treegen/core.cjs "<dir>/<species>-413.treegen" "<species>" 413 10 0.18
+func _initialize():
+	var source := FileAccess.get_file_as_string("res://addons/treegen/import.gd")
+	var parser := GDScript.new()
+	parser.source_code = 'extends RefCounted\nconst SHADER = preload("res://addons/treegen/foliage.gdshader")\nconst DRIVER = preload("res://addons/treegen/tree.gd")\n'+source.substr(source.find("func _vectors("))
+	assert(parser.reload()==OK)
+	var reader = parser.new()
+	var bank := Resource.new()
+	var models := {}
+	for species in ["Siberian Elm","White Poplar","Black Locust","Golden Ash","Scots Pine"]:
+		var path := OS.get_cmdline_user_args()[0].path_join(species+"-413.treegen")
+		var tree = reader.read_tree(path)
+		assert(tree != null)
+		var levels := []
+		var counts := []
+		for i in 3:
+			var mesh := ArrayMesh.new()
+			var count := 0
+			for part in tree.get_child(i).get_children():
+				var src: ArrayMesh = part.mesh
+				var flags := src.surface_get_format(0) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,src.surface_get_arrays(0),[],{},flags)
+				mesh.surface_set_material(mesh.get_surface_count()-1,src.surface_get_material(0))
+				count += src.surface_get_array_index_len(0)/3
+			levels.append(mesh)
+			counts.append(count)
+		assert(counts[0]>counts[1] and counts[1]>counts[2])
+		print("TREE ",species," ",counts," bounds=",levels[0].get_aabb())
+		models["tg_"+species.to_lower().replace(" ","_")] = levels
+		tree.free()
+	bank.set_meta("models",models)
+	quit(ResourceSaver.save(bank,"res://assets/treegen_library.res",ResourceSaver.FLAG_COMPRESS))

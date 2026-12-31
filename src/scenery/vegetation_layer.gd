@@ -176,6 +176,9 @@ func _rebuild_cell(ck: Vector2i) -> void:
 		var mesh := _mesh_for(String(id))
 		if mesh == null:
 			continue
+		if catalog[id].has("_distant"):
+			SceneryGenerator.tree_batch(root,id,catalog[id],list,FAR_LOD_END)
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mesh

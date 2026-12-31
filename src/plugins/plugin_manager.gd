@@ -48,6 +48,7 @@ func _scan_dir(dir_path: String) -> void:
 	var subdirs := da.get_directories()
 	subdirs.sort()
 	for sub in subdirs:
+		if dir_path=="res://plugins" and sub in ["cosmo_trees","regional_flora","rail_scrub","horseweed","crepidiastrum"]: continue
 		if sub.begins_with(".") or sub == "__pycache__" or sub.begins_with("_"):
 			continue
 		var base := dir_path.path_join(sub)
