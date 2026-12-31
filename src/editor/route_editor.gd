@@ -2760,7 +2760,6 @@ func _refresh_branches() -> void:
 func _commit_endpoint() -> void:
 	plan.set_points(doc.control_points,selected_point)
 	_preview_route(true)
-	_refresh_branches()
 	_set_status("已更新端点 P%d" % (selected_point+1))
 
 func _update_prop() -> void:
