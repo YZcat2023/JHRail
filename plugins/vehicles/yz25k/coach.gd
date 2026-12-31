@@ -13,7 +13,7 @@ const ORANGE_G := "e99031"
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
 const IVORY_G := "e6e5df"
-enum Series { K, G, T, B, Z }
+enum Series { K, G, T, B, Z, S }
 var series := Series.K
 var is_g: bool:
 	get: return series==Series.G
@@ -64,7 +64,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.roughness = .81
 			mat.metallic_specular = .18
 		# Matte, dusted castings; leave the polished damper rod distinct.
-		var bg_cast := gear_batch and series in [Series.B,Series.G] and color in [BG_STEEL,BG_EDGE,BG_SHADOW,BG_PLANK,BG_WIRE,"59544e","37342f"]
+		var bg_cast := gear_batch and series in [Series.B,Series.G,Series.S] and color in [BG_STEEL,BG_EDGE,BG_SHADOW,BG_PLANK,BG_WIRE,"59544e","37342f"]
 		if bg_cast:
 			mat.roughness = .86
 			mat.metallic_specular = .17
@@ -1009,7 +1009,7 @@ func roof_unit(s: int, level: int) -> void:
 
 func _ac_unit(s: int, level: int) -> void:
 	var ac: float = roof_centers()[0 if s<0 else 1]
-	if series!=Series.Z: roof_fairing(s,ac,level)
+	if series not in [Series.Z,Series.S]: roof_fairing(s,ac,level)
 	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
 	var caps := surface(AC_ALLOY,"caps")
@@ -1185,7 +1185,7 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 			box("686965",side*1.581,3.427,z,.048,.015,.956)
 	else:
 		box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
-		if series==Series.G:
+		if series in [Series.G,Series.S]:
 			box(IVORY_G,side*1.593,3.36,z,.082,.025,.988)
 			if level<2:
 				box(IVORY_G,side*1.629,3.347,z,.017,.037,.988)
@@ -1555,7 +1555,7 @@ func _bg_suspension(side: int, level: int) -> void:
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:
-	if kind==1 and series in [Series.B,Series.G]:
+	if kind==1 and series in [Series.B,Series.G,Series.S]:
 		preload("markings.gd").prepare()
 		for side in [-1,1]:
 			_bg_suspension(side,level)
@@ -1615,9 +1615,9 @@ func gear(kind: int, level: int, original: Array) -> void:
 			st.append_from(m,0,Transform3D(Basis(Vector3.BACK,PI/2),Vector3(.72*s,0,0)))
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
-	# The wheelsets are common. B/G alone share the coil-sprung frame.
-	var family := series if kind==0 or (kind>=4 and kind<=8) else Series.K
-	if kind==1 and series in [Series.B,Series.G]: family = Series.G
+	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
+	var family := series if kind==0 or (kind>=4 and kind<=8) or (kind==3 and series==Series.S) else Series.K
+	if kind==1 and series in [Series.B,Series.G,Series.S]: family = Series.G
 	var key := Vector2i(kind,family)
 	if not cache.has(key):
 		cache[key] = []
@@ -1743,7 +1743,14 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T,series==Series.B,series==Series.Z)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,
+			bogie_spacing(),is_g,series==Series.T,series==Series.B,series==Series.Z,series==Series.S)
+
+func bogie_spacing() -> float:
+	return BOGIE_OFFSET
+
+func lamp_positions() -> Array:
+	return [Vector2(1.6,3.26),Vector2(4.8,3.26),Vector2(8.,3.26),Vector2(11.2,3.26)]
 
 func _init(variant: Series = Series.K) -> void:
 	series = variant
@@ -1764,7 +1771,7 @@ func _init(variant: Series = Series.K) -> void:
 		if series not in [Series.B,Series.Z]:
 			for side in [-1,1]:
 				add_lower_socket(s,side)
-		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*BOGIE_OFFSET))
+		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*bogie_spacing()))
 		add_lods(bog,1)
 		for e in [-1,1]:
 			var pivot := part(bog,"Axle%d"%(e+1),Vector3(0,-.048,e*1.25))
@@ -1774,10 +1781,10 @@ func _init(variant: Series = Series.K) -> void:
 			var hub := part(wheel,"Hub",Vector3.ZERO)
 			hub.rotation.z = PI/2
 			add_lods(hub,2)
-		for j in [1.6,4.8,8.0,11.2]:
+		for j: Vector2 in lamp_positions():
 			var lamp := OmniLight3D.new()
-			lamp.position = Vector3(0,3.26,j*s)
-			lamp.omni_range = 3.65
+			lamp.position = Vector3(0,j.y,j.x*s)
+			lamp.omni_range = 2.55 if series==Series.S else 3.65
 			lamp.light_color = Color(LAMP)
 			lamp.light_cull_mask = CABIN_LAYER
 			lamp.light_energy = 0

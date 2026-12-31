@@ -145,7 +145,18 @@ static func end_mark(root: Node3D, title: String, svg: String, width: float, end
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi,true)
 
-static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false) -> void:
+static func double_deck_number(number: String, door_right: bool) -> String:
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="880" height="110" fill="#085792">'
+	var seat := 580 if door_right else 0
+	var model := 0 if door_right else 305
+	svg += lettering("双层硬座车",seat,0,292,65)+lettering("SHUANGCENGYINGZUOCHE",seat,72,292,32)
+	svg += lettering("SYZ",model,0,161,102)+lettering("25B",model+161,42,100,62)
+	for i in number.length():
+		var digit: Array = library.digits[number[i]]
+		svg += '<path transform="translate(%s 20)" d="%s"/>'%[model+294+i*59-digit[0]*.5,digit[1]]
+	return svg+"</svg>"
+
+static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false) -> void:
 	prepare()
 	if g and g_art.is_empty():
 		g_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25g_marks.json"))
@@ -156,10 +167,16 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	if z and z_art.is_empty():
 		z_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/rz25z_marks.json"))
 	var marks: Dictionary = library.marks
-	var ink := "#f5e6a0" if b else "#22262a" if t else "#962f2d" if g else "#f0f0e5"
+	var ink := "#085792" if double_deck else "#f5e6a0" if b else "#22262a" if t else "#962f2d" if g else "#f0f0e5"
 	var speed: String = t_art.speed if t else g_art.speed if g else marks["限速140kmh"]
 	var width := 1.36 if z else 1.31 if b else 1.39 if t else 1.48 if g else 1.34
-	var numbers := [sheet(number_svg(body.number,false,g,t,b,z,false),width),sheet(number_svg(body.number,false,g,t,b,z,true),width)]
+	var numbers := []
+	for door_right in [false,true]:
+		if double_deck:
+			numbers.append(sheet(double_deck_number(body.number,door_right),1.63))
+		else:
+			numbers.append(sheet(number_svg(body.number,false,g,t,b,z,door_right),width))
+	if double_deck: speed = speed.replace("#f0f0e5",ink)
 	var bureau := bureau_svg(shared.bureau).replace("#f0f0e5",ink)
 	var proof := proof_svg(shared).replace("#f0f0e5",ink) if shared.get("technical_proof",true) else ""
 	var order := sheet(number_svg(str(int(body.order)),true,false,t),.202 if t else .142)
@@ -169,7 +186,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	# Use the lower edge of the actual opening, not a common centre height.
 	# Leave clearance above the metal lip even looking up from the platform.
 	var sill := 2.0735 if b else 2.1265 if z else 2.1665 if t else 2.14
-	var board_y := minf(2.011,sill-.040-board.size.y*.5)
+	var board_y := 2.59 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
 	var frame: BoxMesh
 	if raised:
 		frame = BoxMesh.new()
@@ -189,7 +206,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 		end_mark(root,"Bureau",bureau,.279,s,-1.022 if b or z else -1.183,2.48)
 		# The K-series vertical warning is not part of the B/Z end sheet.
 		# In particular it must not overwrite the B inspection dates.
-		if g or t:
+		if g or t or double_deck:
 			end_mark(root,"Warning",marks["双列警示"].replace("#f0f0e5",ink),.151,s,-1.267,2.975,12.895)
 		elif not b and not z:
 			end_mark(root,"Warning",marks["双列警示"],.132,s,-1.45,1.505)
@@ -200,6 +217,11 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			end_mark(root,"InspectionProof",proof,.424 if b or z else .516,s,1.115 if b or z else 1.199,1.891 if b or z else 2.067)
 		for e in [-1,1]:
 			var number: Mesh = numbers[int(s*e<0)]
+			if double_deck:
+				mount(root,"CarNumber",number,s,e*10.67,1.278)
+				mount(root,"Speed",sheet(speed,.425),s,e*bogie_offset,1.272)
+				mount(root,"Order",order,s,e*11.35,3.625)
+				continue
 			# G reference 351049: the serial sits over the outboard axle.
 			var center: float = e*(10.2 if g else 11.706-.32-width*.5)
 			mount(root,"CarNumber",number,s,center,1.557 if z or b else 1.596 if t else 1.472)

@@ -1,0 +1,260 @@
+extends "res://plugins/vehicles/yz25k/coach.gd"
+
+# SYZ25B UV limits u=1.4..1014.2; both sides use the same longitudinal datum.
+# Landings and the stepped floor follow the separate S25Bin interior.
+const PORCELAIN := "ebebe8"
+const INDIGO := "085792"
+const SAGE := "97a49d"
+const SCARLET := "db1515"
+const ROOF := "a7adb6"
+const LOW := .521
+const HIGH := 2.492
+const LANDING := 1.257
+const SHOULDER := 4.059
+const AC_BASE := 4.115
+const AC_SCALE := Vector3(1.175,1.09,1.2325)
+
+func _init() -> void:
+	super(Series.S)
+	for fan: Node3D in get_node("ACRotors").get_children():
+		fan.position = _unit_transform(signi(int(fan.position.z)))*fan.position
+		fan.scale = Vector3(AC_SCALE.x,AC_SCALE.y,AC_SCALE.x)
+	for bog in [get_node("bogey_A"),get_node("bogey_B")]:
+		for child in bog.get_children():
+			if child is MeshInstance3D: child.scale.z = .96
+			else: child.position.z = signf(child.position.z)*1.2
+
+func bogie_spacing() -> float:
+	return 9.25
+
+func lamp_positions() -> Array:
+	return [Vector2(1.58,1.993),Vector2(4.74,1.993),Vector2(1.58,4.108),
+			Vector2(4.74,4.108),Vector2(7.84,3.63),Vector2(10.95,3.63)]
+
+func surface(color: String, group := "") -> SurfaceTool:
+	if color==BLUE: color=INDIGO
+	if color in [PORCELAIN,INDIGO,SAGE,SCARLET] and group in ["","door_panel"]: group="coach_paint"
+	return super.surface(color,group)
+
+func end_paint() -> String:
+	return PORCELAIN
+
+func roof_centers() -> Array:
+	return [-11.233,11.233]
+
+func _unit_transform(end: int) -> Transform3D:
+	var base := Vector3(0,DECK,end*11.233)
+	return Transform3D(Basis.from_scale(AC_SCALE),Vector3(0,AC_BASE,base.z)-base*AC_SCALE)
+
+func roof_unit(end: int, level: int) -> void:
+	# Refit the curved assembly about its own mounting face, not the coach.
+	var shell := batches
+	batches = {}
+	_ac_unit(end,level)
+	var trans := _unit_transform(end)
+	for key in batches:
+		var raw: ArrayMesh = batches[key].commit()
+		var item := SurfaceTool.new()
+		item.begin(Mesh.PRIMITIVE_TRIANGLES)
+		item.set_material(raw.surface_get_material(0))
+		item.append_from(raw,0,trans)
+		shell["hvac%d"%end+key]=item
+	batches = shell
+	# Recessed twin louvre on the outboard cap.
+	box("434644",0,4.365,end*12.74,.568,.282,.012)
+	for side in [-1,1]:
+		box(AC_ALLOY,side*.139,4.365,end*12.748,.258,.252,.008)
+		for j in (4 if level<2 else 2):
+			box("555956",side*.139,4.365+(j-1.5 if level<2 else j-.5)*.05,end*12.756,.205,.021,.012)
+
+func cut_crown(level: int) -> void:
+	var profile := PackedVector2Array([Vector2(0,4.75),Vector2(.588,4.701),Vector2(1.15,4.544),
+			Vector2(1.399,4.394),Vector2(1.504,4.232),Vector2(1.534,4.123),Vector2(1.555,SHOULDER)])
+	if level==2: profile=PackedVector2Array([profile[0],profile[2],profile[3],profile[6]])
+	var shell := surface(ROOF,"vault")
+	var end_wall := surface(PORCELAIN,"crown_end")
+	for side: int in [-1,1]:
+		for j in profile.size()-1:
+			var steps := 3 if level==0 else 1
+			for sub in steps:
+				var edge := PackedVector3Array()
+				var normals := PackedVector3Array()
+				for k in 2:
+					var t := float(sub+k)/steps
+					var prev := profile[j-1] if j else Vector2(-profile[1].x,profile[1].y)
+					var after := profile[mini(profile.size()-1,j+2)]
+					var pt := profile[j].cubic_interpolate(profile[j+1],prev,after,t)
+					var tangent := (profile[j+1]-prev).lerp(after-profile[j],t)
+					normals.append(Vector3(-side*tangent.y,tangent.x,0).normalized())
+					edge.append(Vector3(side*pt.x,pt.y,0))
+				for k in ([0,1,2,1,3,2] if side>0 else [0,2,1,1,2,3]):
+					shell.set_normal(normals[k%2])
+					shell.add_vertex(edge[k%2]+Vector3.BACK*(-9.553 if k<2 else 9.553))
+				for end: int in [-1,1]:
+					var a := edge[0]+Vector3.BACK*end*9.553
+					var b := edge[1]+Vector3.BACK*end*9.553
+					var base := Vector3(0,SHOULDER,end*9.553)
+					for v in ([a,b,base] if side==end else [b,a,base]):
+						end_wall.set_normal(Vector3.BACK*end)
+						end_wall.add_vertex(v)
+		box(ROOF,0,4.087,side*11.1515,3.11,.056,3.197)
+		box(PORCELAIN,0,3.8345,side*12.71,3.10,.449,.081)
+		box("8e969b",side*1.559,4.054,0,.026,.035,25.5)
+
+func _z(u: float) -> float:
+	return (u-507.8)*25.5/1012.8
+
+func _strip(side: int,color: String,a: float,b: float,lo: float,hi: float) -> void:
+	if b>a: box(color,side*1.51,(lo+hi)*.5,(a+b)*.5,.09,hi-lo,b-a)
+
+func _windows(side: int,level: int,lo: float,hi: float,windows: Array,paint: String) -> void:
+	var last := -11.706
+	for window in windows:
+		var z := _z(window[0])
+		var width: float = window[1]
+		var span := width+.095
+		_strip(side,paint,last,z-span*.5,lo,hi)
+		var center := (lo+hi)*.5
+		glazed_panel(Vector3(side*1.51,center,z),Vector3.RIGHT*side,Vector2(span,hi-lo),
+				Vector2(width,.611),.074,.09,0.,paint,level)
+		if level<2: window_trim(side,z,width+.048,false,level,.659,.043,center,.098)
+		if window[2]: box("7c8587",side*1.535,center+.092,z,.035,.031,width-.039)
+		last=z+span*.5
+	_strip(side,paint,last,11.706,lo,hi)
+
+func build_side(side: int,level: int) -> void:
+	var upper := [[182.5,.566,false]]
+	var lower := []
+	for j in 9:
+		var bay := [238.5+67*j,1.075,j%2==1]
+		upper.append(bay)
+		lower.append(bay)
+	upper.append([832.5,.566,false])
+	_windows(side,level,3.19,3.987,upper,PORCELAIN)
+	_windows(side,level,1.143,1.916,lower,PORCELAIN)
+	_windows(side,level,2.046,2.891,[[65.5,.566,false],[135.5,.566,true],
+			[891.5,1.075,true],[949.5,.566,false]],SAGE)
+	for band in [[INDIGO,1.916,2.046],[INDIGO,2.891,3.03],
+			[SCARLET,3.03,3.19],[PORCELAIN,3.987,SHOULDER]]:
+		_strip(side,band[0],-11.706,11.706,band[1],band[2])
+	_strip(side,INDIGO,-7.881,7.881,1.011,1.106)
+	_strip(side,SCARLET,-7.881,7.881,1.106,1.143)
+	for end: int in [-1,1]:
+		_strip(side,PORCELAIN,minf(end*7.881,end*11.706),maxf(end*7.881,end*11.706),1.011,1.106)
+		_strip(side,PORCELAIN,minf(end*11.706,end*12.75),maxf(end*11.706,end*12.75),3.29,SHOULDER)
+		_strip(side,PORCELAIN,minf(end*12.594,end*12.75),maxf(end*12.594,end*12.75),1.011,3.29)
+		# Diagonally terminated blue and red bands at the stair towers.
+		for band in [[INDIGO,1.648,1.916],[SCARLET,1.59,1.648]]:
+			var a := Vector3(side*1.556,band[1],end*(7.62+(1.916-band[1])*.6))
+			var b := Vector3(side*1.556,band[2],end*(7.62+(1.916-band[2])*.6))
+			roof_quad(surface(band[0],"paint_break"),a,b,Vector3(a.x,a.y,end*11.706),
+					Vector3(b.x,b.y,end*11.706),Vector3.RIGHT*side)
+		vestibule_door(side,end,level)
+
+func build_leaf(side: int,end: int,level: int) -> void:
+	var z := end*12.15
+	box(INDIGO,side*1.522,.7925,z,.074,.437,.889)
+	box(SAGE,side*1.522,1.503,z,.074,.984,.889)
+	glazed_panel(Vector3(side*1.522,2.6445,z),Vector3.RIGHT*side,
+			Vector2(.889,1.299),Vector2(.514,.986),.104,.074,.021,SAGE,level)
+	for j in 3:
+		box("656765",side*1.537,2.46+j*.078,z,.035,.023,.48)
+	if level<2: box(ALLOY,side*1.565,1.82,z,.012,.15,.055)
+
+func end_door(end: int,level: int) -> void:
+	glazed_panel(Vector3(0,2.28,end*12.756),Vector3.BACK*end,
+			Vector2(.88,1.94),Vector2(.64,1.082),.109,.14,.298,INDIGO,level)
+	if level<2:
+		var latch := Vector3(-end*.324,2.03,end*12.83)
+		rod(ALLOY,latch,latch+Vector3.BACK*end*.04,.039,10)
+		grab(latch,latch+Vector3.RIGHT*end*.166,Vector3.BACK*end,.067,.014,.033,level)
+
+func end_side_wall(side: int,end: int,level: int) -> void:
+	box(SAGE,side*.995,2.296,end*12.71,1.11,2.628,.081)
+	for band in [[SCARLET,1.59,1.648],[INDIGO,1.648,2.046],[INDIGO,2.891,3.03],[SCARLET,3.03,3.19]]:
+		box(band[0],side*1.49,(band[1]+band[2])*.5,end*12.751,.12,band[2]-band[1],.006)
+
+func _well() -> void:
+	# The belly narrows in both axes; link the three footprint rings and
+	# close the end ramps. No box corners sticking through the sloping skin.
+	var skin := surface(INDIGO,"paint_break")
+	var rings := [Vector3(1.316,.25,7.184),Vector3(1.555,.51,7.361),
+		Vector3(1.555,.935,7.649),Vector3(1.555,1.011,7.881)]
+	for j in rings.size()-1:
+		var a: Vector3 = rings[j]
+		var b: Vector3 = rings[j+1]
+		for sign_axis in [-1,1]:
+			var s := Vector3(sign_axis,1,1)
+			var e := Vector3(1,1,sign_axis)
+			var n := Vector3(sign_axis*(b.y-a.y),a.x-b.x,0).normalized()
+			roof_quad(skin,a*s,a*s*Vector3(1,1,-1),b*s,b*s*Vector3(1,1,-1),n)
+			n=Vector3(0,a.z-b.z,sign_axis*(b.y-a.y)).normalized()
+			roof_quad(skin,a*e,a*e*Vector3(-1,1,1),b*e,b*e*Vector3(-1,1,1),n)
+	box(STEEL,0,.352,0,2.632,.204,14.368)
+
+func body(level: int) -> void:
+	cut_crown(level)
+	_well()
+	var line := PackedVector3Array([Vector3(-.47,.938,-12.75),Vector3(-.47,.938,-7.435),
+		Vector3(-.47,.316,-6.91),Vector3(.47,.316,6.91),Vector3(.47,.938,7.435),Vector3(.47,.938,12.75)])
+	tube(LINK,line,.031)
+	for end: int in [-1,1]:
+		end_details(end,level)
+		build_side(end,level)
+		box(STEEL,0,1.10,end*9.62,3.02,.18,4.12)
+		box(STEEL,0,1.092,end*12.193,1.65,.215,1.026)
+		box("817d73",-.716,.746,end*7.05,1.432,.586,.06)
+		box(STEEL,-.716,.965,end*7.225,1.432,.106,.38)
+		for side in [-1,1]:
+			if end>0: box("b8b0a2",side*1.457,.765,0,.02,.492,13.928)
+			if level<2: box(FRAME,side*.93,.795,end*11.38,.54,.346,.42)
+
+func _seats(level: int, floor_y: float,z: float) -> void:
+	for side in [-1,1]:
+		var x: float = side*.903
+		var back := z+signf(z)*.24
+		box("447176",x,floor_y+.764,back,1.064,.66,.093)
+		if level<2:
+			box("407077",x,floor_y+.416,z,1.064,.13,.536)
+			box("e1ded0",x,floor_y+1.068,back,.972,.112,.103)
+		if level==0:
+			box("625955",x,floor_y+.178,z,.18,.356,.268)
+			box("9c9280",side*.395,floor_y+.611,z,.057,.05,.474)
+
+func cabin(level: int) -> void:
+	box("665b52",0,LOW-.034,0,2.94,.068,13.928)
+	box("dfd5bd",0,2.3415,0,2.94,.301,12.)
+	box("dfd5bd",0,4.362,0,2.49,.048,18.96)
+	for side in [-1,1]:
+		var ceiling := surface("dfd5bd","lining")
+		var a := Vector3(1.245*side,4.338,-9.48)
+		var b := Vector3(1.46*side,4.015,-9.48)
+		roof_quad(ceiling,a,b,a+Vector3.BACK*18.96,b+Vector3.BACK*18.96,
+				Vector3(-.323*side,-.215,0).normalized())
+		box("dfd5bd",0,4.037,side*11.09,2.94,.044,3.22)
+		box("dfd5bd",0,4.18,side*9.48,2.49,.33,.034)
+	for end: int in [-1,1]:
+		box("665b52",0,LANDING-.034,end*9.62,2.94,.068,4.12)
+		box("665b52",0,LANDING-.034,end*12.193,1.65,.068,1.026)
+		for j in 7:
+			_seats(level,LOW,end*(j+.5)*.837)
+			_seats(level,HIGH,end*(j+.5)*.837)
+		for j in 4: _seats(level,LANDING,end*(8.04+j*.958))
+		# Parallel flights to the two decks from each landing.
+		for j in 7:
+			var z := end*(6.+(j+.5)*1.56/7.)
+			var h := lerpf(HIGH,LANDING,(j+1)/7.)
+			box("978b78",-.716,h-.093,z,1.432,.186,.224)
+		for j in 2:
+			var z := end*(6.964+(j+.5)*.2975)
+			var h := .766 if j==0 else 1.01
+			box("978b78",.716,h-.125,z,1.432,.25,.298)
+		box("dfd5bd",-.716,1.307,end*6.80,1.432,.098,1.6)
+		for side in [-1,1]:
+			for h in [1.91,3.965]:
+				box("c3b199",side*1.192,h,3.*end,.465,.035,5.948)
+				if level==0: box("b9a189",side*.962,h+.025,3.*end,.031,.083,5.948)
+			box("c3b199",side*1.192,3.005,end*9.655,.465,.035,3.91)
+		for y in [2.157,4.31]:
+			for z in [1.58,4.74]: box(LAMP,0,y,z*end,.289,.037,2.55)
+		box(LAMP,0,3.971,9.675*end,.289,.037,5.938)
