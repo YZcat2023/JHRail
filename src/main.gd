@@ -1847,6 +1847,8 @@ func _hud_data() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	if _route_tap_until and Time.get_ticks_msec() > _route_tap_until:
+		_flush_route_tap()
 	if frame_stats:
 		_sample_frame(Time.get_ticks_usec())
 	_apply_two_finger_motion()
@@ -2080,7 +2082,11 @@ func _update_emergency_latch(dt: float) -> void:
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
-# 移动端线路画布：首指按落点分区，双指接管后等全部抬起再恢复。
+# 移动端线路画布：首击暂存，第二次按下时锁定右键直至抬手。
+const ROUTE_TAP_MS := 300
+const ROUTE_TAP_RADIUS := 36.0
+var _route_tap_until := 0
+var _route_tap_tab := ""
 var _route_finger := -1
 var _route_right := false
 var _route_origin := Vector2.ZERO
@@ -2095,7 +2101,16 @@ func _route_touch_button(pos: Vector2, down: bool) -> void:
 	if not _handle_vegetation_input(button):
 		_handle_camera_mouse_button(button)
 
+func _flush_route_tap() -> void:
+	_route_tap_until = 0
+	if capture_mode or not _route_camera_active() or cam_rig == null or (hud != null and hud.quality_open):
+		return
+	if route_editor.active_tab == _route_tap_tab and _route_view_contains(_route_origin):
+		_route_touch_button(_route_origin, true)
+		_route_touch_button(_route_origin, false)
+
 func _cancel_route_touch() -> void:
+	_route_tap_until = 0
 	if _route_started:
 		if route_editor != null:
 			route_editor._drag_point = -1
@@ -2116,19 +2131,26 @@ func _route_touch(event: InputEvent) -> bool:
 			if not _touch_points.is_empty():
 				_cancel_route_touch()
 			elif _route_view_contains(event.position):
+				var second := _route_tap_until > 0 and Time.get_ticks_msec() <= _route_tap_until and _route_origin.distance_to(event.position) <= ROUTE_TAP_RADIUS and _route_tap_tab == route_editor.active_tab
+				if _route_tap_until and not second:
+					_flush_route_tap()
+				_route_tap_until = 0
+				_route_right = second
 				_route_origin = event.position
 				_route_finger = event.index
-				var edge := route_editor.column.get_global_rect().end.x
-				var right := get_viewport().get_visible_rect().end.x
-				if is_instance_valid(route_editor.tree_picker):
-					right = route_editor.tree_picker.get_global_rect().position.x
-				_route_right = route_editor.active_tab != "vehicles" and _route_origin.x >= (edge + right) * 0.5
 				var focus := get_viewport().gui_get_focus_owner()
 				if focus != null:
 					focus.release_focus()
+			else:
+				_cancel_route_touch()
 		elif event.index == _route_finger:
 			if not event.canceled and _route_view_contains(event.position):
 				_mouse_screen_pos = event.position
+				if not _route_started and not _route_right:
+					_route_finger = -1
+					_route_tap_tab = route_editor.active_tab
+					_route_tap_until = Time.get_ticks_msec() + ROUTE_TAP_MS
+					return false
 				if not _route_started:
 					_route_touch_button(_route_origin, true)
 				_route_touch_button(event.position, false)
