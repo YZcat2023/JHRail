@@ -1161,7 +1161,7 @@ def build(L,ac):
   for j in (-1,1):
    z=center+j*1.142183
    group="Bogie"+str(e)
-   tube(6,(-1.06,.92,z),(1.06,.92,z),.053,10)
+   if ac:tube(6,(-1.06,.92,z),(1.06,.92,z),.053,10)
    group='Axle'+str(e)+'_'+str(j)
    tube(6,(-1.11,.456823,z),(1.11,.456823,z),.094)
    for s in (-1,1):

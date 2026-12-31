@@ -120,6 +120,11 @@ def test_underframe():
         for end in (-1, 1):
             assert np.ptp(boxes[boxes[:, 0] * end > .8, 2]) > 3.4
             bogie = nodes[f"Bogie{end}"]
+            # No transverse bar end should protrude over either axle box.
+            for axle in (-1, 1):
+                at = end * 8.5 + axle * 1.142183
+                over_axle = bogie[np.abs(bogie[:, :, 2]-at).max(axis=1) < .08]
+                assert not (over_axle[:, :, 1].max(axis=1) > .864).any()
             # Both tie rods must span the centre spring pair outside the posts.
             for side in (-1, 1):
                 tie = bogie[(side*bogie[:, :, 0]).min(axis=1) > 1.30]
