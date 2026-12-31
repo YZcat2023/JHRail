@@ -1,5 +1,5 @@
 extends SceneTree
-# Development machine only: node addons/treegen/core.cjs "<dir>/<species>-413.treegen" "<species>" 413 10 0.18
+# Development machine only: node tools/treegen_preview.cjs "<dir>"
 func _initialize():
 	var source := FileAccess.get_file_as_string("res://addons/treegen/import.gd")
 	var parser := GDScript.new()
