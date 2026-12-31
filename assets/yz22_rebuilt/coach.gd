@@ -50,7 +50,7 @@ func configure_part(item:MeshInstance3D)->void:
 func tint(src:StandardMaterial3D)->Color:
     var palette:Array=[["24583e","f2d454"],["1f4936","ead598"],["e5d6bd","861928"],["286657","f7da67"]][int(options.paint)]
     var paint:=src.resource_name.get_slice(" | ",0)
-    if paint in ["Enamel","Door paint"]:return Color(palette[0])
+    if paint in ["Enamel","Door paint","DoorPaint","Door"]:return Color(palette[0])
     if paint=="Ivory":return Color(palette[1])
     return src.albedo_color
 

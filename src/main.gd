@@ -213,7 +213,8 @@ func _ready() -> void:
 		dlss_available = bool(addon.call("is_dlss_supported"))
 		dlss_requested = dlss_available and bool(_prefs.get("dlss", true))
 		addon.set("dlss_enabled", dlss_requested)
-	dlss_active = dlss_requested
+		# requested != active: missing/migrated runtime must not block FSR2 or falsely mark DLSS on.
+		dlss_active = bool(addon.call("is_dlss_active")) if addon.has_method("is_dlss_active") else false
 	fsr_available = not mobile_render and not dlss_active and RenderingServer.get_current_rendering_method() == "forward_plus"
 	fsr_active = fsr_available and bool(_prefs.get("fsr", false))
 	if not profile.supported(lighting):
@@ -4597,6 +4598,17 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			var acc := {}
 			for id in ["catenary","fence"]:
 				var spans := [Vector2(0,line.length)] if doc.accessory_enabled(id) else []
+				# 道岔喉部和尖轨区不铺连续护栏，避免护栏穿过分叉、占用检修空间。
+				if id == "fence" and not spans.is_empty():
+					var cut := 24.0
+					var trimmed := []
+					for span in spans:
+						var a := float(span.x)
+						var b := float(span.y)
+						if forks[0] and a < cut: a = minf(b, cut)
+						if forks[1] and b > line.length-cut: b = maxf(a, line.length-cut)
+						if b-a > 0.5: trimmed.append(Vector2(a,b))
+					spans = trimmed
 				acc[id] = doc.accessory_options(id,scenery.catalog if scenery!=null else {},spans)
 			var built := TrackBuilder.build(line,{"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"sleeper_spacing":doc.sleeper_spacing_m,"mast_spacing":doc.mast_spacing_m,"accessories":acc,"tunnel_spans":works.tunnels})
 			node.add_child(built.root)

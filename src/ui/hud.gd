@@ -1461,10 +1461,6 @@ func _build_vehicle_page() -> ScrollContainer:
 	hero.add_child(strip)
 	views.rendered.connect(strip.on_rendered)
 	consist_summary_label = _line(hero, "", 19, false, SUBTLE)
-	var attach := _make_button("停车加挂 YZ22", "secondary", 44.0, 15)
-	attach.name = "AttachYZ22"
-	attach.pressed.connect(func():yz22_requested.emit())
-	hero.add_child(attach)
 	vehicle_rows = _section(body)
 	vehicle_extra_slot = VBoxContainer.new()
 	body.add_child(vehicle_extra_slot)

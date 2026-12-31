@@ -1394,7 +1394,8 @@ func _resolve_declared_thumbnail(e: Dictionary) -> void:
 	for n in ["preview.png", "preview.jpg", "thumbnail.png", "thumbnail.jpg", "cover.png", "cover.jpg", "icon.png", "icon.jpg", "jhr_preview.png"]:
 		candidates.append(n)
 	for n in candidates:
-		var p := dir.path_join(String(n))
+		var raw := String(n)
+		var p := raw if raw.begins_with("res://") or raw.begins_with("user://") or raw.is_absolute_path() else dir.path_join(raw)
 		var tex := _load_texture_path(p)
 		if tex != null:
 			e["thumb_texture"] = tex

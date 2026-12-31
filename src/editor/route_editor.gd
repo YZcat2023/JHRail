@@ -238,7 +238,7 @@ func _build_shell() -> void:
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
-	preload("res://src/editor/ai_studio.gd").install(self)
+	preload("res://src/editor/ai_studio.gd").install(self, actions)
 	actions.add_child(save_btn)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
@@ -281,7 +281,9 @@ func _build_shell() -> void:
 	panel_scroll.custom_minimum_size = Vector2(0, 300)
 	JHRailEditorKit.style_scroll(panel_scroll)
 	# 横向滚动打开：超宽内容自己滚动，不再把侧栏撑宽（宽度恒定）。
-	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	panel_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	panel_v.add_child(panel_scroll)
 	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 10)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL

@@ -85,6 +85,8 @@ func _setup_buses() -> void:
 		AudioServer.add_bus_effect(_mic_bus, capture)
 
 func _setup_mic_player() -> void:
+	if OS.has_feature("android"):
+		OS.request_permission("android.permission.RECORD_AUDIO")
 	_mic_player = AudioStreamPlayer.new()
 	_mic_player.name = "MicCapture"
 	_mic_player.stream = AudioStreamMicrophone.new()

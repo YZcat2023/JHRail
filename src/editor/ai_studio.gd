@@ -25,15 +25,13 @@ var remove_file := Button.new()
 var filename := Label.new()
 var attachment := {}
 
-static func install(host) -> void:
+static func install(host, actions: Control) -> void:
 	var button := JHRailEditorKit.GlassIconButton.new()
 	button.name = "AIButton"
-	button.configure("AI","",64,42,JHRailEditorKit.LOOK_BTN_PRIMARY,host.fonts,18)
+	button.configure("AI","",42,42,JHRailEditorKit.LOOK_BTN_PRIMARY,host.fonts,16)
 	button.tooltip_text = "打开 / 关闭布景助手"
-	host.root.add_child(button)
-	button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	button.position += Vector2(-14,14)
-	button.z_index = 79
+	button.custom_minimum_size = Vector2(42,42)
+	actions.add_child(button)
 	button.pressed.connect(func():
 		var panel = host.root.get_node_or_null("AIStudio")
 		if panel == null:

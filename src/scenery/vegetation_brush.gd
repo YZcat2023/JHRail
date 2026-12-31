@@ -349,6 +349,10 @@ func _place_ring() -> void:
 	_refresh_ring_color()
 	var r := radius()
 	var mode := String(tool().get("mode", "tree_brush"))
+	if box_editor != null and box_editor.uses_box():
+		ring.hide()
+		_fill.hide()
+		return
 	var visual_r := r if mode != "tree_single" else 1.2
 	ring.visible = active and hover_valid
 	_fill.visible = active and hover_valid and mode != "tree_single"

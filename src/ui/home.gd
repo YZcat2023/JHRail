@@ -620,10 +620,13 @@ func _make_scroll_body() -> VBoxContainer:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	page_host.add_child(scroll)
 	var body := VBoxContainer.new()
 	body.name = "PageBody"
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.custom_minimum_size = Vector2(0, 920)
 	body.add_theme_constant_override("separation", 10)
 	scroll.add_child(body)
 	return body
@@ -817,7 +820,27 @@ const TUTORIAL_GARAGE_ROWS := [
 	{"action": "编辑横幅", "detail": "点黄色横梁编辑横幅：输入文字后保存（最多 48 字），文字会立即挂到横梁上。"},
 ]
 
+const TUTORIAL_DRIVE_ROWS := [
+	{"action":"准备出发","detail":"从首页选线路与机车后点进入驾驶。列车停稳且牵引手柄归零时，E 前进、X 中立、Q 后退；运行中不能换向。"},
+	{"action":"牵引与制动","detail":"按住 W 增加牵引、S 减少牵引；A 增加制动、D 缓解制动。空格施加紧急制动，列车停稳后自动缓解。F 鸣笛。"},
+	{"action":"信号与停车","detail":"R 用于停稳后的冒进解锁确认。注意信号、限速和站台停车目标；进站时逐步减速并留意停车标记。"},
+	{"action":"切换视角","detail":"C 循环可用驾驶视角；环绕视角拖动鼠标观察，滚轮缩放，方向键可调高低。移动端用触屏手势旋转/缩放，并使用屏幕驾驶面板。"},
+	{"action":"环境与控制中心","detail":"K 打开天气调节台，Tab 打开控制中心；H 显示/隐藏 HUD，P 暂停/继续。F8 返回毛玻璃首页。"},
+	{"action":"联机语音","detail":"在首页联机页填写同一服务器地址。一人点发起并分享联机号，另一人输入号码加入；按住设置里的说话键发送语音。"},
+	{"action":"更改按键","detail":"首页设置页可点按键框后按新键，立即保存；冲突按键自动交换。Esc 取消正在等待的新键；恢复默认可还原驾驶键位。"},
+]
+
 func _build_tutorial_page(body: VBoxContainer) -> void:
+	var drive := _make_card(LOOK_CARD, 18.0, 13.0)
+	drive.name = "TutorialDrivingCard"
+	body.add_child(drive)
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 8)
+	drive.add_child(dv)
+	dv.add_child(_make_label("驾驶与联机", 17, COL_TEXT, true))
+	dv.add_child(_make_label("下面的默认键位可在设置中更改。", 13, COL_MUTED, false, false, true))
+	for r in TUTORIAL_DRIVE_ROWS:
+		dv.add_child(_build_tutorial_row(String(r["action"]), String(r["detail"])))
 	var card := _make_card(LOOK_CARD, 18.0, 13.0)
 	card.name = "TutorialGarageCard"
 	body.add_child(card)
@@ -835,7 +858,9 @@ func _build_tutorial_row(action: String, detail: String) -> JHRailHomeWidgets.Gl
 	row.add_theme_constant_override("separation", 14)
 	row_card.add_child(row)
 	var key_label := _make_label(action, 14, COL_ACCENT, true)
-	key_label.custom_minimum_size = Vector2(132.0, 0.0)
+	key_label.custom_minimum_size = Vector2(132.0 if not OS.has_feature("mobile") else 0.0, 0.0)
+	if OS.has_feature("mobile"):
+		row.vertical = true
 	key_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(key_label)
 	var text := _make_label(detail, 13, COL_TEXT, false, false, true)
@@ -1245,15 +1270,23 @@ func _build_network_page(body: VBoxContainer) -> void:
 		mic_name = audio.mic_device if String(audio.mic_device) != "" else "默认输入设备"
 		out_name = audio.output_device if String(audio.output_device) != "" else "默认输出设备"
 	_net_mic_btn = _make_glass_button("麦克风 · %s" % _short_device(mic_name), "mic", 268.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	_net_mic_btn.custom_minimum_size.x = 0
+	_net_mic_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_net_mic_btn.pressed.connect(_on_net_cycle_mic)
 	dev_row.add_child(_net_mic_btn)
 	_net_out_btn = _make_glass_button("扬声器 · %s" % _short_device(out_name), "sound", 268.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	_net_out_btn.custom_minimum_size.x = 0
+	_net_out_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_net_out_btn.pressed.connect(_on_net_cycle_out)
 	dev_row.add_child(_net_out_btn)
 	var refresh := _make_glass_button("重新扫描设备", "", 148.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	refresh.custom_minimum_size.x = 0
+	refresh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	refresh.pressed.connect(_on_net_refresh_devices)
 	dev_row.add_child(refresh)
 	var test_btn := _make_glass_button("测试扬声器", "sound", 142.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	test_btn.custom_minimum_size.x = 0
+	test_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test_btn.pressed.connect(_on_net_test_speaker)
 	dev_row.add_child(test_btn)
 	_net_mic_caption = _make_label("麦克风电平", 12, COL_MUTED)
@@ -1543,26 +1576,6 @@ func _build_settings_page(body: VBoxContainer) -> void:
 	qr.add_child(qr3)
 	qr.add_child(_make_spacer(true))
 
-	var appearance := _make_card(LOOK_CARD, 18.0, 13.0)
-	body.add_child(appearance)
-	var av := VBoxContainer.new()
-	av.add_theme_constant_override("separation", 7)
-	appearance.add_child(av)
-	av.add_child(_make_label("首页与界面", 16, COL_TEXT, true))
-	av.add_child(_make_label("背景：当前加载环线的最近使用编组 · 环绕展示 %s" % _recent_code, 13, COL_TEXT))
-	av.add_child(_make_label("控件：圆角灰色磨砂玻璃 · 实时屏幕采样模糊与透视内容层", 13, COL_TEXT))
-	av.add_child(_make_label("旧驾驶台 HUD 的控件不受首页样式替换影响。", 13, COL_MUTED))
-
-	var tips := _make_card(LOOK_CARD, 18.0, 13.0)
-	body.add_child(tips)
-	var tv2 := VBoxContainer.new()
-	tv2.add_theme_constant_override("separation", 6)
-	tips.add_child(tv2)
-	tv2.add_child(_make_label("操作提示", 16, COL_TEXT, true))
-	var b := _key_bindings()
-	tv2.add_child(_make_label("当前驾驶键位：%s 牵引 · %s 制动 · %s/%s 换向 · %s 紧急 · %s 喇叭。" % [b.key_name("throttle_up") + "/" + b.key_name("throttle_down"), b.key_name("brake_up") + "/" + b.key_name("brake_down"), b.key_name("direction_forward"), b.key_name("direction_reverse"), b.key_name("emergency"), b.key_name("horn")], 13, COL_TEXT, false, false, true))
-	tv2.add_child(_make_label("驾驶中：F8 返回毛玻璃首页；控制中心里可继续调线路、车辆、信号与插件。", 13, COL_MUTED, false, false, true))
-	tv2.add_child(_make_label("Esc：未改键时关闭当前子页并回到首页；改键等待中则取消本次修改。", 13, COL_MUTED, false, false, true))
 
 func _quality_main_val(key: String, fallback: Variant) -> Variant:
 	if main_ref == null:
@@ -1784,7 +1797,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 			_quality_after_change("FSR 2 已关闭" if fsr_on else "FSR 2 已开启")
 		)
 		fsr.name = "QualityFSR"
-		fsr.disabled = not bool(_quality_main_val("fsr_available", false)) or selected
+		fsr.disabled = not bool(_quality_main_val("fsr_available", false)) or bool(_quality_main_val("dlss_active", false))
 		row.add_child(fsr)
 	if active or asr_on:
 		aa_m = ""
