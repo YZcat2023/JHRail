@@ -22,8 +22,8 @@ const TEXTURE_TIERS := {"low": 1.0, "medium": 0.5, "high": 0.0}
 const SHADOW_TIERS_MOBILE := {
 	"off": {"atlas": 2048, "soft": 0, "pos": 2048, "contact": false, "max_distance": 230.0},
 	"low": {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0},
-	"medium": {"atlas": 2048, "soft": 1, "pos": 1024, "contact": false, "max_distance": 220.0},
-	"high": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 260.0},
+	"medium": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 220.0},
+	"high": {"atlas": 4096, "soft": 1, "pos": 4096, "contact": false, "max_distance": 260.0},
 }
 const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 
@@ -121,6 +121,7 @@ var _veg_pending := false
 var _veg_position := Vector2.ZERO
 var _veg_camera := Transform3D.IDENTITY
 var train_sim: TrainSim
+var driver_controller: DriverController
 var train_node: TrainNode
 var signal_system: SignalSystem
 var _branch_run := preload("res://src/core/branch_run.gd").new()
@@ -455,6 +456,8 @@ func _build_live_world() -> void:
 	add_child(scenery)
 	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
 	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
+	driver_controller = DriverController.new()
+	driver_controller.setup(train_sim)
 	if not track.curve.closed: train_sim.s = _start_m()
 	var cls := train_sim.classification()
 	print("[train] 车次 %s | 编组: %s | 共 %d 辆: 可动车辆 %d · 拖车 %d | 总重 %.0f t | 长 %.1f m" % [String(cls["train_number_label"]), consist_preset, int(cls["vehicle_count"]), int(cls["motored_count"]), int(cls["trailer_count"]), float(cls["total_mass_t"]), float(cls["train_length_m"])])
@@ -1297,6 +1300,7 @@ func set_farmland_quality(q: String) -> void:
 	_save_quality_prefs()
 
 func _on_camera_mode_requested(mode: int) -> void:
+	if _editor_open(): return
 	if mode == CameraRig.Mode.FREE and cam_rig.mode != CameraRig.Mode.FREE:
 		_enter_free_view()
 		return
@@ -1305,6 +1309,7 @@ func _on_camera_mode_requested(mode: int) -> void:
 	_after_camera_mode_change(prev)
 
 func _on_camera_cycle_requested() -> void:
+	if _editor_open(): return
 	var prev := cam_rig.mode
 	if cam_rig.mode == CameraRig.Mode.INTERIOR:
 		_enter_free_view()
@@ -1732,14 +1737,8 @@ func _handle_continuous_input(dt: float) -> void:
 		hud.apply_touch_driving(dt, train_sim)
 	if cam_rig != null and cam_rig.mode == CameraRig.Mode.FREE and not _capture_running:
 		cam_rig.free_height_input(dt)
-	if key_bindings.is_pressed("throttle_up"):
-		train_sim.throttle = clampf(train_sim.throttle + dt * 0.55, 0.0, 1.0)
-	if key_bindings.is_pressed("throttle_down"):
-		train_sim.throttle = clampf(train_sim.throttle - dt * 0.75, 0.0, 1.0)
-	if key_bindings.is_pressed("brake_up"):
-		train_sim.brake = clampf(train_sim.brake + dt * 0.85, 0.0, 1.0)
-	if key_bindings.is_pressed("brake_down"):
-		train_sim.brake = clampf(train_sim.brake - dt * 1.0, 0.0, 1.0)
+	if driver_controller != null:
+		driver_controller.update(dt, key_bindings)
 
 ## 驾驶输入被首页/教学/编辑器/控制中心挡住时，快捷键不应生效。
 func _driving_blocked() -> bool:
@@ -2798,6 +2797,7 @@ func _enter_editor_mode() -> void:
 	_cam_drag_moved = false
 	_last_hover_target = -2
 	if cam_rig != null:
+		if cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
 		cam_rig.hover_target = -1
 	_clear_coupler_hover()
 	if home != null and home.is_open():
@@ -4340,8 +4340,6 @@ func _resolve_yard_motion(previous:float,events:Array)->void:
 	train_sim.s=contact
 	if requested<previous and not _route_camera_active() and _collect_yard_set(events):return
 	train_sim.v=0.
-	train_sim.throttle=0.
-	train_sim.traction_notch=0.
 	train_sim.last_te=0.
 	train_sim.last_accel=0.
 	train_sim.slipping=false
@@ -4505,3 +4503,4 @@ func _rail_only() -> void:
 	for n in 65: await get_tree().process_frame
 	var vp := get_viewport()
 	print("[rail-only] drive=",not home.is_open()," rail=",track_nodes.root.visible," train=",train_node.visible," ground=",terrain.visible," scenery=",scenery.visible," primitives=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
+
