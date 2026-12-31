@@ -1723,7 +1723,10 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
 	var family := series if kind==0 or (kind>=4 and kind<=8) or (kind==3 and series in [Series.S,Series.BJ]) else Series.K
 	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]: family = Series.G
-	var key := Vector2i(kind,family)
+	# G plug and hinged coaches share the running gear, not the shell or leaves.
+	var key: Variant = Vector2i(kind,family)
+	if is_g and (kind==0 or (kind>=5 and kind<=8)):
+		key = "%s:%d" % [get_script().resource_path,kind]
 	if not cache.has(key):
 		cache[key] = []
 		var original: Array = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/running_gear.json"))
