@@ -148,6 +148,7 @@ var current_route_doc: JHRailRouteDoc
 var current_task_doc: JHRailTaskDoc
 var _editor_built_sleeper := -1.0
 var _editor_built_mast := -1.0
+var _editor_camera_locked := false
 var cam_rig: CameraRig
 var current_scenery_seed := 0
 var current_route_id := JHCatalog.DEFAULT_ROUTE
@@ -1300,7 +1301,9 @@ func set_farmland_quality(q: String) -> void:
 	_save_quality_prefs()
 
 func _on_camera_mode_requested(mode: int) -> void:
-	if _editor_open(): return
+	if _editor_open():
+		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
+		return
 	if mode == CameraRig.Mode.FREE and cam_rig.mode != CameraRig.Mode.FREE:
 		_enter_free_view()
 		return
@@ -1309,7 +1312,9 @@ func _on_camera_mode_requested(mode: int) -> void:
 	_after_camera_mode_change(prev)
 
 func _on_camera_cycle_requested() -> void:
-	if _editor_open(): return
+	if _editor_open():
+		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
+		return
 	var prev := cam_rig.mode
 	if cam_rig.mode == CameraRig.Mode.INTERIOR:
 		_enter_free_view()
@@ -1554,6 +1559,8 @@ func _hud_data() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	if _editor_camera_locked and cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE:
+		cam_rig.enter_free()
 	if _route_tap_until and Time.get_ticks_msec() > _route_tap_until:
 		_flush_route_tap()
 	if frame_stats:
@@ -2793,12 +2800,15 @@ func open_task_editor(tab_id: String = "") -> void:
 	task_editor.open(tab_id)
 
 func _enter_editor_mode() -> void:
+	_editor_camera_locked = true
 	_cam_pointer_down = false
 	_cam_drag_moved = false
 	_last_hover_target = -2
 	if cam_rig != null:
-		if cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
+		cam_rig.enter_free()
 		cam_rig.hover_target = -1
+	if train_node != null:
+		train_node.visible = false
 	_clear_coupler_hover()
 	if home != null and home.is_open():
 		home.close_home()
@@ -2809,6 +2819,9 @@ func _enter_editor_mode() -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 
 func _on_editor_closed() -> void:
+	_editor_camera_locked = false
+	if train_node != null:
+		train_node.visible = true
 	_sync_vegetation_paint_mode()
 	if _editor_open():
 		return
