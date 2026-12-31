@@ -220,13 +220,8 @@ func end_details(s: int, level: int) -> void:
 			box(ALLOY,edge*.704,2.443,s*12.966,.032,2.531,.083)
 			rod(IRON,Vector3(edge*.767,1.097,s*12.862),Vector3(edge*.767,2.748,s*12.862),.034)
 			box(BLUE,edge*.765,2.746,s*12.866,.138,.168,.18)
-			for y in [1.082,1.448]:
-				var socket := Vector3(edge*1.078,y,s*12.821)
-				rod(IRON,socket,socket+Vector3.BACK*s*.152,.094,8)
-				for u in [-1,1]:
-					var anchor: Vector3 = socket+Vector3.RIGHT*u*.084
-					rod(ALLOY,anchor,anchor+Vector3(0,-.157,s*.235),.009,6)
-				rod(ALLOY,socket+Vector3(-.084,-.157,s*.235),socket+Vector3(.084,-.157,s*.235),.009,6)
+			end_socket(s,edge,false,level)
+			end_socket(s,edge,true,level)
 	if level<2:
 		box(BLUE,-s*1.267,2.974,s*12.81,.334,.496,.14)
 		for y in [1.16,1.83,2.276,3.476]:
@@ -247,41 +242,271 @@ func end_details(s: int, level: int) -> void:
 		if level<2:
 			for y in [1.52,2.82]:
 				rod(IRON,Vector3(sign_x*.77,y,z),Vector3(sign_x*.61,y+.24,s*13.16),.026)
-			var p := Vector3(sign_x*1.15,1.27,z)
-			rod(STEEL,p,p+Vector3.BACK*s*.125,.104)
-			rod("872632",p+Vector3.BACK*s*.125,p+Vector3.BACK*s*.142,.072)
 			rod(ALLOY,Vector3(sign_x*.87,1.42,s*12.86),Vector3(sign_x*.87,2.4,s*12.86),.018)
 			for y in [1.42,2.4]:
 				rod(ALLOY,Vector3(sign_x*.87,y,z),Vector3(sign_x*.87,y,s*12.86),.022)
-			box(IRON,sign_x*.93,1.03,s*12.84,.19,.18,.18)
 	box(ALLOY,0,3.44,s*13.16,1.24,.084,.065)
 	box(IRON,0,1.27,s*13.04,1.21,.091,.498)
 	if level==0:
 		for j in 12:
 			rod(PISTON,Vector3((j-5.5)*.094,1.312,s*12.92),Vector3((j-5.5)*.094,1.312,s*13.25),.008,6)
-	var ac := s*10.07 if s<0 else s*8.98
-	box("93989b",0,4.34,ac,1.86,.54,2.43)
-	box("bec1c2",0,4.625,ac,1.85,.05,2.42)
+	roof_unit(s,level)
 	if level<2:
-		for e in [-1,1]:
-			var f := Vector3(0,4.65,ac+e*.42)
-			rod(STEEL,f,f+Vector3.UP*.018,.337,20)
-			for j in 3:
-				var vent: float = ac+s*(.17+j*.372)
-				box(STEEL,e*.94,4.495,vent,.025,.197,.326)
-				if level==0:
-					for k in 4:
-						box(IRON,e*.959,4.42+k*.048,vent,.014,.011,.318)
-			box(ALLOY,e*.945,4.412,ac-s*.54,.026,.119,.42)
-			if level==0:
-				for j in 15:
-					box(STEEL,e*.945,4.34,ac+s*(.062+j*.071),.026,.06,.035)
-			if level==0:
-				for j in range(-4,5):
-					var length := 2*sqrt(.337*.337-j*j*.0049)
-					box(ALLOY,j*.07,4.675,f.z,.015,.012,length)
-				for j in 16:
-					box(STEEL,e*.704,4.655,ac+(j-7.5)*.13,.32,.018,.05)
+		end_fittings(s,level)
+
+# Upper and lower fittings have different covers, hinge axes and outlets.
+func end_socket(s: int, side: int, lower: bool, level: int) -> void:
+	var out := Vector3.BACK*s
+	var up := Vector3.UP
+	var across := Vector3.RIGHT
+	var wall := Vector3(side*(.985 if lower else 1.208),1.085 if lower else 1.52,s*12.747)
+	var nose := wall+out*(.157 if lower else .114)
+	var count := 18 if level==0 else 10
+	var casting := "726b61"
+	var trim := "918778"
+	rod(IRON,wall,wall+out*.027,.115,count)
+	rod(RUBBER,wall+out*.027,wall+out*.042,.098,count)
+	rod(casting,wall+out*.042,nose-out*(.037 if lower else 0.),.094 if lower else .087,count)
+	var pivot := nose+up*.001
+	if lower:
+		var stem := nose-out*.052
+		var axis := (up+out*.408).normalized()
+		var cap := stem+axis*.102
+		# The exposed lower casting has a tapered neck, two raised cheeks and
+		# a narrow recessed slot. Keep the top ring distinct from the upper lid.
+		rod(casting,stem-up*.048,cap,.077,count)
+		var boot := CylinderMesh.new()
+		boot.top_radius = .077
+		boot.bottom_radius = .048
+		boot.height = .109
+		boot.rings = 0
+		boot.radial_segments = count
+		surface(casting).append_from(boot,0,Transform3D(Basis.IDENTITY,stem-up*.067+out*.016))
+		rod("38332f",nose+out*.022-up*.046,nose+out*.057+up*.049,.009,8)
+		rod(IRON,cap,cap+axis*.012,.086,count)
+		rod(trim,cap+axis*.012,cap+axis*.023,.084,count)
+		rod(RUBBER,cap+axis*.023,cap+axis*.024,.061,count)
+		var lip := TorusMesh.new()
+		lip.inner_radius = .057
+		lip.outer_radius = .078
+		lip.rings = count
+		lip.ring_segments = 6
+		surface(trim).append_from(lip,0,Transform3D(Basis(Quaternion(up,axis)),cap+axis*.026))
+		var neck := stem+out*.012
+		rod(casting,neck-up*.035,neck-up*.13,.060,count)
+		rod(IRON,neck-up*.119,neck-up*.158,.048,count)
+		rod(trim,neck-up*.151,neck-up*.166,.043,count)
+		var lead := PackedVector3Array()
+		for j in 9:
+			var t := j/8.0
+			lead.append(neck-up*(.161+.245*t)+out*(.059*t*t))
+		tube(RUBBER,lead,.029)
+		for flank in [-1,1]:
+			var rib: Vector3 = nose+across*flank*.038
+			rod(casting,rib-up*.084-out*.002,rib+up*.062+out*.046,.032,count)
+			rod(IRON,rib+across*flank*.014,pivot+across*flank*.088,.023,8)
+		if level==0:
+			var bridge := cap+axis*.024
+			for sign_x in [-1,1]:
+				var stud: Vector3 = bridge+across*sign_x*.052
+				rod(IRON,stud,stud+axis*.034,.009,8)
+				rod(trim,stud,stud+axis*.012,.014,8)
+			rod(IRON,bridge+axis*.034-across*.052,bridge+axis*.034+across*.052,.008,8)
+	else:
+		rod(IRON,nose,nose+out*.009,.093,count)
+		rod(trim,nose+out*.009,nose+out*.022,.091,count)
+		rod(casting,nose+out*.022,nose+out*.029,.076,count)
+		pivot+=up*.014
+		if level==0:
+			var hinge := nose+up*.091
+			rod(IRON,hinge-across*.039,hinge+across*.039,.014,10)
+			box(casting,hinge.x,hinge.y-.014,hinge.z,.035,.049,.052)
+			rod(IRON,nose+out*.058-across*.079+up*.012,nose+out*.058+across*.079+up*.012,.009,8)
+	# Folded wire latch, both ends seated on the side trunnions.
+	var offset := out*.123-up*.167
+	var spread := .089
+	for u in [-1,1]:
+		var lug: Vector3 = pivot+across*spread*u
+		var knee := lug+out*.073-up*.017
+		rod(IRON,lug-across*.024,lug+across*.024,.018,8)
+		rod(trim,lug,knee,.009,8)
+		rod(trim,knee,lug+offset,.009,8)
+		if level==0:
+			rod(PISTON,lug+across*.022*u,lug+across*.031*u,.011,6)
+	rod(trim,pivot+offset-across*.095,pivot+offset+across*.095,.009,8)
+
+func end_fittings(s: int, level: int) -> void:
+	var x := -s*.976
+	var out := Vector3.BACK*s
+	var base := Vector3(x,1.52,12.815*s)
+	rod(IRON,base,base+Vector3.UP*2.125,.023)
+	var bend := base+Vector3(-s*.114,-.174,0)
+	rod(IRON,base,bend,.023)
+	rod(IRON,bend,bend-Vector3.UP*.43,.023)
+	for h in [1.62,2.16,2.89,3.49]:
+		var anchor := Vector3(x,h,12.741*s)
+		rod(STEEL,anchor,anchor+out*.076,.03)
+		rod(ALLOY,anchor+out*.074,anchor+out*.074+Vector3.UP*.026,.032)
+	box("183867",-s*1.267,2.974,s*12.884,.342,.503,.015)
+	for h in [2.813,3.142]:
+		rod(PISTON,Vector3(-s*1.428,h-.036,s*12.896),Vector3(-s*1.428,h+.036,s*12.896),.012,8)
+	for h in [1.16,1.83,2.276,3.476]:
+		for pos in [1.38,1.162]:
+			var foot := Vector3(-s*pos,h,s*12.75)
+			rod(ALLOY,foot,foot+out*.134,.013,8)
+	for edge in [-1,1]:
+		var hook := Vector3(edge*.776,3.262,s*12.931)
+		box(IRON,hook.x,hook.y,s*12.846,.076,.069,.21)
+		var spring_end := hook+Vector3(0,-.209,s*.052)
+		if level==0:
+			var coil := PackedVector3Array()
+			for j in 65:
+				var t := j/64.0
+				coil.append(hook.lerp(spring_end,t)+Vector3(.022*cos(8*TAU*t),0,.022*sin(8*TAU*t)))
+			tube(PISTON,coil,.005)
+		else:
+			rod(IRON,hook,spring_end,.022,6)
+		rod(IRON,spring_end,Vector3(edge*.64,2.581,s*13.122),.009,6)
+
+# Single shared RGBA tile per grille style; opaque border and punched openings.
+static var vent_maps := {}
+func vent_surface(style: String) -> SurfaceTool:
+	if batches.has(style):
+		return batches[style]
+	if not vent_maps.has(style):
+		# Match the 654 x 1230 mm aperture; equal texel pitch on both axes.
+		var fine := style=="perforated"
+		var size := Vector2i(384,720) if fine else Vector2i(256,256)
+		var img := Image.create(size.x,size.y,false,Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		for y in range(6,size.y-6):
+			for x in range(6,size.x-6):
+				var hole := false
+				if fine:
+					var dx := (x+4*((y/8)%2))%8-4
+					var dy := y%8-4
+					hole = dx*dx+dy*dy<=8 and abs(y-360)>5
+				else:
+					hole = y%12<7 and abs(x-128)>5 and y%85>4
+				if hole:
+					img.set_pixel(x,y,Color(1,1,1,0))
+		img.generate_mipmaps()
+		vent_maps[style] = ImageTexture.create_from_image(img)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = vent_maps[style]
+	mat.albedo_color = Color("b5b7b6")
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = .5
+	mat.metallic = .38
+	mat.roughness = .48
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	batches[style] = st
+	return st
+
+func ac_y(x: float) -> float:
+	return 4.683-.208*x*x
+
+# Sweep along longitudinal Z. Leave actual slots in the casing under the masks.
+func ac_patch(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float,
+		lift: float, steps: int) -> void:
+	for j in steps:
+		for k in [0,1,2,2,1,3]:
+			var u: float = float(j+k%2)/steps
+			var v: float = 1 if k>=2 else 0
+			var x := lerpf(x0,x1,u)
+			st.set_uv(Vector2(u,v))
+			st.set_normal(Vector3(.416*x,1,0).normalized())
+			st.add_vertex(Vector3(x,ac_y(x)+lift,lerpf(z0,z1,v)))
+
+# Six swept blades below the curved mesh. Span stations set radius,
+# angular sweep, half-chord and pitch (in metres and radians).
+func condenser(center: Vector3, level: int) -> void:
+	var segments: int = [32,18,10][level]
+	var ring := TorusMesh.new()
+	ring.inner_radius = .264
+	ring.outer_radius = .287
+	ring.rings = segments
+	ring.ring_segments = 6
+	surface("6d767c").append_from(ring,0,Transform3D(Basis.IDENTITY,center+Vector3.UP*.014))
+	rod("939da1",center-Vector3.UP*.074,center+Vector3.UP*.035,.092,segments)
+	if level==0:
+		rod("b3babc",center+Vector3.UP*.035,center+Vector3.UP*.041,.078,20)
+		for bolt in 4:
+			var p := center+Vector3.UP*.04+Vector3.RIGHT.rotated(Vector3.UP,bolt*PI/2)*.058
+			rod(STEEL,p,p+Vector3.UP*.006,.009,6)
+	var stations := [[.078,0.,.028,.017],[.142,.045,.048,.015],[.219,.19,.063,.012],[.245,.28,.053,.01]]
+	var st := surface("acb7bb","rotor")
+	var spans: Array = [[0,1,2,3],[0,2,3],[0,3]][level]
+	for i in 6:
+		var previous := PackedVector3Array()
+		for idx in spans:
+			var section: Array = stations[idx]
+			var radial := Vector3.RIGHT.rotated(Vector3.UP,i*TAU/6+section[1])
+			var tangent := Vector3.UP.cross(radial)
+			var mid := center+radial*float(section[0])
+			var chord := tangent*float(section[2])+Vector3.UP*float(section[3])
+			var edge := PackedVector3Array([mid-chord,mid+chord])
+			if not previous.is_empty():
+				for tri in [[previous[0],previous[1],edge[0]],[edge[0],previous[1],edge[1]]]:
+					var normal: Vector3 = (tri[2]-tri[0]).cross(tri[1]-tri[0]).normalized()
+					for point in tri:
+						st.set_normal(normal)
+						st.add_vertex(point)
+			previous = edge
+
+func roof_unit(s: int, level: int) -> void:
+	var ac := -10.07 if s<0 else 8.98
+	var shell := surface("c6c7c4","arched")
+	var back := surface("262b30","cavity")
+	var caps := surface("a9aba9","caps")
+	var steps: int = [28,14,7][level]
+	var z0 := ac-1.217
+	var z1 := ac+1.217
+	var grille := ac+s*.535
+	var a := grille-.615
+	var b := grille+.615
+	ac_patch(shell,-1,1,z0,a,0,steps)
+	ac_patch(shell,-1,1,b,z1,0,steps)
+	ac_patch(back,-1,1,a-.015,b+.015,-.163,steps)
+	for sign_z in [-1,1]:
+		condenser(Vector3(0,4.587,grille+sign_z*.304),level)
+	box(STEEL,0,4.578,grille,.636,.153,.019)
+	var cuts := [-1.,-.947,-.405,-.327,.327,.405,.947,1.]
+	for i in 7:
+		var st := shell
+		if i%2==1:
+			st = vent_surface("perforated" if i==3 else "louvres")
+		ac_patch(st,cuts[i],cuts[i+1],a,b,0,maxi(1,roundi(steps*(cuts[i+1]-cuts[i])*.5)))
+	for e in [-1,1]:
+		var z: float = ac+e*1.217
+		var cover: float = ac-s*.62
+		# End closure, viewed from outside.
+		for j in steps:
+			for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
+				var x: float = -1.+2.*(j+k%2)/steps
+				caps.set_normal(Vector3(0,0,e))
+				caps.add_vertex(Vector3(x,ac_y(x) if k<2 else 4.11,z))
+		box("999b9a",e*.967,4.29,ac,.035,.37,2.434)
+		box(STEEL,e*.96,4.099,ac,.08,.098,2.434)
+		box("b6b8b7",e*.992,4.291,cover,.016,.366,1.194)
+		box("282c2f",e*.99,4.287,grille,.01,.217,1.108)
+		var vent := vent_surface("louvres")
+		for k in ([0,1,2,2,1,3] if e>0 else [0,2,1,1,2,3]):
+			var u: float = k%2
+			var v: float = 1 if k>=2 else 0
+			vent.set_normal(Vector3(e,0,0))
+			vent.set_uv(Vector2(u,v))
+			vent.add_vertex(Vector3(e,4.173+.224*v,lerpf(a,b,u)))
+		if level<2:
+			ac_patch(shell,-.997,.997,z-.015,z+.015,.009,steps)
+			box(ALLOY,e*.991,4.467,ac,.026,.023,2.433)
+			box(ALLOY,e*.991,4.141,ac,.026,.064,2.433)
+	if level<2:
+		ac_patch(shell,-.923,.923,ac-s*.625-.499,ac-s*.625+.499,.014,steps)
+		ac_patch(shell,-1,1,a-.016,a+.016,.012,steps)
+		ac_patch(shell,-1,1,b-.016,b+.016,.012,steps)
 
 func curtain(side: int,z: float,width: float,style: int,level: int) -> void:
 	if style==0 or level==2:
