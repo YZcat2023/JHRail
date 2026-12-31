@@ -1,14 +1,14 @@
 extends "res://plugins/vehicles/yz25k/coach.gd"
 
-# Non-air-conditioned green coach. The reference shows fourteen saloon windows
-# and a smaller vestibule light. Keep this layout separate from the K/G/T toolings.
+# Non-air-conditioned green coach. The reference shows thirteen large windows
+# followed by two narrower lights. Keep this layout separate from the K/G/T toolings.
 const GREEN := "28513c"
 const STRAW := "f5e6a0"
 const ROOF := "b7c1c9"
 const CAP := "a2aeb7"
 const BELT_Y := 2.626
-const PITCH := 1.495
-const FIRST := -10.36
+# Rectified centres, in order from the near doorway of the reference.
+const BAYS := [-9.51,-7.92,-6.34,-4.75,-3.17,-1.58,0.,1.58,3.17,4.75,6.34,7.92,9.51,10.62,11.34]
 const VENT_Z := [-10.55,-7.54,-4.53,-1.52,1.49,4.50,7.51,10.52]
 
 func _init() -> void:
@@ -107,10 +107,9 @@ func build_side(side: int, level: int) -> void:
 			[STRAW,3.2185,3.294]]:
 		box(band[0],x,(band[1]+band[2])*.5,0,.09,band[2]-band[1],23.413)
 	var last := -11.7065
-	for j in 15:
-		var narrow := j==14
-		var z := 10.985 if narrow else FIRST+j*PITCH
-		var w := .655 if narrow else 1.079
+	for j in BAYS.size():
+		var z: float = BAYS[j]
+		var w := .575 if j>=13 else 1.079
 		var half := (w+.10)*.5
 		_pier(side,last,z-half)
 		_bay(side,z,w,level)

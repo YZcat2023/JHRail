@@ -41,15 +41,17 @@ func _check() -> void:
 			palette.append(tint)
 			if tint==car.ROOF:
 				var pts: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
-				var peaks := {}
-				for pt in pts:
-					if pt.y<=4.34: continue
-					# Count the actual dome tips; rounding the whole rim to metres
-					# can split a single vent straddling a half-metre boundary.
-					for j in car.VENT_Z.size():
-						if absf(pt.z-car.VENT_Z[j])<.001 and absf(absf(pt.x)-.836)<.012:
-							peaks[Vector2i(signf(pt.x),j)] = true
-				roofs += peaks.size()
+				# Inspect the apex of each dome instead of counting its rim vertices.
+				for z in car.VENT_Z:
+					for side in [-1,1]:
+						var x: float = side*.795
+						var y: float = car.crown_y(x)
+						var axis := Vector3(x/(1.555*1.555),(y-3.61)/(.725*.725),0).normalized()
+						var tip := Vector3(x,y,z)+axis*.155
+						for pt in pts:
+							if pt.distance_to(tip)<.001:
+								roofs+=1
+								break
 		assert(roofs==16,"two rows of eight cowls")
 		assert(shell.mesh.get_aabb().end.y<4.5)
 		for paint in [car.GREEN,car.STRAW,car.ROOF]: assert(paint in palette)
