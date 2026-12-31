@@ -79,7 +79,10 @@ static func number_svg(number: String, order := false, g := false, t := false, b
 		code = z_art.prefix.replace('width="538"','width="726"').replace('264 51 538 100','76 51 726 100')
 		var cut := code.find(">")+1
 		offset = -186. if door_right else 10.
-		code = code.left(cut)+lettering("一等座车",608 if door_right else 80,72,181,59)+'<g transform="translate(%s 0)">'%offset+code.substr(cut)+'</g>'
+		var class_x := 608 if door_right else 80
+		var seat := lettering("一等座车",class_x,58,181,54)
+		seat += lettering("YIDENGZUOCHE",class_x,117,181,28)
+		code = code.left(cut)+seat+'<g transform="translate(%s 0)">'%offset+code.substr(cut)+'</g>'
 	else:
 		if g: code = g_art.prefix.replace("#a52d29","#c04439")
 		if t: code = t_art.prefix

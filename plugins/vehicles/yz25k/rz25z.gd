@@ -72,15 +72,43 @@ func _saloon_window(side: int, z: float, narrow: bool, level: int) -> void:
 	var panel := CREAM if absf(z)>10.6 else CYAN
 	glazed_panel(Vector3(side*1.51,2.635,z),Vector3.RIGHT*side,
 		Vector2(w+.08,1.14),Vector2(w,1.017),.107,.09,0.,panel,level)
-	if level<2: window_trim(side,z,w,false,level,1.017,.044,2.635,.107)
 	if narrow:
-		box("bebdb4",side*1.536,2.827,z,.046,.059,w-.06)
-		if level<2:
-			# Pairs of narrow lights have an ivory raised surround, not a
-			# rectangular ivory field painted across the blue livery.
-			for edge in [-1,1]:
-				box("d4cfc0",side*1.562,2.635,z+edge*.309,.012,.855,.035)
-				box("d4cfc0",side*1.562,2.635+edge*.49,z,.012,.034,.495)
+		_narrow_surround(side,z,level)
+	elif level<2:
+		window_trim(side,z,w,false,level,1.017,.044,2.635,.107)
+
+# Follow the exact corner centres and subdivision of glazed_panel. The
+# enamel return wraps the raised rubber reveal, not four separate bars.
+const IVORY_RIM := "d4cfc0"
+func _narrow_surround(side: int, z: float, level: int) -> void:
+	var axis := Vector3.RIGHT*side
+	var along := Vector3.UP.cross(axis)
+	var origin := Vector3(0,2.635,z)
+	var frame := surface(IVORY_RIM,"narrow_surround")
+	var steps: int = [8,4,2][level]
+	var section := [Vector2(.113,1.554),Vector2(.113,1.565),
+		Vector2(.109,1.569),Vector2(.079,1.569),Vector2(.075,1.565),Vector2(.075,1.558)]
+	if level>0:
+		section = [section[0],Vector2(.113,1.569),Vector2(.075,1.569),section[-1]]
+	var centers := PackedVector3Array()
+	var radial := PackedVector3Array()
+	for corner in 4:
+		var pivot := origin+along*(.220 if corner in [0,3] else -.220)+Vector3.UP*(.4015 if corner<2 else -.4015)
+		for k in steps+1:
+			var angle := (corner+float(k)/steps)*PI*.5
+			centers.append(pivot)
+			radial.append(along*cos(angle)+Vector3.UP*sin(angle))
+	for i in centers.size():
+		var j := (i+1)%centers.size()
+		var out := (radial[i]+radial[j]).normalized()
+		for k in section.size()-1:
+			var a: Vector2 = section[k]
+			var b: Vector2 = section[k+1]
+			var normal := (out*(b.y-a.y)-axis*(b.x-a.x)).normalized()
+			roof_quad(frame,centers[i]+axis*a.y+radial[i]*a.x,centers[j]+axis*a.y+radial[j]*a.x,
+				centers[i]+axis*b.y+radial[i]*b.x,centers[j]+axis*b.y+radial[j]*b.x,normal)
+	# Meet the inside returns on both sides without a detached crossbar.
+	box(IVORY_RIM,side*1.539,2.827,z,.056,.059,.594)
 
 func build_side(side: int, level: int) -> void:
 	var x := side*1.51

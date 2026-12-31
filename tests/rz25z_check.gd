@@ -27,6 +27,13 @@ func _check() -> void:
 	assert(car.has_node("Markings/DirectionBoard") and car.has_node("Markings/CarNumber"))
 	assert(car.hoses.size()==2 and car.leaves.size()==4 and car.cabin_lights.size()==8)
 	assert(int(car.get_node("Markings/CarNumber").mesh.size.x*100)>110)
+	var decals: Array = car.get_node("Markings").find_children("CarNumber*","MeshInstance3D",false,false)
+	assert(decals.size()==4)
+	for decal in decals:
+		var pixels: Image = decal.mesh.material.albedo_texture.get_image()
+		var left := 1064 if decal.position.x*decal.position.z<0 else 8
+		var roman := pixels.get_region(Rect2i(left,132,362,56)).get_used_rect()
+		assert(roman.size.x>320 and roman.size.y>28,"Missing first-class pinyin on door side")
 	for level in 3:
 		var suffix := "/LOD%d"%level
 		var shell: MeshInstance3D = car.get_node("Exterior"+suffix)
@@ -46,6 +53,18 @@ func _check() -> void:
 				if absf(pt.y-.552)<.001 and absf(absf(pt.x)-1.566)<.001:
 					treads[Vector2(signf(pt.x),signf(pt.z))]=true
 				if absf(pt.z)<10.1: assert(pt.y<4.36,"unexpected fairing or cowl")
+		var corners := {}
+		for i in shell.mesh.get_surface_count():
+			var material := shell.mesh.surface_get_material(i) as StandardMaterial3D
+			if not material or material.albedo_color.to_html(false)!=car.IVORY_RIM: continue
+			for pt in shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				if absf(pt.x)<1.564: continue
+				var centre := 10.04 if absf(pt.z)<10.53 else 11.016
+				var dz := absf(pt.z)-centre
+				var dy: float = pt.y-2.635
+				if absf(dz)>.24 and absf(dy)>.42:
+					corners[[signf(pt.x),signf(pt.z),centre,signf(dz),signf(dy)]]=true
+		assert(corners.size()==32,"Every corner of all eight narrow windows needs a continuous rim")
 		assert(vents.size()==2 and treads.size()==4,str([vents,treads]))
 		assert(car.CYAN in palette and car.CREAM in palette and car.GREEN not in palette,str(palette))
 		assert(car.COWL not in palette)
