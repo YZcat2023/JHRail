@@ -5,6 +5,7 @@ uniform float metal;
 uniform float rough;
 uniform bool gear;
 uniform bool underside=false;
+uniform bool end_enamel=false;
 uniform bool tread;
 uniform vec4 weather;
 uniform float variation;
@@ -35,6 +36,8 @@ void vertex(){
 }
 void fragment(){
     if(!FRONT_FACING){NORMAL=-NORMAL;}
+    // Local coordinates keep the end-wall mask stable when the car turns.
+    float cap=end_enamel?smoothstep(11.62,11.735,abs(local_pos.z))*smoothstep(3.22,3.56,local_pos.y):0.;
     if(detail_scale>0.){
         vec3 n=normalize(detail_axis);
         // Avoid projecting a single grazing texel row along the entire curved roof.
@@ -46,6 +49,7 @@ void fragment(){
         vec3 bump=weights.x*vec3(0.,a.y,a.x)+weights.y*vec3(b.x,0.,b.y)+weights.z*vec3(c.x,c.y,0.);
         bump-=dot(n,bump)*n;
         vec3 delta=mat3(VIEW_MATRIX)*(world_space?bump:MODEL_NORMAL_MATRIX*bump);
+        delta*=mix(1.,.30,cap);
         NORMAL=normalize(NORMAL+(FRONT_FACING?delta:-delta));
     }
     vec3 p=local_pos;
@@ -65,8 +69,13 @@ void fragment(){
     float powder=weather.x*(.1+.88*low)*(.3+.7*mottling);
     float oxide=smoothstep(.81,.99,mottling+weather.z*.53)*weather.z*max(low,joint);
     float bleach=weather.w*(gear?.09:smoothstep(1.,4.1,p.y))*(.5+mottling*.5);
+    // Retain a little fine weathering; do not let the upper end sheet
+    // acquire broad dark patches at the roof return.
+    wash*=mix(1.,.32,cap);
+    powder*=mix(1.,.45,cap);
+    bleach=mix(bleach,weather.w*.70,cap*.80);
     float wear=max(max(weather.x,weather.y),max(weather.z,weather.w));
-    vec3 paint=base.rgb*mix(vec3(1),COLOR.rgb,wear);
+    vec3 paint=base.rgb*mix(vec3(1),COLOR.rgb,wear*mix(1.,.35,cap));
     paint=mix(paint,paint*.87+vec3(.117,.112,.092),bleach);
     paint=mix(paint,vec3(.063,.045,.028),wash*.6);
     paint=mix(paint,vec3(.143,.105,.067),powder);

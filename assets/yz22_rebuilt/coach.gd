@@ -103,11 +103,13 @@ func _ready() -> void:
             var painted:=body_part in ["Body","RoofSkin","RoofHatches","VentHoods","Coolers"] or body_part.begins_with("Vestibule") or body_part.begins_with("Apron") or body_part.begins_with("Leaf")
             var apron: bool = not options.ac and body_part.begins_with("Apron")
             var underside: bool = not options.ac and (body_part in ["Underframe","EquipmentCase","Reservoir"] or (body_part=="Body" and src.resource_name.get_slice(" | ",0)=="Chassis"))
-            var key := str(apron) + str(underside) + str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle")) + str(painted)+str(roof_mode)
+            var end_enamel: bool = not options.ac and body_part=="Body" and src.resource_name.get_slice(" | ",0)=="Enamel"
+            var key := str(end_enamel) + str(apron) + str(underside) + str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle")) + str(painted)+str(roof_mode)
             if not cache.has(key):
                 var mat := ShaderMaterial.new()
                 mat.shader = solid_finish() if apron or src.cull_mode == BaseMaterial3D.CULL_BACK else SURFACE
                 mat.set_shader_parameter("underside",underside)
+                mat.set_shader_parameter("end_enamel",end_enamel)
                 mat.set_shader_parameter("base",tint(src))
                 mat.set_shader_parameter("metal",src.metallic)
                 mat.set_shader_parameter("rough",src.roughness)

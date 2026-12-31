@@ -70,7 +70,7 @@ def build_underbody(level, box, tube, bridge, face, select):
    face(m,(x,y,sections[-1][0,2]),sections[-1][j-1],sections[-1][j])
   for e in (-1,1):
    at=z+e*half*.73
-   box(steel,x,(y+r*.7+1.02)/2,at,r*1.25,1.02-y-r*.7,.074)
+   box(steel,x,(y+r*.7+1.111)/2,at,r*1.25,1.111-y-r*.7,.074)
    if L<2:
     pipe((x,y,at-.024),(x,y,at+.024),r+.012,steel)
     if not L:
@@ -79,22 +79,26 @@ def build_underbody(level, box, tube, bridge, face, select):
       pipe((x+s*r,y+.2,at),(x+s*r,.98,at),.014)
      at=z+e*half
      pipe((x,y,at-.012),(x,y,at+.012),r+.005,iron,20)
+ select('Body')
+ # Local bolster pads bridge the removed floor thickness above each pivot.
+ for end in (-1,1):
+  pipe((0,.983,end*8.5),(0,1.111,end*8.5),.235,steel)
  select('Underframe')
  # Only the centre sills run lengthwise. Keep the outer floor edge clear
  # above the access doors on both sides; no drop rail or one-sided skirt.
  for s in (-1,1):
-  box(steel,s*.204,.931,0,.065,.18,13.0)
+  box(steel,s*.204,.976,0,.065,.27,13.0)
   if L<2:box(iron,s*.204,.834,0,.121,.016,13.02)
  # Shallow cross ribs, including a paired pressing near the cylinder end.
  for z in (-6.43,-5.42,-2.12,-1.91,.23,1.38,3.51,4.12,6.43):
   if L==2 and abs(z)<6:continue
   for s in (-1,1):
-   box(steel,s*.852,.991,z,1.246,.06,.038)
+   box(steel,s*.852,1.036,z,1.246,.15,.038)
    if not L:
     box(iron,s*.852,.957,z,1.246,.011,.052)
     box(iron,s*.284,.927,z,.084,.076,.055)
  # The fixed generator hanger ends below the floor; tie it to the last crossmember.
- box(steel,1.05,.973,6.498,.273,.103,.187)
+ box(steel,1.05,1.017,6.498,.273,.191,.187)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
  elbow([(-.47,.938,-11.71),(-.47,1.025,-11.46),(-.47,1.025,-6.46),
@@ -115,7 +119,7 @@ def build_underbody(level, box, tube, bridge, face, select):
   box(steel,x,.977-h*.5,z,width,h,length)
   for k in (-1,1):
    az=z+k*(length*.5-.139)
-   box(iron,x,.995,az,width+.089,.056,.095)
+   box(iron,x,1.039,az,width+.089,.144,.095)
    if L<2:
     box(iron,x,y-.012,az,width+.036,.025,.072)
     for j in (-1,1):box(iron,x+j*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
@@ -158,7 +162,7 @@ def build_underbody(level, box, tube, bridge, face, select):
     pipe((x,y,at),(x,y-.024,at),.046,iron,10)
   if L<2:
    elbow([(x,.806,z-length*.5),(x,.806,z-length*.5-.125),
-          (s*.36,.806,z-length*.5-.125),(s*.36,1.026,z-length*.5-.125)],.021)
+          (s*.36,.806,z-length*.5-.125),(s*.36,1.111,z-length*.5-.125)],.021)
  select('Reservoir')
  tank(-.835,.706,-2.36,.994,.205,steel)
  tank(.905,.71,-2.008,.615,.173,iron)
@@ -202,7 +206,7 @@ def build_underbody(level, box, tube, bridge, face, select):
   for side in (-1,1):
    sx=side*.719
    pipe((sx,rod_y,cross),(sx,rod_y,e*6.39),.019,iron)
-   box(steel,sx,.81,e*6.39,.068,.401,.079)
+   box(steel,sx,.861,e*6.39,.068,.503,.079)
   if L<2:
    hanger=e*4.27
    box(steel,0,.575,hanger,.565,.026,.044)
@@ -210,30 +214,30 @@ def build_underbody(level, box, tube, bridge, face, select):
     box(iron,side*.267,.716,hanger,.026,.294,.044)
  # Small suspended case beside the end bearer, clear of the bogie sweep.
  box(steel,-1.08,.822,-5.02,.348,.206,.56)
- box(iron,-1.08,.97,-5.02,.173,.114,.279)
+ box(iron,-1.08,1.013,-5.02,.173,.2,.279)
  if not L:
   box(iron,-1.08,.721,-5.02,.366,.024,.578)
   for z in (-5.21,-4.83):
-   box(steel,-1.08,.96,z,.37,.126,.036)
+   box(steel,-1.08,1.005,z,.37,.216,.036)
  if L==2:return
  box(iron,.65,.768,-.362,.294,.27,.418)
- box(steel,.65,.953,-.362,.19,.142,.138)
+ box(steel,.65,.997,-.362,.19,.23,.138)
  pipe((.65,.715,-.565),(.65,.715,-.91),.111,steel)
  elbow([(-.835,.706,-1.791),(-.835,.706,-1.09),(.65,.706,-1.09),(.65,.706,-.91)],.021)
  elbow([(.975,.71,-1.79),(.975,.71,-.36),(.795,.71,-.36)],.023)
  elbow([(.65,.764,-.16),(.65,.764,.033),(-.07,.764,.033),(-.07,.793,.033)],.015)
  elbow([(-.835,.706,-2.929),(-.835,.706,-3.152),(-.07,.706,-3.152),(-.07,.793,-3.152)],.018)
  # Include the pivot bracket where the lateral link turns into the line.
- box(steel,-.55,.846,-1.09,.102,.355,.082)
+ box(steel,-.55,.89,-1.09,.102,.443,.082)
  pipe((-.55,.706,-1.09),(-.55,.706,-1.58),.022,iron)
- box(iron,-.55,.85,-1.58,.12,.348,.092)
+ box(iron,-.55,.894,-1.58,.12,.436,.092)
  if L:return
  for z in (-1.09,-1.58):
   pipe((-.55,.674,z),(-.55,.745,z),.045,iron,10)
  for x in (.574,.719):
   pipe((x,.593,-.285),(x,.65,-.285),.034,steel,6)
  for z in (-1.09,-3.152):
-  box(steel,-.418,.856,z,.038,.338,.045)
+  box(steel,-.418,.90,z,.038,.426,.045)
   pipe((-.454,.706,z),(-.382,.706,z),.029,steel,8)
 
 def build_22_suspension(L,center,box,tube,face,bridge):
@@ -484,12 +488,8 @@ def build(L,ac):
  if ac:
   box(6,0,1.11,0,3.04,.18,23.332)
  else:
-  # Keep the underside datum for hangers and the upper deck for the
-  # vestibule. Inset the deep floor edge behind the lower enamel return.
+  # Only the upper deck remains. No second full-length slab or skirt.
   box(6,0,1.155,0,3.04,.09,23.332)
-  box(6,0,1.065,0,2.68,.09,23.332)
-  for side in (-1,1):
-   box(0,side*1.439,1.119,0,.222,.018,21.56)
  box(11,0,1.22,0,2.99,.05,23.42)
  for s in (-1,1):
   centres=[(i-5.5)*1.594-.008-.020*s for i in range(12)]

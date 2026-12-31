@@ -70,9 +70,15 @@ def test_underframe():
                             & (abs(body[:, 1]-height) < width/2+.0001)]
                 assert np.isclose(np.ptp(bead[:, 1]), width, atol=.0001)
                 assert np.isclose((bead[:, 0]*side).max(), 1.565)
-        # The deep edge must not sit flush with the painted side wall.
+        # No lower slab, including any inset 90 mm strip.
         floor = body[np.isclose(body[:, 1], 1.02) & np.isclose(abs(body[:, 2]), 11.666)]
-        assert len(floor) and np.isclose(abs(floor[:, 0]).max(), 1.34)
+        assert not len(floor)
+        for side in (-1, 1):
+            shell = nodes["Body"]
+            cap = shell[(shell[:, :, 1].min(1) >= 3.569)
+                        & (abs(shell[:, :, 0]).max(1) < 1.41)
+                        & (abs(shell[:, :, 2]-side*11.75).max(1) < .0001)]
+            assert len(cap) and (side*np.cross(cap[:, 1]-cap[:, 0], cap[:, 2]-cap[:, 0])[:, 2] > 0).all()
         # The long rails belong only beside the centre pipe chase.
         frame = nodes["Underframe"]
         longitudinal = frame[np.ptp(frame[:, :, 2], axis=1) > 3]
