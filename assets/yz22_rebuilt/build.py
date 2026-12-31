@@ -16,6 +16,34 @@ materials=[
  ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57),('Vent enamel','c9c7b9',.06,.54),('Fan blue','203959',.34,.38),('Generator red','943a31',.4,.5),('A/C shell','acaead',.45,.45),('Belt','181818',0,.92)]
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
+def swept_pipe(L,bridge,face,points,r,m):
+ # Continuous tube with tangent radii and closed ends. Parallel transport
+ # the section so the outside of each turn has no wedges or open joints.
+ pts=np.asarray(points,dtype=float)
+ path=[pts[0]]
+ for a,b,c in zip(pts,pts[1:],pts[2:]):
+  u,v=a-b,c-b
+  length=min(.092,np.linalg.norm(u)*.38,np.linalg.norm(v)*.38)
+  u=u/np.linalg.norm(u)*length
+  v=v/np.linalg.norm(v)*length
+  for t in np.linspace(0.,1.,(6,3,2)[L]):
+   path.append(b+(1.-t)**2*u+t*t*v)
+ path.append(pts[-1])
+ rings=[]
+ for i,p in enumerate(path):
+  axis=path[min(i+1,len(path)-1)]-path[max(0,i-1)]
+  axis/=np.linalg.norm(axis)
+  if i==0: radial=np.eye(3)[np.argmin(abs(axis))]
+  radial=radial-np.dot(axis,radial)*axis
+  radial/=np.linalg.norm(radial)
+  t=np.arange((8,6,5)[L])*2*pi/(8,6,5)[L]
+  ring=p+r*(np.outer(np.cos(t),radial)+np.outer(np.sin(t),np.cross(axis,radial)))
+  if rings:bridge(m,rings[-1],ring)
+  rings.append(ring)
+ for j in range(len(rings[0])):
+  face(m,path[0],rings[0][j],rings[0][j-1])
+  face(m,path[-1],rings[-1][j-1],rings[-1][j])
+
 def build_underbody(level, box, tube, bridge, face, select):
  """YZ22 only. Dynamo on the centre-facing axle of the negative-Z truck.
  Metres, rail top datum. Inner axles (+/-7.358) set the photo scale;
@@ -27,32 +55,7 @@ def build_underbody(level, box, tube, bridge, face, select):
  def pipe(a,b,r=.018,m=iron,n=None):
   tube(m,a,b,r,n or sides)
  def elbow(points,r=.018,m=iron):
-  # Continuous tube with tangent radii and closed ends. Parallel transport
-  # the section so the outside of each turn has no wedges or open joints.
-  pts=np.asarray(points,dtype=float)
-  path=[pts[0]]
-  for a,b,c in zip(pts,pts[1:],pts[2:]):
-   u,v=a-b,c-b
-   length=min(.092,np.linalg.norm(u)*.38,np.linalg.norm(v)*.38)
-   u=u/np.linalg.norm(u)*length
-   v=v/np.linalg.norm(v)*length
-   for t in np.linspace(0.,1.,(6,3,2)[L]):
-    path.append(b+(1.-t)**2*u+t*t*v)
-  path.append(pts[-1])
-  rings=[]
-  for i,p in enumerate(path):
-   axis=path[min(i+1,len(path)-1)]-path[max(0,i-1)]
-   axis/=np.linalg.norm(axis)
-   if i==0: radial=np.eye(3)[np.argmin(abs(axis))]
-   radial=radial-np.dot(axis,radial)*axis
-   radial/=np.linalg.norm(radial)
-   t=np.arange((8,6,5)[L])*2*pi/(8,6,5)[L]
-   ring=p+r*(np.outer(np.cos(t),radial)+np.outer(np.sin(t),np.cross(axis,radial)))
-   if rings:bridge(m,rings[-1],ring)
-   rings.append(ring)
-  for j in range(len(rings[0])):
-   face(m,path[0],rings[0][j],rings[0][j-1])
-   face(m,path[-1],rings[-1][j-1],rings[-1][j])
+  swept_pipe(L,bridge,face,points,r,m)
  def tank(x,y,z,length,r,m):
   # Spun end caps, seam collars and saddle straps.
   half=length/2
@@ -1020,8 +1023,16 @@ def build(L,ac):
   for z in carriers:
    box(6,0,.963,z,2.78,.116,.085)
    if not L:box(9,0,.905,z,2.79,.019,.123)
+  # YZ22B: rise after the last crossmember and clear the axle ties.
+  # Finish on the existing end cock without moving the animated hose.
+  for e in (-1,1):
+   swept_pipe(L,bridge,face,[(.082,.837,e*6.64),(.082,.837,e*6.73),
+                           (.082,1.0,e*6.90),(e*.47,1.0,e*7.23),
+                           (e*.47,1.0,e*11.42),(e*.47,.938,e*11.62),
+                           (e*.47,.938,e*11.71)],.018,9)
   for x,r in ((-.327,.023),(-.143,.019),(.082,.029),(.267,.017)):
-   tube(9,(x,.837,-6.91),(x,.837,6.91),r,[10,7,5][L])
+   reach=6.65 if x==.082 else 6.91
+   tube(9,(x,.837,-reach),(x,.837,reach),r,[10,7,5][L])
    if L<2:
     for z in (-6.55,-3.93,-.35,1.17,5.04,6.53):
      box(6,x,.88,z,.058,.068,.036)
