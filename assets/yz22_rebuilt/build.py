@@ -107,14 +107,17 @@ def build_underbody(level, box, tube, bridge, face, select):
    if not L:
     box(iron,s*.806,1.051,z,1.154,.011,.052)
     box(iron,s*.284,1.017,z,.084,.076,.055)
- # Brake pipe joins the two existing hose ferrules. Over the moving trucks
- # run it high in the floor chase; only the end cocks descend outside them.
- elbow([(-.47,.938,-11.71),(-.47,.938,-11.604),(-.47,1.155,-11.604),
-        (-.47,1.155,-6.46),(-.07,.938,-6.02),(-.07,.938,6.02),
-        (.47,1.155,6.46),(.47,1.155,11.604),(.47,.938,11.604),
-        (.47,.938,11.71)],.026,iron)
+ # Cross beneath the sill flanges before rising gently over the trucks.
+ # The two ends share the same sweep, including both hose sockets.
+ def end_run(e):
+  return [(-.07,.938,e*4.7),(e*.47,.962,e*5.73),
+          (e*.47,1.009,e*6.59),(e*.47,1.009,e*10.61),
+          (e*.47,.938,e*11.63),(e*.47,.938,e*11.71)]
+ elbow(end_run(-1)[::-1]+end_run(1),.019,iron)
  if L<2:
-  pipe((.09,.951,-6.4),(.09,.951,6.4),.016)
+  pipe((.09,.951,-4.72),(.09,.951,4.72),.016)
+  for e in (-1,1):
+   box(steel,.09,1.035,e*4.72,.064,.154,.055)
   for z in (-4.7,-3.15,-1.32,.23,1.38,3.51,5.26):
    box(steel,0,.897,z,.656,.034,.049)
    for x in (-.316,.316):box(steel,x,.958,z,.028,.116,.049)
@@ -1020,21 +1023,30 @@ def build(L,ac):
    box(6,x,.973,0,.062,.105,13.4)
    if L<2:box(9,x,.919,0,.104,.016,13.4)
   carriers=(-6.55,-5.75,-3.93,-1.54,-.35,1.17,2.85,5.04,6.53)
+  # Gradual approach under the floor. Leave a pipe chase in the
+  # transverse carriers rather than kicking up after the last bracket.
   for z in carriers:
-   box(6,0,.963,z,2.78,.116,.085)
-   if not L:box(9,0,.905,z,2.79,.019,.123)
-  # YZ22B: rise after the last crossmember and clear the axle ties.
-  # Finish on the existing end cock without moving the animated hose.
-  for e in (-1,1):
-   swept_pipe(L,bridge,face,[(.082,.837,e*6.64),(.082,.837,e*6.73),
-                           (.082,1.0,e*6.90),(e*.47,1.0,e*7.23),
-                           (e*.47,1.0,e*11.42),(e*.47,.938,e*11.62),
-                           (e*.47,.938,e*11.71)],.018,9)
-  for x,r in ((-.327,.023),(-.143,.019),(.082,.029),(.267,.017)):
-   reach=6.65 if x==.082 else 6.91
-   tube(9,(x,.837,-reach),(x,.837,reach),r,[10,7,5][L])
+   spans=[(-1.39,.052),(.112,1.39)]
+   for lo,hi in spans:
+    box(6,(lo+hi)/2,.963,z,hi-lo,.116,.085)
+    if not L:box(9,(lo+hi)/2,.905,z,hi-lo,.019,.123)
+  def end_run(e):
+   return [(.082,.948,e*4.71),(.082,.998,e*6.59),
+           (.082,.998,e*6.81),(e*.47,.998,e*7.75),
+           (e*.47,.998,e*10.61),(e*.47,.938,e*11.63),
+           (e*.47,.938,e*11.71)]
+  swept_pipe(L,bridge,face,end_run(-1)[::-1]+end_run(1),.018,9)
+  for x,r in ((-.327,.023),(-.143,.019),(.082,.018),(.267,.017)):
+   if x!=.082:
+    tube(9,(x,.837,-6.55),(x,.837,6.53),r,[10,7,5][L])
+    for z in (-6.55,6.53):box(6,x,.865,z,.071,.118,.063)
    if L<2:
     for z in (-6.55,-3.93,-.35,1.17,5.04,6.53):
+     if x==.082:
+      if abs(z)<4.7:
+       tube(9,(x,.948,z-.022),(x,.948,z+.022),.029,8)
+       box(6,x,.992,z,.05,.056,.036)
+      continue
      box(6,x,.88,z,.058,.068,.036)
      tube(9,(x,.837,z-.022),(x,.837,z+.022),r+.009,8)
   # Mounting rails on both sides of the transverse equipment bay.
@@ -1065,8 +1077,8 @@ def build(L,ac):
      x=.599+j*.078
      tube(7,(x,.569,.514),(x,.623,.514),.029,6)
     for z in (-4.571,-2.941,2.253):
-     tube(9,(.082,.837,z-.094),(.082,.837,z+.094),.041,12)
-     tube(20,(.082,.837,z-.031),(.082,.837,z+.031),.055,6)
+     tube(9,(.082,.948,z-.094),(.082,.948,z+.094),.041,12)
+     tube(20,(.082,.948,z-.031),(.082,.948,z+.031),.055,6)
   group='EquipmentCase'
   box(6,-1.1095,.666,3.9495,.383,.631,2.413)
   for z in (2.864,5.035):

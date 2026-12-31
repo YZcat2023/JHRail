@@ -75,12 +75,12 @@ def check_clearance(nodes, parts, end):
     # Check the pipe independently of the longitudinal webs.
     route = route[abs(route[:, 0]) > .415]
     run = route[(end*route[:, 2] > 6.65) & (end*route[:, 2] < 11.50)]
-    assert (run[:, 1] > 1.11).all() and (run[:, 1] < 1.20).all()
+    assert (run[:, 1] > .983).all() and (run[:, 1] < 1.04).all()
     line = nodes["Underframe"]
     line = line[abs(line[:, :, 0]).min(axis=1) > .415]
     span = line[(end*line[:, :, 2]).min(axis=1) < 8.5]
-    span = span[(end*span[:, :, 2]).max(axis=1) > 10.8]
-    assert len(span) and span[:, :, 1].min() > 1.11 and span[:, :, 1].max() < 1.20
+    span = span[(end*span[:, :, 2]).max(axis=1) > 10.45]
+    assert len(span) and span[:, :, 1].min() > .983 and span[:, :, 1].max() < 1.04
     if end == -1:
         extension = truck[:, 2] > -6.815
         # Full-width comparison below is for the main frame. The narrow
