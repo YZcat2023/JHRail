@@ -17,7 +17,7 @@ var sun: DirectionalLight3D
 ## 第三方体积云：SunshineClouds3（MIT，addons/SunshineClouds3，Godot 4.8 Forward+ 合成器效果）。
 ## 光线步进体积云 + 预计算大气散射；云量/密度/云色/风全部参数化，由 _apply_clouds3() 每帧按天气驱动。
 ## 只画云（skybox_enabled=false），天空仍由 JHRail 自己的 PhysicalSkyMaterial / 晨昏程序化天空负责。
-const USE_SKYDOME := true
+const USE_SKYDOME := false
 const SkydomeLayer := preload("res://src/weather/skydome_layer.gd")
 var _skydome: SkydomeLayer
 var clouds3: SunshineClouds3

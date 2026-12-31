@@ -9,6 +9,23 @@ func run() -> void:
 	weather.mist.free() # Isolated test skips _build(), which normally owns this node.
 	weather.world_env = WorldEnvironment.new()
 	weather.add_child(weather.world_env)
+	if not weather.USE_SKYDOME:
+		weather.world_env.environment = Environment.new()
+		weather.sun = DirectionalLight3D.new()
+		weather.add_child(weather.sun)
+		weather._banks = weather.CloudBanks.new()
+		weather.add_child(weather._banks)
+		weather._build_clouds3()
+		assert(weather._skydome == null and weather.clouds_driver != null)
+		assert(weather.clouds3 != null and weather.clouds3.cloud_shadows)
+		var comp := weather.world_env.compositor
+		weather.set_motion_shutter(120)
+		assert(comp.compositor_effects == [weather.clouds3, weather._motion_blur, weather._flare])
+		weather.set_motion_shutter(0)
+		assert(comp.compositor_effects == [weather.clouds3, weather._flare])
+		print("SunshineClouds3 active; cloud shadows and shutter stack OK")
+		quit()
+		return
 	weather._build_clouds3()
 	assert(weather.clouds3 == null and weather.clouds_driver == null)
 	weather.set_motion_shutter(120)
