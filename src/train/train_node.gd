@@ -51,6 +51,9 @@ var headlight_energy := 3.0
 var _loco_interior: VehicleInterior
 var engine_player: AudioStreamPlayer
 var horn_player: AudioStreamPlayer
+var joint_player: AudioStreamPlayer
+var _joint_phase := 0.0
+var _joint_distance := 18.0
 var _engine_pitch := 0.78
 var _engine_db := -36.0
 var wiper_intensity := 0.0
@@ -1219,6 +1222,11 @@ func _setup_audio() -> void:
 	horn_player.stream = _audio_stream_from_path(horn_path, false)
 	horn_player.volume_db = -4.0
 	add_child(horn_player)
+	joint_player = AudioStreamPlayer.new()
+	joint_player.name = "RailJointAudio"
+	joint_player.stream = _make_joint_stream()
+	joint_player.volume_db = -28.0
+	add_child(joint_player)
 
 ## 按插件清单的 smoke 段建立排气/蒸汽烟粒子：位置为车辆本地坐标，size 0.1..1.0 控制烟团尺度。
 func _setup_smoke() -> void:
@@ -1318,9 +1326,44 @@ func _process(delta: float) -> void:
 	if _ss1_far != null:
 		_update_mobile_ss1()
 	_update_engine_audio(delta)
+	_update_joint_audio(delta)
 	_update_smoke(delta)
 	_update_wheel_roll()
 	_update_plugin_animations(delta)
+
+func _make_joint_stream() -> AudioStreamWAV:
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = 44100
+	wav.stereo = false
+	var data := PackedByteArray()
+	for i in 1323:
+		var t := float(i) / 44100.0
+		var env := exp(-t * 42.0)
+		var sample := sin(TAU * (92.0 + 210.0 * exp(-t * 28.0)) * t) * env
+		sample += sin(TAU * 640.0 * t) * env * 0.18
+		var v := clampi(roundi(sample * 13000.0), -32768, 32767)
+		data.append(v & 0xff)
+		data.append((v >> 8) & 0xff)
+	wav.data = data
+	return wav
+
+func _update_joint_audio(delta: float) -> void:
+	if joint_player == null or sim == null or track == null:
+		return
+	var speed := absf(sim.v)
+	if speed < 1.2:
+		_joint_phase = 0.0
+		return
+	_joint_phase += speed * delta
+	var interval := 18.0
+	# 接缝冲击随速度升高而略缩短，保持听感与枕木节奏一致。
+	var threshold := interval
+	if _joint_phase >= threshold:
+		_joint_phase = fmod(_joint_phase, threshold)
+		joint_player.pitch_scale = clampf(0.82 + speed / 42.0, 0.82, 1.45)
+		joint_player.volume_db = clampf(-34.0 + speed * 0.22, -34.0, -19.0)
+		joint_player.play()
 
 func _update_engine_audio(delta: float) -> void:
 	if engine_player == null:
