@@ -91,6 +91,17 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir", "EquipmentCaseMounts")])
         counts.append(len(parts))
+        # The drive and both strands belong to the inboard axle at -Z only.
+        pulley = nodes["DynamoWheel"].reshape(-1, 3)
+        dynamo = nodes["Dynamo"].reshape(-1, 3)
+        assert dynamo[:, 2].max() < -6 and pulley[:, 2].max() < -7.
+        assert np.isclose(dynamo[:, 1].max(), 1.1115)
+        assert np.isclose((pulley[:, 2].min()+pulley[:, 2].max())/2, -7.357817)
+        assert np.isclose((pulley[:, 1].min()+pulley[:, 1].max())/2, .456823)
+        assert np.ptp(pulley[:, 1]) > .47 and pulley[:, 0].max() < 1.55
+        # The old floor hanger must not remain even with the dynamo disabled.
+        frame_pts = nodes["Underframe"].reshape(-1, 3)
+        assert not ((frame_pts[:, 2]>6.55) & (frame_pts[:, 0]>.9) & (frame_pts[:, 1]<.95)).any()
         body = nodes["Body"].reshape(-1, 3)
         for side in (-1, 1):
             for height, width in ((2.0105, .098), (3.103, .088)):

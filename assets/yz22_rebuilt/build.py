@@ -17,7 +17,7 @@ materials=[
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
 def build_underbody(level, box, tube, bridge, face, select):
- """YZ22 only. Looking from below with +X up, the dynamo end is left.
+ """YZ22 only. Dynamo on the inner axle of the negative-Z truck.
  Metres, rail top datum. Inner axles (+/-7.358) set the photo scale;
  the obscured rear connections are schematic, not measured fittings.
  """
@@ -120,8 +120,6 @@ def build_underbody(level, box, tube, bridge, face, select):
    if not L:
     box(iron,s*.806,1.051,z,1.154,.011,.052)
     box(iron,s*.284,1.017,z,.084,.076,.055)
- # The fixed generator hanger ends below the floor; tie it to the last crossmember.
- box(steel,1.05,1.017,6.498,.273,.191,.187)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
  elbow([(-.47,.938,-11.71),(-.47,.938,-11.604),(-.47,1.155,-11.604),
@@ -196,7 +194,7 @@ def build_underbody(level, box, tube, bridge, face, select):
  select('Reservoir')
  tank(-.835,.890,-2.36,.994,.186,steel)
  tank(.905,.894,-2.008,.615,.173,iron)
- # Plan view, dynamo to the right: two offset rocker arms connect the
+ # Brake rigging: two offset rocker arms connect the
  # piston to the longitudinal rigging. Keep the train pipe above the rods.
  rod_y=.832
  def pin(x,z,rad=.039):
@@ -1240,23 +1238,75 @@ def build(L,ac):
     for j in range(10):
      box(6,0,4.724,z+(-1 if j%2 else 1)*(1.013+(j//2)*.102),1.83,.022,.027)
  if not ac:
+  # The dynamo is on the +X flank of Bogie-1, driven by its inboard axle.
+  # Keep every bracket under the optional Dynamo node, not the fixed floor.
   group='Dynamo'
-  zz=7.357817
-  tube(9,(.82,.54,6.605),(1.284,.54,6.605),.129,N)
-  box(6,1.05,.779,6.605,.266,.296,.174)
-  for x in (1.35,1.386):
-   for k in (-1,1):
-    tube(29,(x,.54+k*.065,6.605),(x,.457+k*.164,zz),.013,8)
-  tube(4,(1.277,.54,6.605),(1.416,.54,6.605),.068,N)
-  tube(27,(1.407,.54,6.605),(1.426,.54,6.605),.032,N)
-  group='DynamoWheel'
-  tube(4,(1.327,.456823,zz),(1.405,.456823,zz),.164,N)
-  tube(27,(1.402,.456823,zz),(1.419,.456823,zz),.124,N)
+  drive_y,drive_z=.456823,-8.5+1.142183
+  gen_y,gen_z=.523,-6.378
+  large,small=.229,.088
+  belt_x=1.411
+  segments=(32,20,12)[L]
+  def shaft(m,x0,x1,y,z,r,n=segments):
+   tube(m,(x0,y,z),(x1,y,z),r,n)
+  def rim(m,x0,x1,y,z,ri,ro):
+   # Annular section, including the bore. No solid disc behind the spokes.
+   t=np.arange(segments)*2*pi/segments
+   rings=[[(x,y+r*cos(u),z+r*sin(u)) for u in t]
+          for x,r in ((x0,ro),(x1,ro),(x1,ri),(x0,ri))]
+   for k in range(4):bridge(m,rings[k-1],rings[k])
+  # Two drop hangers, crosshead and cast body, clear of the brake link.
+  box(6,1.118,1.061,gen_z,.478,.101,.306)
+  for x in (.965,1.269):
+   box(6,x,.813,gen_z,.057,.414,.184)
+   box(9,x,.658,gen_z,.093,.073,.225)
+   if not L:
+    for sign in (-1,1):
+     shaft(9,x-.042,x+.042,.965,gen_z+sign*.062,.023,8)
+  shaft(9,.873,1.311,gen_y,gen_z,.15)
+  shaft(6,.851,.885,gen_y,gen_z,.127)
+  shaft(6,1.302,1.338,gen_y,gen_z,.138)
+  shaft(9,1.328,1.384,gen_y,gen_z,.053)
+  shaft(6,1.373,1.449,gen_y,gen_z,small)
+  shaft(27,1.448,1.465,gen_y,gen_z,.053)
+  shaft(9,1.462,1.476,gen_y,gen_z,.019,6)
   if L<2:
-   for theta in np.arange(4)*pi/2:
-    y=.456823+.076*sin(theta)
-    z=zz+.076*cos(theta)
-    tube(6,(1.417,y,z),(1.425,y,z),.025,9)
+   for x in (.962,1.266):
+    rim(6,x-.018,x+.018,gen_y,gen_z,.146,.159)
+   for x in (1.373,1.441):
+    rim(9,x,x+.009,gen_y,gen_z,small-.008,small+.008)
+  # The two straight belt runs share exact external tangents in YZ.
+  # Wraps are modelled too, so no floating ends at either pulley.
+  delta=np.array([gen_y-drive_y,gen_z-drive_z])
+  dist=np.linalg.norm(delta)
+  direction=delta/dist
+  normal=np.array([direction[1],-direction[0]])
+  ratio=(large-small)/dist
+  theta=np.arccos(ratio)
+  path=[]
+  for y,z,r,a,b in ((drive_y,drive_z,large,theta,2*pi-theta),
+                    (gen_y,gen_z,small,-theta,theta)):
+   for angle in np.linspace(a,b,(19,11,7)[L]):
+    v=direction*cos(angle)+normal*sin(angle)
+    # section runs across the belt and then out along the radius
+    path.append([(belt_x+dx,y+v[0]*(r+dr),z+v[1]*(r+dr))
+                 for dx,dr in ((-.026,-.001),(.026,-.001),(.026,.017),(-.026,.017))])
+  for k in range(len(path)):bridge(29,path[k],path[k-1])
+  group='DynamoWheel'
+  # Four open quadrants; red hub and spokes, turned metal flanges.
+  shaft(9,1.328,1.466,drive_y,drive_z,.071)
+  shaft(27,1.446,1.478,drive_y,drive_z,.078)
+  shaft(4,1.477,1.493,drive_y,drive_z,.044)
+  shaft(6,1.491,1.505,drive_y,drive_z,.024,6)
+  rim(27,1.374,1.45,drive_y,drive_z,.197,large)
+  rim(4,1.444,1.459,drive_y,drive_z,.201,large+.009)
+  for sign in (-1,1):
+   box(27,1.417,drive_y+sign*.13,drive_z,.058,.152,.046)
+   box(27,1.417,drive_y,drive_z+sign*.13,.058,.046,.152)
+  if L<2:
+   rim(4,1.366,1.379,drive_y,drive_z,.202,large+.009)
+   if not L:
+    for a in np.arange(4)*pi/2:
+     shaft(6,1.473,1.487,drive_y+.059*cos(a),drive_z+.059*sin(a),.009,6)
  group='Fans'
  # Tilt the entire guard and rotor about the same spindle.
  for index,z in enumerate([] if lite and L==2 else np.arange(-8,9,2)*.797+.382):
@@ -1309,10 +1359,16 @@ def build(L,ac):
  under_base=len(palette)
  if not ac:
   palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69),('Frame casting','313232',.26,.73),('Spring steel','41403e',.34,.62),('Keeper','514c45',.32,.64),('Pin','49484a',.4,.52),('Drive cover','646464',.51,.45)])
+ if not ac:
+  dynamo_materials={}
+  for m in (4,6,9,27,29):
+   label,color,metal,rough=palette[m]
+   dynamo_materials[m]=len(palette)
+   palette.append(('Axle drive '+label,color,metal,rough))
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid','Frame casting','Spring steel','Keeper','Pin','Drive cover'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=not name.startswith("Axle drive ") and name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid','Frame casting','Spring steel','Keeper','Pin','Drive cover'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -1370,7 +1426,7 @@ def build(L,ac):
     accum=np.zeros((len(_),3))
     np.add.at(accum,ids,normals[sel])
     normals[sel]=accum[ids]/np.maximum(np.linalg.norm(accum[ids],axis=1)[:,None],1e-9)
-   if not ac and (name in ('Underframe','EquipmentCase','Reservoir','EquipmentCaseMounts') or name.startswith('Bogie')):
+   if not ac and (name in ('Underframe','EquipmentCase','Reservoir','EquipmentCaseMounts') or name.startswith(('Bogie','Dynamo'))):
     # Average around curved fittings only. Keep lid edges and pipe caps sharp.
     _,ids=np.unique(pos.round(6),axis=0,return_inverse=True)
     ids=ids.ravel()
@@ -1414,7 +1470,7 @@ def build(L,ac):
    colors=np.clip(colors,0,1)
    pivot=np.zeros(3)
    if name.startswith('Rotor'):pivot=[.047,3.722,(-8+2*int(name[5:]))*.797+.382]
-   if name=='DynamoWheel':pivot=[0,.456823,7.357817]
+   if name=='DynamoWheel':pivot=[0,drive_y,drive_z]
    if name.startswith('Leaf'):pivot=[1.493 if name[4]=='R' else -1.493,0,11.646 if name[5]=='A' else -11.646]
    if name.startswith("Sash"):pivot=[float(np.sign(x.mean()))*1.495,2.166+int(name.split("_")[1])*.001,float((z.max()+z.min())*.5)]
    if name.startswith("Bogie"):pivot=[0,.045,int(name[5:])*8.5]
@@ -1434,6 +1490,7 @@ def build(L,ac):
     surface_material=under_base+{6:0,9:1,17:2}[m]
    if not ac and name.startswith('Bogie'):
     surface_material=under_base+{6:3,9:4,20:5,7:6,4:7}[m]
+   if name.startswith('Dynamo'):surface_material=dynamo_materials[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):
