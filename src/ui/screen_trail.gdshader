@@ -104,7 +104,11 @@ void fragment() {
 			float w = 1.0 - u * 0.8;
 			vec2 p = clamp(SCREEN_UV + best * u, vec2(0.0), vec2(1.0));
 			// Never drag a train pixel along the scenery vector.
-			if (use_train > 0.5 && center_flow.z < 0.5 && i > 0 && pixel_flow(p, inv_proj, inv_view).z > 0.5) continue;
+			if (i > 0) {
+				vec3 other = pixel_flow(p, inv_proj, inv_view);
+				if (other.z != center_flow.z) break;
+				if (dot(other.xy / pixel_size, dir) <= max(min_shift_px, 0.1 * length(center_flow.xy / pixel_size))) break;
+			}
 			sum += texture(screen_tex, p).rgb * w;
 			weights += w;
 		}
