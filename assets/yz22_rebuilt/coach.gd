@@ -6,6 +6,14 @@ const OPENINGS_MM := [0,0,0,104,195,280,370]
 const SILL_HEIGHT := 2.166
 const RADIUS := 0.41367
 const SURFACE := preload("coach_finish.gdshader")
+# Share one weathered, back-face culled variant across the closed meshes.
+static var closed_surface: Shader
+static func solid_finish() -> Shader:
+    if closed_surface == null:
+        closed_surface = Shader.new()
+        closed_surface.code = SURFACE.code.replace("render_mode cull_disabled;", "render_mode cull_back;")
+    return closed_surface
+
 @export_range(0,1,.01) var dust := .48
 @export_range(0,1,.01) var streaks := .38
 @export_range(0,1,.01) var rust := .28
@@ -93,10 +101,13 @@ func _ready() -> void:
                 continue
             var metal := body_part.begins_with("Bogie") or body_part.begins_with("Axle") or body_part.begins_with("Equipment") or body_part.begins_with("Underframe") or body_part.begins_with("Reservoir")
             var painted:=body_part in ["Body","RoofSkin","RoofHatches","VentHoods","Coolers"] or body_part.begins_with("Vestibule") or body_part.begins_with("Apron") or body_part.begins_with("Leaf")
-            var key := str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle")) + str(painted)+str(roof_mode)
+            var apron: bool = not options.ac and body_part.begins_with("Apron")
+            var underside: bool = not options.ac and (body_part in ["Underframe","EquipmentCase","Reservoir"] or (body_part=="Body" and src.resource_name.get_slice(" | ",0)=="Chassis"))
+            var key := str(apron) + str(underside) + str(src.get_instance_id()) + str(metal) + str(body_part.begins_with("Axle")) + str(painted)+str(roof_mode)
             if not cache.has(key):
                 var mat := ShaderMaterial.new()
-                mat.shader = SURFACE
+                mat.shader = solid_finish() if apron or src.cull_mode == BaseMaterial3D.CULL_BACK else SURFACE
+                mat.set_shader_parameter("underside",underside)
                 mat.set_shader_parameter("base",tint(src))
                 mat.set_shader_parameter("metal",src.metallic)
                 mat.set_shader_parameter("rough",src.roughness)

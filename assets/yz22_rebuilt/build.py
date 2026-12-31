@@ -16,6 +16,166 @@ materials=[
  ('Partition','869b90',0,.62),('Oxide','824d30',0,.96),('Oak','b99769',0,.57),('Vent enamel','c9c7b9',.06,.54),('Fan blue','203959',.34,.38),('Generator red','943a31',.4,.5),('A/C shell','acaead',.45,.45),('Belt','181818',0,.92)]
 serial=int(sys.argv[3]) if len(sys.argv)>3 else 471025
 assert 300000<=serial<=499999
+def build_underbody(level, box, tube, bridge, face, select):
+ """YZ22 only. Looking from below with +X up, the dynamo end is left.
+ Metres, rail top datum. Inner axles (+/-7.358) set the photo scale;
+ the obscured rear connections are schematic, not measured fittings.
+ """
+ L=level
+ sides=(12,8,6)[L]
+ steel,iron,case=6,9,17
+ def pipe(a,b,r=.018,m=iron,n=None):
+  tube(m,a,b,r,n or sides)
+ def elbow(points,r=.018,m=iron):
+  # Continuous tube with tangent radii and closed ends. Parallel transport
+  # the section so the outside of each turn has no wedges or open joints.
+  pts=np.asarray(points,dtype=float)
+  path=[pts[0]]
+  for a,b,c in zip(pts,pts[1:],pts[2:]):
+   u,v=a-b,c-b
+   length=min(.092,np.linalg.norm(u)*.38,np.linalg.norm(v)*.38)
+   u=u/np.linalg.norm(u)*length
+   v=v/np.linalg.norm(v)*length
+   for t in np.linspace(0.,1.,(6,3,2)[L]):
+    path.append(b+(1.-t)**2*u+t*t*v)
+  path.append(pts[-1])
+  rings=[]
+  for i,p in enumerate(path):
+   axis=path[min(i+1,len(path)-1)]-path[max(0,i-1)]
+   axis/=np.linalg.norm(axis)
+   if i==0: radial=np.eye(3)[np.argmin(abs(axis))]
+   radial=radial-np.dot(axis,radial)*axis
+   radial/=np.linalg.norm(radial)
+   t=np.arange((8,6,5)[L])*2*pi/(8,6,5)[L]
+   ring=p+r*(np.outer(np.cos(t),radial)+np.outer(np.sin(t),np.cross(axis,radial)))
+   if rings:bridge(m,rings[-1],ring)
+   rings.append(ring)
+  for j in range(len(rings[0])):
+   face(m,path[0],rings[0][j],rings[0][j-1])
+   face(m,path[-1],rings[-1][j-1],rings[-1][j])
+ def tank(x,y,z,length,r,m):
+  # Spun end caps, seam collars and saddle straps.
+  half=length/2
+  t=np.arange((20,12,8)[L])*2*pi/(20,12,8)[L]
+  sections=[]
+  for end in (-1,1):
+   arc=np.linspace(0,pi/2,(6,3,2)[L])
+   for a in (arc[::-1] if end<0 else arc):
+    rr=r*(.20+.80*cos(a))
+    ring=np.array([(x+rr*cos(u),y+rr*sin(u),z+end*(half+.38*r*sin(a))) for u in t])
+    if sections:bridge(m,sections[-1],ring)
+    sections.append(ring)
+  for j in range(len(t)):
+   face(m,(x,y,sections[0][0,2]),sections[0][j],sections[0][j-1])
+   face(m,(x,y,sections[-1][0,2]),sections[-1][j-1],sections[-1][j])
+  for e in (-1,1):
+   at=z+e*half*.73
+   box(steel,x,(y+r*.7+1.02)/2,at,r*1.25,1.02-y-r*.7,.074)
+   if L<2:
+    pipe((x,y,at-.024),(x,y,at+.024),r+.012,steel)
+    if not L:
+     for s in (-1,1):
+      box(iron,x+s*r,y+.109,at,.023,.224,.045)
+      pipe((x+s*r,y+.2,at),(x+s*r,.98,at),.014)
+     at=z+e*half
+     pipe((x,y,at-.012),(x,y,at+.012),r+.005,iron,20)
+ select('Underframe')
+ # Flat pressed floor with paired longitudinal channels, not the 25G ribbed pan.
+ for s in (-1,1):
+  box(steel,s*.204,.931,0,.065,.18,13.0)
+  box(steel,s*1.393,.972,0,.063,.098,12.96)
+  if L<2:
+   box(iron,s*.204,.834,0,.121,.016,13.02)
+   box(steel,s*1.393,.917,0,.093,.016,12.96)
+ for z in (-6.43,-5.26,-3.15,-1.32,.23,1.38,3.51,4.12,6.43):
+  if L==2 and abs(z)<6:continue
+  for s in (-1,1):
+   box(steel,s*.826,.976,z,1.169,.091,.055)
+   if not L:
+    box(iron,s*.826,.925,z,1.169,.012,.087)
+    box(iron,s*.284,.904,z,.084,.088,.063)
+ # The fixed generator hanger ends below the floor; tie it to the last crossmember.
+ box(steel,1.05,.973,6.498,.273,.103,.187)
+ # Brake pipe joins the two existing hose ferrules. Over the moving trucks
+ # run it high in the floor chase; only the end cocks descend outside them.
+ elbow([(-.47,.938,-11.71),(-.47,1.025,-11.46),(-.47,1.025,-6.46),
+        (-.07,.793,-6.02),(-.07,.793,6.02),(.47,1.025,6.46),
+        (.47,1.025,11.46),(.47,.938,11.71)],.026,iron)
+ if L<2:
+  pipe((.09,.806,-6.4),(.09,.806,6.4),.016)
+  for z in (-5.95,-4.7,-3.15,-1.32,.23,1.38,3.51,5.26,5.95):
+   box(steel,0,.751,z,.452,.034,.049)
+   for x in (-.204,.204):box(steel,x,.796,z,.028,.081,.049)
+   if not L:
+    for x,r,y in ((-.07,.036,.793),(.09,.026,.806)):
+     pipe((x,y,z-.028),(x,y,z+.028),r,steel,10)
+ select('EquipmentCase')
+ # Two independent longitudinal boxes. The near box is longer and has
+ # four recessed access panels; the opposite side has a plain cover.
+ for s,z,length,x,width,h in ((-1,2.47,3.84,-.997,.621,.50),(1,2.36,3.52,1.063,.545,.471)):
+  y=.977-h
+  box(steel,x,.977-h*.5,z,width,h,length)
+  for k in (-1,1):
+   az=z+k*(length*.5-.139)
+   box(iron,x,.995,az,width+.089,.056,.095)
+   if L<2:
+    box(iron,x,y-.012,az,width+.036,.025,.072)
+    for j in (-1,1):box(iron,x+j*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
+  if L==2: continue
+  wall=x+s*(width*.5+.003)
+  for j in (-1,1):
+   box(iron,x+j*(width*.5-.015),y-.008,z,.03,.019,length)
+   box(iron,wall,y+h*.5+j*(h*.5-.023),z,.024,.035,length)
+  bays=4 if s<0 else 2
+  pitch=(length-.386)/bays
+  for j in range(bays):
+   at=z+pitch*(j-(bays-1)*.5)
+   box(case,wall,y+h*.5,at,.014,h-.099,pitch-.026)
+   if not L:
+    for k in (-1,1):
+     hinge=at+k*pitch*.33
+     pipe((wall+s*.022,.923,hinge-.052),(wall+s*.022,.923,hinge+.052),.017,iron,8)
+     box(steel,wall+s*.013,.897,hinge,.026,.065,.054)
+    if s<0:
+     # Four U-shaped pull handles with visible returns into the lid.
+     elbow([(wall,y+.186,at-.103),(wall+s*.079,y+.186,at-.103),
+            (wall+s*.079,y+.186,at+.103),(wall,y+.186,at+.103)],.012)
+     for k in (-1,1):box(iron,wall+s*.025,y+.036,at+k*.25,.033,.052,.041)
+    else:
+     pipe((x,y,at),(x,y-.024,at),.046,iron,10)
+  elbow([(x,.806,z-length*.5),(x,.806,z-length*.5-.125),
+         (s*.36,.806,z-length*.5-.125),(s*.36,1.026,z-length*.5-.125)],.021)
+ select('Reservoir')
+ tank(-.835,.706,-2.36,.994,.205,steel)
+ tank(.905,.71,-2.008,.615,.173,iron)
+ # Rod, clevis and lever from the smaller cylinder towards the truck.
+ pipe((.905,.71,-2.32),(.905,.71,-3.102),.038,iron)
+ box(steel,.905,.829,-3.102,.074,.39,.105)
+ pipe((.44,.646,-3.29),(1.195,.646,-2.984),.042,steel)
+ for x,z in ((.47,-3.278),(1.154,-3.0)):
+  pipe((x,.646,z),(x,.646,-6.11),.021,iron)
+  box(steel,x,.821,-6.11,.087,.404,.083)
+ if L==2:return
+ box(iron,.65,.768,-.362,.294,.27,.418)
+ box(steel,.65,.953,-.362,.19,.142,.138)
+ pipe((.65,.715,-.565),(.65,.715,-.91),.111,steel)
+ elbow([(-.835,.706,-1.791),(-.835,.706,-1.09),(.65,.706,-1.09),(.65,.706,-.91)],.021)
+ elbow([(.905,.71,-1.645),(.905,.71,-.36),(.795,.71,-.36)],.023)
+ elbow([(.65,.764,-.16),(.65,.764,.033),(-.07,.764,.033),(-.07,.793,.033)],.015)
+ elbow([(-.835,.706,-2.929),(-.835,.706,-3.152),(-.07,.706,-3.152),(-.07,.793,-3.152)],.018)
+ for z in (-5.77,-4.13,-3.23):
+  box(steel,.81,.596,z,.923,.035,.047)
+  for x in (.363,1.258):box(iron,x,.808,z,.036,.436,.047)
+ if L:return
+ for x,z in ((.47,-3.278),(1.154,-3.),(.905,-3.102)):
+  pipe((x,.591,z),(x,.704,z),.044,iron,10)
+  pipe((x,.575,z),(x,.591,z),.056,steel,6)
+ for x in (.574,.719):
+  pipe((x,.593,-.285),(x,.65,-.285),.034,steel,6)
+ for z in (-1.09,-3.152):
+  box(steel,-.418,.856,z,.038,.338,.045)
+  pipe((-.454,.706,z),(-.382,.706,z),.029,steel,8)
+
 def build(L,ac):
  # Keep the source high-detail recipe available; never overwrite shipped LODs with it.
  lite=ac and '--master' not in sys.argv
@@ -459,6 +619,10 @@ def build(L,ac):
    for i in range(1,len(front)-1):
     face(material,front[0],front[i],front[i+1])
     face(material,back[0],back[i+1],back[i])
+  if not ac:
+   # Close the centre of the end sheet below the gangway threshold.
+   # Leave the drawbar slot and the air cock clear on both ends.
+   box(0,0,1.0915,e*11.7125,.55,.213,.093)
   for side in (-1,1):
    plate(0,[(.275,.712),(.552,.712),(1.524,1.083),(1.524,1.198),(.275,1.198)],11.759,.082)
    box(6,side*.463,.922,e*11.596,.365,.391,.173)
@@ -640,80 +804,87 @@ def build(L,ac):
    for end in (-1,1):
     box(10,0,3.477,10.953*end,.29,.036,.327)
     box(21,0,3.44,10.953*end,.199,.05,.255)
- # Underframe: keep the long daylight gap between the bogies.
- group='Underframe'
- # Twin centre sills, stringers and asymmetric transverse carriers.
- for x in (-1.35,-.55,.55,1.35):
-  box(6,x,.973,0,.062,.105,13.4)
-  if L<2:box(9,x,.919,0,.104,.016,13.4)
- carriers=(-6.55,-5.75,-3.93,-1.54,-.35,1.17,2.85,5.04,6.53)
- for z in carriers:
-  box(6,0,.963,z,2.78,.116,.085)
-  if not L:box(9,0,.905,z,2.79,.019,.123)
- for x,r in ((-.327,.023),(-.143,.019),(.082,.029),(.267,.017)):
-  tube(9,(x,.837,-6.91),(x,.837,6.91),r,[10,7,5][L])
+ # Do not transfer the AC-specific equipment layout to a dynamo coach.
+ if not ac:
+  def select(name):
+   nonlocal group
+   group=name
+  build_underbody(L,box,tube,bridge,face,select)
+ else:
+  # Underframe: keep the long daylight gap between the bogies.
+  group='Underframe'
+  # Twin centre sills, stringers and asymmetric transverse carriers.
+  for x in (-1.35,-.55,.55,1.35):
+   box(6,x,.973,0,.062,.105,13.4)
+   if L<2:box(9,x,.919,0,.104,.016,13.4)
+  carriers=(-6.55,-5.75,-3.93,-1.54,-.35,1.17,2.85,5.04,6.53)
+  for z in carriers:
+   box(6,0,.963,z,2.78,.116,.085)
+   if not L:box(9,0,.905,z,2.79,.019,.123)
+  for x,r in ((-.327,.023),(-.143,.019),(.082,.029),(.267,.017)):
+   tube(9,(x,.837,-6.91),(x,.837,6.91),r,[10,7,5][L])
+   if L<2:
+    for z in (-6.55,-3.93,-.35,1.17,5.04,6.53):
+     box(6,x,.88,z,.058,.068,.036)
+     tube(9,(x,.837,z-.022),(x,.837,z+.022),r+.009,8)
+  # Mounting rails on both sides of the transverse equipment bay.
+  for z in (2.845,5.055):
+   box(9,0,.757,z,1.793,.08,.063)
+   for x in (-.846,.846):box(6,x,.831,z,.075,.187,.091)
+  box(6,.987,.752,3.951,.397,.314,2.274)
   if L<2:
-   for z in (-6.55,-3.93,-.35,1.17,5.04,6.53):
-    box(6,x,.88,z,.058,.068,.036)
-    tube(9,(x,.837,z-.022),(x,.837,z+.022),r+.009,8)
- # Mounting rails on both sides of the transverse equipment bay.
- for z in (2.845,5.055):
-  box(9,0,.757,z,1.793,.08,.063)
-  for x in (-.846,.846):box(6,x,.831,z,.075,.187,.091)
- box(6,.987,.752,3.951,.397,.314,2.274)
- if L<2:
-  for x in (.799,1.178):box(9,x,.581,3.951,.03,.044,2.295)
-  for z in (2.843,3.414,3.977,4.542,5.064):
-   box(9,.987,.591,z,.395,.035,.038)
-  # Side valve block, branch lines and crank links beside the air reservoir.
-  box(9,.677,.731,.421,.285,.262,.67)
-  tube(6,(.684,.661,-1.392),(.684,.661,-.579),.129,N)
-  for z in (-1.28,-.698):
-   box(6,.684,.827,z,.187,.211,.054)
-   tube(9,(.684,.661,z-.026),(.684,.661,z+.026),.137,10)
-  for path in [[(-.69,.71,-.106),(-.69,.71,-.389),(-.328,.71,-.389),(-.328,.837,-.389)],
-               [(-.69,.71,.929),(-.69,.71,1.17),(.676,.71,1.17),(.676,.71,.733)],
-               [(.684,.661,-.58),(.684,.661,.176)],
-               [(.806,.732,.451),(1.122,.732,.451),(1.122,.732,1.83),(.267,.732,1.83),(.267,.837,1.83)]]:
-   for a,b in zip(path,path[1:]):tube(9,a,b,.023,8)
-  for z in (-5.196,-2.14,1.955):
-   box(9,0,.787,z,.79,.044,.05)
-   for x in (-.377,.377):box(6,x,.849,z,.046,.179,.045)
-  if not L:
-   for j in range(3):
-    x=.599+j*.078
-    tube(7,(x,.569,.514),(x,.623,.514),.029,6)
-   for z in (-4.571,-2.941,2.253):
-    tube(9,(.082,.837,z-.094),(.082,.837,z+.094),.041,12)
-    tube(20,(.082,.837,z-.031),(.082,.837,z+.031),.055,6)
- group='EquipmentCase'
- box(6,-1.1095,.666,3.9495,.383,.631,2.413)
- for z in (2.864,5.035):
-  box(9,-1.104,.967,z,.413,.145,.091)
-  if L<2:
-   box(9,-1.109,.356,z,.412,.032,.08)
-   box(9,-.914,.663,z,.032,.639,.08)
- if L<2:
-  for y in (.397,.91):box(9,-1.309,y,3.9495,.025,.029,2.41)
-  for j in range(4):
-   z=3.0495+j*.6
-   box(17,-1.306,.652,z,.011,.47,.579)
+   for x in (.799,1.178):box(9,x,.581,3.951,.03,.044,2.295)
+   for z in (2.843,3.414,3.977,4.542,5.064):
+    box(9,.987,.591,z,.395,.035,.038)
+   # Side valve block, branch lines and crank links beside the air reservoir.
+   box(9,.677,.731,.421,.285,.262,.67)
+   tube(6,(.684,.661,-1.392),(.684,.661,-.579),.129,N)
+   for z in (-1.28,-.698):
+    box(6,.684,.827,z,.187,.211,.054)
+    tube(9,(.684,.661,z-.026),(.684,.661,z+.026),.137,10)
+   for path in [[(-.69,.71,-.106),(-.69,.71,-.389),(-.328,.71,-.389),(-.328,.837,-.389)],
+                [(-.69,.71,.929),(-.69,.71,1.17),(.676,.71,1.17),(.676,.71,.733)],
+                [(.684,.661,-.58),(.684,.661,.176)],
+                [(.806,.732,.451),(1.122,.732,.451),(1.122,.732,1.83),(.267,.732,1.83),(.267,.837,1.83)]]:
+    for a,b in zip(path,path[1:]):tube(9,a,b,.023,8)
+   for z in (-5.196,-2.14,1.955):
+    box(9,0,.787,z,.79,.044,.05)
+    for x in (-.377,.377):box(6,x,.849,z,.046,.179,.045)
    if not L:
-    for k in (-1,1):
-     box(9,-1.322,.858,z+k*.205,.026,.081,.03)
-     tube(9,(-1.335,.86,z+k*.205-.044),(-1.335,.86,z+k*.205+.044),.014,8)
-    box(6,-1.325,.618,z,.035,.071,.175)
-    tube(9,(-1.352,.622,z-.058),(-1.352,.622,z+.058),.011,8)
-    for y in (.477,.51,.543):box(6,-1.317,y,z,.016,.009,.458)
- group='Reservoir'
- tube(9,(-.69,.709,-.079),(-.69,.709,.897),.194,N)
- for z in (.052,.763):
-  box(6,-.69,.95,z,.31,.146,.058)
-  if L<2:tube(6,(-.69,.709,z-.027),(-.69,.709,z+.027),.201,N)
- if not L:
-  for z,u in ((-.079,-1),(.897,1)):
-   tube(6,(-.69,.709,z),(-.69,.709,z+.064*u),.047,12)
-   tube(9,(-.69,.709,z+.064*u),(-.69,.916,z+.064*u),.018,10)
+    for j in range(3):
+     x=.599+j*.078
+     tube(7,(x,.569,.514),(x,.623,.514),.029,6)
+    for z in (-4.571,-2.941,2.253):
+     tube(9,(.082,.837,z-.094),(.082,.837,z+.094),.041,12)
+     tube(20,(.082,.837,z-.031),(.082,.837,z+.031),.055,6)
+  group='EquipmentCase'
+  box(6,-1.1095,.666,3.9495,.383,.631,2.413)
+  for z in (2.864,5.035):
+   box(9,-1.104,.967,z,.413,.145,.091)
+   if L<2:
+    box(9,-1.109,.356,z,.412,.032,.08)
+    box(9,-.914,.663,z,.032,.639,.08)
+  if L<2:
+   for y in (.397,.91):box(9,-1.309,y,3.9495,.025,.029,2.41)
+   for j in range(4):
+    z=3.0495+j*.6
+    box(17,-1.306,.652,z,.011,.47,.579)
+    if not L:
+     for k in (-1,1):
+      box(9,-1.322,.858,z+k*.205,.026,.081,.03)
+      tube(9,(-1.335,.86,z+k*.205-.044),(-1.335,.86,z+k*.205+.044),.014,8)
+     box(6,-1.325,.618,z,.035,.071,.175)
+     tube(9,(-1.352,.622,z-.058),(-1.352,.622,z+.058),.011,8)
+     for y in (.477,.51,.543):box(6,-1.317,y,z,.016,.009,.458)
+  group='Reservoir'
+  tube(9,(-.69,.709,-.079),(-.69,.709,.897),.194,N)
+  for z in (.052,.763):
+   box(6,-.69,.95,z,.31,.146,.058)
+   if L<2:tube(6,(-.69,.709,z-.027),(-.69,.709,z+.027),.201,N)
+  if not L:
+   for z,u in ((-.079,-1),(.897,1)):
+    tube(6,(-.69,.709,z),(-.69,.709,z+.064*u),.047,12)
+    tube(9,(-.69,.709,z+.064*u),(-.69,.916,z+.064*u),.018,10)
  for e in (-1,1):
   center=e*8.5
   group='Bogie'+str(e)
@@ -898,10 +1069,13 @@ def build(L,ac):
  if ac:palette.extend([('Lower panel','861928',0,.42),('Window stripe','e5d6bd',0,.42)])
  door_base=len(palette)
  palette.extend([('End door enamel','204e37',0,.48),('End door lining','869b90',0,.62),('End door seal','242727',0,.82)])
+ under_base=len(palette)
+ if not ac:
+  palette.extend([('Blackened sill','28292b',.19,.81),('Brake iron','39393b',.27,.72),('Case lid','303135',.18,.69)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal','Blackened sill','Brake iron','Case lid'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -942,6 +1116,17 @@ def build(L,ac):
     length=np.linalg.norm(normal,axis=1)
     assert length.min()>1e-10
    normals=np.repeat(normal/length[:,None],3,axis=0)
+   if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
+    # Average around curved fittings only. Keep lid edges and pipe caps sharp.
+    _,ids=np.unique(pos.round(6),axis=0,return_inverse=True)
+    ids=ids.ravel()
+    order=ids.argsort()
+    smooth=normals.copy()
+    for corners_at_point in np.split(order,np.flatnonzero(np.diff(ids[order]))+1):
+     ns=normals[corners_at_point]
+     weighted=(ns@ns.T>.55)@ns
+     smooth[corners_at_point]=weighted/np.linalg.norm(weighted,axis=1)[:,None]
+    normals=smooth
    if name in ('RoofSkin','RoofHatches') or (name=='VentHoods' and m==25):
     # Weld shading only within the outer skin. Keep the lip, underside and seams sharp.
     corners=pos.reshape(-1,3,3)
@@ -991,6 +1176,8 @@ def build(L,ac):
     attributes["TEXCOORD_0"]=attr(uv)
    surface_material=31 if m==4 and (name=='Body' or name.startswith(('Sash','Leaf'))) else m
    if name.startswith('EndDoor') and m in (15,22,3):surface_material=door_base+{15:0,22:1,3:2}[m]
+   if not ac and name in ('Underframe','EquipmentCase','Reservoir'):
+    surface_material=under_base+{6:0,9:1,17:2}[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):

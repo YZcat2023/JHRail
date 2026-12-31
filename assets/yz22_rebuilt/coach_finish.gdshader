@@ -4,6 +4,7 @@ uniform vec4 base : source_color;
 uniform float metal;
 uniform float rough;
 uniform bool gear;
+uniform bool underside=false;
 uniform bool tread;
 uniform vec4 weather;
 uniform float variation;
@@ -50,7 +51,14 @@ void fragment(){
     vec3 p=local_pos;
     vec2 uv=vec2(p.z+p.x*.79,p.y+p.x*.05)+vec2(variation*.739,variation*.17);
     float mottling=value_at(uv*9.)*.57+value_at(uv*36.)*.43;
+    if(underside){
+        // The side projection loses one dimension on horizontal floors and lids.
+        vec2 plan=p.xz+vec2(variation*.739,variation*.17);
+        float grime_xz=value_at(plan*9.)*.57+value_at(plan*36.)*.43;
+        mottling=mix(mottling,grime_xz,smoothstep(.35,.87,abs(detail_axis.y)));
+    }
     float rain=value_at(uv*vec2(94.,1.23));
+    if(underside) rain=mix(rain,mottling,smoothstep(.35,.87,abs(detail_axis.y)));
     float low=gear?1.:1.-smoothstep(.95,2.18,p.y);
     float joint=1.-smoothstep(.008,.09,abs(p.y-1.225));
     float wash=weather.y*smoothstep(.52,.96,rain)*(.36+.64*mottling);
