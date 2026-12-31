@@ -101,6 +101,15 @@ func _paint_face(poly: PackedVector3Array, color: String, n: Vector3) -> void:
 			st.set_normal(n)
 			st.add_vertex(poly[j])
 
+# One pair of cutting planes across the entire pier and both window returns.
+func _slash(skin: PackedVector3Array,normal: Vector3,along: Vector3) -> void:
+	var slope := (along-Vector3.UP*(.66/Z_PANEL_H)).normalized()
+	var left := _split_paint(skin,Plane(slope,along*9.78+Vector3.UP*PANEL_BOTTOM))
+	var right := _split_paint(left[0],Plane(slope,along*10.14+Vector3.UP*PANEL_BOTTOM))
+	_paint_face(left[1],CYAN,normal)
+	_paint_face(right[0],CYAN,normal)
+	_paint_face(right[1],CREAM,normal)
+
 func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
 	var door := absf(a.x)<.1
 	if absf(normal.x)<.99 or (not door and absf(a.z)<9.61):
@@ -118,19 +127,13 @@ func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 		return
 	var along := Vector3.BACK*signf(a.z)
 	if absf(a.z)<10.6:
-		# Clip the ivory slash to the first narrow aperture as well.
-		var high := _split_paint(skin,Plane(Vector3.UP,PANEL_BOTTOM))
-		var slope := (along-Vector3.UP*(.225/(SLASH_Y-PANEL_BOTTOM))).normalized()
-		var left := _split_paint(high[0],Plane(slope,along*10.155+Vector3.UP*SLASH_Y))
-		var right := _split_paint(left[0],Plane(slope,along*10.365+Vector3.UP*SLASH_Y))
-		_paint_face(high[1],CYAN,normal)
-		_paint_face(left[1],CYAN,normal)
-		_paint_face(right[0],CYAN,normal)
-		_paint_face(right[1],CREAM,normal)
+		_slash(skin,normal,along)
 		return
 	# The narrow blue pier runs into the top band and the lower diagonal.
 	# Terminate the colour split inside the aperture, never on a visible corner.
-	var upper := _split_paint(skin,Plane(Vector3.UP,STRIPE_BASE))
+	var bridge := _split_paint(skin,Plane(along,10.81))
+	_slash(bridge[1],normal,along)
+	var upper := _split_paint(bridge[0],Plane(Vector3.UP,STRIPE_BASE))
 	var pier := _split_paint(upper[1],Plane(along,10.916))
 	var ramp := (along-Vector3.UP*(.036/.067)).normalized()
 	var foot := _split_paint(pier[1],Plane(ramp,along*10.88+Vector3.UP*PANEL_BOTTOM))
@@ -208,11 +211,19 @@ func build_side(side: int, level: int) -> void:
 			var a: float=span[0]*e
 			var b: float=span[1]*e
 			_infill(side,minf(a,b),maxf(a,b),span[2])
+		# The infill is a separate solid, not part of glazed_panel.
+		var pier := PackedVector3Array()
+		for corner in [Vector2(10.407,PANEL_BOTTOM),Vector2(10.649,PANEL_BOTTOM),Vector2(10.649,STRIPE_TOP),Vector2(10.407,STRIPE_TOP)]:
+			pier.append(Vector3(side*1.5564,corner.y,e*corner.x))
+		var axis := (Vector3.BACK*e-Vector3.UP*(.66/Z_PANEL_H)).normalized()
+		var start := _split_paint(pier,Plane(axis,Vector3(0,PANEL_BOTTOM,e*9.78)))
+		var stop := _split_paint(start[0],Plane(axis,Vector3(0,PANEL_BOTTOM,e*10.14)))
+		_paint_face(stop[1],CREAM,Vector3.RIGHT*side)
 		for centre in [10.04,11.016]:
 			_saloon_window(side,e*centre,true,level)
 		box(CREAM,x,1.828,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
 		_paint(side,e,CYAN,10.668,10.756,1.753,1.903,0.,.082)
-		_paint(side,e,CYAN,10.14,10.838,1.903,PANEL_BOTTOM,0.,.042)
+		_paint(side,e,CYAN,9.98,10.838,1.903,PANEL_BOTTOM,.16,.042)
 		# Continue the band flush from the outermost pane to the door jamb.
 		for band in [[CREAM,PANEL_BOTTOM,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
 			box(band[0],x,(band[1]+band[2])*.5,e*11.54475,.09,band[2]-band[1],.3235)
