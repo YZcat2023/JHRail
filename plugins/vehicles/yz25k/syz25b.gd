@@ -224,6 +224,7 @@ func _well() -> void:
 	# The belly narrows in both axes; link the three footprint rings and
 	# close the end ramps. No box corners sticking through the sloping skin.
 	var skin := surface(INDIGO,"paint_break")
+	var flank := surface("ffffff","skin")
 	var rings := [Vector3(1.316,.25,7.184),Vector3(1.555,.51,7.361),
 		Vector3(1.555,.935,7.649),Vector3(1.555,1.011,7.881)]
 	for j in rings.size()-1:
@@ -233,13 +234,21 @@ func _well() -> void:
 			var s := Vector3(sign_axis,1,1)
 			var e := Vector3(1,1,sign_axis)
 			var n := Vector3(sign_axis*(b.y-a.y),a.x-b.x,0).normalized()
-			if series!=Series.BJ or j==0:
-				roof_quad(skin,a*s,a*s*Vector3(1,1,-1),b*s,b*s*Vector3(1,1,-1),n)
-			elif j==1:
-				box(INDIGO,sign_axis*1.51,.7605,0,.09,.501,13.33)
+			# Continue the flank atlas below the wall datum. Keep the real
+			# lower fold hard, but share the straight wall normal and UVs.
+			var lo := a if series!=Series.BJ else Vector3(a.x,a.y,6.665)
+			var hi := b if series!=Series.BJ else Vector3(b.x,b.y,6.665)
+			var pts := [lo*s,lo*s*Vector3(1,1,-1),hi*s,hi*s*Vector3(1,1,-1)]
+			for k in ([0,1,2,1,3,2] if sign_axis<0 else [0,2,1,1,2,3]):
+				var v: Vector3 = pts[k]
+				flank.set_normal(n)
+				flank.set_uv(Vector2(v.z+12.75,v.y)/Vector2(28.,4.375))
+				flank.add_vertex(v)
 			n=Vector3(0,a.z-b.z,sign_axis*(b.y-a.y)).normalized()
-			if series!=Series.BJ or j==0:
+			if series!=Series.BJ:
 				roof_quad(skin,a*e,a*e*Vector3(-1,1,1),b*e,b*e*Vector3(-1,1,1),n)
+			else:
+				roof_quad(skin,lo*e,lo*e*Vector3(-1,1,1),hi*e,hi*e*Vector3(-1,1,1),Vector3.BACK*sign_axis)
 	box(STEEL,0,.352,0,2.632,.204,14.368)
 
 func body(level: int) -> void:

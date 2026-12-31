@@ -28,7 +28,7 @@ func build_side(side: int,level: int) -> void:
 	for j in 9:
 		_window(wall,level,(j-4)*1.78,3.62,.655 if j in [0,8] else 1.065,j in [1,7])
 	for j in 8:
-		_window(wall,level,(j-3.5)*1.56,1.497,1.03,false)
+		_window(wall,level,(j-3.5)*1.695,1.497,1.105,false)
 	for e in [-1,1]:
 		for j in 4: _window(wall,level,e*(8.60+j*1.115),2.455,.827,j==1)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)

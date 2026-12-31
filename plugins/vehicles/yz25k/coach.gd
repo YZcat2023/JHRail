@@ -157,9 +157,9 @@ func surface(color: String, group := "") -> SurfaceTool:
 			# normal so the pressed sheets do not stretch over 25.5 m.
 			var noise := FastNoiseLite.new()
 			noise.seed = 25
-			noise.frequency = .026
+			noise.frequency = .010
 			noise.fractal_octaves = 3
-			var relief := noise.get_image(256,256,false,false,true)
+			var relief := noise.get_image(1792,280,false,false,true)
 			relief.bump_map_to_normal_map(1.4)
 			relief.generate_mipmaps()
 			mat.normal_enabled = true

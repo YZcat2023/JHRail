@@ -174,6 +174,8 @@ func _span(lo: float,hi: float,a: float,b: float,c: float,e: float) -> void:
 
 func build(left: float,right: float,bottom: float,top: float) -> void:
 	_row(bottom)
+	if not leaf and not slots.any(func(h): return h.lo<=bottom+.0001 and absf(h.x)<10.):
+		cuts[roundi(bottom*100000.)].append_array([-7.881,7.881])
 	_row(top)
 	for row in cuts.values(): row.sort()
 	heights.sort()

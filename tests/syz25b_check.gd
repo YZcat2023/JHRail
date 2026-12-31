@@ -149,10 +149,11 @@ func check() -> void:
 					var c:=v[ids[k+2]]
 					projected+=absf((b-a).cross(c-a).x)*.5
 				var expected: float=2.*(2.*coach.END_Z*3.048-2.*(.889*2.283 if coach==car else 1.23*1.919))
-				var clear:=.611*(19.*1.075+5.*.566 if coach==car else 7.*1.065+2.*.655+8.*1.03+8.*.827)
+				var clear:=.611*(19.*1.075+5.*.566 if coach==car else 7.*1.065+2.*.655+8.*1.105+8.*.827)
 				var steps: int=[8,4,2][level]
 				var corners:=.074*.074*(4.-2.*steps*sin(PI*.5/steps))
 				expected-=2.*(clear-corners*(24 if coach==car else 25))
+				expected+=2.*(13.33*.761 if coach==bj else (7.184+7.361)*.26+(7.361+7.649)*.425+(7.649+7.881)*.076)
 				expected+=4.*coach.CORNER*(coach.SHOULDER-1.011)
 				print(coach.name," LOD",level," projected skin ",projected," expected ",expected)
 				assert(absf(expected-projected)<.005)
