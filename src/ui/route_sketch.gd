@@ -3,7 +3,7 @@ extends Control
 ## 写实制图台风格的环线平面图：暗蓝晒板底、细网格、双钢轨、轨枕刻线、里程站标与尺寸注记。
 ## 根据固定线路种子实时生成，不依赖外部图片资源。
 
-var seed_value: int = 20261215
+var seed_value: int = TrackPath.XIHE
 var theme_ref: JHRailMillenniumTheme
 var active: bool = false
 var line_color: Color = Color("c9a15f")
@@ -102,6 +102,9 @@ func _draw() -> void:
 	for k in n:
 		var prev := base[(k - 1 + n) % n]
 		var next := base[(k + 1) % n]
+		if not path.curve.closed:
+			if k==0: prev = base[k]
+			if k==n-1: next = base[k]
 		var dir := (next - prev)
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.RIGHT
@@ -125,6 +128,10 @@ func _draw() -> void:
 		draw_line(pnt - nrm * 4.3, pnt + nrm * 4.3, Color(line_color, 0.55), 1.0, true)
 	# 站标/里程点
 	var station_indices := [0, int(n / 4), int(n / 2), int(3 * n / 4)]
+	if not path.curve.closed:
+		station_indices.clear()
+		for u in JHCatalog.station_progress(JHCatalog.route_for_seed(path.seed_value)):
+			station_indices.append(roundi(u*(n-1)))
 	for idx in station_indices:
 		var si := int(idx) % n
 		var pnt := base[si]

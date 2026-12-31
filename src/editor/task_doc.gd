@@ -45,7 +45,7 @@ var task_type := "timetable"
 var difficulty := 2
 var briefing := "按时刻表完成清晨首班，在指定位置平稳停车并正点到达。"
 var prestart_hint := "雪后轨面湿滑，注意提前制动。"
-var route_id := "jinghu_2000"
+var route_id := JHCatalog.DEFAULT_ROUTE
 var fleet: Array = []
 var start_sec := 6.0 * 3600.0
 var end_sec := 6.0 * 3600.0 + 600.0
@@ -125,6 +125,22 @@ static func create_for_route(p_route_id: String, track_length: float) -> JHRailT
 	var doc := JHRailTaskDoc.new()
 	doc.route_id = p_route_id
 	doc.reset_template(track_length)
+	if p_route_id == "xihe":
+		doc.task_id = "xihe_run"
+		doc.name = "溪河线 · 单线试车"
+		doc.briefing = "从西埠站出发，经过柳塘站，在石岙站停车。"
+		doc.prestart_hint = "确认出站信号，注意终点停车。"
+		doc.checkpoints.clear()
+		var names := JHCatalog.station_names(p_route_id)
+		var stops := JHCatalog.station_progress(p_route_id)
+		for i in names.size(): doc.checkpoints.append({"name":names[i],"s_m":track_length*stops[i]})
+		doc.fleet.resize(1)
+		doc.fleet[0].start_s = doc.checkpoints[0].s_m
+		doc.objectives.resize(3)
+		doc.timetable.clear()
+		for i in 3:
+			var t := doc.start_sec + i*120
+			doc.timetable.append({"train_id":"player","kind":["depart","pass","arrive"][i],"cp":i,"arr":t,"dep":t,"tol":30.0})
 	if p_route_id == "qingling":
 		doc.task_id = "qingling_return"
 		doc.name = "青岭线 · 本务回送"

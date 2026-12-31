@@ -149,6 +149,8 @@ void vertex() {
 			float m = textureLod(density_mask, muv, 0.0).r;
 			// fewer blades toward a bare edge, and shorter ones
 			alive *= step(hash(root.xz + 71.0), m * 1.02 - 0.01) * mix(0.55, 1.0, m);
+		} else {
+			alive = 0.0;
 		}
 	}
 	if (use_slope_mask) {

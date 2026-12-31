@@ -28,7 +28,7 @@ var climate_region := Calendar.BASE
 var latitude: Variant = null
 var longitude: Variant = null
 var code := "JH-2000"
-var name := "JHRail环线"
+var name := "空白线路"
 var tagline := "新世纪的第一班电力客车"
 var year := "2000.12"
 var accent := "vermilion"
@@ -53,7 +53,7 @@ func rail_pos(id: int) -> Vector2:
 	return control_points[id] if id>=0 else rail_nodes[id]
 
 func rail_ids() -> Array:
-	var ids := range(control_points.size())
+	var ids := [] if route_id=="blank" else range(control_points.size())
 	ids.append_array(rail_nodes.keys())
 	return ids
 
@@ -61,8 +61,8 @@ func rail_neighbors(id: int) -> Array:
 	var out := []
 	if id>=0:
 		var n := control_points.size()
-		if id>0 or route_id!="qingling": out.append(posmod(id-1,n))
-		if id<n-1 or route_id!="qingling": out.append((id+1)%n)
+		if id>0 or not JHCatalog.is_open_line(route_id): out.append(posmod(id-1,n))
+		if id<n-1 or not JHCatalog.is_open_line(route_id): out.append((id+1)%n)
 	for link in rail_links:
 		if link[0]==id: out.append(link[1])
 		if link[1]==id: out.append(link[0])
@@ -94,7 +94,8 @@ var bed_style := "standard"
 var sleeper_style := "concrete"
 var sleeper_spacing_m := 0.6
 var mast_spacing_m := 45.0
-var ground := {"surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
+const Footprint = preload("res://src/core/ground_footprint.gd")
+var ground := {"coverage":Footprint.starter(), "surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
 var scenery := {"density": 1.0, "tree_density": 1.0, "near_density": 1.0, "house_density": 1.0, "weights": {}, "manual": []}
 var grass_quality := "medium"
 ## 绿植手工编辑：用户自建树种/草种「组」（组内成员各带丰度）、手植树木实例、
@@ -329,7 +330,13 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	if doc.control_points.size() < 6:
 		doc.reset_default_loop()
 	# 给三条内置线路不同的初始地表类型，便于一打开就能看到具体类型的效果
+	if track != null: doc.ground.coverage = Footprint.for_track(track)
 	match doc.route_id:
+		"xihe":
+			doc.set_accessory_enabled("catenary",true)
+			doc.signal_layout = {"block_count":8,"offset_ratio":0.36}
+		"blank":
+			doc.ground.relief_strength = 0.0
 		"qingling":
 			doc.set_accessory_enabled("catenary", true)
 			doc.set_accessory_enabled("fence", true)
@@ -347,12 +354,12 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	return doc
 
 static func default_catalog_route() -> Dictionary:
-	return {"id": "jinghu_2000", "climate_region": "north_china", "code": "JH-2000", "name": "JHRail环线", "tagline": "新世纪的第一班电力客车", "year": "2000.12", "accent": "vermilion"}
+	return JHCatalog.route_by_id(JHCatalog.DEFAULT_ROUTE)
 
 func build_track(p_track: TrackPath) -> void:
 	if control_points.size() < 3:
 		reset_default_loop()
-	p_track.from_control_points(control_points, TrackPath.BASE_Y, route_id == "qingling")
+	p_track.from_control_points(control_points, TrackPath.BASE_Y, JHCatalog.is_open_line(route_id),int(JHCatalog.route_by_id(route_id).get("seed",0)))
 
 func point_count() -> int:
 	return control_points.size()
@@ -360,7 +367,7 @@ func point_count() -> int:
 func move_point(idx: int, x: float, z: float) -> void:
 	if idx < 0 or idx >= control_points.size():
 		return
-	control_points[idx] = Vector2(clampf(x, -440.0, 440.0), clampf(z, -440.0, 440.0))
+	control_points[idx] = Vector2(x,z)
 
 func add_point_after(idx: int) -> int:
 	if control_points.size() == 0:
@@ -438,7 +445,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	doc.code = String(d.get("code", doc.code)).to_upper()
 	doc.name = String(d.get("name", doc.name))
 	if doc.route_id == "jinghu_2000" and doc.name == "京沪·千禧试验线":
-		doc.name = String(preset.name)
+		doc.name = "旧线路存档"
 	doc.tagline = String(d.get("tagline", doc.tagline))
 	doc.year = String(d.get("year", doc.year))
 	doc.accent = normalize_accent(String(d.get("accent", doc.accent)))
@@ -464,6 +471,10 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	doc.sleeper_spacing_m = clampf(float(d.get("sleeper_spacing_m", doc.sleeper_spacing_m)), 0.45, 1.0)
 	doc.mast_spacing_m = clampf(float(d.get("mast_spacing_m", doc.mast_spacing_m)), 25.0, 90.0)
 	var g: Dictionary = d.get("ground", {})
+	if not g.has("coverage"):
+		var old := TrackPath.new()
+		doc.build_track(old)
+		doc.ground.coverage = Footprint.for_track(old)
 	for k in g.keys():
 		doc.ground[k] = g[k]
 	if not GROUND_TYPE_IDS.has(String(doc.ground.get("surface_type", "meadow"))):
@@ -673,8 +684,8 @@ func _load_vegetation(raw) -> void:
 			if sp == "":
 				continue
 			(vegetation["trees"] as Array).append({
-				"species": sp, "x": clampf(float(td.get("x", 0.0)), -TerrainField.HALF, TerrainField.HALF),
-				"z": clampf(float(td.get("z", 0.0)), -TerrainField.HALF, TerrainField.HALF),
+				"species": sp, "x": float(td.get("x", 0.0)),
+				"z": float(td.get("z", 0.0)),
 				"scale": clampf(float(td.get("scale", 1.0)), 0.3, 3.0), "rot": float(td.get("rot", 0.0)),
 			})
 	var raw_grass = rd.get("grass", [])
@@ -780,6 +791,7 @@ func keep_clear_areas() -> Array:
 
 func terrain_params() -> Dictionary:
 	return {
+		"coverage":ground.coverage,
 		"surface_type": String(ground.get("surface_type", "meadow")),
 		"relief_strength": float(ground.get("relief_strength", 1.0)),
 		"relief_scale": float(ground.get("relief_scale", 1.0)),

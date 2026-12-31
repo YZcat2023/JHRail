@@ -24,8 +24,21 @@ var _curv: PackedFloat32Array = PackedFloat32Array()
 var _cant: PackedFloat32Array = PackedFloat32Array()
 var _samples: PackedVector3Array = PackedVector3Array()
 
+const XIHE := 20010416
+const BLANK := 20010417
+
 func generate(p_seed: int) -> void:
 	seed_value = p_seed
+	if p_seed == XIHE or p_seed == BLANK:
+		var points := []
+		if p_seed == BLANK:
+			for x in range(-35,36,10): points.append(Vector2(x,0))
+		else:
+			# 3 km 标定直线。端点与地面格边对齐，整条线横向八格。
+			for x in range(-1500,1501,60):
+				points.append(Vector2(x,0))
+		from_control_points(points,BASE_Y,true,p_seed)
+		return
 	if p_seed == 20001021:
 		var points := []
 		# 四段谷地直线，转弯处半径 120 m，两端独立。
@@ -65,8 +78,8 @@ func generate(p_seed: int) -> void:
 	_build_samples()
 
 ## 由用户编辑的闭合控制点多边形重建线形：Catmull-Rom 切线，无随机项。
-func from_control_points(points: Array, y: float = BASE_Y, open_line := false) -> void:
-	seed_value = 20001021 if open_line else 0
+func from_control_points(points: Array, y: float = BASE_Y, open_line := false, route_seed := 20001021) -> void:
+	seed_value = route_seed if open_line else 0
 	curve = Curve3D.new()
 	curve.closed = not open_line
 	curve.bake_interval = 1.0
@@ -186,6 +199,7 @@ func at_distance(s: float) -> float:
 	return fposmod(s,length) if curve.closed else clampf(s, 0, length)
 
 func line_offset(s: float) -> float:
+	if seed_value != 20001021: return 0.0
 	# 洞口渐变为两座单线洞，明线中心距 6.4 m。
 	return 6.4 + 11.6 * (1.0 - smoothstep(112.0, 270.0, absf(s - (length*0.5 + 498.5))))
 

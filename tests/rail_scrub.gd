@@ -23,7 +23,7 @@ func _run() -> void:
 	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/rail_scrub/plugin.json"))
 	_check(manifest is Dictionary and bool((manifest as Dictionary).get("default_enabled", false)), "generic scrub plugin is enabled by default")
 
-	var baseline := SceneryGenerator.new()
+	var baseline := preload("res://tools/offline_scenery.gd").new()
 	root.add_child(baseline)
 	baseline.reset_catalog(false)
 	baseline.register_prop("probe_tree", {"builder": func() -> Mesh: return BoxMesh.new(),
@@ -31,7 +31,7 @@ func _run() -> void:
 	baseline.generate(track, field, 424242, {"house_density": 0.0})
 	var ordinary_before := _regular_signature(baseline)
 
-	var scenery := SceneryGenerator.new()
+	var scenery := preload("res://tools/offline_scenery.gd").new()
 	root.add_child(scenery)
 	scenery.reset_catalog(false)
 	scenery.register_prop("probe_tree", {"builder": func() -> Mesh: return BoxMesh.new(),

@@ -93,11 +93,16 @@ const PAINTED_MASK_SIZE := 512
 const PAINTED_GROUP_MAX := 4
 
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
+var _mask_rect := MASK_RECT
+var _height_rect := HEIGHT_RECT
+
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY, maps: Dictionary = {}) -> void:
 	field = p_field
 	track = p_track
 	_baked_maps = not maps.is_empty()
 	if _baked_maps:
+		_mask_rect = MASK_RECT
+		_height_rect = HEIGHT_RECT
 		for key in maps:
 			set(key, maps[key])
 		_last_tex_ms = 0.0
@@ -352,6 +357,7 @@ func set_herb_weights(values: Dictionary) -> void:
 		_scatter_herbs()
 
 func _scatter_herbs() -> void:
+	if _baked_maps: return
 	if field == null or track == null or _herb_mask == null or _herb_mask.is_empty():
 		return
 	var ids: Array = []
@@ -385,7 +391,7 @@ func _scatter_herbs() -> void:
 				break
 		var layer: TracksideHerbLayer = herb_layers[picked]
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
-		layer.add_patch(field, track, _herb_mask, MASK_RECT, distance, side, rng)
+		layer.add_patch(field, track, _herb_mask, _mask_rect, distance, side, rng)
 		distance += spacing * rng.randf_range(0.62, 1.40)
 
 func get_herb_stats() -> Dictionary:
@@ -478,11 +484,11 @@ func _rebuild_painted_grass() -> void:
 			node.trails = false
 			node.horizon_culling = false
 			node.blade_horizon_culling = false
-			node.terrain_rect = HEIGHT_RECT
+			node.terrain_rect = _height_rect
 			node.height_scale = _height_scale
 			node.heightmap = _height_tex
 			node.mask = mask_tex
-			node.mask_rect = MASK_RECT
+			node.mask_rect = _mask_rect
 			_apply_node_quality(node)
 			var qscale := 0.55
 			if OpenGrassPresets.QUALITY.has(quality):
@@ -519,10 +525,10 @@ func _painted_mask_image(group_id: String) -> Image:
 	var buf := PackedFloat32Array()
 	buf.resize(n * n)
 	buf.fill(0.0)
-	var sx := MASK_RECT.size.x / float(n)
-	var sz := MASK_RECT.size.y / float(n)
-	var ox := MASK_RECT.position.x
-	var oz := MASK_RECT.position.y
+	var sx := _mask_rect.size.x / float(n)
+	var sz := _mask_rect.size.y / float(n)
+	var ox := _mask_rect.position.x
+	var oz := _mask_rect.position.y
 	# 密度图只需检查笔触实际覆盖的像素，而非逐个查询整幅 512² 遮罩。
 	var touched := PackedInt32Array()
 	for z in painted_zones:
@@ -571,8 +577,8 @@ func _painted_mask_image(group_id: String) -> Image:
 		var cd: Dictionary = c
 		if cd.has("rect"):
 			var box := JHRailRouteDoc.clear_rect(cd)
-			var low := Vector2i(((box.position-MASK_RECT.position)/Vector2(sx,sz)).floor())
-			var high := Vector2i(((box.end-MASK_RECT.position)/Vector2(sx,sz)).ceil())
+			var low := Vector2i(((box.position-_mask_rect.position)/Vector2(sx,sz)).floor())
+			var high := Vector2i(((box.end-_mask_rect.position)/Vector2(sx,sz)).ceil())
 			for z in range(maxi(0,low.y),mini(n,high.y)):
 				for x in range(maxi(0,low.x),mini(n,high.x)):
 					buf[z*n+x] = 0
@@ -840,7 +846,7 @@ func _push_snow_uniforms() -> void:
 		mat.set_shader_parameter(&"summer_leaf", _autumn_weight < 0.35 and _winter_weight < 0.35)
 		mat.set_shader_parameter(&"snow_thickness_m", _snow_thickness)
 		mat.set_shader_parameter(&"slope_mask", _slope_tex)
-		mat.set_shader_parameter(&"slope_mask_rect", Vector4(MASK_RECT.position.x, MASK_RECT.position.y, MASK_RECT.size.x, MASK_RECT.size.y))
+		mat.set_shader_parameter(&"slope_mask_rect", Vector4(_mask_rect.position.x, _mask_rect.position.y, _mask_rect.size.x, _mask_rect.size.y))
 		mat.set_shader_parameter(&"use_slope_mask", _slope_tex != null)
 		mat.set_shader_parameter(&"slope_height_scale", 0.42)
 	_snow_dirty = any_missing
@@ -889,8 +895,10 @@ func _rebuild_textures() -> void:
 	_last_tex_ms = float(Time.get_ticks_msec() - t0)
 
 func _rebuild_heightmap() -> void:
-	field.ensure_baked()
-	var heights: PackedFloat32Array = field.grid_heights()
+	var samples := field.surface_samples()
+	_mask_rect = samples.bounds
+	_height_rect = samples.tex
+	var heights: PackedFloat32Array = samples.data
 	var lo := INF
 	var hi := -INF
 	for h in heights:
@@ -901,8 +909,8 @@ func _rebuild_heightmap() -> void:
 	data.resize(heights.size())
 	for i in heights.size():
 		data[i] = (heights[i] - lo) / span
-	var w := field.cols
-	var hgt := field.rows
+	var w: int = samples.size.x
+	var hgt: int = samples.size.y
 	var img := Image.create_from_data(w, hgt, false, Image.FORMAT_RF, data.to_byte_array())
 	_height_tex = ImageTexture.create_from_image(img)
 	_height_min = lo
@@ -915,33 +923,34 @@ func _bind_heightmap() -> void:
 		if node == null:
 			continue
 		node.position = Vector3(0.0, _height_min, 0.0)
-		node.terrain_rect = HEIGHT_RECT
+		node.terrain_rect = _height_rect
 		node.height_scale = _height_scale
 		node.heightmap = _height_tex
 
 func _rebuild_mask() -> void:
-	var n := MASK_SIZE
+	var n := clampi(ceili(_mask_rect.size.x),16,4096)
+	var rows := clampi(ceili(_mask_rect.size.y),16,4096)
 	var bytes := PackedByteArray()
 	var slope_bytes := PackedByteArray()
-	bytes.resize(n * n)
-	slope_bytes.resize(n * n)
+	bytes.resize(n * rows)
+	slope_bytes.resize(n * rows)
 	var inv := 1.0 / float(n)
-	var ox := MASK_RECT.position.x
-	var oz := MASK_RECT.position.y
-	var sx := MASK_RECT.size.x * inv
-	var sz := MASK_RECT.size.y * inv
+	var ox := _mask_rect.position.x
+	var oz := _mask_rect.position.y
+	var sx := _mask_rect.size.x * inv
+	var sz := _mask_rect.size.y / float(rows)
 	var cut_max_d := TerrainField.FLAT_RADIUS + TerrainField.CUT_RUN_PER_RISE * 14.0
 	# 1024² 像素逐点求距离，单线程要十几秒：按行带交给工作线程，各自写局部缓冲再拼回。
 	var pad_list: Array = pads
 	var query := road_mask_query
 	var fld := field
 	var band_rows := 16
-	var band_count := ceili(float(n) / float(band_rows))
+	var band_count := ceili(float(rows) / float(band_rows))
 	var bands := {}
 	var mutex := Mutex.new()
 	var task := WorkerThreadPool.add_group_task(func(bi: int) -> void:
 		var iz0 := bi * band_rows
-		var iz1 := mini(n, iz0 + band_rows)
+		var iz1 := mini(rows, iz0 + band_rows)
 		var mb := PackedByteArray()
 		var sb := PackedByteArray()
 		mb.resize((iz1 - iz0) * n)
@@ -951,6 +960,7 @@ func _rebuild_mask() -> void:
 			var row := (iz - iz0) * n
 			for ix in n:
 				var x := ox + (float(ix) + 0.5) * sx
+				if not fld.in_bounds(x,z): continue
 				var d := fld.distance_to_track(x, z)
 				var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
 				if m > 0.0 and query.is_valid():
@@ -995,16 +1005,16 @@ func _rebuild_mask() -> void:
 		var cx := int((float(pad.x) - ox) / sx)
 		var cz := int((float(pad.z) - oz) / sz)
 		var reach := ceili(10.5 / minf(sx, sz)) + 1
-		for iz in range(maxi(0, cz-reach), mini(n, cz+reach+1)):
+		for iz in range(maxi(0, cz-reach), mini(rows, cz+reach+1)):
 			for ix in range(maxi(0, cx-reach), mini(n, cx+reach+1)):
 				var offset := Vector2(ox+(ix+0.5)*sx-float(pad.x), oz+(iz+0.5)*sz-float(pad.z))
 				if offset.length_squared() <= 13.5*13.5:
 					bytes[iz*n+ix] = 0
-	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
+	var img := Image.create_from_data(n, rows, false, Image.FORMAT_R8, bytes)
 	_mask_tex = ImageTexture.create_from_image(img)
 	_herb_mask = img
 	_scatter_herbs()
-	var slope_img := Image.create_from_data(n, n, false, Image.FORMAT_R8, slope_bytes)
+	var slope_img := Image.create_from_data(n, rows, false, Image.FORMAT_R8, slope_bytes)
 	_slope_tex = ImageTexture.create_from_image(slope_img)
 	_bind_mask()
 
@@ -1023,15 +1033,15 @@ func _sync_clear_mask() -> void:
 
 func _masked_grass_image() -> Image:
 	var img := _clear_base.duplicate() as Image
-	var scale := Vector2(img.get_size()) / MASK_RECT.size
+	var scale := Vector2(img.get_size()) / _mask_rect.size
 	for disc in painted_clear:
 		if disc.has("rect"):
 			var box := JHRailRouteDoc.clear_rect(disc)
-			var low := Vector2i(((box.position-MASK_RECT.position)*scale).floor())
-			var high := Vector2i(((box.end-MASK_RECT.position)*scale).ceil())
+			var low := Vector2i(((box.position-_mask_rect.position)*scale).floor())
+			var high := Vector2i(((box.end-_mask_rect.position)*scale).ceil())
 			img.fill_rect(Rect2i(low,high-low).intersection(Rect2i(Vector2i.ZERO,img.get_size())),Color.BLACK)
 			continue
-		var center := (Vector2(disc.x,disc.z)-MASK_RECT.position)*scale
+		var center := (Vector2(disc.x,disc.z)-_mask_rect.position)*scale
 		var radius := float(disc.r)*scale.x+0.7
 		for y in range(maxi(0,floori(center.y-radius)),mini(img.get_height(),ceili(center.y+radius))):
 			var dy := y+0.5-center.y
@@ -1041,11 +1051,11 @@ func _masked_grass_image() -> Image:
 			if end>start:
 				img.fill_rect(Rect2i(start,y,end-start,1),Color.BLACK)
 	for tile in flooded:
-		var low := Vector2i(((Vector2(tile)*TerrainField.CELL_SIZE-MASK_RECT.position)*scale).floor())
-		var high := Vector2i(((Vector2(tile+Vector2i.ONE)*TerrainField.CELL_SIZE-MASK_RECT.position)*scale).ceil())
+		var low := Vector2i(((Vector2(tile)*TerrainField.CELL_SIZE-_mask_rect.position)*scale).floor())
+		var high := Vector2i(((Vector2(tile+Vector2i.ONE)*TerrainField.CELL_SIZE-_mask_rect.position)*scale).ceil())
 		for y in range(maxi(0,low.y),mini(img.get_height(),high.y)):
 			for x in range(maxi(0,low.x),mini(img.get_width(),high.x)):
-				var at := MASK_RECT.position+Vector2(x+0.5,y+0.5)/scale
+				var at := _mask_rect.position+Vector2(x+0.5,y+0.5)/scale
 				if _under_water(at.x,at.y):
 					img.set_pixel(x,y,Color.BLACK)
 	return img
@@ -1057,7 +1067,7 @@ func _bind_mask() -> void:
 	for node in _layer_nodes:
 		if node == null:
 			continue
-		node.mask_rect = MASK_RECT
+		node.mask_rect = _mask_rect
 		node.mask = _mask_tex
 
 func _under_water(x: float,z: float) -> bool:

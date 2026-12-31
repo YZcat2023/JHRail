@@ -1,19 +1,20 @@
 class_name TerrainField
 extends RefCounted
-## 1 km × 1 km 自然起伏地表高度场（4 m 栅格 251×251）。
+## 世界坐标高度场。地面范围由 footprint 笔画决定。
 ## - 自然高度：多尺度确定性噪声叠加（波长约 190 m 的缓丘 → 80 m → 34 m → 15 m → 7 m），坡度整体平缓；
 ## - 轨道走廊：道砟基底下一定宽度整平到轨面标高，向外平滑过渡回自然起伏；
 ## - 建筑地基（pads）：物体（建筑）坐着的位置整平到落点高度，向外平滑过渡，景物生成后由主程序登记；
 ## - 查询接口：height_at / slope_at / ground_normal / natural_height_at / distance_to_track；
 ## - 烘焙：ensure_baked() 生成网格高度/法线缓存，供 Terrain、积雪探针与雪面着色器共用。
 
+const Footprint = preload("res://src/core/ground_footprint.gd")
 const WORLD_SIZE := 1000.0
 const HALF := 500.0
 const TRACK_OFFSET_Y := -0.77       # 平面高度(0) - 轨顶标高(0.77)：道砟底面正好贴地
-const COLS := 251
-const ROWS := 251
-const CELL_SIZE := 4.0
-const FLAT_RADIUS := 9.0            # 轨心整平半径（覆盖道砟基底 + 4 m 网格插值误差）
+const COLS := 101
+const ROWS := 101
+const CELL_SIZE := Footprint.STEP
+const FLAT_RADIUS := 9.0            # 轨心整平半径（覆盖道砟基底 + 10 m 网格插值误差）
 const BLEND_WIDTH := 22.0           # 路堤（填方）整平 → 自然起伏的平滑过渡宽度
 const CUT_RUN_PER_RISE := 3.0       # 路堑（挖方）工程切坡坡率 1:3：自整平带外缘按 1 m 高 / 3 m 水平切出坡面
 const CORR_N := 501                 # 2 m 轨道距离/整平权重栅格
@@ -62,6 +63,11 @@ static func surface_spec(id: String) -> Dictionary:
 static func surface_name(id: String) -> String:
 	return String(surface_spec(id)["name"])
 
+var baked_weather := {}
+var footprint := Footprint.new()
+# 旧的草地/积雪贴图沿用中央采样缓存。轨道整平数据按实际线路范围索引。
+var _corr_origin := Vector2(-HALF,-HALF)
+var _corr_size := Vector2i(CORR_N,CORR_N)
 var track: TrackPath
 var seed_value := 0
 var cols := COLS
@@ -103,6 +109,7 @@ var _grid_roof: PackedByteArray = PackedByteArray()
 
 func build(p_track: TrackPath, p_seed: int) -> void:
 	track = p_track
+	footprint.reset(Footprint.for_track(track))
 	seed_value = p_seed
 	_color_noise = FastNoiseLite.new()
 	_color_noise.seed = p_seed
@@ -135,11 +142,11 @@ func _build_layers() -> void:
 
 func _detect_tunnel_spans() -> void:
 	tunnel_spans.clear()
-	if track != null and not track.curve.closed:
+	if track != null and track.seed_value == 20001021:
 		var mid := track.length*0.5 + 498.5
 		tunnel_spans.append({"s0":mid-80, "s1":mid+80, "length":160.0})
 		return
-	if track == null or track.length <= 1.0 or _layers.is_empty():
+	if track == null or not track.curve.closed or track.length <= 1.0 or _layers.is_empty():
 		return
 	var step := 2.0
 	var n := maxi(8, int(ceil(track.length / step)))
@@ -214,22 +221,27 @@ func _build_track_grid() -> void:
 	for i in n:
 		sample_s[i] = track.length * float(i) / float(n)
 		_track_pts[i] = track.sample_transform(sample_s[i]).origin
-	_track_dist.resize(CORR_N * CORR_N)
+	var bounds := Rect2(Vector2(_track_pts[0].x,_track_pts[0].z),Vector2.ZERO)
+	for p in _track_pts: bounds = bounds.expand(Vector2(p.x,p.z))
+	bounds = bounds.grow(stamp_radius+CORR_STEP*2)
+	_corr_origin = (bounds.position/CORR_STEP).floor()*CORR_STEP
+	_corr_size = Vector2i(((bounds.end-_corr_origin)/CORR_STEP).ceil())+Vector2i.ONE
+	_track_dist.resize(_corr_size.x * _corr_size.y)
 	_track_dist.fill(stamp_radius)
-	_track_s.resize(CORR_N * CORR_N)
+	_track_s.resize(_corr_size.x * _corr_size.y)
 	_track_s.fill(-1.0)
 	for k in n:
 		var p := _track_pts[k]
-		var ix0 := clampi(int(floor((p.x - stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var ix1 := clampi(int(ceil((p.x + stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var iz0 := clampi(int(floor((p.z - stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
-		var iz1 := clampi(int(ceil((p.z + stamp_radius + HALF) / CORR_STEP)), 0, CORR_N - 1)
+		var ix0 := clampi(int(floor((p.x - stamp_radius - _corr_origin.x) / CORR_STEP)), 0, _corr_size.x - 1)
+		var ix1 := clampi(int(ceil((p.x + stamp_radius - _corr_origin.x) / CORR_STEP)), 0, _corr_size.x - 1)
+		var iz0 := clampi(int(floor((p.z - stamp_radius - _corr_origin.y) / CORR_STEP)), 0, _corr_size.y - 1)
+		var iz1 := clampi(int(ceil((p.z + stamp_radius - _corr_origin.y) / CORR_STEP)), 0, _corr_size.y - 1)
 		for iz in range(iz0, iz1 + 1):
-			var gz := -HALF + float(iz) * CORR_STEP
+			var gz := _corr_origin.y + float(iz) * CORR_STEP
 			var dz := gz - p.z
-			var row := iz * CORR_N
+			var row := iz * _corr_size.x
 			for ix in range(ix0, ix1 + 1):
-				var gx := -HALF + float(ix) * CORR_STEP
+				var gx := _corr_origin.x + float(ix) * CORR_STEP
 				var dx := gx - p.x
 				var d2 := dx * dx + dz * dz
 				if d2 >= stamp_radius * stamp_radius:
@@ -239,31 +251,31 @@ func _build_track_grid() -> void:
 				if d2 < old_d * old_d:
 					_track_dist[idx] = sqrt(d2)
 					_track_s[idx] = sample_s[k]
-	_corr_w.resize(CORR_N * CORR_N)
-	_tunnel_cover.resize(CORR_N * CORR_N)
+	_corr_w.resize(_corr_size.x * _corr_size.y)
+	_tunnel_cover.resize(_corr_size.x * _corr_size.y)
 	_tunnel_cover.fill(0.0)
-	for iz in CORR_N:
-		var row := iz * CORR_N
-		for ix in CORR_N:
+	for iz in _corr_size.y:
+		var row := iz * _corr_size.x
+		for ix in _corr_size.x:
 			var idx := row + ix
 			var base_w := 1.0 - smoothstep(FLAT_RADIUS, FLAT_RADIUS + leveling_width, _track_dist[idx])
 			_corr_w[idx] = base_w
 			if not tunnel_spans.is_empty() and base_w > 0.0:
 				var s := _track_s[idx]
 				if s >= 0.0 and _tunnel_in_span(s, 0.0):
-					var gx := -HALF + float(ix) * CORR_STEP
-					var gz := -HALF + float(iz) * CORR_STEP
+					var gx := _corr_origin.x + float(ix) * CORR_STEP
+					var gz := _corr_origin.y + float(iz) * CORR_STEP
 					if _track_dist[idx] <= TUNNEL_COVER_LATERAL:
 						_tunnel_cover[idx] = 1.0
 
 func _nearest_track_s(x: float, z: float) -> float:
 	if _track_s.is_empty():
 		return -1.0
-	var fx := clampf((x + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
-	var fz := clampf((z + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
-	var ix := clampi(int(round(fx)), 0, CORR_N - 1)
-	var iz := clampi(int(round(fz)), 0, CORR_N - 1)
-	return _track_s[iz * CORR_N + ix]
+	var fx := clampf((x - _corr_origin.x) / CORR_STEP, 0.0, float(_corr_size.x - 1))
+	var fz := clampf((z - _corr_origin.y) / CORR_STEP, 0.0, float(_corr_size.y - 1))
+	var ix := clampi(int(round(fx)), 0, _corr_size.x - 1)
+	var iz := clampi(int(round(fz)), 0, _corr_size.y - 1)
+	return _track_s[iz * _corr_size.x + ix]
 
 func _tunnel_in_span(s: float, margin: float) -> bool:
 	if tunnel_spans.is_empty() or track == null or s < 0.0:
@@ -355,21 +367,30 @@ func tunnel_span_index_at(s: float) -> int:
 	return -1
 
 func _bilinear(arr: PackedFloat32Array, x: float, z: float) -> float:
-	var fx := clampf((x + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
-	var fz := clampf((z + HALF) / CORR_STEP, 0.0, float(CORR_N - 1))
-	var ix := mini(int(floor(fx)), CORR_N - 2)
-	var iz := mini(int(floor(fz)), CORR_N - 2)
+	var fx := clampf((x - _corr_origin.x) / CORR_STEP, 0.0, float(_corr_size.x - 1))
+	var fz := clampf((z - _corr_origin.y) / CORR_STEP, 0.0, float(_corr_size.y - 1))
+	var ix := mini(int(floor(fx)), _corr_size.x - 2)
+	var iz := mini(int(floor(fz)), _corr_size.y - 2)
 	var tx := fx - float(ix)
 	var tz := fz - float(iz)
-	var i00 := iz * CORR_N + ix
+	var i00 := iz * _corr_size.x + ix
 	var v00 := arr[i00]
 	var v10 := arr[i00 + 1]
-	var v01 := arr[i00 + CORR_N]
-	var v11 := arr[i00 + CORR_N + 1]
+	var v01 := arr[i00 + _corr_size.x]
+	var v11 := arr[i00 + _corr_size.x + 1]
 	return lerpf(lerpf(v00, v10, tx), lerpf(v01, v11, tx), tz)
 
 ## 纯自然起伏（不含轨道走廊与建筑地基约束）。
 func natural_height_at(x: float, z: float) -> float:
+	if footprint.flat_start.has_area() and footprint.flat_start.grow(0.01).has_point(Vector2(x,z)): return 0.0
+	if track != null and track.seed_value == TrackPath.XIHE:
+		# 道床外的低路堤、浅沟和东段山侧切坡；站区留平地。
+		var lateral := absf(z)
+		var station := minf(absf(x),absf(absf(x)-1320))
+		var rise := smoothstep(8,20,lateral)*smoothstep(160,600,x)*(1.0-smoothstep(950,1230,x))
+		var bank := (1.8+0.65*_color_noise.get_noise_2d(x,z))*rise if z<0 else 0.0
+		var ditch := 0.9*(1.0-smoothstep(1.0,6.0,absf(lateral-14)))
+		return relief_strength*(bank-ditch+smoothstep(20,40,lateral)*(2.8+1.6*_color_noise.get_noise_2d(x,z)))*smoothstep(72,118,station)
 	if seed_value == 20001021 + 17:
 		# 南岸平畴，北侧山脊只在回程弧顶跨越铁路。
 		var ridge := Vector2(x / 128.0, (z - 111.0) / 108.0).length()
@@ -384,7 +405,7 @@ func natural_height_at(x: float, z: float) -> float:
 ## - 自然地面高于轨面时（山体挖方）按 1:CUT_RUN_PER_RISE 形成工程切坡，直到与自然坡面相交；
 ## - 自然地面低于轨面时（填方）沿用原平滑过渡带。
 func _corridor_height(hn: float, x: float, z: float) -> float:
-	if track != null and not track.curve.closed:
+	if track != null and track.seed_value == 20001021:
 		if absf(z + 117) < 106:
 			return -8.0 * (1.0 - smoothstep(36, 50, absf(x))) * (1.0 - smoothstep(75, 105, absf(z+117)))
 		if absf(z-111) < 110 and absf(x) < 135:
@@ -480,6 +501,47 @@ func set_branch_lines(paths: Array,profiles: Array=[]) -> Rect2i:
 	if _branch_changed: return Rect2i(0,0,COLS,ROWS)
 	return area
 
+# 雕刻保留连续笔迹，按 10 m 单元索引。同一笔的采样只取最大权重。
+var sculpt := {}
+var sculpt_paths := []
+
+func set_sculpt(strokes: Array) -> bool:
+	var paths := strokes.filter(func(b): return b.kind in ["dig","raise"])
+	if paths == sculpt_paths: return false
+	sculpt_paths = paths.duplicate(true)
+	sculpt.clear()
+	for i in paths.size():
+		var body: Dictionary = paths[i]
+		var box := bool(body.get("box",false))
+		var rect := JHRailRouteDoc.path_rect(body.path)
+		var samples := [body.path[0]] if box else JHRailRouteDoc.sample_path(body)
+		for sample in samples:
+			var p := rect.get_center() if box else Vector2(sample[0],sample[1])
+			var r := minf(rect.size.x,rect.size.y)*0.5 if box else float(body.radius)
+			var area := rect if box else Rect2(p,Vector2.ZERO).grow(r)
+			var a := Vector2i((area.position/CELL_SIZE).floor())
+			var b := Vector2i((area.end/CELL_SIZE).floor())
+			for x in range(a.x,b.x+1):
+				for z in range(a.y,b.y+1):
+					var bucket: Dictionary = sculpt.get_or_add(Vector2i(x,z),{})
+					var stroke: Dictionary = bucket.get_or_add(i,{"points":[],"radius":r,"box":box,"rect":rect,"amount":float(body.depth)*(1 if body.kind=="raise" else -1)})
+					stroke.points.append(p)
+	version += 1
+	return true
+
+func sculpt_height(p: Vector2) -> float:
+	var offset := 0.0
+	var cell := Vector2i((p/CELL_SIZE).floor())
+	if not sculpt.has(cell): return offset
+	for stroke in sculpt[cell].values():
+		if stroke.box:
+			if stroke.rect.has_point(p): offset += stroke.amount
+			continue
+		var distance := float(stroke.radius)
+		for center in stroke.points: distance = minf(distance,p.distance_to(center))
+		offset += stroke.amount*(1.0-smoothstep(0.35,1.0,distance/stroke.radius))
+	return offset
+
 var water_offsets := {}
 
 func set_water_offsets(offsets: Dictionary) -> void:
@@ -487,11 +549,12 @@ func set_water_offsets(offsets: Dictionary) -> void:
 	version += 1
 
 func _edit_offset(x: float, z: float) -> float:
-	if water_offsets.is_empty(): return 0.0
+	var raised := 0.0 if sculpt.is_empty() else sculpt_height(Vector2(x,z))
+	if water_offsets.is_empty(): return raised
 	var uv := Vector2(x,z) / CELL_SIZE
 	var cell := Vector2i(uv.floor())
 	var frac := uv - uv.floor()
-	return lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
+	return raised+lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
 		lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
 
 func edited_height_at(x: float,z: float) -> float:
@@ -501,7 +564,7 @@ func ungraded_height(x: float, z: float) -> float:
 	var offset := _edit_offset(x,z)
 	var h := _corridor_height(natural_height_at(x, z), x, z)
 	# 填土从现有地表起算，受轨道净空与切坡约束。水体挖深仍在整平后执行。
-	if offset > 0:
+	if offset > 0 and track.seed_value != TrackPath.BLANK:
 		var d := _main_distance(x,z)
 		var ceiling := TRACK_HEIGHT + maxf(0.0,d-FLAT_RADIUS)/CUT_RUN_PER_RISE
 		if not tunnel_spans.is_empty() and _tunnel_factor_point(x,z,d)>0.5:
@@ -522,7 +585,7 @@ func ungraded_height(x: float, z: float) -> float:
 		h = _apply_road_carves(h, x, z)
 	if not _road_beds.is_empty():
 		h = _grade_bed(h, Vector2(x, z))
-	return h + minf(offset,0.0)
+	return h + (offset if track.seed_value == TrackPath.BLANK else minf(offset,0.0))
 
 func height_at(x: float,z: float) -> float:
 	var h := ungraded_height(x,z)
@@ -704,7 +767,9 @@ func ground_normal(x: float, z: float) -> Vector3:
 	return Vector3(-g.x, 1.0, -g.y).normalized()
 
 func in_bounds(x: float, z: float, margin: float = 0.0) -> bool:
-	return absf(x) <= HALF - margin and absf(z) <= HALF - margin
+	if not footprint.contains(x,z): return false
+	if margin <= 0: return true
+	return footprint.contains(x-margin,z) and footprint.contains(x+margin,z) and footprint.contains(x,z-margin) and footprint.contains(x,z+margin)
 
 func distance_to_track(x: float, z: float) -> float:
 	var d := _main_distance(x,z)
@@ -764,6 +829,8 @@ func pads_count() -> int:
 ## 由线路编辑器的「地表」面板调用：起伏强度/尺度/整平带/地表类型；默认值与历史行为一致。
 func apply_terrain_params(params: Dictionary) -> void:
 	var geom_changed := false
+	if params.has("coverage") and footprint.strokes != params.coverage:
+		footprint.reset(params.coverage)
 	if params.has("surface_type"):
 		surface_type = String(surface_spec(String(params["surface_type"]))["id"])
 	if params.has("relief_strength"):
@@ -906,7 +973,7 @@ func grid_normals() -> PackedVector3Array:
 	ensure_baked()
 	return _grid_n
 
-## 渲染地形网格（4 m 栅格双线性）在该点的实际高度：护坡贴地、草层避让都按渲染面取值。
+## 渲染地形网格（10 m 栅格双线性）在该点的实际高度：护坡贴地、草层避让都按渲染面取值。
 func _bed_grid_limit(p: Vector2, ground: float) -> float:
 	var bucket = _road_beds.get(Vector2i((p / BED_CELL).floor()))
 	if bucket == null:
@@ -920,6 +987,7 @@ func _bed_grid_limit(p: Vector2, ground: float) -> float:
 	return ground
 
 func mesh_height_at(x: float, z: float) -> float:
+	if maxf(absf(x),absf(z)) >= HALF: return height_at(x,z)
 	ensure_baked()
 	var fx := clampf((x + HALF) / CELL_SIZE, 0.0, float(COLS - 1))
 	var fz := clampf((z + HALF) / CELL_SIZE, 0.0, float(ROWS - 1))
@@ -932,6 +1000,7 @@ func mesh_height_at(x: float, z: float) -> float:
 
 ## 渲染地形网格在该点的插值法线。
 func mesh_normal_at(x: float, z: float) -> Vector3:
+	if maxf(absf(x),absf(z)) >= HALF: return ground_normal(x,z)
 	ensure_baked()
 	var fx := clampf((x + HALF) / CELL_SIZE, 0.0, float(COLS - 1))
 	var fz := clampf((z + HALF) / CELL_SIZE, 0.0, float(ROWS - 1))
@@ -1017,3 +1086,29 @@ func ground_color_w(x: float, z: float, autumn: float = 0.0, winter: float = 0.0
 		c = c.lerp(Color(0.86, 0.78, 0.50), 0.28 * a)
 		c = c.lerp(Color(0.80, 0.80, 0.74), 0.22 * w)
 	return c
+
+
+# 草地、积雪共用实际地面范围；空白像素不采高度，分离笔画不生成连接面。
+var _surface_cache := {}
+var _surface_revision := -1
+func surface_samples() -> Dictionary:
+	if _surface_revision == version: return _surface_cache
+	var rect: Rect2 = footprint.bounds
+	if not rect.has_area(): rect = Rect2(0,0,CELL_SIZE,CELL_SIZE)
+	var size := Vector2i((rect.size/CELL_SIZE).ceil()).clamp(Vector2i.ONE,Vector2i(2048,2048))+Vector2i.ONE
+	var step := rect.size/Vector2(size-Vector2i.ONE)
+	var data := PackedFloat32Array()
+	data.resize(size.x*size.y)
+	var holes := PackedFloat32Array()
+	holes.resize(data.size())
+	holes.fill(NAN)
+	for y in size.y:
+		for x in size.x:
+			var p := rect.position+Vector2(x,y)*step
+			var k := y*size.x+x
+			if not (footprint.contains(p.x,p.y) or footprint.contains(p.x-0.01,p.y) or footprint.contains(p.x,p.y-0.01) or footprint.contains(p.x-0.01,p.y-0.01)): continue
+			data[k] = _bed_grid_limit(p,height_at(p.x,p.y))
+			holes[k] = data[k]
+	_surface_cache = {"data":data,"collision":holes,"size":size,"step":step,"bounds":rect,"tex":Rect2(rect.position-step*0.5,rect.size+step)}
+	_surface_revision = version
+	return _surface_cache

@@ -83,7 +83,7 @@ func add_patch(field: TerrainField, track: TrackPath, mask: Image, rect: Rect2, 
 		var texel:=Vector2i((xz-rect.position)/rect.size*size)
 		texel.x=clampi(texel.x,0,mask.get_width()-1)
 		texel.y=clampi(texel.y,0,mask.get_height()-1)
-		if mask.get_pixelv(texel).r<0.10 or field.is_cut_face(p.x,p.z) or field.distance_to_track(p.x,p.z)<3.6:
+		if not field.in_bounds(p.x,p.z) or mask.get_pixelv(texel).r<0.10 or field.is_cut_face(p.x,p.z) or field.distance_to_track(p.x,p.z)<3.6:
 			continue
 		p.y=field.mesh_height_at(p.x,p.z)
 		var cohort:=rng.randi_range(0,1)

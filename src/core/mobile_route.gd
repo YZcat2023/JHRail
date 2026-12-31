@@ -1,38 +1,42 @@
 extends RefCounted
 ## The stock mobile route contains no player state. Only the live simulation,
 ## editing tools and weather bindings are constructed by the phone.
-const PATH := "res://assets/mobile_routes/jinghu_2000.res"
-## 桌面成品单独烘一份：桌面默认参数（含农田、房屋密度 1.0）与手机演示档不同，
-## 混用会在 bind_scenery 里被判成「自定义密度」从而整套重建（用户 2026-12-28）。
-const DESKTOP_PATH := "res://assets/mobile_routes/jinghu_2000_pc.res"
 const Factory = preload("res://src/core/prop_mesh_factory.gd")
 var data: Dictionary
 var _catalog_meshes := {}
 var _lit_plugins := {}
 
 static func applies(host, id: String, seed_value: int) -> bool:
-	# 规则（用户 2026-12-28，当晚再次强调「永远禁止重新生成」）：世界只许从线路成品装配。
-	# 桌面端不再依赖 --baked-route 手动参数，默认就按桌面档读 jinghu_2000_pc.res。
-	# 早期版本要求「没有线路存档文档」，用户存一次档后就永久退回 50 秒重建；存档只影响编辑态参数。
-	var ok: bool = id == "jinghu_2000" \
-		and JHCatalog.route_for_seed(seed_value) == id and not host.args.has("terrain-seed")
-	if not ok:
-		print("[route] 该线路没有成品文件，禁止现场生成：id=%s seed=%d(%s) terrain_seed_arg=%s" % [
-			id, seed_value, JHCatalog.route_for_seed(seed_value), host.args.has("terrain-seed")])
-	return ok
+	return id in ["xihe","blank"] and JHCatalog.route_for_seed(seed_value)==id and not host.args.has("terrain-seed")
 
 func read_route(seed_value: int, desktop: bool = false) -> bool:
+	var id := JHCatalog.route_for_seed(seed_value)
+	if id not in ["xihe","blank"]: return false
 	var start := Time.get_ticks_msec()
-	# Per-world mutable materials and masks must not leak into a later session.
-	var res := ResourceLoader.load(DESKTOP_PATH if desktop else PATH, "Resource", ResourceLoader.CACHE_MODE_IGNORE)
-	if res == null or not res.has_meta("route"):
-		return false
+	var path := "res://assets/mobile_routes/%s%s.res" % [id,"_pc" if desktop else ""]
+	if not ResourceLoader.exists(path): return false
+	var res := ResourceLoader.load(path,"Resource",ResourceLoader.CACHE_MODE_IGNORE)
+	if res == null or not res.has_meta("route"): return false
 	data = res.get_meta("route")
-	print("[route] 读取京沪成品 %d ms" % (Time.get_ticks_msec() - start))
-	return data.get("version") == 1 and data.get("id") == "jinghu_2000" \
-		and data.get("profile", "mobile") == ("desktop" if desktop else "mobile") and data.has("rail") \
-		and data.track.seed_value == seed_value and data.field.version == data.field._baked_version \
-		and data.field._grid_h.size() == TerrainField.COLS * TerrainField.ROWS and not data.chunks.is_empty()
+	if data.get("version")!=3 or data.get("id")!=id or data.get("profile")!=("desktop" if desktop else "mobile"): return false
+	if not data.has_all(["track","field","footprint","rail","ground","grass","chunks","terrain","stations","weather","scenery","network","roads","utilities","stats","finish","slope","catalog","protection","tunnels","road_mesh","underpass","utility_mesh"]): return false
+	if not data.field.has("baked_weather") or not data.field.baked_weather.has_all(["rain","water","snow","colliders"]): return false
+	if not data.rail is PackedScene or data.track.seed_value!=seed_value or data.field.version!=data.field._baked_version or data.field._grid_h.size()!=TerrainField.COLS*TerrainField.ROWS: return false
+	if data.footprint.bounds.size!=(Vector2(3000,160) if id=="xihe" else Vector2(100,100)) or data.ground.is_empty() or data.chunks.is_empty(): return false
+	if data.field.seed_value!=seed_value+17 or not data.grass.has_all(["_height_tex","_mask_tex","_slope_tex","_mask_rect","_height_rect"]): return false
+	for key in ["_height_tex","_mask_tex","_slope_tex"]:
+		if not data.grass[key] is Texture2D: return false
+	if data.ground.size()!=(40 if id=="xihe" else 4) or data.chunks.size()!=(25 if id=="xihe" else 1): return false
+	if data.footprint.tiles.size()!=data.ground.size(): return false
+	if id=="xihe" and (not is_equal_approx(data.track.length,3000.0) or data.stations.size()!=3): return false
+	for key in data.footprint.tiles:
+		if not data.ground.has(key) or data.ground[key].meshes.size()!=3: return false
+		for mesh in data.ground[key].meshes:
+			if not mesh is ArrayMesh or mesh.get_surface_count()==0: return false
+	for c in data.chunks.values():
+		if not c.scene is PackedScene: return false
+	print("[route] ",id," loaded ",Time.get_ticks_msec()-start," ms, tiles=",data.ground.size())
+	return true
 
 static func _restore(target: Object, fields: Dictionary) -> void:
 	for key in fields:
@@ -52,10 +56,15 @@ func mount(w) -> void:
 	ground.name = "Terrain"
 	_restore(ground, data.terrain)
 	ground.field = field
-	ground.mesh_instance = data.ground.instantiate()
+	_restore(field.footprint,data.footprint)
+	ground.mesh_instance = MeshInstance3D.new()
 	ground.add_child(ground.mesh_instance)
-	ground._arrays = ground.mesh_instance.mesh.surface_get_arrays(0)
-	ground._verts = ground._arrays[Mesh.ARRAY_VERTEX]
+	ground.tiles = Terrain.Tiles.new()
+	ground.tiles.field = field
+	ground.tiles.material = ground.material
+	ground.tiles.prepared = data.ground
+	ground.tiles.frozen = true
+	ground.update_view(track.point_at(track.length*0.06,0),w.object_load_distance)
 	w.terrain = ground
 	w.add_child(ground)
 	var slope := SlopeProtection.new()
@@ -68,14 +77,17 @@ func mount(w) -> void:
 		slope.add_child(slope.mesh_instance)
 	w.slope_protection = slope
 	w.add_child(slope)
-	w.track_nodes = {"root": data.rail.instantiate(), "materials": data.finish, "stats": data.stats}
+	w.track_nodes = {"root": data.rail.instantiate(), "materials": data.finish, "stats": data.stats,"stations":data.stations}
 	w.add_child(w.track_nodes.root)
-	if w.mobile_render and OS.has_feature("jh_rail_cells"):
-		var draw := preload("res://src/core/mobile_rail_draw.gd").new()
-		w.track_nodes.root.add_child(draw)
-		draw.mount(w.track_nodes.root,ground)
-	w.tunnels = data.tunnels.instantiate()
-	w.add_child(w.tunnels)
+	if w.mobile_render:
+		var snow := preload("res://src/core/mobile_rail_draw.gd").new()
+		for node in w.track_nodes.root.find_children("*","MultiMeshInstance3D",true,false):
+			if node.has_meta("baked_snow"):
+				snow._snow.append(node)
+				snow._snow_mat = node.material_override
+		w.track_nodes.root.add_child(snow)
+	w.tunnels = data.tunnels.instantiate() if data.tunnels != null else null
+	if w.tunnels != null: w.add_child(w.tunnels)
 	w._ensure_city_system()
 	var roads := RoadSystem.new()
 	roads.name = "Roads"
@@ -83,10 +95,10 @@ func mount(w) -> void:
 	roads.network = RoadNetwork.new()
 	_restore(roads.network, data.network)
 	roads.network._field = field
-	roads.road_root = data.road_mesh.instantiate()
+	roads.road_root = data.road_mesh.instantiate() if data.road_mesh != null else Node3D.new()
 	roads.add_child(roads.road_root)
 	roads.register_rain_surfaces()
-	roads.underpass_root = roads.road_root.get_node(data.underpass)
+	roads.underpass_root = roads.road_root.get_node(data.underpass) if not data.underpass.is_empty() else null
 	w.road_system = roads
 	w.add_child(roads)
 	roads.built = true
@@ -94,7 +106,7 @@ func mount(w) -> void:
 	var utilities := RuralUtilitySystem.new()
 	utilities.name = "RuralUtilities"
 	_restore(utilities, data.utilities)
-	utilities.utility_root = data.utility_mesh.instantiate()
+	utilities.utility_root = data.utility_mesh.instantiate() if data.utility_mesh != null else Node3D.new()
 	utilities.add_child(utilities.utility_root)
 	w.rural_utilities = utilities
 	w.add_child(utilities)
@@ -144,9 +156,6 @@ func bind_scenery(w) -> void:
 				_catalog_meshes[id] = true
 		gen.chunks.append(c)
 	gen._pending_catalog_rebuild = false
-	if w.mobile_render and OS.has_feature("jh_rail_cells"):
-		for chunk in gen.chunks:
-			preload("res://src/core/mobile_rail_draw.gd").trees(chunk.root,w.object_load_distance)
 	gen.set_load_distance(w.object_load_distance)
 	gen.update_streaming(w.train_sim.s)
 	for id in data.weather.lights:
@@ -160,7 +169,7 @@ func bind_scenery(w) -> void:
 	if w.pedestrians != null:
 		w.pedestrians.rebuild()
 	gen.generated.emit(gen.get_stats())
-	print("[route] 京沪成品就绪：%d 块 / %d 实例 / %d 轨枕 / 草图 %.0f ms" % [
+	print("[route] 线路成品就绪：%d 块 / %d 实例 / %d 轨枕 / 草图 %.0f ms" % [
 		gen.chunks.size(), gen.total_instances, data.stats.sleepers, w.grass.get_stats().tex_ms])
 
 func _register_weather() -> void:

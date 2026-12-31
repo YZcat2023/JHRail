@@ -3,7 +3,7 @@ extends Node3D
 
 const CAPTURE_DEFAULT_DIR := "res://captures"
 const QUALITY_PRESETS := {
-	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": true, "volfog": false, "grass": "low", "farmland": "low", "lod": 250.0, "shadow": "low", "texture": "low"},
+	"low": {"name": "低", "aa": "off", "scale": 0.67, "ssao": false, "ssr": false, "glow": true, "volfog": false, "grass": "low", "farmland": "low", "lod": 400.0, "shadow": "low", "texture": "low"},
 	"medium": {"name": "中", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "medium", "farmland": "medium", "lod": 470.0, "shadow": "medium", "texture": "medium"},
 	"high": {"name": "高", "aa": "msaa4", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "high", "farmland": "high", "lod": 620.0, "shadow": "high", "texture": "high"},
 	"ultra": {"name": "极致", "aa": "msaa8", "scale": 1.0, "ssao": true, "ssr": true, "glow": true, "volfog": true, "grass": "ultra", "farmland": "high", "lod": 760.0, "shadow": "high", "texture": "high"},
@@ -31,7 +31,7 @@ const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 var args: Dictionary = {}
 var capture_mode := false
 var capture_dir := CAPTURE_DEFAULT_DIR
-var track_seed := 20261215
+var track_seed := TrackPath.XIHE
 var terrain_seed := 8801
 var scenery_seed_cli := 0
 var config_seed := 0
@@ -62,7 +62,7 @@ var motion_shutter := 120  # 镜头曝光秒数的倒数，0 关闭；不随画�
 var motion_persistence := 12  # 暂留的衰减时间常数（毫秒），快门关闭时不参与渲染。
 var shadow_quality := "medium"
 var texture_quality := "medium"
-var object_load_distance := 470.0
+var object_load_distance := 400.0
 var quality_preset := "medium"
 ## 手机端渲染：关体积雾、云合成器常驻，省显存也避免切天气时重建管线。
 var mobile_render := false
@@ -71,25 +71,21 @@ var _touch_points := {}
 var _touch_previous := {}
 var traffic_count := 34
 var pedestrians_enabled := true
-## 开屏速览：只建当前线路骨架 + 极少景物，天气随机、沿途景物固定；首页几秒即可用，
-## 用户在线路页选线路或点「进入驾驶」时再 _promote_full_world() 升级为完整世界。
-var quick_start := true
 # 紧急制动锁存：按一下即施加，停稳后自动缓解；信号冒进停车仍由信号系统强制保持。
 var _emergency_latched := false
 var _emergency_moved := false
 var _emergency_stopped_for := 0.0
-var quick_world := false
+
 const MobileRoute = preload("res://src/core/mobile_route.gd")
 const LoadTransition = preload("res://src/ui/load_transition.gd")
 const ScreenTrail = preload("res://src/ui/screen_trail.gd")
 var _mobile_route: MobileRoute
-var quick_season := -1
-var _plugins_activated := false
-var _quick_overrides: Dictionary = {}
+
+
 var _world_overlay: CanvasLayer = null
 ## 手机端视觉暂留：Forward Mobile 写不回颜色，只能在画布层做屏幕空间拖影。
 var screen_trail: Node
-var _promoting_full := false
+
 # 演示快捷键：按住 T 时间加速、G 四季演示、Z/V 前后切换季节。
 const TIME_FAST_SCALE := 600.0 / 3600.0
 var _time_fast_prev := -1.0
@@ -153,7 +149,7 @@ var _editor_built_sleeper := -1.0
 var _editor_built_mast := -1.0
 var cam_rig: CameraRig
 var current_scenery_seed := 0
-var current_route_id := "jinghu_2000"
+var current_route_id := JHCatalog.DEFAULT_ROUTE
 var flora_region := ""
 var scenery_overrides: Dictionary = {}
 var _prefs: Dictionary = {}
@@ -203,10 +199,8 @@ func _ready() -> void:
 				_android_scale_guard = scale_guard.to_int()
 		android_asr = _asr_build() and bool(_prefs.get("android_asr", false))
 		_set_frame_overlay(bool(_prefs.get("frame_stats", false)))
-	quick_start = not capture_mode and not args.has("full-start")
-	quick_world = quick_start
-	# 插件管理使用真正的系统子窗口，不允许被嵌入主视口。
-	get_tree().root.gui_embed_subwindows = false
+	# 桌面插件管理使用原生子窗口，Android 只能嵌入主视口。
+	get_tree().root.gui_embed_subwindows = OS.has_feature("android")
 	var profile := preload("res://src/core/render_profile.gd")
 	var lighting := String(args.get("lighting", "standard"))
 	if not mobile_render and Engine.has_singleton("LatencyUpscaling") and RenderingServer.get_current_rendering_method() == "forward_plus":
@@ -231,12 +225,17 @@ func _ready() -> void:
 	if MobileRoute.applies(self, current_route_id, track_seed):
 		_mobile_route = MobileRoute.new()
 		if not _mobile_route.read_route(track_seed, not mobile_render):
-			push_error("京沪线路成品缺失或版本不符，请在电脑端重新烘焙。")
+			push_error("线路资源缺失或版本不符，已停止加载。")
 			set_process(false)
 			get_tree().quit.call_deferred(2)
 			return
-		quick_world = false
+	else:
+		push_error("No matching baked route")
+		set_process(false)
+		get_tree().quit.call_deferred(2)
+		return
 	_build_world()
+	_sync_blank_scene()
 	if not profile.configure(get_viewport(), weather.env, lighting):
 		set_process(false)
 		set_physics_process(false)
@@ -267,11 +266,6 @@ func _ready() -> void:
 	_last_cam_mode = cam_rig.mode
 	if cam_rig.mode == CameraRig.Mode.ORBIT:
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND)
-	if args.has("quick-promote-test"):
-		await ensure_full_world()
-		print("[test] 开屏→完整世界升级完成，退出")
-		get_tree().quit.call_deferred()
-		return
 	if capture_mode:
 		_capture_running = true
 		_run_capture.call_deferred()
@@ -316,13 +310,13 @@ func _parse_args() -> void:
 	capture_mode = String(args.get("capture", "0")) == "1"
 	capture_dir = String(args.get("capture-dir", CAPTURE_DEFAULT_DIR))
 	_prefs = JHRailPrefs.load_data()
-	current_route_id = String(_prefs.get("route_id", "jinghu_2000"))
+	current_route_id = JHCatalog.DEFAULT_ROUTE
 	var saved_route := JHCatalog.route_by_id(current_route_id)
 	if saved_route.is_empty():
-		current_route_id = "jinghu_2000"
+		current_route_id = JHCatalog.DEFAULT_ROUTE
 		saved_route = JHCatalog.route_by_id(current_route_id)
 	var has_cli_seed := args.has("track-seed")
-	track_seed = int(args.get("track-seed", str(saved_route.get("seed", 20261215))))
+	track_seed = int(args.get("track-seed", str(saved_route.get("seed", TrackPath.XIHE))))
 	if has_cli_seed:
 		current_route_id = JHCatalog.route_for_seed(track_seed)
 	terrain_seed = int(args.get("terrain-seed", str(track_seed + 17)))
@@ -368,7 +362,8 @@ func _parse_args() -> void:
 	texture_quality = String(_prefs.get("texture_quality", "low")).to_lower()
 	if not TEXTURE_TIERS.has(texture_quality):
 		texture_quality = "low"
-	object_load_distance = clampf(float(_prefs.get("object_load_distance", 250.0)), 220.0, 900.0)
+	object_load_distance = clampf(float(_prefs.get("object_load_distance", 400.0)), 220.0, 900.0)
+	if object_load_distance == 250.0: object_load_distance = 400.0
 	quality_preset = String(_prefs.get("quality_preset", "low"))
 	# Earlier Android low presets stored 50%. Manual scale edits use "custom".
 	if OS.has_feature("android") and quality_preset == "low" and is_equal_approx(render_scale, 0.5):
@@ -423,190 +418,32 @@ func _weather_index(key: String) -> int:
 	var idx := WeatherModel.TYPE_KEYS.find(key.to_lower())
 	return idx if idx >= 0 else WeatherModel.Type.PARTLY_CLOUDY
 
-## 开屏速览世界：线形 / 地形 / 轨道构件 / 草地 / 农田照旧，但不建路网、不建城市、
-## 不激活植被与建筑插件、景物目录只留石材 —— 这四项实测吃掉 2.9 + 1.5 + 20~25 秒。
-func _build_quick_world() -> void:
-	var t0 := Time.get_ticks_msec()
-	var t_seg := t0
-	_quick_random_environment()
-	track = TrackPath.new()
-	track.generate(track_seed)
-	print("[quick] 开屏线路骨架：长 %.1f m / 最小曲线半径 %.1f m" % [track.length, track.min_radius])
-	field = TerrainField.new()
-	field.build(track, terrain_seed)
-	terrain = Terrain.new()
-	terrain.name = "Terrain"
-	add_child(terrain)
-	terrain.build(field)
-	print("[quick]   地形 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
-	t_seg = Time.get_ticks_msec()
-	slope_protection = SlopeProtection.new()
-	slope_protection.name = "SlopeProtection"
-	add_child(slope_protection)
-	track_nodes = TrackBuilder.build(track, {"tunnel_spans": field.tunnel_spans})
-	add_child(track_nodes["root"])
-	_rebuild_tunnels()
-	print("[quick]   轨道构件 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
-	t_seg = Time.get_ticks_msec()
-	grass = GrassField.new()
-	grass.name = "GrassField"
-	add_child(grass)
-	grass.road_mask_query = Callable(self, "_road_grass_mask")
-	grass.setup(field, track, grass_preset)
-	grass.set_load_radius(_lod_grass_radius())
-	print("[quick]   草地 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
-	t_seg = Time.get_ticks_msec()
-	# 农田/梯田整块不建：首屏不要梯田，也省掉分田与遮罩生成。
-	snow_field = preload("res://src/weather/snow_accumulation.gd").new()
-	snow_field.name = "SnowAccumulation"
-	add_child(snow_field)
-	snow_field.setup(track, field)
-	scenery = SceneryGenerator.new()
-	scenery.name = "Scenery"
-	add_child(scenery)
-	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
-	# 只留石材一类小道具：房屋与植被留到完整世界再注册。
-	scenery.reset_catalog(false)
-	rural_utilities = RuralUtilitySystem.new()
-	rural_utilities.name = "RuralUtilities"
-	add_child(rural_utilities)
-	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
-	if not track.curve.closed: train_sim.s = track.length*0.03
-	train_node = TrainNode.new()
-	train_node.name = "Train"
-	add_child(train_node)
-	train_node.setup(train_sim, track)
-	print("[quick]   车列 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
-	t_seg = Time.get_ticks_msec()
-	signal_system = SignalSystem.new()
-	signal_system.name = "SignalSystem"
-	add_child(signal_system)
-	signal_system.setup(track)
-	if current_route_doc != null: signal_system.apply_layout(current_route_doc.signal_layout)
-	signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
-	var wseed := int(args.get("weather-seed", "20261215"))
-	weather_model = WeatherModel.new(wseed, initial_time)
-	weather_model.set_calendar(_route_calendar())
-	_set_start_month()
-	if time_scale_override >= 0.0:
-		weather_model.time_scale = time_scale_override
-	weather_model.snap_to(_weather_index(initial_weather))
-	if snow_thickness_cli >= 0:
-		weather_model.set_snow_thickness_level(snow_thickness_cli)
-	weather = WeatherSystem.new()
-	if args.has("weather-seed"):
-		weather.climate = WeatherSystem.Climate.new(wseed)
-	# 开关必须在 setup 前落定：FogVolume 与云合成器都在 _build 里一次成型。
-	weather.volumetric_allowed = not mobile_render
-	weather.clouds_runtime_switch = not mobile_render
-	weather.mobile_clouds = mobile_render
-	weather.name = "Weather"
-	add_child(weather)
-	weather.setup(weather_model)
-	weather.attach_world(track, train_node, field)
-	_apply_start_environment()
-	print("[quick]   天气 %.2fs" % ((Time.get_ticks_msec() - t_seg) / 1000.0))
-	t_seg = Time.get_ticks_msec()
-	cam_rig = CameraRig.new()
-	cam_rig.name = "CameraRig"
-	add_child(cam_rig)
-	cam_rig.setup(train_node, track)
-	cam_rig.ground_height = Callable(self, "_ground_height_at")
-	cam_rig.ground_open = Callable(self, "_ground_open_at")
-	birds = BirdSystem.new()
-	birds.name = "Birds"
-	add_child(birds)
-	birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
-	print("[quick] 开屏世界骨架 %.2fs | 天气 %s · %s · %.1f 点 | 无路网/城市/植被" % [float(Time.get_ticks_msec() - t0) / 1000.0, weather_model.type_name(), WeatherModel.SEASON_NAMES[int(weather_model.season)], weather_model.time_hours])
+func _sync_blank_scene() -> void:
+	# 空白文档只用内部基准线建立相机和模拟器，用户铺的轨道独立显示。
+	var blank := current_route_id == "blank"
+	track_nodes.root.visible = not blank
+	train_node.visible = not blank
+	signal_system.visible = not blank
+	if birds != null: birds.visible = not blank
+	if blank:
+		cam_rig.enter_free()
+		cam_rig.free_pos = Vector3(0,12,26)
+		cam_rig.free_agl = 12.0
+		cam_rig.free_pitch = -0.47
+		cam_rig.free_yaw = 0.0
+		cam_rig._apply_free_pose()
 
-func _quick_random_environment() -> void:
-	# 开屏每次随机：季节、时刻、天气型；雪只在冬季出现，避免夏天开局下雪。
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(Time.get_ticks_usec() & 0x7fffffff)
-	if not args.has("time"):
-		initial_time = snappedf(rng.randf_range(5.0, 19.5), 0.25)
-	if not args.has("weather"):
-		quick_season = rng.randi_range(0, 3)
-		var keys: Array = ["clear", "partly_cloudy", "overcast", "fog", "rain", "thunder_rain"]
-		if quick_season == int(WeatherModel.Season.WINTER):
-			keys.append("snow")
-		initial_weather = String(keys[rng.randi_range(0, keys.size() - 1)])
-
-func _ensure_farmland() -> void:
-	if demo_no_farmland:
-		return
-	if farmland != null and is_instance_valid(farmland):
-		return
-	farmland = FarmlandField.new()
-	farmland.name = "Farmland"
-	add_child(farmland)
-
-func _quick_keep_clear() -> Array:
-	# 环绕镜头绕机车转，起点半径 70 m 内不落任何景物，首页与首屏取景不会被挡住。
-	var out: Array = []
-	if track == null:
-		return out
-	var p := track.point_at(0.0, 0.0)
-	out.append({"x": p.x, "z": p.z, "r": 70.0})
-	return out
+func _start_m() -> float:
+	if current_route_id == "blank": return track.length*0.5
+	return track.length*(0.06 if current_route_id=="xihe" else 0.03)
 
 func _build_world() -> void:
 	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
-	if quick_world:
-		_build_quick_world()
-		return
-	if _mobile_route != null:
-		grass = GrassField.new()
-		grass.name = "GrassField"
-		add_child(grass)
-		grass.road_mask_query = _road_grass_mask
-		_mobile_route.mount(self)
-		_build_live_world()
-		return
-	var t0 := Time.get_ticks_msec()
-	track = TrackPath.new()
-	track.generate(track_seed)
-	print("[world] 程序化线形: 长 %.1f m, 最小曲线半径 %.1f m, 最大超高 %.2f°, 采样 %d 点" % [track.length, track.min_radius, rad_to_deg(track.max_cant), int(ceil(track.length / TrackPath.SAMPLE_STEP))])
-	field = TerrainField.new()
-	field.build(track, terrain_seed)
-	# 先建路网：识别铁路—公路交叉并把下穿路堑剖面登记进高度场，再烘焙地形网格。
-	_build_roads()
-	# 随机城市：只按当前线路已保存文档里用户划定的矩形区域生成；未划区域时为空。
-	_prepare_city_from_saved_route()
-	terrain = Terrain.new()
-	terrain.name = "Terrain"
-	add_child(terrain)
-	terrain.build(field)
-	slope_protection = SlopeProtection.new()
-	slope_protection.name = "SlopeProtection"
-	add_child(slope_protection)
-	var hr := field.height_range()
-	print("[world] 地形: %d 三角形, 栅格 %dx%d, 自然起伏 %.2f..%.2f m, 距开始 %.2fs" % [terrain.triangle_count, field.cols, field.rows, hr.x, hr.y, float(Time.get_ticks_msec() - t0) / 1000.0])
-	track_nodes = TrackBuilder.build(track, _saved_track_options())
-	add_child(track_nodes["root"])
-	_rebuild_tunnels()
 	grass = GrassField.new()
 	grass.name = "GrassField"
 	add_child(grass)
-	grass.road_mask_query = Callable(self, "_road_grass_mask")
-	grass.setup(field, track, grass_preset)
-	grass.set_load_radius(_lod_grass_radius())
-	var gs := grass.get_stats()
-	print("[grass] 第三方 OpenGrass 预设 %s | 质量 %s | 半径 %.0f m | 密度 %.0f 根/m² ×%.2f | 草高 %.2f m / 宽 %.3f m | 高度图 %.2f..%.2f m | 纹理 %.0f ms" % [String(gs["preset"]), String(gs["quality"]), float(gs["radius"]), float(gs["density"]), float(gs["density_scale"]), float(gs["blade_height"]), float(gs["blade_width"]), float(gs["height_min"]), float(gs["height_min"]) + float(gs["height_scale"]), float(gs["tex_ms"])])
-	if demo_no_farmland:
-		print("[farmland] 临时关闭（--no-farmland）：原地块交给房屋与草地")
-	else:
-		farmland = FarmlandField.new()
-		farmland.name = "Farmland"
-		add_child(farmland)
-		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
-		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
-		var fs := farmland.get_stats()
-		print("[farmland] 目录 %d 种作物 | 分田 %d 块（当前作物田 %d）| 质量 %s | 首轮遮罩 %.0f ms / 地表 %.0f ms" % [int(fs["crop_catalog"]), int(fs["fields"]), int(fs["active_fields"]), String(fs["quality"]), float(fs["mask_ms"]), float(fs["ground_ms"])])
-	print("[world] 轨道连续扫掠: 轨枕 %d 根, 接触网支柱 %d 根, 围栏立柱 %d 根, 距开始 %.2fs" % [int(track_nodes["stats"]["sleepers"]), int(track_nodes["stats"]["masts"]), int(track_nodes["stats"].get("fence_posts", 0)), float(Time.get_ticks_msec() - t0) / 1000.0])
-	rural_utilities = RuralUtilitySystem.new()
-	rural_utilities.name = "RuralUtilities"
-	add_child(rural_utilities)
+	grass.road_mask_query = _road_grass_mask
+	_mobile_route.mount(self)
 	_build_live_world()
 
 func _build_live_world() -> void:
@@ -619,7 +456,7 @@ func _build_live_world() -> void:
 	add_child(scenery)
 	scenery.road_clearance_query = Callable(self, "_road_blocks_scenery")
 	train_sim = TrainSim.new(Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset))
-	if not track.curve.closed: train_sim.s = track.length*0.03
+	if not track.curve.closed: train_sim.s = _start_m()
 	var cls := train_sim.classification()
 	print("[train] 车次 %s | 编组: %s | 共 %d 辆: 可动车辆 %d · 拖车 %d | 总重 %.0f t | 长 %.1f m" % [String(cls["train_number_label"]), consist_preset, int(cls["vehicle_count"]), int(cls["motored_count"]), int(cls["trailer_count"]), float(cls["total_mass_t"]), float(cls["train_length_m"])])
 	train_node = TrainNode.new()
@@ -693,33 +530,11 @@ func _setup_plugins() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://plugins"))
 	plugins.setup(PackedStringArray(["res://plugins", "user://plugins"]), "user://plugins.json", plugin_api)
 	_load_scenery_config()
-	if quick_world:
-		plugins.changed.connect(_on_plugins_changed)
-		# 开屏速览：只扫描插件清单（首页要显示插件列表），但不激活。
-		# 植被插件的 41 个木本模型实测要 20~25 秒，留到完整世界再建。
-		plugins.scan()
-		_quick_overrides = scenery_overrides.duplicate(true)
-		_quick_overrides["density"] = 0.45
-		_quick_overrides["house_density"] = 0.0
-		_quick_overrides["near_density"] = 0.0
-		_quick_overrides["keep_clear"] = _quick_keep_clear()
-		if scenery != null and is_instance_valid(scenery):
-			scenery.set_active_region("")
-		_generate_scenery(_choose_scenery_seed(), true, _quick_overrides)
-		return
 	plugins.scan_and_activate()
 	# Activation emits changed; the initial scene is attached exactly once below.
 	plugins.changed.connect(_on_plugins_changed)
-	_plugins_activated = true
 	_apply_flora_region(_resolve_flora_region())
-	if _mobile_route != null:
-		_mobile_route.bind_scenery(self)
-		if not mobile_render:
-			_apply_vegetation_doc(current_route_doc)
-		return
-	_generate_scenery(_choose_scenery_seed())
-	_apply_vegetation_doc(current_route_doc, false)
-
+	_mobile_route.bind_scenery(self)
 
 func _route_calendar() -> WeatherModel.Calendar:
 	if current_route_doc != null and current_route_doc.route_id == current_route_id:
@@ -833,6 +648,8 @@ func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
 func _road_mask_only(x: float, z: float) -> float:
+	if not field.in_bounds(x,z) or current_route_id=="blank": return 0.0
+	if current_route_id=="xihe" and preload("res://src/core/xihe.gd").reserved(x,z): return 0.0
 	if current_route_id == "qingling" and _reserved_line(x,z,0):
 		return 0.0
 	var m := 1.0
@@ -867,57 +684,6 @@ func _pads_equal(a: Array, b: Array) -> bool:
 				return false
 	return true
 
-func _generate_scenery(seed: int, lightweight_preview: bool = false, overrides: Dictionary = {}) -> void:
-	current_scenery_seed = seed
-	var t0 := Time.get_ticks_msec()
-	var old_pads: Array = _all_pads() if lightweight_preview else []
-	var ov: Dictionary = overrides if not overrides.is_empty() else scenery_overrides
-	var t_gen := Time.get_ticks_msec()
-	scenery.generate(track, field, seed, ov)
-	if current_route_doc != null and not quick_world:
-		scenery.set_painted_clear(current_route_doc.keep_clear_areas())
-	var ms_gen := Time.get_ticks_msec() - t_gen
-	if birds != null and is_instance_valid(birds):
-		birds.bind_scenery(scenery)
-	weather.impacts.building_eaves = scenery.rain_eaves
-	# 建筑落点确定后登记地基约束（城市整平垫层 + 景物建筑地基）并重铺地形；积雪/雨滴地面采样同步到新高度场。
-	var all_pads := _all_pads()
-	var pads_changed := (not lightweight_preview) or not _pads_equal(old_pads, all_pads)
-	field.set_pads(all_pads)
-	var ms_terrain := 0
-	var ms_farm := 0
-	var ms_grass := 0
-	if pads_changed:
-		var t_pads := Time.get_ticks_msec()
-		if terrain != null and is_instance_valid(terrain):
-			terrain.rebuild(field)
-		ms_terrain = Time.get_ticks_msec() - t_pads
-		_refresh_slope_protection()
-		var t_farm := Time.get_ticks_msec()
-		if farmland != null and is_instance_valid(farmland):
-			farmland.refresh_pads(all_pads)
-			var fs := farmland.get_stats()
-			print("[farmland] %d 块共享曲边田 / %d 种作物 | 建筑避让后遮罩 %.0f ms" % [int(fs["fields"]), int(fs["field_crop_kinds"]), float(fs["mask_ms"])])
-		ms_farm = Time.get_ticks_msec() - t_farm
-		var t_grass := Time.get_ticks_msec()
-		if grass != null:
-			grass.refresh_terrain(field, all_pads)
-		ms_grass = Time.get_ticks_msec() - t_grass
-		if snow_field != null:
-			snow_field.set_terrain(field)
-		if weather != null:
-			weather.set_terrain(field)
-	scenery.update_streaming(train_sim.s)
-	var t_util := Time.get_ticks_msec()
-	_rebuild_rural_utilities(seed)
-	var ms_util := Time.get_ticks_msec() - t_util
-	var st := scenery.get_stats()
-	print("[scenery] 生成 %.2fs%s | 共 %d 个实例 | 当前加载 %d 个 | 块 %d/%d | 建筑地基 %d | 签名 %s | 目录 %s" % [float(Time.get_ticks_msec() - t0) / 1000.0, ("（轻量预览）" if lightweight_preview and not pads_changed else ""), int(st["total_instances"]), int(st["active_instances"]), int(st["active_chunks"]), int(st["chunks"]), field.pads_count(), String(st["signature"]).substr(0, 12), str(st["catalog"])])
-	var lt: Dictionary = scenery.last_timings
-	print("[scenery] 分项 ms：网格 %d | 分块 %d | 院落 %d | 总生成 %d | 地形重铺 %d | 农田遮罩 %d | 草地 %d | 杆线 %d" % [int(lt.get("mesh_ms", 0)), int(lt.get("chunk_ms", 0)), int(lt.get("yard_ms", 0)), ms_gen, ms_terrain, ms_farm, ms_grass, ms_util])
-	if pedestrians != null and is_instance_valid(pedestrians):
-		pedestrians.rebuild()
-
 func _rebuild_rural_utilities(scenery_seed: int) -> void:
 	if rural_utilities == null or not is_instance_valid(rural_utilities):
 		return
@@ -944,19 +710,6 @@ func _update_utility_night(darkness: float) -> void:
 		rural_utilities.update_night(darkness, cp)
 
 func _on_plugins_changed() -> void:
-	# 插件目录变化后按同一景物种子重生成（新注册的景物类型进入随机目录）
-	if track == null or field == null:
-		return
-	if _promoting_full:
-		# 开屏→完整世界升级期间插件激活会触发这个信号；此时景物由 _apply_route_choice 统一重建，
-		# 这里再生成一次等于白烧 10~20 秒，直接跳过。
-		if hud != null:
-			hud.refresh_plugins()
-		return
-	_apply_flora_region(_resolve_flora_region())
-	if grass != null and grass.has_method("set_herb_weights"):
-		grass.set_herb_weights(scenery_overrides.get("weights", {}))
-	_generate_scenery(current_scenery_seed)
 	if hud != null:
 		hud.refresh_plugins()
 
@@ -1078,9 +831,9 @@ func _route_info() -> Dictionary:
 		"diagram_track": track,
 		"stations": track_nodes.get("stations", []),
 		"code": String(doc.code) if doc != null else String(preset.get("code", "USER")),
-		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义环线")),
+		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义线路")),
 		"year": String(doc.year) if doc != null else String(preset.get("year", "——")),
-		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "自定义环线")),
+		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "自定义线路")),
 		"accent": String(doc.accent) if doc != null else String(preset.get("accent", "vermilion")),
 		"surface_type": String(doc.ground.get("surface_type", "meadow")) if doc != null else (String(field.surface_type) if field != null else "meadow"),
 		"seed": track_seed,
@@ -1102,17 +855,21 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		return
 	var next_route: MobileRoute
 	var target_id := route_id if route_id != "" else JHCatalog.route_for_seed(seed_value)
-	if MobileRoute.applies(self, target_id, seed_value):
+	if not MobileRoute.applies(self, target_id, seed_value):
+		push_error("No matching baked route")
+		return
+	else:
 		next_route = MobileRoute.new()
 		if not next_route.read_route(seed_value, not mobile_render):
-			push_error("无法读取京沪线路成品，保留当前线路。")
+			push_error("无法读取线路成品，保留当前线路。")
 			if hud != null:
-				hud.show_toast("京沪线路成品不可用", "error")
+				hud.show_toast("线路成品不可用", "error")
 			return
 	if _mobile_route != null:
 		_mobile_route.release(scenery)
 	_mobile_route = next_route
 	var was_return := current_route_id == "qingling"
+	if current_route_id == "blank" and target_id != "blank": cam_rig.set_mode(CameraRig.Mode.ORBIT)
 	current_route_id = target_id
 	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
 	weather_model.set_calendar(_route_calendar())
@@ -1130,32 +887,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 		city_system = null
 		_load_scenery_config()
 		_mobile_route.mount(self)
-	else:
-		_rebuild_route_geometry()
 	_reset_route_runtime(was_return, t0)
-
-func _rebuild_route_geometry() -> void:
-	track = TrackPath.new()
-	track.generate(track_seed)
-	field = TerrainField.new()
-	field.build(track, terrain_seed)
-	_build_roads()
-	_prepare_city_from_saved_route()
-	_ensure_farmland()
-	if farmland != null:
-		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
-		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
-	terrain = Terrain.new()
-	terrain.name = "Terrain"
-	add_child(terrain)
-	terrain.build(field, track)
-	track_nodes = TrackBuilder.build(track, _saved_track_options())
-	add_child(track_nodes["root"])
-	_rebuild_tunnels()
-	if grass != null:
-		grass.road_mask_query = Callable(self, "_road_grass_mask")
-		grass.setup(field, track, grass_preset)
-		grass.set_load_radius(_lod_grass_radius())
 
 func _reset_route_runtime(was_return: bool, t0: int) -> void:
 	_picked_up.clear()
@@ -1166,11 +898,11 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 	_emergency_latched = false
 	_emergency_moved = false
 	if not track.curve.closed:
-		train_sim.s = track.length*0.03
+		train_sim.s = _start_m()
 		if track_nodes.has("stream"): track_nodes.stream.restart()
-	if was_return or not track.curve.closed:
-		consist_preset = "solo" if not track.curve.closed else String(args.get("consist", "solo"))
-		train_sim.set_consist(Consist.single_ss1("单5700") if not track.curve.closed else Consist.by_preset(consist_preset))
+	if was_return or current_route_id == "qingling":
+		consist_preset = "solo" if current_route_id=="qingling" else String(args.get("consist", "solo"))
+		train_sim.set_consist(Consist.single_ss1("单5700") if current_route_id=="qingling" else Consist.by_preset(consist_preset))
 		train_node.trailer_visual.setup(track, train_sim.consist)
 		train_node.tag_mobile_train()
 		train_node._dress_trailer_visual(train_node.trailer_visual)
@@ -1198,15 +930,11 @@ func _reset_route_runtime(was_return: bool, t0: int) -> void:
 		pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
 	cam_rig.track = track
 	cam_rig.set_mode(cam_rig.mode)
+	_sync_blank_scene()
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
 	_apply_flora_region(_resolve_flora_region())
-	if _mobile_route != null:
-		_mobile_route.bind_scenery(self)
-	else:
-		_generate_scenery(_choose_scenery_seed())
-	if not mobile_render:
-		_apply_vegetation_doc(current_route_doc)
-	JHRailPrefs.save_patch({"route_id": current_route_id})
+	_mobile_route.bind_scenery(self)
+	JHRailPrefs.save_patch({"route_id": current_route_id,"test_route_revision":JHCatalog.DEFAULT_ROUTE})
 	if hud != null:
 		hud.set_route_info(_route_info())
 		var st := scenery.get_stats()
@@ -1218,7 +946,6 @@ func _on_scenery_density_changed(value: float) -> void:
 	var d := clampf(snappedf(value, 0.05), 0.4, 1.6)
 	scenery_overrides["density"] = d
 	JHRailPrefs.save_patch({"scenery_density": d})
-	_generate_scenery(current_scenery_seed)
 	if hud != null:
 		var st := scenery.get_stats()
 		hud.set_scenery_info(current_scenery_seed, d, int(st["total_instances"]), int(st["active_instances"]))
@@ -1276,6 +1003,8 @@ func _lod_farmland_mid() -> float:
 	return FarmlandField.global_radii(object_load_distance).y
 
 func _apply_lod_targets() -> void:
+	if cam_rig != null and cam_rig.cam != null: cam_rig.cam.far = object_load_distance
+	if weather != null: weather.set_view_distance(object_load_distance)
 	if scenery != null:
 		scenery.set_load_distance(object_load_distance)
 	if grass != null:
@@ -1743,7 +1472,7 @@ func _on_train_reset_requested() -> void:
 		weather.impacts.refresh_vehicles()
 	train_sim.reset()
 	if not track.curve.closed:
-		train_sim.s = track.length*0.03
+		train_sim.s = _start_m()
 		if track_nodes.has("stream"): track_nodes.stream.restart()
 	if signal_system != null:
 		signal_system.set_parked_segments([])
@@ -1826,7 +1555,6 @@ func _diagram_trains() -> Array:
 
 func _hud_data() -> Dictionary:
 	var snap := weather_model.snapshot()
-	var st := scenery.get_stats()
 	var signal_snap: Dictionary = signal_system.build_snapshot(train_sim.s, train_sim.speed_kmh()) if signal_system != null else {}
 	var cls := train_sim.classification()
 	var hour := float(snap["time_hours"])
@@ -1839,8 +1567,8 @@ func _hud_data() -> Dictionary:
 		"temp": float(snap["temp"]), "wetness": float(snap["wetness"]) * 100.0, "snow_cover": float(snap["snow_cover"]) * 100.0,
 		"wind": float(snap["wind"]) * 100.0, "frost": float(snap["frost"]) * 100.0,
 		"manual_weather": ", ".join(PackedStringArray(weather_model.manual_active())),
-		"seed": current_scenery_seed, "total_instances": int(st["total_instances"]), "active_instances": int(st["active_instances"]),
-		"active_chunks": int(st["active_chunks"]), "chunks": int(st["chunks"]),
+		"seed": current_scenery_seed, "total_instances": scenery.total_instances, "active_instances": scenery.last_active_instances,
+		"active_chunks": scenery.last_active_chunks, "chunks": scenery.chunks.size(),
 		"plugins_on": plugins.enabled_count(), "plugins_valid": plugins.valid_count(), "plugins_total": plugins.plugins.size(),
 		"fps": _fps_measured, "camera": CameraRig.mode_title(cam_rig.mode), "track_len": track.length, "s": train_sim.s,
 		"diagram_trains": _diagram_trains(),
@@ -1934,11 +1662,12 @@ func _process(delta: float) -> void:
 	_update_voice(dt, 2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
+	terrain.update_view(cam_rig.cam.global_position,object_load_distance)
 	if _veg_mode_active and vegetation_brush != null:
 		_update_brush_pointer()
 	var wind01 := clampf(float(weather_model.current.get("wind", 0.2)), 0.0, 1.0)
 	var wind_dir := weather_model.wind_vector()
-	if field != _water_field_ref or current_route_doc != _water_doc_ref:
+	if _editor_open() and (field != _water_field_ref or current_route_doc != _water_doc_ref):
 		refresh_route_water()
 		sync_rail_links(current_route_doc)
 		sync_props(current_route_doc,true)
@@ -2018,7 +1747,7 @@ func _process(delta: float) -> void:
 		_scenery_stream_s = track.closest_s(cam_rig.cam.global_position)
 	else:
 		_scenery_stream_s = train_sim.s
-	scenery.update_streaming(_scenery_stream_s)
+	scenery.update_streaming(_scenery_stream_s,cam_rig.cam.global_position if cam_rig != null and cam_rig.cam != null else Vector3.INF)
 	_apply_wetness(weather_model.wetness, weather_model.snow_cover, weather_model.frost)
 	if hud != null:
 		hud.update_hud(_hud_data())
@@ -3131,7 +2860,7 @@ func set_current_route_doc(doc: JHRailRouteDoc) -> void:
 	current_route_doc = doc
 	if String(doc.route_id) != "":
 		current_route_id = String(doc.route_id)
-	JHRailPrefs.save_patch({"route_id": current_route_id})
+	JHRailPrefs.save_patch({"route_id": current_route_id,"test_route_revision":JHCatalog.DEFAULT_ROUTE})
 	if hud != null:
 		hud.set_route_info(_route_info())
 
@@ -3199,7 +2928,7 @@ func _ensure_vegetation_systems() -> bool:
 	return true
 
 ## 把线路文档的绿植数据落到世界：手植树整层重画、草区重铺、禁植区交给自动散布。
-func _apply_vegetation_doc(doc: JHRailRouteDoc, regen_scenery: bool = false) -> void:
+func _apply_vegetation_doc(doc: JHRailRouteDoc, _regen_scenery: bool = false) -> void:
 	if doc == null:
 		doc = JHRailRouteDoc.load_saved(current_route_id)
 		if doc == null:
@@ -3218,8 +2947,6 @@ func _apply_vegetation_doc(doc: JHRailRouteDoc, regen_scenery: bool = false) -> 
 		vegetation_layer.apply(doc.painted_trees())
 	if grass != null and is_instance_valid(grass):
 		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
-	if regen_scenery and scenery != null:
-		_generate_scenery(current_scenery_seed, true)
 	scenery.set_painted_clear(doc.keep_clear_areas())
 	_veg_groups_dirty.clear()
 	_veg_grass_dirty = false
@@ -3410,83 +3137,13 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 	if doc.route_id != "":
 		current_route_id = String(doc.route_id)
 	if rebuild_track:
-		if track != null and field != null and terrain != null and _route_camera_active() and track.curve.closed == (doc.route_id != "qingling"):
+		if track != null and field != null and terrain != null and _route_camera_active() and track.curve.closed == (not JHCatalog.is_open_line(doc.route_id)):
 			_edit_line(doc)
 			return
-		_rebuild_world_from_route_doc(doc)
-		_apply_vegetation_doc(doc, false)
+		if doc.route_id in ["xihe","blank"]:
+			_apply_route_choice(doc.route_id,int(JHCatalog.route_by_id(doc.route_id).seed))
 	else:
 		_apply_editor_ground_and_spacing(doc)
-
-func _rebuild_world_from_route_doc(doc: JHRailRouteDoc) -> void:
-	_branch_run.clear()
-	var t0 := Time.get_ticks_msec()
-	if track_nodes.has("root") and is_instance_valid(track_nodes["root"]):
-		(track_nodes["root"] as Node).queue_free()
-	if terrain != null and is_instance_valid(terrain):
-		terrain.queue_free()
-	var new_track := TrackPath.new()
-	doc.build_track(new_track)
-	track = new_track
-	var new_field := TerrainField.new()
-	new_field.build(track, terrain_seed)
-	new_field.apply_terrain_params(doc.terrain_params())
-	field = new_field
-	_build_roads()
-	_ensure_farmland()
-	if farmland != null:
-		farmland.setup(field, Callable(self, "_road_mask_only"), [], track_seed + 701, farmland_quality, _farmland_region())
-		farmland.set_lod_radii(_lod_farmland_near(), _lod_farmland_mid())
-	terrain = Terrain.new()
-	terrain.name = "Terrain"
-	add_child(terrain)
-	terrain.season = int(weather_model.season) if _route_camera_active() else clampi(int(doc.env.get("season", 1)), 0, 3)
-	terrain.build(field, track)
-	_rebuild_track_node(doc, track)
-	_rebuild_tunnels()
-	if grass != null:
-		grass.road_mask_query = Callable(self, "_road_grass_mask")
-		grass.setup(field, track, grass_preset)
-		grass.set_load_radius(_lod_grass_radius())
-	if snow_field != null:
-		snow_field.reset_for_track(track, field)
-	if train_sim != null:
-		train_sim.reset()
-		if not track.curve.closed:
-			train_sim.s = track.length*0.03
-			if track_nodes.has("stream"): track_nodes.stream.restart()
-	if train_node != null:
-		train_node.clear_detached_cuts()
-		train_node.set_track(track)
-	if signal_system != null:
-		signal_system.reset_for_track(track)
-		signal_system.set_parked_segments([])
-		signal_system.apply_layout(doc.signal_layout)
-		signal_system.reset_runtime(train_sim.s, train_sim.train_length_m)
-	if weather != null:
-		weather.attach_world(track, train_node, field)
-	if birds != null and is_instance_valid(birds):
-		birds.set_capture_ui_hidden(capture_mode)
-		birds.setup(track, field, _bird_seed(), not capture_mode, int(weather_model.season))
-	if pedestrians != null and is_instance_valid(pedestrians):
-		pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
-	if cam_rig != null:
-		cam_rig.track = track
-		cam_rig.set_mode(cam_rig.mode)
-	_apply_flora_region(_resolve_flora_region())
-	_apply_editor_scenery_overrides(doc)
-	if scenery != null:
-		_generate_scenery(current_scenery_seed)
-	if not _route_camera_active():
-		apply_editor_environment(doc.env, doc.calendar())
-	apply_editor_city(doc)
-	if hud != null:
-		hud.set_route_info(_route_info())
-		if scenery != null:
-			var st := scenery.get_stats()
-			hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
-	JHRailPrefs.save_patch({"route_id": current_route_id})
-	print("[editor] 线路已重建：%s | 长 %.1f m | Rmin %.1f m | %d 控制点 | 地表 %s | 用时 %.0f ms" % [doc.name, track.length, track.min_radius, doc.control_points.size(), TerrainField.surface_name(String(doc.ground.get("surface_type", "meadow"))), float(Time.get_ticks_msec() - t0)])
 
 func _apply_editor_ground_and_spacing(doc: JHRailRouteDoc) -> void:
 	if field == null or terrain == null:
@@ -3644,8 +3301,6 @@ func apply_editor_scenery(doc: JHRailRouteDoc) -> void:
 		return
 	current_route_doc = doc
 	_apply_editor_scenery_overrides(doc)
-	# 编辑预览走轻量路径：权重等改动若未改变建筑地基，就不重铺地形/农田/草地（避免 7 秒级卡顿）。
-	_generate_scenery(current_scenery_seed, true)
 	if hud != null:
 		var st := scenery.get_stats()
 		hud.set_scenery_info(current_scenery_seed, float(scenery_overrides.get("density", 1.0)), int(st["total_instances"]), int(st["active_instances"]))
@@ -3803,44 +3458,12 @@ func _run_editor_capture(kind: String) -> void:
 		await _wait_frames(30)
 		await _save_capture_png("editor_route_%s" % String(tab))
 
-func is_quick_world() -> bool:
-	return quick_world
-
-func ensure_full_world() -> void:
-	# 首页「进入驾驶」：先把完整世界建好再关首页，避免在黑屏里干等 40 秒。
-	if not quick_world:
-		if home != null and home.is_open():
-			home.close_home()
-			set_hud_visible(true)
-		return
-	await _promote_with_overlay(current_route_id, track_seed, true)
-
 func request_route_switch(route_id: String, seed_value: int) -> void:
-	if _mobile_route != null and route_id == current_route_id and track_seed == seed_value and current_route_doc == null:
+	if _mobile_route != null and route_id == current_route_id and track_seed == seed_value:
 		return
-	# 首页线路页调用：开屏速览时升级为完整世界；已是完整世界就按新线路重建，两者都带遮罩。
-	if quick_world:
-		_promote_with_overlay(route_id, seed_value, false)
-		return
-	_rebuild_route_with_overlay(route_id, seed_value)
+	_load_route_with_overlay(route_id, seed_value)
 
-func _promote_with_overlay(route_id: String, seed_value: int, close_home_after: bool) -> void:
-	_world_overlay_show(route_id)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var t0 := Time.get_ticks_msec()
-	_promote_full_world(route_id, seed_value)
-	await _world_overlay_hide()
-	if close_home_after and home != null and home.is_open():
-		home.close_home()
-		set_hud_visible(true)
-	elif home != null and home.is_open() and home.has_method("refresh_state"):
-		home.refresh_state()
-	if hud != null:
-		hud.show_toast("完整世界已生成：" + String(_route_info()["name"]), "success")
-	print("[quick] 完整世界就绪 %s | 用时 %.2fs" % [current_route_id, float(Time.get_ticks_msec() - t0) / 1000.0])
-
-func _rebuild_route_with_overlay(route_id: String, seed_value: int) -> void:
+func _load_route_with_overlay(route_id: String, seed_value: int) -> void:
 	_world_overlay_show(route_id)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -3849,36 +3472,6 @@ func _rebuild_route_with_overlay(route_id: String, seed_value: int) -> void:
 	if home != null and home.is_open() and home.has_method("refresh_state"):
 		home.refresh_state()
 
-func _promote_full_world(p_route_id: String, p_seed: int) -> void:
-	_promoting_full = true
-	quick_world = false
-	quick_season = -1
-	if scenery != null and is_instance_valid(scenery):
-		# 先清空景物目录，插件激活时会把植被/建筑重新注册进来。
-		scenery.reset_catalog()
-	if plugins != null and not _plugins_activated:
-		# 开屏速览只 scan() 不 resolve()，load_order 为空；直接 activate_all() 会一个插件都不启动，
-		# 结果完整世界里只剩石材与房屋、没有一棵树。这里先补 resolve() 再激活。
-		plugins.resolve()
-		plugins.activate_all()
-		_plugins_activated = true
-	var rid := p_route_id if p_route_id != "" else current_route_id
-	var sd := p_seed if p_seed >= 0 else track_seed
-	_apply_route_choice(rid, sd)
-	_ensure_pedestrians()
-	_promoting_full = false
-
-func _ensure_pedestrians() -> void:
-	if not pedestrians_enabled:
-		return
-	if pedestrians == null or not is_instance_valid(pedestrians):
-		pedestrians = PedestrianSystem.new()
-		pedestrians.name = "Pedestrians"
-		add_child(pedestrians)
-	pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
-
-## 线路加载遮罩：与车库共用扁平风过场（两端淡出的灰线 + 编组里已烘好的侧视缩略图），
-## 车厢清单取当前编组；没有编组时退回车辆图鉴。
 func _world_overlay_show(route_id: String) -> void:
 	_world_overlay_clear()
 	var preset := JHCatalog.route_by_id(route_id)
@@ -3891,9 +3484,7 @@ func _world_overlay_show(route_id: String) -> void:
 	layer.add_child(transition)
 	_world_overlay = layer
 	add_child(layer)
-	# 线路重建在主线程同步跑，重建期间一帧都画不出来：过场首帧就要把线、槽位和标题画全，
-	# 建完再补完落位并淡出。
-	transition.play("route", _overlay_vehicles(), "正在载入线路", "《%s》· 首次约 40 秒，再次加载该线路会快一些" % route_name)
+	transition.play("route", _overlay_vehicles(), "正在载入线路", "《%s》· 正在读取线路资源" % route_name)
 
 func _overlay_vehicles() -> Array[VehicleSpec]:
 	if train_sim != null and train_sim.consist != null and not train_sim.consist.vehicles.is_empty():
@@ -4089,11 +3680,7 @@ func _probe_terrain_tiles() -> Array:
 	var out: Array = []
 	if terrain == null or terrain.mesh_instance == null:
 		return out
-	var group := terrain.mesh_instance.get_node_or_null("GroundCells")
-	if group == null:
-		out.append(terrain.mesh_instance)
-		return out
-	for n in group.get_children():
+	for n in terrain.mesh_instance.get_children():
 		if n is MeshInstance3D:
 			out.append(n)
 	return out
@@ -4424,10 +4011,12 @@ func refresh_route_water() -> void:
 		return
 	var offsets := {}
 	var strokes: Array = current_route_doc.water.get("strokes",[]) if current_route_doc != null else []
-	if strokes.is_empty() and field.water_offsets.is_empty():
+	var sculpt_changed := field.set_sculpt(strokes)
+	if not sculpt_changed and strokes.is_empty() and field.water_offsets.is_empty():
 		return
 	for i in strokes.size():
 		var body: Dictionary = strokes[i]
+		if body.kind in ["raise","dig"]: continue
 		var depths := {}
 		var weights := {}
 		var directions := {}
@@ -4457,7 +4046,7 @@ func refresh_route_water() -> void:
 				for z in range(mid.y-extent,mid.y+extent+1):
 					var cell := Vector2i(x,z)
 					var pos := Vector2(cell)*TerrainField.CELL_SIZE
-					if maxf(absf(pos.x),absf(pos.y)) > TerrainField.HALF:
+					if not field.in_bounds(pos.x,pos.y):
 						continue
 					var weight := 1.0-smoothstep(0.4,1.0,p.distance_to(pos)/radius)
 					if weight*depth > float(depths.get(cell,0.0)):
@@ -4495,7 +4084,7 @@ func refresh_route_water() -> void:
 		add_child(surface)
 		_water_surfaces[i] = surface
 		update_water_params(i,body)
-	if offsets != field.water_offsets:
+	if sculpt_changed or offsets != field.water_offsets:
 		field.set_water_offsets(offsets)
 		if not _rail_links.is_empty(): sync_rail_links(current_route_doc)
 		if terrain != null:
@@ -4528,7 +4117,9 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 	var patch := field.edit_corridor(bounds)
 	terrain.edit_patch(patch)
 	_refresh_slope_protection()
-	if track.curve.closed:
+	if track.seed_value == TrackPath.XIHE:
+		_rebuild_track_node(doc)
+	elif not track_nodes.has("stream"):
 		var old_root: Node3D = track_nodes.root
 		track_nodes = TrackBuilder.edit_sections(track,_track_build_options(doc,track),track_nodes)
 		if old_root != track_nodes.root:
@@ -4656,6 +4247,20 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			if not node.has_meta("constructed"):
 				node.get_meta("works").build(node,node.get_meta("line"),field)
 				node.set_meta("constructed",true)
+
+func refresh_ground_coverage(doc: JHRailRouteDoc) -> void:
+	current_route_doc = doc
+	if field == null or terrain == null: return
+	field.apply_terrain_params({"coverage":doc.ground.coverage})
+	terrain._reset_tiles()
+	if snow_field != null: snow_field.set_terrain(field)
+	if weather != null: weather.set_terrain(field)
+	refresh_route_water()
+	if farmland != null:
+		farmland.refresh_pads(_all_pads())
+		farmland._build_ground()
+	if grass != null: grass.refresh_terrain(field,_all_pads())
+	if vegetation_layer != null: vegetation_layer.apply(doc.painted_trees())
 
 func refresh_ground_paint() -> void:
 	if terrain != null:

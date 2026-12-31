@@ -251,12 +251,14 @@ func set_active_on(on: bool) -> void:
 
 func tool() -> Dictionary:
 	if water_editor != null:
+		if water_editor.drawing_ground(): return {"mode":"water","radius":water_editor.ground_radius}
 		return {"mode":"water", "radius":1.5 if water_editor.active_tab=="water" and water_editor.water_tool=="select" else water_editor.water_radius}
 	if doc == null:
 		return {}
 	return doc.vegetation_tool()
 
 func radius() -> float:
+	if water_editor != null and water_editor.drawing_ground(): return water_editor.ground_radius
 	return clampf(float(tool().get("radius", 10.0)), 1.5, 40.0)
 
 func _mode_color(mode: String) -> Color:
@@ -315,18 +317,16 @@ func pick(screen_pos: Vector2) -> bool:
 	var t := 1.0
 	var prev_t := 0.0
 	var hit := Vector3(NAN, NAN, NAN)
-	while t <= 900.0:
+	var extend := water_editor != null and water_editor.drawing_ground()
+	while t <= cam.far:
 		var p := origin + dir * t
-		if absf(p.x) > TerrainField.HALF + 2.0 or absf(p.z) > TerrainField.HALF + 2.0:
-			if p.y < -60.0:
-				break
-		if absf(p.x) <= TerrainField.HALF and absf(p.z) <= TerrainField.HALF and p.y <= field.height_at(p.x, p.z):
+		if (extend or field.in_bounds(p.x,p.z)) and p.y <= field.height_at(p.x, p.z):
 			var lo := prev_t
 			var hi := t
 			for _k in 18:
 				var mid := (lo + hi) * 0.5
 				var q := origin + dir * mid
-				if absf(q.x) <= TerrainField.HALF and absf(q.z) <= TerrainField.HALF and q.y <= field.height_at(q.x, q.z):
+				if (extend or field.in_bounds(q.x,q.z)) and q.y <= field.height_at(q.x, q.z):
 					hi = mid
 				else:
 					lo = mid
@@ -338,6 +338,9 @@ func pick(screen_pos: Vector2) -> bool:
 	if is_nan(hit.x):
 		clear_hover()
 		return false
+	if extend and not water_editor.uses_box():
+		var center := TerrainField.Footprint.snap_center(Vector2(hit.x,hit.z),radius())
+		hit = Vector3(center.x,field.height_at(center.x,center.y),center.y)
 	hover_pos = hit
 	hover_valid = true
 	_place_ring()
@@ -479,7 +482,7 @@ func _within_keep_clear(x: float, z: float, extra: float = 0.0) -> bool:
 func _valid_tree_spot(x: float, z: float) -> bool:
 	if field == null:
 		return false
-	if absf(x) > TerrainField.HALF - 4.0 or absf(z) > TerrainField.HALF - 4.0:
+	if not field.in_bounds(x,z,4.0):
 		return false
 	if track != null and field.distance_to_track(x, z) < TREE_MIN_DIST:
 		return false

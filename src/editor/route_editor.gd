@@ -145,7 +145,7 @@ func _prepare_doc(from_doc: JHRailRouteDoc) -> void:
 	if main_ref != null and main_ref.has_method("get_or_create_route_doc"):
 		doc = main_ref.get_or_create_route_doc()
 		return
-	var rid := "jinghu_2000"
+	var rid := JHCatalog.DEFAULT_ROUTE
 	var track: TrackPath = main_ref.track if main_ref != null else null
 	if main_ref != null:
 		rid = String(main_ref.current_route_id)
@@ -390,7 +390,9 @@ func _restore_stroke(redo: bool) -> void:
 		if "control_points" in keys:
 			selected_point = clampi(selected_point,0,doc.control_points.size()-1)
 			_preview_route(true)
-		if "ground" in keys or "bed_style" in keys or "sleeper_style" in keys or "mast_spacing_m" in keys or "sleeper_spacing_m" in keys:
+		if "ground" in keys and main_ref.field.footprint.strokes != doc.ground.coverage:
+			main_ref.refresh_ground_coverage(doc)
+		elif "ground" in keys or "bed_style" in keys or "sleeper_style" in keys or "mast_spacing_m" in keys or "sleeper_spacing_m" in keys:
 			_preview_route(false)
 			main_ref.refresh_ground_paint()
 		if "rail_nodes" in keys or "rail_links" in keys or "rail_heights" in keys or "rail_datum" in keys:
@@ -774,10 +776,16 @@ func uses_box() -> bool:
 func _build_ground_panel(parent: VBoxContainer) -> void:
 	var row := HFlowContainer.new()
 	parent.add_child(row)
-	for pair in [["dig","挖坑"],["raise","抬高"],[last_paint,"地表涂色"]]:
+	for pair in [["extend","铺地面"],["cut","擦地面"],["dig","挖坑"],["raise","抬高"],[last_paint,"地表涂色"]]:
 		var key := String(pair[0])
 		_make_pill(row,pair[1],surface_tool==key,_on_ground_type_selected.bind(key))
 	var sculpt: bool = surface_tool in ["dig","raise"]
+	if drawing_ground():
+		var brush := _make_section(parent,"铺地面" if surface_tool=="extend" else "擦地面","每格 10 × 10 米。右键拖动铺设或擦除整格，松开后生效，Ctrl+Z 撤销。")
+		_area_mode(brush)
+		if not box_mode:
+			_add_slider(brush,"画刷直径",10,250,10,ground_radius*2,"%.0f 米",func(v: float): ground_radius = v*0.5)
+		return
 	var sec := _make_section(parent,("挖坑" if surface_tool=="dig" else "抬高") if sculpt else "地表涂色")
 	_area_mode(sec)
 	if not box_mode: _brush_size(sec)
@@ -826,11 +834,12 @@ func _build_ground_panel(parent: VBoxContainer) -> void:
 
 func _on_ground_type_selected(id: String) -> void:
 	surface_tool = id
-	if id not in ["dig","raise"]: last_paint = id
+	if id not in ["dig","raise","extend","cut"]: last_paint = id
 	_rebuild_panel()
 
 func _brush_size(parent: Control) -> void:
-	_add_slider(parent,"画刷半径",8,40,0.5,water_radius,"%.1f 米",func(v: float): water_radius = v)
+	var minimum := 1.5 if active_tab=="ground" and surface_tool in ["dig","raise"] else 8.0
+	_add_slider(parent,"画刷半径",minimum,40,0.5,water_radius,"%.1f 米",func(v: float): water_radius = v)
 
 func _paint_rail(path: Array) -> void:
 	var line: TrackPath = main_ref.track
@@ -1767,6 +1776,16 @@ func finish_water_path(path: Array, box := false) -> void:
 	if active_tab=="railway":
 		_paint_rail(path)
 		return
+	if drawing_ground():
+		var aligned := []
+		for point in path:
+			var center := TerrainField.Footprint.snap_center(Vector2(point[0],point[1]),ground_radius if not box else 5.0)
+			var sample := [center.x,center.y,0.0]
+			if aligned.is_empty() or aligned.back()!=sample: aligned.append(sample)
+		path = aligned
+		doc.ground.coverage.append({"erase":surface_tool=="cut","box":box,"radius":ground_radius,"path":JHRailRouteDoc.compact_path(path,ground_radius)})
+		if main_ref!=null: main_ref.refresh_ground_coverage(doc)
+		return
 	path = JHRailRouteDoc.compact_path(path,water_radius)
 	if active_tab=="ground" and surface_tool not in ["dig","raise"]:
 		if not doc.ground.has("paint"): doc.ground.paint = []
@@ -2577,7 +2596,11 @@ var markers: Control
 var rail_tool := "move"
 var paint_speed := 90.0
 var remove_span := false
-var surface_tool := "meadow"
+var surface_tool := "extend"
+var ground_radius := 5.0
+
+func drawing_ground() -> bool:
+	return active_tab=="ground" and surface_tool in ["extend","cut"]
 var _drag_point := -1
 var _drag_world := Vector2.ZERO
 var _drag_origin := Vector2.ZERO
@@ -2600,14 +2623,14 @@ func _draw_endpoints() -> void:
 	if _drag_point >= 0 and _drag_point < points.size():
 		points[_drag_point] = _drag_world
 		for i in range(_drag_point-2,_drag_point+2):
-			if doc.route_id=="qingling" and (i<0 or i>=points.size()-1):
+			if JHCatalog.is_open_line(doc.route_id) and (i<0 or i>=points.size()-1):
 				continue
 			var spline := Curve3D.new()
 			for j in [i,i+1]:
 				var p: Vector2 = points[posmod(j,points.size())]
 				var prev: Vector2 = points[posmod(j-1,points.size())]
 				var nxt: Vector2 = points[posmod(j+1,points.size())]
-				if doc.route_id=="qingling":
+				if JHCatalog.is_open_line(doc.route_id):
 					if j==0: prev = 2*p-nxt
 					if j==points.size()-1: nxt = 2*p-prev
 				var tan2 := (nxt-prev)/6.0
@@ -2732,7 +2755,7 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 				return true
 			if hit==null: return true
 			var target := Vector2(hit.x,hit.z)
-			if maxf(absf(target.x),absf(target.y))>TerrainField.HALF: return true
+
 			var now := Time.get_ticks_msec()
 			if _origin_id==-1 and not event.double_click and (now-_last_empty>400 or pos.distance_to(_last_pixel)>12):
 				_last_empty = now
@@ -2771,7 +2794,7 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 		return true
 	if _drag_point!=-1:
 		if hit!=null:
-			_drag_world = Vector2(hit.x,hit.z).clamp(Vector2(-440,-440),Vector2(440,440))
+			_drag_world = Vector2(hit.x,hit.z)
 		if event is InputEventMouseButton and not event.pressed:
 			var idx := _drag_point
 			_drag_point = -1

@@ -114,7 +114,7 @@ func _make_world() -> Dictionary:
 	return {"track": track, "field": field, "net": net, "center": best}
 
 func _make_fake_scenery(center: Vector2, field: TerrainField) -> SceneryGenerator:
-	var scenery := SceneryGenerator.new()
+	var scenery := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(scenery)
 	var kit = preload("res://plugins/old_station/kit.gd").new()
 	for k in ["yard", "hall", "deck", "hut", "board"]:

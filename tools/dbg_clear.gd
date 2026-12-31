@@ -4,7 +4,7 @@ func _initialize() -> void:
 	t.generate(20261215)
 	var f := TerrainField.new()
 	f.build(t, 8801)
-	var sg := SceneryGenerator.new()
+	var sg := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(sg)
 	sg.generate(t, f, 424242, {})
 	var tp := t.point_at(10.0, 0.0, 0.0)

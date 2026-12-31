@@ -102,7 +102,7 @@ func _prepare_doc(from_doc: JHRailTaskDoc) -> void:
 	if main_ref != null and main_ref.has_method("get_or_create_task_doc"):
 		doc = main_ref.get_or_create_task_doc()
 		return
-	var rid := "jinghu_2000"
+	var rid := JHCatalog.DEFAULT_ROUTE
 	if main_ref != null:
 		rid = String(main_ref.current_route_id)
 	doc = JHRailTaskDoc.create_for_route(rid, _track_length())

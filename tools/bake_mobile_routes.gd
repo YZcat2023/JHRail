@@ -58,7 +58,7 @@ func _bake(route: Dictionary) -> Dictionary:
 	w.track_nodes = TrackBuilder.build(w.track, opts)
 	w.add_child(w.track_nodes.root)
 	w._rebuild_tunnels()
-	var gen := SceneryGenerator.new()
+	var gen := preload("res://tools/offline_scenery.gd").new()
 	w.scenery = gen
 	w.add_child(gen)
 	gen.road_clearance_query = w._road_blocks_scenery

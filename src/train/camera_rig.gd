@@ -131,7 +131,7 @@ func setup(p_train: TrainNode, p_track: TrackPath) -> void:
 	cam.name = "MainCamera"
 	cam.fov = BASE_FOV
 	cam.near = 0.1
-	cam.far = 60000.0
+	cam.far = 400.0
 	add_child(cam)
 	cam.current = true
 	_snap()
@@ -347,7 +347,7 @@ func free_click_move(screen_pos: Vector2) -> Vector3:
 	var t := 1.0
 	var prev_t := 0.0
 	var hit := nan_pos
-	while t <= 800.0:
+	while t <= cam.far:
 		var p := origin + dir * t
 		if p.y <= _free_ground_y(p.x, p.z):
 			var lo := prev_t

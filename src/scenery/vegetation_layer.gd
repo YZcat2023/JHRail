@@ -84,7 +84,7 @@ func _append(rec: Dictionary) -> bool:
 		return false
 	var x := float(rec.get("x", 0.0))
 	var z := float(rec.get("z", 0.0))
-	if absf(x) > TerrainField.HALF or absf(z) > TerrainField.HALF:
+	if field != null and not field.in_bounds(x,z):
 		return false
 	var y := 0.0
 	if field != null:

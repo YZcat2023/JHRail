@@ -750,6 +750,12 @@ func update_view(cam: Camera3D, view_mode: int = -1) -> void:
 		impacts.set_view_hidden(interior_view)
 	_refresh_windshield_visible()
 
+var view_distance := 400.0
+
+func set_view_distance(meters: float) -> void:
+	view_distance = meters
+	if env != null: _apply()
+
 func _apply(redraw_clouds := false) -> void:
 	# 月份 + 纬度 → 植被材质：枯黄与落叶按 0..1 连续权重（8 月零星见黄、9 月黄绿夹杂），
 	# 落叶树冬季落光、秋季按比例落叶，常绿树不受影响；同时驱动树下落叶层。
@@ -978,14 +984,13 @@ func _apply(redraw_clouds := false) -> void:
 	env.fog_light_color = fog_col
 	env.fog_light_energy = 1.0
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = lerpf(0.0, 20.0, fog_k)
-	env.fog_depth_end = lerpf(185.0, 110.0, fog_k)
+	env.fog_depth_begin = lerpf(view_distance*0.70,20.0,fog_k)
+	env.fog_depth_end = lerpf(view_distance*0.97,110.0,fog_k)
 	env.fog_depth_curve = lerpf(1.0, 1.3, fog_k)
-	# 深度雾在 end 处的最大不透明度：与原指数雾在 185m 处的衰减量级一致，非雾天观感连续。
-	var fog_d_eff := fog_d * (1.0 + (1.0 - day) * 0.4)
-	env.fog_density = (1.0 - exp(-fog_d_eff * 185.0)) * lerpf(1.0, 0.99, fog_k)
+	# 到远裁面之前完全融入雾色；天气雾可提前覆盖。
+	env.fog_density = 1.0
 	env.fog_sun_scatter = 0.12 * day * (1.0 - cloud) * (1.0 - fog_k)
-	env.fog_sky_affect = lerpf(0.18, 0.08, day * (1.0 - overcast_k))
+	env.fog_sky_affect = lerpf(0.05,0.18,fog_k)
 	env.fog_aerial_perspective = lerpf(0.35, 0.22, day * (1.0 - overcast_k))
 	# 原生体积雾：非雾天保留原密度；雾天只留极低的全域底雾（约 1.5%，≈0.0004/m）。
 	# 体积雾的散射色比深度雾的 fog_light_color 偏暗，且随路径长度累积：密度若到 0.002/m，
@@ -994,12 +999,11 @@ func _apply(redraw_clouds := false) -> void:
 	env.volumetric_fog_enabled = quality_volumetric_fog and volumetric_allowed
 	env.volumetric_fog_density = vf * (0.8 + (1.0 - day) * 0.5) * lerpf(1.0, 0.015, mist_mix)
 	env.volumetric_fog_length = lerpf(190.0, 210.0, mist_mix)
-	# 雨幕的大部分消光交给连续深度雾，避免高密度体素切片。按远端透射率相乘，
-	# 保留局部光束所需的体积散射；无体积雾的后端不补偿。
-	if env.volumetric_fog_enabled and rain > 0.0:
-		var transferred := env.volumetric_fog_density * 0.65 * smoothstep(0.0, 0.72, rain) * (1.0 - mist_mix)
-		env.volumetric_fog_density -= transferred
-		env.fog_density = 1.0 - (1.0 - env.fog_density) * exp(-transferred * env.volumetric_fog_length)
+	# 雨天降低体积散射，并把连续深度雾起点拉近，远端始终完全覆盖。
+	if rain > 0.0:
+		var rain_mix := 0.65*smoothstep(0.0,0.72,rain)*(1.0-mist_mix)
+		env.fog_depth_begin *= 1.0-rain_mix
+		if env.volumetric_fog_enabled: env.volumetric_fog_density *= 1.0-rain_mix
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_albedo = fog_col.lightened(0.25).lerp(Color(0.92, 0.95, 0.99), mist_mix)
 	env.volumetric_fog_emission = fog_col * 0.08

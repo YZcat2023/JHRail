@@ -604,6 +604,8 @@ func _build_ground() -> void:
 			norms[k] = field.grid_normal(ix, iz)
 	for iz in rows - 1:
 		for ix in cols - 1:
+			var center := (Vector2(ix,iz)+Vector2.ONE*0.5)*TerrainField.CELL_SIZE-Vector2.ONE*TerrainField.HALF
+			if not field.in_bounds(center.x,center.y,2.0): continue
 			var a := iz * cols + ix
 			var b := a + 1
 			var c := a + cols
@@ -616,7 +618,7 @@ func _build_ground() -> void:
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if not idx.is_empty(): mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_ground_mat = ShaderMaterial.new()
 	_ground_mat.shader = GROUND_SHADER
 	_ground_mat.set_shader_parameter("wind_dir", _wind_dir)
@@ -630,7 +632,7 @@ func _build_ground() -> void:
 	_ground_mat.set_shader_parameter("season", float(maxi(_season, 0)))
 	_ground_mat.set_shader_parameter("mask_height_bias", 0.045)
 	_apply_ground_static_uniforms()
-	mesh.surface_set_material(0, _ground_mat)
+	if not idx.is_empty(): mesh.surface_set_material(0, _ground_mat)
 	_ground_mat.set_shader_parameter("retention", 0.93)
 	_ground_mat.set_shader_parameter("snow_cover", _snow)
 	_ground_mat.set_shader_parameter("snow_thickness_m", _snow_thickness)

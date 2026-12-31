@@ -307,6 +307,11 @@ func _build_ground_grid() -> void:
 	_ballast_tri = null
 	if track == null:
 		return
+	if field != null and not field.baked_weather.is_empty():
+		var grid: Dictionary = field.baked_weather.rain
+		for key in grid: set(key,grid[key])
+		_ballast_tri = ballast_shell.generate_triangle_mesh()
+		return
 	ballast_shell = TrackBuilder.Ballast.build_puddle_shell(track,TrackBuilder.BALLAST_TOP,TrackBuilder.BALLAST_BASE)
 	_ballast_tri = ballast_shell.generate_triangle_mesh()
 	_ground_station.resize(GN * GN)

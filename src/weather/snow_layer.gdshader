@@ -15,13 +15,13 @@ uniform vec3 snow_tint : source_color = vec3(0.90, 0.92, 0.95);
 uniform sampler2D ground_h_tex : filter_linear, repeat_disable;
 uniform float ground_min = 0.0;
 uniform float ground_max = 0.0;
-uniform float ground_half = 500.0;
+uniform vec4 ground_rect;
 
 varying vec2 v_world_xz;
 #include "res://src/weather/snow_relief.gdshaderinc"
 
 float ground_h_at(vec2 wxz) {
-	vec2 guv = clamp((wxz + vec2(ground_half)) / (2.0 * ground_half), vec2(0.0), vec2(1.0));
+	vec2 guv = clamp((wxz - ground_rect.xy) / ground_rect.zw, vec2(0.0), vec2(1.0));
 	return mix(ground_min, ground_max, textureLod(ground_h_tex, guv, 0.0).r);
 }
 

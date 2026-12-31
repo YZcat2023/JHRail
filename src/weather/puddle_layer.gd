@@ -118,7 +118,7 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 	var t := 0
 	for iz in rows - 1:
 		for ix in cols - 1:
-			if field.should_skip_terrain_cell(ix, iz):
+			if not field.in_bounds(verts[iz*cols+ix].x+step/2,verts[iz*cols+ix].z+step/2,step/2) or field.should_skip_terrain_cell(ix, iz):
 				continue
 			var a := iz * cols + ix
 			var b := a + 1
@@ -154,6 +154,7 @@ func _ensure_terrain_mesh(field: TerrainField, force: bool = false) -> void:
 		var ix := k%cols
 		@warning_ignore("integer_division")
 		var iz := k/cols
+		if not field.in_bounds(verts[k].x,verts[k].z,step): continue
 		if field.should_skip_terrain_cell(ix,iz) or field.should_skip_terrain_cell(ix-1,iz) \
 				or field.should_skip_terrain_cell(ix,iz-1) or field.should_skip_terrain_cell(ix-1,iz-1):
 			continue
@@ -206,6 +207,15 @@ func _ensure_ballast_mesh(track: TrackPath, shell: ArrayMesh) -> void:
 ## B = 真实地形洼地倾向（低于邻域均值），A = 相对高度。同一线路种子结果完全一致。
 func build_for_track(track: TrackPath, field: TerrainField = null, shell: ArrayMesh = null) -> void:
 	if track == null:
+		return
+	if field != null and not field.baked_weather.is_empty():
+		_field = field
+		var water: Dictionary = field.baked_weather.water
+		for key in water: set(key,water[key])
+		_ensure_ballast_mesh(track,field.baked_weather.rain.ballast_shell)
+		ballast_material.set_shader_parameter("noise_seed",noise_seed)
+		material.set_shader_parameter("corridor_mask",mask_texture)
+		material.set_shader_parameter("noise_seed",noise_seed)
 		return
 	noise_seed = float(absi(track.seed_value) % 10007) * 0.173 + 1.37
 	_ensure_ballast_mesh(track,shell)

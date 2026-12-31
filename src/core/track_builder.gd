@@ -153,7 +153,11 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		fence.fixed_style = int(accessories.fence.get("style",0))
 		fence_posts = fence.build(root,track,fence_spans,fence_mat,fence_rail_mat)
 
+	var stations := []
+	if track.seed_value == TrackPath.XIHE:
+		stations = preload("res://src/core/xihe.gd").stations(root,track)
 	return {
+		"stations": stations,
 		"root": root,
 		"materials": mats,
 		"stats": {

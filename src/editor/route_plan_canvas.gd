@@ -70,7 +70,7 @@ func _draw() -> void:
 		return
 	# 控制多边形细虚线
 	var n := points.size()
-	var closed := route_doc==null or route_doc.route_id!="qingling"
+	var closed := route_doc==null or not JHCatalog.is_open_line(route_doc.route_id)
 	for i in range(n if closed else n-1):
 		var a := world_to_local(points[i])
 		var b := world_to_local(points[(i + 1) % n])

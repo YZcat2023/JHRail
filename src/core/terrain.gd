@@ -1,6 +1,6 @@
 class_name Terrain
 extends Node3D
-## 1 km × 1 km 自然起伏地表：251×251 顶点（4 m 格），写实草甸 PBR + 中档起伏法线 + 细粒照片法线。
+## 画刷地块按视距分批装入，写实草甸 PBR + 中档起伏法线 + 细粒照片法线。
 ## - 反照率 + 照片法线（8 m 平铺，细粒草甸/枯枝）+ ARM；
 ## - detail_normal 中档法线（6 m 世界三平面平铺，米级缓起伏）；
 ## - 顶点法线直接来自 TerrainField 高度场梯度（缓丘/走廊/建筑地基过渡）。
@@ -38,64 +38,6 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	ground_type = String(field.surface_type) if field != null else "meadow"
 	season_base_color = season_base_color_w(phenology.x, phenology.y, ground_type, season_base_color_for(WeatherModel.Season.SPRING if season == WeatherModel.Season.SPRING else WeatherModel.Season.SUMMER, ground_type))
 	field.ensure_baked()
-	var cols := TerrainField.COLS
-	var rows := TerrainField.ROWS
-	var cells_x := cols - 1
-	var cells_z := rows - 1
-	var step := TerrainField.CELL_SIZE
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var tangents := PackedFloat32Array()
-	var uvs := PackedVector2Array()
-	var vcols := PackedColorArray()
-	var idx := PackedInt32Array()
-	var n := cols * rows
-	verts.resize(n)
-	norms.resize(n)
-	tangents.resize(n * 4)
-	uvs.resize(n)
-	vcols.resize(n)
-	for iz in rows:
-		var z := -TerrainField.HALF + float(iz) * step
-		for ix in cols:
-			var x := -TerrainField.HALF + float(ix) * step
-			var k := iz * cols + ix
-			verts[k] = Vector3(x, field.grid_height(ix, iz), z)
-			norms[k] = field.grid_normal(ix, iz)
-			# U 沿 +X，V 沿 +Z；在坡面上沿等 Z 线取切线。
-			var tangent := norms[k].cross(Vector3.BACK).normalized()
-			tangents[4*k] = tangent.x
-			tangents[4*k+1] = tangent.y
-			tangents[4*k+2] = tangent.z
-			tangents[4*k+3] = -1.0
-			uvs[k] = Vector2(x, z) / UV_TILE_M
-			vcols[k] = field.ground_color_w(x, z, phenology.x, phenology.y)
-	for iz in cells_z:
-		for ix in cells_x:
-			# 隧道洞口净空内断开低路堑与高山体之间的地形连接，由洞门墙与衬砌遮住断口。
-			if field.should_skip_terrain_cell(ix, iz):
-				continue
-			var a := iz * cols + ix
-			var b := a + 1
-			var c := a + cols
-			var d := c + 1
-			# Godot 以顺时针为正面：从上方俯视 a→b→c 为顺时针，法线朝上，不会被背面剔除。
-			idx.append(a); idx.append(b); idx.append(c)
-			idx.append(b); idx.append(d); idx.append(c)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_TANGENT] = tangents
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_COLOR] = vcols
-	arrays[Mesh.ARRAY_INDEX] = idx
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	if mesh_instance != null and is_instance_valid(mesh_instance):
-		remove_child(mesh_instance)
-		mesh_instance.queue_free()
-	mesh_instance = null
 	meadow_texture = _load_tex(TEX_DIR + "meadow_ground_Diffuse_2k.jpg")
 	# 秋季：落叶/枯草地表；冬季：枯枝干草地表（均乘顶点色与季节色调，保持写实明暗）
 	autumn_texture = _load_tex(TEX_DIR + "leafy_grass_Diffuse_2k.jpg")
@@ -136,16 +78,8 @@ func build(p_field: TerrainField, _p_track: TrackPath = null) -> void:
 	material.metallic_specular = 0.32
 	material.uv1_scale = Vector3(1, 1, 1)
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	mesh.surface_set_material(0, material)
-	_verts = verts
-	_arrays = arrays
-	mesh_instance = MeshInstance3D.new()
-	mesh_instance.name = "Ground_1kmx1km"
-	mesh_instance.mesh = mesh
-	add_child(mesh_instance)
-	attach_patch_snow(material, 1.0)
-	triangle_count = cells_x * cells_z * 2
-	if not paint_paths.is_empty(): apply_paint(paint_paths)
+	attach_patch_snow(material,1.0)
+	_reset_tiles()
 
 func rebuild(p_field: TerrainField) -> void:
 	build(p_field)
@@ -248,21 +182,7 @@ func set_season(s: int) -> void:
 		1.0 if ns == WeatherModel.Season.WINTER else 0.0, ns)
 
 func _refresh_season_colors() -> void:
-	if mesh_instance == null or _arrays.is_empty() or field == null:
-		return
-	var vc := PackedColorArray()
-	vc.resize(_verts.size())
-	for i in _verts.size():
-		var v := _verts[i]
-		vc[i] = field.ground_color_w(v.x, v.z, phenology.x, phenology.y)
-	_arrays[Mesh.ARRAY_COLOR] = vc
-	var m := mesh_instance.mesh as ArrayMesh
-	if m == null:
-		return
-	m.clear_surfaces()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
-	m.surface_set_material(0, material)
-	if not paint_paths.is_empty(): apply_paint(paint_paths)
+	if mesh_instance != null and not (tiles != null and tiles.frozen): _reset_tiles()
 
 func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	var layer := ShaderMaterial.new()
@@ -272,95 +192,36 @@ func attach_patch_snow(base: StandardMaterial3D, retention: float) -> void:
 	base.next_pass = layer
 	PropMeshFactory.register_snow_material(layer)
 
-func edit_patch(area: Rect2i) -> void:
-	if has_meta("mobile_proxy"):
-		var old = get_meta("mobile_proxy")
-		if is_instance_valid(old):
-			old.hide()
-		remove_meta("mobile_proxy")
-	if _arrays.is_empty() or area.size == Vector2i(TerrainField.COLS,TerrainField.ROWS):
-		rebuild(field)
-		return
-	var normals: PackedVector3Array = _arrays[Mesh.ARRAY_NORMAL]
-	var tangents: PackedFloat32Array = _arrays[Mesh.ARRAY_TANGENT]
-	var colors: PackedColorArray = _arrays[Mesh.ARRAY_COLOR]
-	for iz in range(area.position.y,area.end.y):
-		for ix in range(area.position.x,area.end.x):
-			var k := iz*TerrainField.COLS+ix
-			var v := _verts[k]
-			v.y = field.grid_height(ix,iz)
-			_verts[k] = v
-			normals[k] = field.grid_normal(ix,iz)
-			var tangent := normals[k].cross(Vector3.BACK).normalized()
-			for j in 3:
-				tangents[4*k+j] = tangent[j]
-			colors[k] = field.ground_color_w(v.x,v.z,phenology.x,phenology.y)
-	_arrays[Mesh.ARRAY_VERTEX] = _verts
-	_arrays[Mesh.ARRAY_NORMAL] = normals
-	_arrays[Mesh.ARRAY_TANGENT] = tangents
-	_arrays[Mesh.ARRAY_COLOR] = colors
-	var mesh := mesh_instance.mesh as ArrayMesh
-	mesh.clear_surfaces()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_arrays)
-	mesh.surface_set_material(0,material)
-	if not paint_paths.is_empty(): apply_paint(paint_paths)
-
+const Tiles = preload("res://src/core/ground_tiles.gd")
+var tiles: Tiles
 var paint_paths := []
+var _eye := Vector3.INF
+var _limit := 400.0
+
+func _reset_tiles() -> void:
+	if is_instance_valid(mesh_instance):
+		remove_child(mesh_instance)
+		mesh_instance.queue_free()
+	mesh_instance = MeshInstance3D.new()
+	mesh_instance.name = "GroundCells"
+	add_child(mesh_instance)
+	tiles = Tiles.new()
+	tiles.setup(self)
+	if not _eye.is_finite():
+		_eye = field.track.point_at(field.track.length*0.06,0) if field.track != null else Vector3.ZERO
+	update_view(_eye,_limit)
+
+func update_view(eye: Vector3,limit: float) -> void:
+	_eye = eye
+	_limit = limit
+	if tiles != null:
+		tiles.update(mesh_instance,eye,limit)
+		triangle_count = tiles.count
+
+func edit_patch(_area: Rect2i) -> void:
+	_reset_tiles()
 
 func apply_paint(paths: Array) -> void:
-	var was_empty := paint_paths.is_empty()
+	if paint_paths == paths: return
 	paint_paths = paths.duplicate(true)
-	if (was_empty and paths.is_empty()) or _arrays.is_empty(): return
-	var mesh := mesh_instance.mesh as ArrayMesh
-	mesh.clear_surfaces()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_arrays)
-	mesh.surface_set_material(0,material)
-	# One alpha field per material; blend at shared vertices instead of cutting
-	# triangles along hard grid boundaries. Later strokes replace older weights.
-	var masks := {}
-	var step := TerrainField.CELL_SIZE
-	for stroke in paths:
-		var radius := float(stroke.radius)
-		var coverage := {}
-		var box := JHRailRouteDoc.path_rect(stroke.path)
-		var is_box := bool(stroke.get("box",false))
-		var samples := [stroke.path[0]] if is_box else JHRailRouteDoc.sample_path(stroke)
-		for point in samples:
-			var p := Vector2(point[0],point[1])
-			var bounds := box if is_box else Rect2(p,Vector2.ZERO).grow(radius)
-			var low := Vector2i(((bounds.position+Vector2.ONE*TerrainField.HALF)/step).floor())
-			var high := Vector2i(((bounds.end+Vector2.ONE*TerrainField.HALF)/step).ceil())
-			for z in range(maxi(0,low.y),mini(TerrainField.ROWS,high.y+1)):
-				for x in range(maxi(0,low.x),mini(TerrainField.COLS,high.x+1)):
-					var i := z*TerrainField.COLS+x
-					var at := Vector2(x,z)*step-Vector2.ONE*TerrainField.HALF
-					var margin := radius-p.distance_to(at)
-					if is_box:
-						margin = minf(minf(at.x-box.position.x,box.end.x-at.x),minf(at.y-box.position.y,box.end.y-at.y))
-					var w := smoothstep(-1.0,3.0,margin)
-					if w>0: coverage[i] = maxf(w,coverage.get(i,0.0))
-		masks.get_or_add(stroke.id,{})
-		for i in coverage:
-			for key in masks:
-				var old := float(masks[key].get(i,0.0))
-				masks[key][i] = lerpf(old,1.0 if key==stroke.id else 0.0,coverage[i])
-	for key in masks:
-		var colors: PackedColorArray = _arrays[Mesh.ARRAY_COLOR].duplicate()
-		for i in colors.size():
-			colors[i].a = masks[key].get(i,0.0)
-		var indices := PackedInt32Array()
-		var original: PackedInt32Array = _arrays[Mesh.ARRAY_INDEX]
-		for j in range(0,original.size(),3):
-			if colors[original[j]].a+colors[original[j+1]].a+colors[original[j+2]].a>0:
-				indices.append_array(original.slice(j,j+3))
-		if indices.is_empty(): continue
-		var arrays := _arrays.duplicate()
-		arrays[Mesh.ARRAY_INDEX] = indices
-		arrays[Mesh.ARRAY_COLOR] = colors
-		var mat := material.duplicate() as StandardMaterial3D
-		mat.next_pass = null
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_texture = _base_texture_for(key,season)
-		mat.albedo_color = season_base_color_for(season,key)
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		mesh.surface_set_material(mesh.get_surface_count()-1,mat)
+	_reset_tiles()

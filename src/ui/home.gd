@@ -6,7 +6,7 @@ extends CanvasLayer
 ## - 所有卡片、按钮、开关与车辆页控件都使用圆角灰色毛玻璃底面。
 
 const PAGE_META := {
-	"routes": {"title": "线路", "subtitle": "选择当前加载的环线，调整景物密度。"},
+	"routes": {"title": "线路", "subtitle": "选择已安装的线路。"},
 	"vehicles": {"title": "车辆"},
 	"network": {"title": "联机", "subtitle": "接入中继：按住说话，对方列车实时在线路上行驶。"},
 	"settings": {"title": "设置", "subtitle": "画质、机车操作快捷键、首页展示、触屏面板与快捷入口。"},
@@ -17,7 +17,7 @@ const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "ms
 const MOTION_SHUTTERS := {0: "关", 240: "1/240 秒", 120: "1/120 秒", 60: "1/60 秒"}
 const MOTION_PERSISTENCE := {0: "关", 12: "自然", 22: "明显"}
 const ROUTE_NOTES := {
-	"jinghu_2000": "开阔、流畅的世纪首班试验环线，适合巡航并观察整列编组。",
+	"xihe": "3 公里单线，西埠站经柳塘站至石岙站。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
 	"guangnan_2001": "舒缓的南方晨光线，适合晴天、阵雨与黄昏长时间巡航。",
 }
@@ -83,7 +83,7 @@ var _fallback_bindings: JHRailKeyBindings
 var _recent_short := "SS1"
 var _recent_code := JHCatalog.vehicle_code()
 var _recent_number := "559次"
-var _recent_route_name := "JHRail环线"
+var _recent_route_name := "溪河线"
 
 func setup(p_main = null) -> void:
 	main_ref = p_main
@@ -135,11 +135,6 @@ func close_home() -> void:
 	show_page("")
 
 func enter_driving() -> void:
-	# 开屏速览时先让主程序把完整世界建好（带遮罩），完成后再关首页开 HUD，
-	# 否则玩家会在黑屏/空世界里等 40 秒。
-	if main_ref != null and main_ref.has_method("is_quick_world") and main_ref.has_method("ensure_full_world") and bool(main_ref.is_quick_world()):
-		main_ref.ensure_full_world()
-		return
 	close_home()
 	# 进入驾驶强制显示 HUD：首页打开时保存的可见性可能正好是隐藏（例如用过编辑器或 HUD 快捷键），
 	# 原样恢复会让仪表盘与控制控件不出现。
@@ -274,7 +269,7 @@ func _build_ui() -> void:
 	var title := _make_label("JHRail", 38, COL_TEXT, true)
 	title.name = "BrandTitle"
 	brand.add_child(title)
-	brand_sub = _make_label("环线铁路模拟", 13, COL_MUTED)
+	brand_sub = _make_label("铁路模拟", 13, COL_MUTED)
 	brand_sub.name = "BrandSub"
 	brand.add_child(brand_sub)
 
@@ -312,7 +307,7 @@ func _build_ui() -> void:
 		tile_grid.add_child(tile)
 		tiles[String(d["id"])] = tile
 
-	var foot := _make_label("千禧环线 · 本地运行", 11, COL_FAINT)
+	var foot := _make_label("溪河线 · 本地运行", 11, COL_FAINT)
 	foot.name = "HomeFoot"
 	left.add_child(foot)
 
@@ -407,7 +402,7 @@ func _build_ui() -> void:
 	code_row.add_child(dock_enter)
 	dock_meta = _make_label("559次 · " + JHCatalog.vehicle_name(), 13, COL_MUTED)
 	dock_v.add_child(dock_meta)
-	dock_route = _make_label("JHRail环线", 13, COL_TEXT)
+	dock_route = _make_label("溪河线", 13, COL_TEXT)
 	dock_v.add_child(dock_route)
 
 func _on_viewport_size_changed() -> void:
@@ -732,15 +727,15 @@ func _refresh_display_state() -> void:
 	if dock_meta != null:
 		dock_meta.text = "%s · %s" % [_recent_number, JHCatalog.vehicle_name()]
 	if dock_route != null:
-		dock_route.text = "%s · 当前环线" % _recent_route_name
+		dock_route.text = "%s · 当前线路" % _recent_route_name
 	if brand_sub != null:
-		brand_sub.text = "环线铁路模拟 · %s" % _recent_route_name if _recent_route_name != "" else "环线铁路模拟"
+		brand_sub.text = "铁路模拟 · %s" % _recent_route_name if _recent_route_name != "" else "铁路模拟"
 
 func _collect_recent_consist() -> void:
 	var actual_short := "SS1"
 	var actual_code := JHCatalog.vehicle_code()
 	var actual_number := "559次"
-	var route_name := "JHRail环线"
+	var route_name := "溪河线"
 	if main_ref != null:
 		if main_ref.train_node != null:
 			var mi: Dictionary = main_ref.train_node.model_info
@@ -913,9 +908,10 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	stats.add_child(_make_info_block("最小曲线半径", "%.0f" % float(info.get("min_radius", 0.0)), "m"))
 	stats.add_child(_make_info_block("景物密度", "%.2f" % float(info.get("density", 1.0)), "×", 128.0))
 
-	var list_title := _make_label("环线列表", 14, COL_MUTED)
+	var list_title := _make_label("线路列表", 14, COL_MUTED)
 	body.add_child(list_title)
 	for route in JHCatalog.ROUTES:
+		if route.id not in ["xihe","blank"]: continue
 		var r: Dictionary = route
 		var rid := String(r["id"])
 		var seed_value := int(r["seed"])
@@ -943,32 +939,11 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
 
-	var env_card := _make_card(LOOK_CARD, 18.0, 13.0)
-	body.add_child(env_card)
-	var ev := VBoxContainer.new()
-	ev.add_theme_constant_override("separation", 7)
-	env_card.add_child(ev)
-	var etv := VBoxContainer.new()
-	etv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	etv.add_theme_constant_override("separation", 3)
-	ev.add_child(etv)
-	etv.add_child(_make_label("环线景物", 16, COL_TEXT, true))
-	etv.add_child(_make_label("密度 %.2f×；调整只重建当前环线的景物。" % [float(info.get("density", 1.0))], 12, COL_MUTED, false, false, true))
-	var ebtns := _make_flow(10.0, 8.0)
-	ev.add_child(ebtns)
-	var minus := _make_glass_button("密度 −", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
-	minus.pressed.connect(_on_density_step.bind(-0.1))
-	ebtns.add_child(minus)
-	var plus := _make_glass_button("密度 +", "", 98.0, 40.0, LOOK_BTN, 13, 16, 10.0)
-	plus.pressed.connect(_on_density_step.bind(0.1))
-	ebtns.add_child(plus)
-
 func _on_route_selected(route_id: String, seed_value: int) -> void:
 	if main_ref == null:
 		return
 	notice = "正在切换线路……"
 	if main_ref.has_method("request_route_switch"):
-		# 开屏速览 → 完整世界，或完整世界换线路，都带进度遮罩，完成后主程序回调 refresh_state。
 		main_ref.request_route_switch(route_id, seed_value)
 		_build_page()
 		return
@@ -980,18 +955,6 @@ func _on_route_selected(route_id: String, seed_value: int) -> void:
 	_collect_recent_consist()
 	notice = "已切换到 %s" % _recent_route_name
 	_update_nav_state()
-	_build_page()
-
-func _on_density_step(delta: float) -> void:
-	if main_ref == null:
-		return
-	var cur := 1.0
-	if main_ref.has_method("_route_info"):
-		cur = float(main_ref._route_info().get("density", 1.0))
-	var nxt := clampf(snappedf(cur + delta, 0.05), 0.4, 1.6)
-	if main_ref.has_method("_on_scenery_density_changed"):
-		main_ref._on_scenery_density_changed(nxt)
-	notice = "景物密度已调整为 %.2f×" % nxt
 	_build_page()
 
 func _on_touch_toggle_pressed() -> void:
@@ -1411,7 +1374,7 @@ func _refresh_network_live() -> void:
 			var ptt_key := "N"
 			if main_ref.key_bindings != null:
 				ptt_key = main_ref.key_bindings.key_name("voice_ptt")
-			hint = "同房间 %d 人。按住 %s 说话，对方的车会出现在同一环线上。" % [peers, ptt_key]
+			hint = "同房间 %d 人。按住 %s 说话，对方的车会出现在同一线路上。" % [peers, ptt_key]
 	if _net_status_label != null and is_instance_valid(_net_status_label):
 		_net_status_label.text = status_text
 	if _net_title_label != null and is_instance_valid(_net_title_label):
@@ -1873,8 +1836,8 @@ func _build_quality_card(body: VBoxContainer) -> void:
 			fv.add_child(b)
 	# 全局 LOD：同时决定景物分块、草地近景半径、农田近/中景 LOD 与网格 LOD 阈值
 	var cur_od := float(_quality_main_val("object_load_distance", 470.0))
-	var fod := _quality_section(v, "全局 LOD", "景物分块、草地加载半径、农田近/中景 LOD 共用这一档（当前 %.0f m）" % cur_od)
-	for om in [[250.0, "250 m"], [350.0, "350 m"], [470.0, "470 m"], [620.0, "620 m"], [760.0, "760 m"]]:
+	var fod := _quality_section(v, "全局视距与 LOD", "地面与景物共用视距，远端渐隐入雾（当前 %.0f m）" % cur_od)
+	for om in [[250.0, "250 m"], [350.0, "350 m"], [400.0,"400 m"], [470.0, "470 m"], [620.0, "620 m"], [760.0, "760 m"]]:
 		var mv := float(om[0])
 		var b := _quality_btn(String(om[1]), absf(cur_od - mv) < 5.0, 92.0, _on_quality_lod.bind(mv))
 		b.name = "QualityLOD_%d" % int(mv)

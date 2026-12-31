@@ -256,7 +256,7 @@ func _run() -> void:
 		_manual_at(bld_center + Vector2(14.0, 0.0), mill_key, 0.05, 0.0, 1.0),
 	]
 	main.scenery_overrides["manual"] = manual
-	main._generate_scenery(main.current_scenery_seed)
+	main.pedestrians.rebuild()
 	var yard_xf := _layout_transform("old_station_yard")
 	print("[pedcap] actual station yard xf.origin=", yard_xf.origin)
 

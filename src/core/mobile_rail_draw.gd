@@ -70,6 +70,7 @@ void fragment() {
 	levels.batches(rail,_snow,_wire,_coil)
 	levels.sweeps(rail)
 	_sync_snow()
+	if terrain.tiles != null: return
 	_terrain_occluder(terrain)
 	var ground := terrain.mesh_instance
 	_tile_ground(ground)

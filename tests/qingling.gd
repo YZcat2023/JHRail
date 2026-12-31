@@ -34,7 +34,7 @@ func run() -> void:
 	stream.advance(sim,1)
 	ok = ok and stream.ai_s<line.length*0.97
 	print("departure ",stream.elapsed," ai=",stream.ai_s," stats=",built.stats)
-	var scenery := SceneryGenerator.new()
+	var scenery := preload("res://tools/offline_scenery.gd").new()
 	root.add_child(scenery)
 	for id in ["cosmo_spruce","cosmo_ash","cosmo_bush","old_flat_dorm_0"]:
 		scenery.register_prop(id,{"category":"tree","builder":func(): return BoxMesh.new(),"weight":1.0,"scale":Vector2.ONE})

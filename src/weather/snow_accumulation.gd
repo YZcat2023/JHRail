@@ -93,6 +93,10 @@ var _baked_seen_version := -1
 
 ## 把 TerrainField 的高度栅格编成 R8 纹理，供 snow_layer.gdshader 在顶点/片元里贴地。
 func _apply_field() -> void:
+	if _field != null and not _field.baked_weather.is_empty() and _field.version == _field.baked_weather.snow._baked_seen_version:
+		for key in _field.baked_weather.snow: set(key,_field.baked_weather.snow[key])
+		_push_ground_params()
+		return
 	if _field == null:
 		_ground_min = 0.0
 		_ground_max = 0.0
@@ -104,7 +108,8 @@ func _apply_field() -> void:
 		return
 	_field.ensure_baked()
 	_baked_seen_version = _field.version
-	var hs: PackedFloat32Array = _field.grid_heights()
+	var samples := _field.surface_samples()
+	var hs: PackedFloat32Array = samples.data
 	var hmin := 1e9
 	var hmax := -1e9
 	for h in hs:
@@ -118,7 +123,7 @@ func _apply_field() -> void:
 	data.resize(hs.size())
 	for i in hs.size():
 		data[i] = clampi(int(round((hs[i] - _ground_min) / span * 255.0)), 0, 255)
-	var img := Image.create_from_data(TerrainField.COLS, TerrainField.ROWS, false, Image.FORMAT_L8, data)
+	var img := Image.create_from_data(samples.size.x,samples.size.y, false, Image.FORMAT_L8, data)
 	_ground_tex = ImageTexture.create_from_image(img)
 	_push_ground_params()
 
@@ -130,7 +135,8 @@ func _push_ground_params() -> void:
 	_mat.set_shader_parameter("ground_h_tex", _ground_tex)
 	_mat.set_shader_parameter("ground_min", _ground_min)
 	_mat.set_shader_parameter("ground_max", _ground_max)
-	_mat.set_shader_parameter("ground_half", TerrainField.HALF)
+	var rect: Rect2 = _field.surface_samples().tex
+	_mat.set_shader_parameter("ground_rect", Vector4(rect.position.x,rect.position.y,rect.size.x,rect.size.y))
 
 func clear_cache() -> void:
 	_cache.clear()
@@ -150,6 +156,10 @@ func _build_probe_colliders() -> void:
 		if _collider.get_parent() == self:
 			remove_child(_collider)
 		_collider.queue_free()
+	if _field != null and not _field.baked_weather.is_empty() and _field.version == _field.baked_weather.snow._baked_seen_version:
+		_collider = _field.baked_weather.colliders.instantiate()
+		add_child(_collider)
+		return
 	_collider = StaticBody3D.new()
 	_collider.name = "SnowProbeColliders"
 	_collider.collision_layer = PROBE_LAYER
@@ -159,13 +169,15 @@ func _build_probe_colliders() -> void:
 		# 与可见地形同源的高度图碰撞体：探针射线取到真实起伏高度与法线。
 		_field.ensure_baked()
 		var hm := HeightMapShape3D.new()
-		hm.map_width = TerrainField.COLS
-		hm.map_depth = TerrainField.ROWS
-		hm.map_data = _field.grid_heights()
+		var samples := _field.surface_samples()
+		hm.map_width = samples.size.x
+		hm.map_depth = samples.size.y
+		hm.map_data = samples.collision
 		var hm_col := CollisionShape3D.new()
 		hm_col.name = "GroundHeightMap"
 		hm_col.shape = hm
-		hm_col.transform = Transform3D(Basis.from_scale(Vector3(TerrainField.CELL_SIZE, 1.0, TerrainField.CELL_SIZE)), Vector3.ZERO)
+		var middle: Vector2 = samples.bounds.get_center()
+		hm_col.transform = Transform3D(Basis.from_scale(Vector3(samples.step.x,1.0,samples.step.y)),Vector3(middle.x,0,middle.y))
 		_collider.add_child(hm_col)
 	else:
 		# 未挂高度场时的平地兜底探针面。

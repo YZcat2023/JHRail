@@ -89,7 +89,7 @@ func _test_detection() -> void:
 	var terrain := Terrain.new()
 	get_root().add_child(terrain)
 	terrain.build(hi)
-	ok(terrain.mesh_instance != null and terrain.triangle_count == (TerrainField.COLS - 1) * (TerrainField.ROWS - 1) * 2, "含隧道地形网格顶点/三角形计数正常")
+	ok(terrain.mesh_instance != null and terrain.triangle_count > 0 and terrain.triangle_count == terrain.tiles.active.values().reduce(func(n,cell): return n + cell.indices[0].size()/3, 0), "含隧道地形网格顶点/三角形计数正常")
 	terrain.queue_free()
 
 func _test_geometry_and_materials() -> void:

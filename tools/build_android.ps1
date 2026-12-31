@@ -178,6 +178,23 @@ if (-not (Test-Path -LiteralPath $outApk)) {
   throw "导出命令结束但未生成 $outApk"
 }
 
+# Verify the actual release archive before signing checks and delivery.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($outApk)
+try {
+  foreach ($route in @('xihe', 'blank')) {
+    $entry = $archive.GetEntry("assets/assets/mobile_routes/$route.res")
+    if (-not $entry -or $entry.Length -eq 0) { throw "Missing packaged route $route" }
+  }
+  foreach ($entry in $archive.Entries) {
+    if ($entry.FullName -match '^assets/(tools/|assets/mobile_routes/(jinghu_2000|xihe_10m))' -or $entry.FullName -match '/offline_scenery\.gd') {
+      throw "Disallowed route payload $($entry.FullName)"
+    }
+  }
+} finally {
+  $archive.Dispose()
+}
+
 Write-Host "[3/4] 校验 APK 签名与包信息..."
 $esFile = Join-Path $env:APPDATA 'Godot\editor_settings-4.8.tres'
 $sdkPath = $env:ANDROID_HOME

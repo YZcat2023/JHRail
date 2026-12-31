@@ -604,14 +604,14 @@ func _test_terrain() -> void:
 	var terrain := Terrain.new()
 	get_root().add_child(terrain)
 	terrain.build(field)
-	ok(terrain.triangle_count == (TerrainField.COLS - 1) * (TerrainField.ROWS - 1) * 2 and terrain.mesh_instance != null, "地形网格 %d 三角形" % terrain.triangle_count)
+	ok(terrain.triangle_count > 0 and terrain.triangle_count == terrain.tiles.active.values().reduce(func(n,cell): return n + cell.indices[0].size()/3, 0) and terrain.mesh_instance != null, "地形网格 %d 三角形" % terrain.triangle_count)
 	var mat := terrain.material
 	ok(mat != null and mat.normal_enabled and mat.normal_texture != null, "地面照片细粒法线保留")
 	ok(mat != null and ResourceLoader.exists("res://assets/textures/normals/ground_mid_nor_gl.png") and terrain.mid_normal_texture != null and mat.detail_enabled and mat.detail_normal != null and mat.detail_blend_mode == 3 and mat.uv2_triplanar and mat.uv2_world_triplanar and approx(mat.uv2_scale.x, 1.0 / Terrain.MID_NORMAL_TILE_M, 1e-5), "地面中档法线 detail_normal 已启用（6 m 世界三平面）")
 	# 季节地表：秋换落叶/枯草地表并转暖黄顶点色，冬换枯枝干草，春夏回草甸绿
 	var spring_tex := terrain.material.albedo_texture
 	terrain.set_season(WeatherModel.Season.AUTUMN)
-	var autumn_cols: PackedColorArray = terrain.mesh_instance.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	var autumn_cols: PackedColorArray = terrain.tiles.active.values()[0].node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 	ok(terrain.autumn_texture != null and terrain.material.albedo_texture == terrain.autumn_texture and terrain.material.albedo_texture != spring_tex and terrain.season_base_color.r > terrain.season_base_color.b and autumn_cols.size() > 0 and autumn_cols[0].r > autumn_cols[0].b, "秋季地表切换落叶/枯草地表并转暖黄（albedo 基底 %.2f,%.2f,%.2f）" % [terrain.season_base_color.r, terrain.season_base_color.g, terrain.season_base_color.b])
 	terrain.set_season(WeatherModel.Season.WINTER)
 	ok(terrain.winter_texture != null and terrain.material.albedo_texture == terrain.winter_texture and terrain.season_base_color.r >= terrain.season_base_color.b, "冬季地表切换枯枝干草地表并偏冷灰")
@@ -1237,11 +1237,11 @@ func _test_scenery() -> void:
 	track.generate(20261215)
 	var field := TerrainField.new()
 	field.build(track, 8801)
-	var sg1 := SceneryGenerator.new()
+	var sg1 := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(sg1)
-	var sg2 := SceneryGenerator.new()
+	var sg2 := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(sg2)
-	var sg3 := SceneryGenerator.new()
+	var sg3 := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(sg3)
 	sg1.generate(track, field, 424242, {})
 	var st1 := sg1.get_stats()
@@ -1251,7 +1251,7 @@ func _test_scenery() -> void:
 	sg3.generate(track, field, 987654, {})
 	ok(String(st1["signature"]) != String(sg3.get_stats()["signature"]), "不同种子布局不同")
 	# 秋季树下落叶对象：落叶树生成 LeafLitter MultiMesh（附逐实例随机数），并接入风场/季节材质。
-	var lit_sg := SceneryGenerator.new()
+	var lit_sg := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(lit_sg)
 	lit_sg.register_prop("test_deciduous", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 999.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": true})
 	lit_sg.register_prop("test_evergreen", {"builder": func() -> Mesh: return BoxMesh.new(), "weight": 1.0, "category": "tree", "scale": Vector2(1.0, 1.0), "shadow": false, "deciduous": false})
@@ -1374,7 +1374,7 @@ func _test_scenery() -> void:
 func _test_plugins() -> void:
 	print("\n[plugins] 插件管理器")
 	var api := PluginAPI.new()
-	var scenery := SceneryGenerator.new()
+	var scenery := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(scenery)
 	api.scenery = scenery
 	var state_path := "user://test_plugins_state.json"
@@ -1586,7 +1586,7 @@ func _test_regional_flora() -> void:
 	if FileAccess.file_exists(state_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(state_path))
 	var api := PluginAPI.new()
-	var sg := SceneryGenerator.new()
+	var sg := preload("res://tools/offline_scenery.gd").new()
 	var gf := GrassField.new()
 	get_root().add_child(sg)
 	get_root().add_child(gf)
@@ -1830,7 +1830,7 @@ func _test_surface_normals() -> void:
 	tree_root.free()
 
 	# 内置对象：房屋只补无自定义法线的表面，道砟/轨枕接入轨道交通表面组。
-	var sg := SceneryGenerator.new()
+	var sg := preload("res://tools/offline_scenery.gd").new()
 	get_root().add_child(sg)
 	var house_def: Dictionary = sg.catalog["house"]
 	ok(String(house_def.get("surface_group", "")) == "building" and int(house_def.get("pbr_level", -1)) == 2, "内置 house 从配置接入 building / pbr_level=2")
