@@ -42,8 +42,8 @@ func _check() -> void:
 			var mat := shell.get_active_material(i) as StandardMaterial3D
 			if mat.albedo_color.to_html(false)!=a.CROWN_G: continue
 			for pt in shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
-				assert(pt.y<=3.61+a.CROWN_RISE_G+.0001)
-				if is_equal_approx(pt.y,3.61+a.CROWN_RISE_G):
+				assert(pt.y<=a.eave_y+a.CROWN_RISE_G+.0001)
+				if is_equal_approx(pt.y,a.eave_y+a.CROWN_RISE_G):
 					corners[Vector2(signf(pt.x),signf(pt.z))] = true
 		assert(corners.size()==4)
 		var roof := false

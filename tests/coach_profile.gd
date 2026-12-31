@@ -1,0 +1,79 @@
+extends SceneTree
+
+func _initialize() -> void:
+	call_deferred("_check")
+
+func _profile(mesh: Mesh, car, model: String) -> void:
+	var roof := Vector2(INF,-INF)
+	var sash := Vector2(INF,-INF)
+	var stripe := Vector2(INF,-INF)
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		var paint := mat.albedo_color.to_html(false)
+		var crown := mat.resource_name=="RecessedRoof"
+		if not crown and paint not in [car.GLASS.left(6),"233a49","bd2637"]: continue
+		var arr := mesh.surface_get_arrays(i)
+		var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for v in points:
+			if crown:
+				roof.x=minf(roof.x,v.y)
+				roof.y=maxf(roof.y,v.y)
+				assert(absf(v.y-car.crown_y(v.x))<.001)
+			elif absf(v.x)>1.45:
+				if paint=="bd2637":
+					stripe.x=minf(stripe.x,v.y)
+					stripe.y=maxf(stripe.y,v.y)
+				else:
+					sash.x=minf(sash.x,v.y)
+					sash.y=maxf(sash.y,v.y)
+		if crown:
+			var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			for j in range(0,points.size(),3):
+				assert((points[j+2]-points[j]).cross(points[j+1]-points[j]).dot(n[j])>0.)
+	assert(absf((roof.y-roof.x)/(roof.x-.98)-59./179.)<.005)
+	assert(car.crown_y(car.POCKET_HALF)>car.DECK)
+	if model=="yz25k":
+		assert(stripe.is_equal_approx(Vector2(1.70,1.88)),str(stripe))
+		assert(sash.is_equal_approx(Vector2(2.0764,3.0236)),str(sash))
+
+func _check() -> void:
+	for model in ["yz25k","yz25g","yz25g_zy","yz25t","syz25b","syz25b_bj"]:
+		var scene: PackedScene = load(VehicleRegistry.build(model).model_path)
+		var car = scene.instantiate()
+		var other = scene.instantiate()
+		assert(car.window_spill.size()==other.window_spill.size() and not car.window_spill.is_empty())
+		var previous := 10000000
+		for level in 3:
+			var shell: MeshInstance3D = car.get_node("Exterior/LOD%d"%level)
+			var liner: MeshInstance3D = car.get_node("Interior/LOD%d"%level)
+			assert((shell.layers & car.CABIN_LAYER)==0 and (liner.layers & car.CABIN_LAYER)!=0)
+			if not model.begins_with("s"): _profile(shell.mesh,car,model)
+			var lined := false
+			for i in liner.mesh.get_surface_count():
+				if liner.mesh.surface_get_material(i).albedo_color.to_html(false) in ["ded9ca","d9d2c3"]:
+					lined=true
+			assert(lined)
+			var count := 0
+			for part in car.find_children("LOD%d"%level,"MeshInstance3D",true,false):
+				var mesh: Mesh = part.mesh
+				for i in mesh.get_surface_count():
+					count+=maxi(mesh.surface_get_array_len(i),mesh.surface_get_array_index_len(i))/3
+			assert(count<previous)
+			previous=count
+			print(model," LOD",level,": ",count)
+		for h in [0.,-.01,.03,-.2]:
+			car.set_sun_height(h)
+			for spot in car.window_spill:
+				assert(spot.visible==(h<0.) and spot.distance_fade_enabled)
+				assert((-spot.basis.z).x*signf(spot.position.x)>sin(deg_to_rad(spot.spot_angle)))
+				assert(spot.basis.z.y>0. and absf(spot.position.x)>1.555)
+			for light in car.cabin_lights: assert(light.visible==(h<0.) and light.light_cull_mask==car.CABIN_LAYER)
+			for mat in other.cabin_glow: assert(not mat.emission_enabled)
+		car.set_body_info({"number":"310005","order":3,"lighting":false},preload("res://src/train/body_info.gd").formation({}))
+		for light in car.cabin_lights: assert(not light.visible)
+		for spot in car.window_spill: assert(not spot.visible)
+		for mat in car.cabin_glow: assert(not mat.emission_enabled)
+		car.free()
+		other.free()
+	print("PASS roof and waist registration, lining, lighting masks, cutoff and per-car switches")
+	quit()

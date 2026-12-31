@@ -26,8 +26,9 @@ func build_leaf(side: int, end: int, level: int) -> void:
 		var low := maxf(1.326,band[1])
 		if band[2]>low:
 			box(band[0],0,(low+band[2])*.5,z,.072,band[2]-low,.842)
-	glazed_panel(Vector3(0,2.671,z),out,Vector2(.842,1.232),
-			Vector2(.615,.966),.085,.072,-.041,RED_G,level)
+	box(IVORY_G,0,(BELT_TOP+3.287)*.5,z,.072,3.287-BELT_TOP,.842)
+	glazed_panel(Vector3(0,(BELT_TOP+BELT_LOW)*.5,z),out,Vector2(.842,BELT_TOP-BELT_LOW),
+			Vector2(.615,.966),.085,.072,-.025,RED_G,level)
 	for y in [1.32,3.293]:
 		box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return

@@ -6,8 +6,8 @@ const NAVY := "102b48"
 const PORCELAIN := "ebeae4"
 const SILL := "a41f26"
 const SKIRT := "282e33"
-const TOP := 3.204
-const BASE := 2.072
+const TOP := 3.116
+const BASE := 1.984
 const BAYS := [-9.16,-7.48,-5.80,-4.12,-2.44,-.76,.92,2.60,4.28,5.96,7.64,9.32]
 const AC_T := [-11.367,11.367]
 
@@ -52,7 +52,7 @@ func build_leaf(side: int, end: int, level: int) -> void:
 		Vector2(.889,TOP-BASE),Vector2(.48,.935),.109,.074,-.008,NAVY,level)
 	box(PORCELAIN,x,(3.294+TOP)*.5,z,.074,3.294-TOP,.889)
 	if level<2:
-		for y in [1.327,1.931]:
+		for y in [1.327,1.843]:
 			box("b3b5b2",side*1.562,y,end*12.02,.01,.16,.069)
 			box("555a58",side*1.569,y,end*12.02,.006,.116,.028)
 		var lock := Vector3(side*1.559,1.69,end*11.92)
@@ -90,7 +90,7 @@ func _curtains(side: int, z: float, w: float, index: int, level: int) -> void:
 		for i in folds:
 			var tint := "a4ad9d" if i%2==0 else "bbc2af"
 			var offset := gap*.5+span*(i+.5)/folds
-			box(tint,side*(1.411+.01*(i%2)),2.63,z+edge*offset,.014,.931,span/folds+.001)
+			box(tint,side*(1.411+.01*(i%2)),(TOP+BASE)*.5,z+edge*offset,.014,.931,span/folds+.001)
 
 # Fabric diffuses the saloon light. Only the pleats transmit it, never the glazing.
 func add_lods(parent: Node3D, kind: int, side := 0, end := 0) -> void:
@@ -124,7 +124,7 @@ func _bay(side: int, z: float, w: float, index: int, level: int) -> void:
 		Vector2(w+.08,TOP-BASE),Vector2(w,height),.064,.09,0,NAVY,level)
 	if level<2:
 		window_trim(side,z,w,split,level,height,.036,center,.064)
-		if split: box("26313b",side*1.534,2.81,z,.036,.071,w-.056)
+		if split: box("26313b",side*1.534,center+.172,z,.036,.071,w-.056)
 	_curtains(side,z,w,index,level)
 
 func _fill(side: int, lo: float, hi: float) -> void:
@@ -133,8 +133,8 @@ func _fill(side: int, lo: float, hi: float) -> void:
 
 func build_side(side: int, level: int) -> void:
 	var x := side*1.51
-	box("aaa8a3",side*1.562,3.605,0,.035,.029,25.51)
-	box(PORCELAIN,x,3.452,0,.09,.316,25.5)
+	box("aaa8a3",side*1.562,eave_y-.005,0,.035,.029,25.51)
+	box(PORCELAIN,x,(3.294+eave_y)*.5,0,.09,eave_y-3.294,25.5)
 	for region in [[0.,23.413],[-12.672,.156],[12.672,.156]]:
 		_lower(x,region[0],region[1],.98,.09)
 		box(PORCELAIN,x,(TOP+3.294)*.5,region[0],.09,3.294-TOP,region[1])

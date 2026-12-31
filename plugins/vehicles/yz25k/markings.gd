@@ -223,7 +223,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	var raised: bool = shared.mount=="raised"
 	# Use the lower edge of the actual opening, not a common centre height.
 	# Leave clearance above the metal lip even looking up from the platform.
-	var sill := 2.0735 if b else 2.1265 if z else 2.1665 if t else 2.14
+	var sill := 2.0735 if b else 2.1265 if z else 2.0785 if t else 2.03
 	var board_y := 2.33 if bj else 2.59 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
 	var frame: BoxMesh
 	if raised:
@@ -265,7 +265,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 				continue
 			# G reference 351049: the serial sits over the outboard axle.
 			var center: float = e*(10.2 if g else 11.706-.32-width*.5)
-			mount(root,"CarNumber",number,s,center,1.557 if z or b else 1.596 if t else 1.472)
+			mount(root,"CarNumber",number,s,center,1.557 if z or b else 1.53 if t else 1.413)
 			if z:
 				mount(root,"Speed",sheet(speed,.414),s,e*bogie_offset,1.073)
 				mount(root,"Order",order,s,e*11.423,3.391)
@@ -276,9 +276,9 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 				continue
 			if t:
 				mount(root,"Speed",sheet(speed,.32),s,e*bogie_offset,1.105)
-				mount(root,"Order",order,s,e*12.404,3.218,1.571)
+				mount(root,"Order",order,s,e*12.404,3.196,1.571)
 				mount(root,"Water",sheet(marks["注水口组合"].replace("#f0f0e5",ink),.19),s,e*10.51,1.11)
 				continue
 			mount(root,"Speed",sheet(speed,.444),s,e*bogie_offset,1.065)
-			mount(root,"Order",order,s,e*(11.22 if g else 11.35),3.387 if g else 3.207)
+			mount(root,"Order",order,s,e*(11.22 if g else 11.35),3.33 if g else 3.122)
 			mount(root,"Water",sheet(marks["注水口组合"],.244),s,e*10.93,1.065)

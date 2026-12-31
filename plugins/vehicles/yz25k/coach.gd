@@ -12,6 +12,21 @@ const ORANGE_G := "e99031"
 # On 25G the ochre paint continues up the curved roof, but not onto the end wall.
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
+# Side elevation: 59 px of roof to 179 px of wall. Retain the crown,
+# cooling-unit mounting plane and rail datum, not a scaled coach.
+# Vertical registration, rail top = 0. At 1770 px / 25.5 m the K sash
+# occupies rows 378..450; the blue belt spans 369..456. Keep the
+# door infill and saloon openings on those same paint boundaries.
+const SASH_LOW := 2.030
+const SASH_TOP := 3.070
+const SASH_Y := (SASH_LOW+SASH_TOP)*.5
+const SASH_H := SASH_TOP-SASH_LOW
+const BELT_LOW := 1.950
+const BELT_TOP := 3.200
+const LOW_EAVE := 3.50
+const OLD_EAVE := 3.61
+var eave_y: float:
+	get: return LOW_EAVE if series in [Series.K,Series.G,Series.T] else OLD_EAVE
 const IVORY_G := "e6e5df"
 enum Series { K, G, T, B, Z, S, BJ }
 var series := Series.K
@@ -38,6 +53,10 @@ static func weathering() -> ImageTexture:
 	return side_mask
 
 var batches := {}
+# Record openings while making the exterior. Reuse these coordinates for
+# the saloon lining and for spill, even when the exterior comes from cache.
+var _openings: Array[Vector4] = []
+var _liners := [{},{},{}]
 var interior_batch := false
 var gear_batch := false
 var hoses := {}
@@ -104,14 +123,14 @@ func surface(color: String, group := "") -> SurfaceTool:
 			if not style.is_empty():
 				def.normal_strength = .70 * style.strength
 				SurfaceNormalManager.apply_to_material(mat,def,false,"vehicle")
-		if color!=LAMP and not interior_batch:
+		if color!=LAMP and not interior_batch and group not in ["liner","end_lining"]:
 			PropMeshFactory.attach_grime(mat,true)
 			if mat.next_pass is ShaderMaterial:
 				var strength := .31
 				if mat.has_meta("jhrail_vehicle_paint") or group=="fairing":
 					var roof := group in ["crown","vault"]
 					var fitting := equipment or color in ["a2aeb7","b7c1c9"]
-					var eave := 4.059 if series in [Series.S,Series.BJ] else 3.61
+					var eave := 4.059 if series in [Series.S,Series.BJ] else eave_y
 					var centers := roof_centers()
 					var units := Vector2.ZERO if series==Series.B else Vector2(centers[0],centers[1])
 					if series==Series.BJ and (roof or fitting):
@@ -201,7 +220,9 @@ func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
 		st.add_vertex(Vector3(side*(1.564 if series in [Series.T,Series.B] else 1.558),q.y,q.x))
 
 func window_trim(side: int, z: float, width: float, split: bool, lod: int,
-		height := .99, depth := .058, center_y := 2.635, radius := .0) -> void:
+		height := SASH_H, depth := .058, center_y := SASH_Y, radius := .0) -> void:
+	if lod==0:
+		_openings.append(Vector4(side,center_y,z,width))
 	var st := surface(RIM)
 	depth = minf(depth,width*.14)
 	if radius<=0.: radius = depth*1.47
@@ -227,7 +248,7 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 	if split or is_g:
 		var left := z-width*.5+depth
 		var right := z+width*.5-depth
-		var seam := 2.799 if is_g or series==Series.T else 2.631
+		var seam := center_y+(.161 if is_g or series==Series.T else -.019)
 		rim_quad(st,side,Vector2(left,seam),Vector2(right,seam),
 				Vector2(left,seam+.038),Vector2(right,seam+.038),0,1)
 
@@ -506,13 +527,13 @@ func stripes(side: int) -> void:
 			var z: float = e*(10.29-(u-167)*.0048)
 			for i in ([0,1,2,2,1,3] if side*e>0 else [0,2,1,2,3,1]):
 				st.set_normal(Vector3(side,0,0))
-				st.add_vertex(Vector3(side*1.559,1.99-.176*(i/2),z-e*(.065*(i%2)+.106*(i/2))))
+				st.add_vertex(Vector3(side*1.559,1.88-.180*(i/2),z-e*(.065*(i%2)+.106*(i/2))))
 		# Half-height red line from the last slash to the door.
 		for i in ([0,1,2,2,1,3] if side*e>0 else [0,2,1,2,3,1]):
 			var t: float = i/2
 			var z: float = 10.282 if i%2==0 else 10.237-.053*t
 			st.set_normal(Vector3(side,0,0))
-			st.add_vertex(Vector3(side*1.56,1.903-.092*t,z*e))
+			st.add_vertex(Vector3(side*1.56,1.791-.091*t,z*e))
 
 
 # A door panel with a real aperture. Local +Z faces the platform / gangway;
@@ -626,7 +647,7 @@ func end_door(s: int, level: int) -> void:
 		box(ALLOY,x,1.973,s*12.843,.175,.024,.041)
 
 func end_side_wall(side: int, end: int, _level: int) -> void:
-	box(end_paint(),side*.995,2.296,end*12.71,1.11,2.628,.081)
+	box(end_paint(),side*.995,(.982+eave_y)*.5,end*12.71,1.11,eave_y-.982,.081)
 
 func end_details(s: int, level: int) -> void:
 	var wall := end_paint()
@@ -636,7 +657,7 @@ func end_details(s: int, level: int) -> void:
 		end_side_wall(side,s,level)
 		box(RUBBER,side*.53,2.31,s*12.77,.18,2.18,.04)
 	box(wall,0,1.146,z,.88,.328,.081)
-	box(wall,0,3.43,z,.88,.36,.081)
+	box(wall,0,(3.25+eave_y)*.5,z,.88,eave_y-3.25,.081)
 	box(RUBBER,0,3.325,s*12.77,.88,.15,.04)
 	end_door(s,level)
 	box(RUBBER,0,3.717,s*12.842,1.52,.255,.202)
@@ -954,8 +975,16 @@ func end_paint() -> String:
 func roof_centers() -> Array:
 	return AC_CENTERS
 
+# s = sin(section angle). The quadratic shoulder correction vanishes
+# with zero slope at the apex and keeps the pocket lips above DECK.
+func _section(s: float) -> float:
+	return OLD_EAVE+.725*s-(OLD_EAVE-eave_y)*(1.-s)*(1.-s)
+
+func _rise_rate(s: float) -> float:
+	return .725+2.*(OLD_EAVE-eave_y)*(1.-s)
+
 func crown_y(x: float) -> float:
-	return 3.61+.725*sqrt(maxf(0.,1.-x*x/(1.555*1.555)))
+	return _section(sqrt(maxf(0.,1.-x*x/(1.555*1.555))))
 
 func roof_quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: Vector3) -> void:
 	var points := [a,b,c,d]
@@ -978,7 +1007,9 @@ func _ac_roof(level: int) -> void:
 		angles.append(acos(x/1.555))
 		angles.append(acos(-x/1.555))
 	# Split the roof itself at a fixed height on both flanks, identical in every LOD.
-	var paint_limit := asin(CROWN_RISE_G/.725)
+	# Solve _section(s) = eave_y + CROWN_RISE_G at the paint break.
+	var rate := _rise_rate(0.)
+	var paint_limit := asin(2.*CROWN_RISE_G/(rate+sqrt(rate*rate-4.*(OLD_EAVE-eave_y)*CROWN_RISE_G)))
 	var band := top
 	if is_g:
 		angles.append(paint_limit)
@@ -1002,13 +1033,13 @@ func _ac_roof(level: int) -> void:
 		for span in ranges:
 			for k in [0,2,1,2,3,1]:
 				var t := angles[j+k%2]
-				roof_vertex(skin,Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]),
-					Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
+				roof_vertex(skin,Vector3(1.555*cos(t),_section(sin(t)),span[k/2]),
+					Vector3(cos(t)/1.555,sin(t)/_rise_rate(sin(t)),0).normalized())
 		for end in [-1,1]:
 			for q in ([-1,j,j+1] if end<0 else [-1,j+1,j]):
 				var t := angles[q] if q>=0 else 0.
 				cap.set_normal(Vector3(0,0,end))
-				var point := Vector3(0,3.61,end*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),end*12.75)
+				var point := Vector3(0,eave_y,end*12.75) if q<0 else Vector3(1.555*cos(t),_section(sin(t)),end*12.75)
 				if open_end and trimmed: point.y=minf(point.y,DECK)
 				cap.add_vertex(point)
 			if open_end and not trimmed:
@@ -1017,7 +1048,7 @@ func _ac_roof(level: int) -> void:
 				for t in [t0,t1]:
 					var x: float = 1.555*cos(t)
 					if not is_equal_approx(absf(x),POCKET_HALF): continue
-					var base := Vector3(0,3.61,end*12.75)
+					var base := Vector3(0,eave_y,end*12.75)
 					var low := Vector3(x,DECK,end*12.75)
 					var high := Vector3(x,crown_y(x),end*12.75)
 					for point in ([base,high,low] if x*end>0 else [base,low,high]):
@@ -1025,8 +1056,8 @@ func _ac_roof(level: int) -> void:
 						cap.add_vertex(point)
 		if trimmed:
 			for z in ([b,c] if open_end else [a,b,c,d]):
-				var u := Vector3(1.555*cos(t0),3.61+.725*sin(t0),z)
-				var v := Vector3(1.555*cos(t1),3.61+.725*sin(t1),z)
+				var u := Vector3(1.555*cos(t0),_section(sin(t0)),z)
+				var v := Vector3(1.555*cos(t1),_section(sin(t1)),z)
 				roof_quad(edge,u,v,Vector3(u.x,DECK,z),Vector3(v.x,DECK,z),Vector3.BACK if z==a or z==c else Vector3.FORWARD)
 	for span in [[a,b],[c,d]]:
 		var lo: float = span[0]
@@ -1057,7 +1088,8 @@ func roof_fairing(end: int, ac: float, level: int) -> void:
 				var y := crown_y(x)-.018
 				var rise := ac_y(x)-.031-y
 				var weight := smoothstep(0.,1.,t)
-				var dx := lerpf(-.416*x,-.725*.725*x/(1.555*1.555*(y+.018-3.61)),weight)
+				var sine := sqrt(1.-x*x/(1.555*1.555))
+				var dx := lerpf(-.416*x,-_rise_rate(sine)*x/(1.555*1.555*sine),weight)
 				var dz := end*6.*t*(1.-t)*rise/length
 				st.set_normal(Vector3(-dx,1,-dz).normalized())
 				st.add_vertex(Vector3(x,y+rise*(1.-weight),start-end*length*t))
@@ -1207,7 +1239,7 @@ func curtain(side: int,z: float,width: float,style: int,level: int) -> void:
 		var c := "305792" if style==1 or (style==3 and edge<0) else "e1e1d5"
 		for j in folds:
 			var offset := width*.5-.046-span*(j+.5)/folds
-			box(c,side*(1.435+.012*(j%2)),2.63,z+edge*offset,.019,.969,span/folds+.002)
+			box(c,side*(1.435+.012*(j%2)),SASH_Y,z+edge*offset,.019,SASH_H-.021,span/folds+.002)
 
 func underframe(level: int) -> void:
 	# Camera +X looks along -X: positive longitudinal Z is screen left.
@@ -1215,10 +1247,13 @@ func underframe(level: int) -> void:
 	for side in [-1,1]:
 		box(STEEL,side*1.31,.965,0,.108,.11,22.6)
 		for e in [-1,1]:
-			box(FRAME,side*1.026,.708,e*11.268,.52,.46,.555)
+			var bottom := (.14 if e>0 else .23) if series==Series.K else .478
+			var case_y := (.938+bottom)*.5
+			box(FRAME,side*1.026,case_y,e*11.268,.52,.938-bottom,.555)
 			if level<2:
-				box("48453f",side*1.3,.708,e*11.268,.04,.442,.539)
-				rod(IRON,Vector3(side*1.316,.641,e*11.31),Vector3(side*1.342,.641,e*11.31),.043)
+				box("48453f",side*1.3,case_y,e*11.268,.04,.920-bottom,.539)
+				rod(IRON,Vector3(side*1.316,case_y-.067,e*11.31),Vector3(side*1.342,case_y-.067,e*11.31),.043)
+	var tank_y := .602 if series==Series.K else .717
 	# Corrugated floor, transverse braces and brake manifold. Keep wheel sweep clear.
 	if level<2:
 		for j in range(-11,12):
@@ -1230,7 +1265,7 @@ func underframe(level: int) -> void:
 		for entry in [[-.72,-1.25,.97],[.72,-3.12,.95],[.72,-5.37,.91]]:
 			var sx := signf(entry[0])
 			var z: float = entry[1]
-			var stub := Vector3(entry[0],.717,z+entry[2]*.77)
+			var stub := Vector3(entry[0],tank_y,z+entry[2]*.77)
 			var elbow := Vector3(sx*.19,.902,stub.z+.21)
 			tube(LINK,PackedVector3Array([stub,stub+Vector3.BACK*.125,
 				stub+Vector3(-sx*.023,0,.18),stub+Vector3(-sx*.08,.02,.21),
@@ -1244,26 +1279,28 @@ func underframe(level: int) -> void:
 			box(LINK,j*.90,.622,2.12,.458,.016,.696)
 			for k in [-1,1]:
 				box(STEEL,j*.90,.607,2.12+k*.295,.515,.018,.043)
-	box(FRAME,0,.782,5.0,1.91,.335,1.03)
+	var box_h := .59 if series==Series.K else .335
+	var box_y := .9495-box_h*.5
+	box(FRAME,0,box_y,5.0,1.91,box_h,1.03)
 	for side in [-1,1]:
 		if level<2:
-			box(LINK,side*.968,.788,5.0,.025,.281,.956)
+			box(LINK,side*.968,box_y+.006,5.0,.025,box_h-.054,.956)
 			for e in [-1,1]:
-				box(IRON,side*.991,.79,5.0+e*.418,.05,.134,.034)
+				box(IRON,side*.991,box_y+.008,5.0+e*.418,.05,.134,.034)
 			rod(IRON,Vector3(side*1.19,.87,-7.21),Vector3(side*1.19,.87,7.21),.015)
 			rod(STEEL,Vector3(side*.68,.69,-6.38),Vector3(side*.68,.69,6.82),.012)
 		for tank in ([[-1.25,.218,1.14]] if side<0 else [[-3.12,.215,1.18],[-5.37,.19,1.01]]):
 			var z: float = tank[0]
 			var radius: float = tank[1]
 			var half: float = tank[2]*.5
-			var base := Vector3(side*.72,.717,z)
+			var base := Vector3(side*.72,tank_y,z)
 			var seg := 16 if level==0 else 8
 			rod("3a3530",base-Vector3.BACK*half,base+Vector3.BACK*half,radius,seg)
 			if level<2:
 				for e in [-1,1]:
 					var collar: Vector3 = base+Vector3.BACK*e*half*.62
 					rod(STEEL,collar-Vector3.BACK*.024,collar+Vector3.BACK*.024,radius+.014,seg)
-					box(STEEL,collar.x,.862,collar.z,.078,.196,.055)
+					box(STEEL,collar.x,(.96+tank_y+.047)*.5,collar.z,.078,.913-tank_y,.055)
 					var end: Vector3 = base+Vector3.BACK*e*half
 					rod(LINK,end,end+Vector3.BACK*e*.069,radius*.81,seg)
 					rod(IRON,end,end+Vector3.BACK*e*.224,.04)
@@ -1277,7 +1314,7 @@ func underframe(level: int) -> void:
 # Closed, flush vestibule: the waist stripe continues across the leaf.
 func vestibule_door(side: int, end: int, level: int) -> void:
 	var z := end*12.15
-	var bottom := .574
+	var bottom := .68 if series==Series.K else .574
 	var apron := "272b2d" if series==Series.S else "282e33" if series==Series.T else BLUE
 	# Three steps descend from the saloon to the platform; side cheeks close the well.
 	for j in 3:
@@ -1294,12 +1331,12 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 	if series==Series.K:
 		# Short folded rain hood above the moving white door crown, separate
 		# from the long eaves. The underside is recessed behind the outer lip.
-		box("bdb7ab",side*1.174,3.405,z,.755,.052,.895)
-		box("575851",side*1.563,3.381,z,.019,.014,.925)
-		box(WHITE,side*1.593,3.454,z,.082,.025,.988)
+		box("bdb7ab",side*1.174,3.315,z,.755,.052,.895)
+		box("575851",side*1.563,3.291,z,.019,.014,.925)
+		box(WHITE,side*1.593,3.364,z,.082,.025,.988)
 		if level<2:
-			box(WHITE,side*1.629,3.441,z,.017,.037,.988)
-			box("686965",side*1.581,3.427,z,.048,.015,.956)
+			box(WHITE,side*1.629,3.351,z,.017,.037,.988)
+			box("686965",side*1.581,3.337,z,.048,.015,.956)
 	else:
 		box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
 		if series in [Series.G,Series.S,Series.BJ]:
@@ -1309,13 +1346,14 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 				box("686965",side*1.581,3.333,z,.048,.015,.956)
 		else:
 			box("343b44",side*1.573,3.325,z,.068,.055,1.024)
-	box(apron,side*1.48,.778,end*12.667,.15,.406,.166)
-	box(apron,side*1.483,.778,end*11.638,.144,.406,.137)
-	box(RUBBER,side*1.504,.561,z,.145,.067,.963)
+	var apron_y := (bottom+.981)*.5
+	box(apron,side*1.48,apron_y,end*12.667,.15,.981-bottom,.166)
+	box(apron,side*1.483,apron_y,end*11.638,.144,.981-bottom,.137)
+	box(RUBBER,side*1.504,bottom-.013,z,.145,.067,.963)
 	box(STEEL,side*1.507,.522,z,.134,.023,.892)
 	for edge in [11.698,12.602]:
-		var top := 3.388 if series==Series.K else 3.312
-		box(RUBBER,side*1.562,(top+.574)*.5,end*edge,.019,top-.574,.023)
+		var top := 3.298 if series==Series.K else 3.312
+		box(RUBBER,side*1.562,(top+bottom)*.5,end*edge,.019,top-bottom,.023)
 	if series!=Series.K: box(STEEL,side*1.563,3.306,z,.018,.022,.925)
 	# Diagonal fairing and inner return below the main side rail.
 	var skin := surface(apron,"skirt")
@@ -1343,23 +1381,23 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 
 # The leaf is independent of the side wall, including its own glass, seal and handles.
 func g_bands(bottom: float) -> Array:
-	return [[RED_G,bottom,1.181],[IVORY_G,1.181,1.919],[ORANGE_G,1.919,1.984],
-		[IVORY_G,1.984,2.015],[RED_G,2.015,2.055]]
+	return [[RED_G,bottom,1.15],[IVORY_G,1.15,1.814],[ORANGE_G,1.814,1.879],
+		[IVORY_G,1.879,1.91],[RED_G,1.91,BELT_LOW]]
 
 func build_leaf(side: int, end: int, level: int) -> void:
 	var z := end*12.15
 	var x := side*1.522
-	var bands := [[BLUE,.574,1.155],[WHITE,1.155,1.902],["bd2637",1.902,1.99],
-			[WHITE,1.99,2.055]]
+	var bands := [[BLUE,.68,1.14],[WHITE,1.14,1.79],["bd2637",1.79,1.88],
+			[WHITE,1.88,BELT_LOW]]
 	for band in (g_bands(.574) if is_g else bands):
 		box(band[0],x,(band[1]+band[2])*.5,z,.074,band[2]-band[1],.889)
-	if series==Series.K:
-		box(WHITE,x,3.331,z,.074,.082,.889)
-	glazed_panel(Vector3(x,2.6725 if series==Series.K else 2.6745,z),Vector3.RIGHT*side,
-		Vector2(.889,1.235 if series==Series.K else 1.239),Vector2(.514,.986) if is_g else Vector2(.565,1.112),
-		.104 if is_g else .073,.074,-.018 if is_g else .001,BLUE,level)
+	var header := 3.282 if series==Series.K else 3.294
+	box(IVORY_G if is_g else WHITE,x,(BELT_TOP+header)*.5,z,.074,header-BELT_TOP,.889)
+	glazed_panel(Vector3(x,(BELT_LOW+BELT_TOP)*.5,z),Vector3.RIGHT*side,
+		Vector2(.889,BELT_TOP-BELT_LOW),Vector2(.514,.986) if is_g else Vector2(.565,1.04),
+		.104 if is_g else .073,.074,-.025,BLUE,level)
 	if is_g:
-		for height in [1.29,1.943]:
+		for height in [1.29,1.838]:
 			box(ALLOY,side*1.565,height,z,.012,.153,.061)
 			box(STEEL,side*1.573,height,z,.005,.111,.029)
 		return
@@ -1373,6 +1411,7 @@ var leaves := {}
 var opening := {-1:false,1:false}
 var phase := {-1:0.0,1:0.0}
 var cabin_lights: Array[OmniLight3D] = []
+var window_spill: Array[SpotLight3D] = []
 var cabin_glow: Array[StandardMaterial3D] = []
 var night := false
 var _route_clock: WeatherModel
@@ -1427,7 +1466,8 @@ func set_sun_height(height: float) -> void:
 	night = _lighting and height<0.
 	for lamp in cabin_lights:
 		lamp.visible = night
-		lamp.light_energy = 5.6 if night else 0.
+		lamp.light_energy = .94 if night else 0.
+	for spot in window_spill: spot.visible = night
 	for mat in cabin_glow: mat.emission_enabled = night
 
 # The tallest saloon aperture is the B (2.626 + 1.105 / 2).
@@ -1436,10 +1476,24 @@ const RACK_BOTTOM := 3.230
 const CEILING := 3.610
 func cabin(level: int) -> void:
 	var saloon := 23.36
+	box("ded9ca",0,CEILING+.025,0,2.94,.05,25.38)
+	var sill := SASH_LOW if series in [Series.K,Series.G,Series.T] else 2.063
+	var lintel := SASH_TOP if series in [Series.K,Series.G,Series.T] else 3.192
+	# Inward faces between the actual apertures, never across a pane.
+	for side in [-1,1]:
+		var left := -saloon*.5
+		for bay in _openings:
+			if bay.x!=side: continue
+			var right := bay.z-bay.w*.5
+			if right>left:
+				box("dfd5bd",side*1.449,(sill+lintel)*.5,(left+right)*.5,.021,lintel-sill,right-left)
+			left = bay.z+bay.w*.5
+		if left<saloon*.5:
+			box("dfd5bd",side*1.449,(sill+lintel)*.5,(left+saloon*.5)*.5,.021,lintel-sill,saloon*.5-left)
 	box("635d55",0,1.295,0,2.93,.046,saloon)
 	for side in [-1,1]:
-		box("dfd5bd",side*1.449,1.689,0,.021,.748,saloon)
-		box("dfd5bd",side*1.449,(3.192+CEILING)*.5,0,.021,CEILING-3.192,saloon)
+		box("dfd5bd",side*1.449,(1.315+sill)*.5,0,.021,sill-1.315,saloon)
+		box("dfd5bd",side*1.449,(lintel+CEILING)*.5,0,.021,CEILING-lintel,saloon)
 		box("827768",0,1.295,side*12.196,1.639,.046,1.032)
 		box(LAMP,0,3.54,side*12.085,.35,.041,.626)
 		for j in 20:
@@ -1470,45 +1524,36 @@ func body(level: int) -> void:
 		end_details(s,level)
 		build_side(s,level)
 	cut_crown(level)
-	box("ded9ca",0,CEILING+.025,0,3.01,.05,25.38)
 
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
 	# Painted drip rail beneath the roof skin; recessed joints are in the roof normal map.
-	box("c38d4e" if is_g else "9da3a3",s*1.564,3.605,0,.052,.052,25.51)
+	box("c38d4e" if is_g else "9da3a3",s*1.564,eave_y-.005,0,.052,.052,25.51)
 	if level<2:
-		box("ba864a" if is_g else "606a6e",s*1.583,3.585,0,.026,.016,25.51)
+		box("ba864a" if is_g else "606a6e",s*1.583,eave_y-.025,0,.026,.016,25.51)
 	var x: float = 1.51*s
+	var bands := g_bands(.98) if is_g else [[BLUE,.98,1.14],[WHITE,1.14,1.70],
+		["bd2637",1.70,1.79],["bd2637",1.79,1.88],[WHITE,1.88,BELT_LOW]]
+	bands.append([BLUE,BELT_LOW,SASH_LOW])
+	bands.append([BLUE,SASH_TOP,BELT_TOP])
+	# The hinged G and the plug doors have different moving leaves, but
+	# their painted waist and the header line stay in register when shut.
+	var header := 3.294 if is_g else 3.298
+	var ivory := IVORY_G if is_g else WHITE
+	bands.append([ivory,BELT_TOP,header])
+	box(ivory,x,(header+eave_y)*.5,0,.09,eave_y-header,25.5)
+	for band in bands:
+		var y: float = (band[1]+band[2])*.5
+		var h: float = band[2]-band[1]
+		var short_red: bool = not is_g and band[1]==1.70
+		box(band[0],x,y,0,.09,h,20.56 if short_red else 23.413)
+		for e in [-1,1]:
+			if short_red: box(WHITE,x,y,e*10.993,.09,h,1.426)
+			box(WHITE if short_red else band[0],x,y,e*12.672,.09,h,.156)
 	if is_g:
-		for band in g_bands(.98):
-			for z_l in [[0.,23.413],[-12.672,.156],[12.672,.156]]:
-				box(band[0],x,(band[1]+band[2])*.5,z_l[0],.09,band[2]-band[1],z_l[1])
-		box(RED_G,x,2.0975,0,.09,.085,23.413)
-		box(RED_G,x,3.21,0,.09,.16,23.413)
 		for e in [-1,1]:
-			box(RED_G,x,2.0975,e*12.672,.09,.085,.156)
-			box(RED_G,x,3.21,e*12.672,.09,.16,.156)
-			box(IRON,s*1.562,1.742,e*11.418,.021,.12,.106)
-			box(ALLOY,s*1.575,1.745,e*11.418,.009,.104,.095)
-		box(IVORY_G,x,3.45,0,.09,.32,25.5)
-	else:
-		# The end segments are painted on separate bands, not a decal over red.
-		box("bd2637",x,1.858,0,.09,.088,20.56)
-		for e in [-1,1]:
-			box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
-		for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
-			if series==Series.K and band[1]==3.29:
-				box(WHITE,x,3.499,0,.09,.222,25.5)
-				box(WHITE,x,3.339,0,.09,.098,23.413)
-				for end in [-1,1]:
-					box(WHITE,x,3.339,end*12.672,.09,.098,.156)
-				continue
-			box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
-			if band[1]<3.29:
-				for e in [-1,1]:
-					var lo: float = 1.902 if band[1]==1.814 else band[1]
-					var hi: float = 1.902 if band[2]==1.814 else band[2]
-					box(band[0],x,(lo+hi)/2,e*12.672,.09,hi-lo,.156)
+			box(IRON,s*1.562,1.637,e*11.418,.021,.12,.106)
+			box(ALLOY,s*1.575,1.640,e*11.418,.009,.104,.095)
 	var last := -11.706
 	for index in range(1,WINDOWS.size()-1):
 		var win: Array = WINDOWS[index]
@@ -1525,19 +1570,19 @@ func build_side(s: int, level: int) -> void:
 		var z := (a+b)/2
 		curtain(s,z,b-a,DRAPES[slot] if s>0 else 0,level)
 		if (s>0 and slot in [1,2,15]) or (s<0 and index in [1,2,15]):
-			box("98acaf",s*1.423,2.635,z,.021,.97,b-a-.04)
+			box("98acaf",s*1.423,SASH_Y,z,.021,SASH_H-.02,b-a-.04)
 		var inset := minf(.058,(b-a)*.14)*.80
-		box(BLUE,x,2.635,(last+a+inset)/2,.09,.99,a+inset-last)
+		box(BLUE,x,SASH_Y,(last+a+inset)/2,.09,SASH_H,a+inset-last)
 		last = b-inset
 		var clear_width := b-a-2*inset
-		for y in [2.14+inset*.5,3.13-inset*.5]:
+		for y in [SASH_LOW+inset*.5,SASH_TOP-inset*.5]:
 			box(BLUE,x,y,z,.09,inset,clear_width)
-		box(GLASS if level<2 else "233a49",x,2.635,z,.016,.99-2*inset,clear_width)
+		box(GLASS if level<2 else "233a49",x,SASH_Y,z,.016,SASH_H-2*inset,clear_width)
 		if level<2:
 			window_trim(s,z,b-a,split,level)
-	box(BLUE,x,2.635,(last+11.706)/2,.09,.99,11.706-last)
+	box(BLUE,x,SASH_Y,(last+11.706)/2,.09,SASH_H,11.706-last)
 	for e in [-1,1]:
-		box(BLUE,x,2.635,e*12.672,.09,.99,.156)
+		box(BLUE,x,SASH_Y,e*12.672,.09,SASH_H,.156)
 		vestibule_door(s,e,level)
 
 # YZ25G 351049 side elevation: axle centres 2.50 m apart, with paired
@@ -1722,7 +1767,7 @@ func gear(kind: int, level: int, original: Array) -> void:
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
-	var family := series if kind==0 or (kind>=4 and kind<=8) or (kind==3 and series in [Series.S,Series.BJ]) else Series.K
+	var family := series if kind==0 or (kind>=4 and kind<=8) or kind==3 else Series.K
 	if kind==1 and series in [Series.B,Series.G,Series.S,Series.BJ]: family = Series.G
 	# G plug and hinged coaches share the running gear, not the shell or leaves.
 	var key: Variant = Vector2i(kind,family)
@@ -1735,7 +1780,15 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 			batches.clear()
 			if kind==0:
 				body(level)
+				# The double-deck shell emits both skins in one sweep. Only
+				# the inward skin belongs on the passenger lighting layer.
+				for k in ["d9d2c3liner","d9d2c3end_lining"]:
+					if batches.has(k):
+						_liners[level][k] = batches[k]
+						batches.erase(k)
 			elif kind==3:
+				batches.merge(_liners[level])
+				_liners[level].clear()
 				interior_batch = true
 				cabin(level)
 				interior_batch = false
@@ -1756,7 +1809,12 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				var st: SurfaceTool = batches[key_name]
 				if key_name=="ffffffskin" or key_name=="d9d2c3liner": st.index()
 				st.commit(mesh)
+			if kind==0 and level==0:
+				_openings.sort_custom(func(a,b): return a.z<b.z)
+				mesh.set_meta("saloon_openings",_openings)
 			cache[key].append(mesh)
+	if kind==0:
+		_openings = cache[key][0].get_meta("saloon_openings")
 	for level in 3:
 		var mi := MeshInstance3D.new()
 		mi.name = "LOD%d"%level
@@ -1765,11 +1823,18 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 			mi.layers |= CABIN_LAYER
 			for j in mi.mesh.get_surface_count():
 				var mat := mi.mesh.surface_get_material(j) as StandardMaterial3D
+				# A small albedo-tinted bounce term keeps seat backs and
+				# downward-facing shelves legible without brightening glass.
+				var glow := mat.duplicate() as StandardMaterial3D
 				if mat.albedo_color.to_html(false)==LAMP:
-					var glow := mat.duplicate() as StandardMaterial3D
-					glow.emission_energy_multiplier = 2.0
-					mi.set_surface_override_material(j,glow)
-					cabin_glow.append(glow)
+					glow.emission_energy_multiplier = .83
+				else:
+					glow.roughness = .81
+					glow.metallic_specular = .16
+					glow.emission = mat.albedo_color*Color(LAMP)
+					glow.emission_energy_multiplier = .19
+				mi.set_surface_override_material(j,glow)
+				cabin_glow.append(glow)
 		mi.visibility_range_begin = [0,55,160][level]
 		mi.visibility_range_end = [55,160,0][level]
 		parent.add_child(mi)
@@ -1868,10 +1933,40 @@ func bogie_spacing() -> float:
 func lamp_positions() -> Array:
 	return [Vector2(1.6,3.26),Vector2(4.8,3.26),Vector2(8.,3.26),Vector2(11.2,3.26)]
 
+# Approximate transmitted light in the near field. The unshadowed cabin
+# lights must not hit the running gear through the floor. A cone wholly
+# outside the wall can light the platform without touching our own body.
+func _add_window_spill() -> void:
+	var last := {}
+	for bay in _openings:
+		if bay.w<.8: continue
+		var row := Vector2i(int(bay.x),roundi(bay.y))
+		if last.has(row) and bay.z-last[row]<2.6: continue
+		last[row] = bay.z
+		var spot := SpotLight3D.new()
+		spot.position = Vector3(bay.x*1.58,bay.y,bay.z)
+		spot.basis = Basis.looking_at(Vector3(bay.x,-.83,0),Vector3.UP)
+		spot.spot_angle = 43.
+		spot.spot_range = bay.y+3.3
+		spot.spot_attenuation = 1.22
+		spot.spot_angle_attenuation = 1.35
+		spot.light_color = Color(LAMP)
+		spot.light_energy = .88 if bay.y>2. else .33
+		spot.light_specular = 0.
+		spot.light_volumetric_fog_energy = 0.
+		spot.light_cull_mask = 1
+		spot.distance_fade_enabled = true
+		spot.distance_fade_begin = 26.
+		spot.distance_fade_length = 16.
+		spot.visible = false
+		window_spill.append(spot)
+		add_child(spot)
+
 func _init(variant: Series = Series.K) -> void:
 	series = variant
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
 	add_lods(part(self,"Interior",Vector3.ZERO),3)
+	_add_window_spill()
 	if series!=Series.B:
 		var fans := preload("res://src/train/ac_rotors.gd").new()
 		add_child(fans)
@@ -1900,7 +1995,10 @@ func _init(variant: Series = Series.K) -> void:
 		for j: Vector2 in lamp_positions():
 			var lamp := OmniLight3D.new()
 			lamp.position = Vector3(0,j.y,j.x*s)
-			lamp.omni_range = 2.55 if series in [Series.S,Series.BJ] else 3.65
+			lamp.omni_range = 3.75 if series in [Series.S,Series.BJ] else 4.15
+			lamp.omni_attenuation = .44
+			lamp.light_specular = .12
+			lamp.light_volumetric_fog_energy = 0.
 			lamp.light_color = Color(LAMP)
 			lamp.light_cull_mask = CABIN_LAYER
 			lamp.light_energy = 0

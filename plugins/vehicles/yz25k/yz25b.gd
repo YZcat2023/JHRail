@@ -322,4 +322,3 @@ func body(level: int) -> void:
 		end_details(side,level)
 		build_side(side,level)
 	cut_crown(level)
-	box("ded9ca",0,3.635,0,3.01,.05,25.38)

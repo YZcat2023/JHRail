@@ -45,8 +45,8 @@ func _check() -> void:
 			for z in car.BAYS:
 				var covered := false
 				for j in range(0,faces.size(),3):
-					var hit = Geometry3D.segment_intersects_triangle(Vector3(1.59*side,3.16,z),
-							Vector3(1.52*side,3.16,z),faces[j],faces[j+1],faces[j+2])
+					var hit = Geometry3D.segment_intersects_triangle(Vector3(1.59*side,3.075,z),
+							Vector3(1.52*side,3.075,z),faces[j],faces[j+1],faces[j+2])
 					if hit!=null:
 						covered=true
 						break
