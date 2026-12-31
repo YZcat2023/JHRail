@@ -3325,6 +3325,9 @@ func _route_view_contains(pos: Vector2) -> bool:
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
 	if _route_camera_active() and route_editor.active_tab == "vehicles":
 		var placing := route_editor._vehicle_mode == "place"
+		if event is InputEventMouseMotion and _vehicle_dragging:
+			route_editor.vehicle_drag_preview(event.position, cam_rig.cam)
+			return true
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not placing:
 			if event.pressed and not event.canceled:
 				_vehicle_dragging = route_editor.vehicle_drag_start(event.position, cam_rig.cam)

@@ -2093,6 +2093,24 @@ func vehicle_drag_end(pixel: Vector2, cam: Camera3D) -> void:
 	if point != null:
 		place_vehicle(point)
 
+func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> void:
+	if _vehicle_mode != "move" or cam == null or main_ref == null or main_ref.track == null:
+		return
+	var ray := cam.project_ray_normal(pixel)
+	var origin := cam.project_ray_origin(pixel)
+	var point: Variant = Plane(Vector3.UP, TrackPath.BASE_Y).intersects_ray(origin, ray)
+	if point == null: return
+	var rail: TrackPath = main_ref.track
+	var at := Yard.station(rail, {"x": point.x, "z": point.z})
+	var cars: Array = doc.scenery.get("vehicles", [])
+	var group := _vehicle_group(cars)
+	if group.is_empty(): return
+	var moved := Yard.move_set(rail, cars, group, at)
+	if moved.has("error"): return
+	# 拖拽期间同步静态车体和车钩管线；松开时 place_vehicle 再写入历史记录。
+	doc.scenery.vehicles = moved.cars
+	main_ref.sync_static_vehicles(doc)
+
 func _vehicle_hint()->String:
 	match _vehicle_mode:
 		"move":return "点击一辆车选中整组，再点击轨道目标位置整组移动。"
