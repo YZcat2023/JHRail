@@ -61,28 +61,30 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 	float rust = smoothstep(0.88,1.13,fleck)*age_gate;
 	float drip = smoothstep(0.51,0.9,runs)*(0.34+0.66*blot.g);
 	if (roof) {
-		// Leave the crown light. Rain collects at the rolled shoulder and runs
-		// off at the gutter; oxidation is confined to occasional seam ends.
-		float gutter = smoothstep(1.34,1.555,across);
-		float joint = 1.0-smoothstep(0.008,0.042,abs(fract(line/1.208+0.5)-0.5)*1.208);
+		// Unroll both shoulders continuously. Water runs across the car, not
+		// along its length. A different portion of the mask feeds each flank.
+		float roll = pos.x + sign(pos.x)*0.58*max(0.,coach_finish.x+0.70-pos.y);
+		vec2 sheet = vec2(pos.z,roll);
+		vec3 cloud = texture(grime_mask,sheet*vec2(.126,.29)+shift).rgb;
+		vec3 rain = texture(grime_mask,vec2(line*.54,roll*.076)+shift.yx).rgb;
+		float patch = smoothstep(.24,.61,cloud.b*.82+cloud.r*.27);
+		float bank = smoothstep(.27,1.28,across);
+		float gutter = smoothstep(1.38,1.555,across);
+		float joint = 1.-smoothstep(.005,.036,abs(fract(line/1.208+.5)-.5)*1.208);
 		float ac = min(abs(pos.z-coach_finish.y),abs(pos.z-coach_finish.z));
-		float foot = (1.0-smoothstep(0.02,0.16,abs(ac-1.23)))*step(0.1,coach_finish.z);
-		if (bj_roof) {
-			// Warm, broken tracks crossing the shoulder, not uniform freckling.
-			vec2 slope = vec2(pos.z,across+0.42*(coach_finish.x-pos.y));
-			float haze = texture(grime_mask,slope*vec2(0.18,0.31)+shift).b;
-			float trail = texture(grime_mask,slope*vec2(0.58,0.11)+shift.yx).g;
-			float bank = smoothstep(0.39,0.87,across)*(1.-0.64*gutter);
-			float patchy = smoothstep(0.28,0.63,0.52*haze+0.48*trail);
-			if (housing) return vec3(0.055+0.07*bloom,0.04*drip,0.012*rust);
-			float film = 0.048+0.062*haze+0.032*gutter+0.012*joint;
-			float flow = bank*(0.024+0.14*patchy)+0.048*gutter*drip;
-			float ochre = bank*age_gate*patchy*(0.038+0.14*bloom+0.03*grain.b);
-			return vec3(film,flow,ochre);
+		float foot = (1.-smoothstep(.015,.21,abs(ac-1.23)))*step(.1,coach_finish.z);
+		float trail = smoothstep(.27,.83,rain.r*.74+rain.g*.39+.17*grain.g);
+		float wash = (.16+.84*bank)*(.29+.71*patch)*trail;
+		float pits = smoothstep(.54,.89,grain.r*.36+blot.g*.49+rain.r*.39);
+		if (housing) {
+			// Thin soot on equipment, never project panel joints onto a lid.
+			return vec3(.055+.105*patch+.044*grain.g,.09*wash,.065*pits*age_gate);
 		}
-		if (housing) return vec3(0.012+0.023*bloom,0.009*drip,0.);
-		float dirt = 0.012+0.019*bloom+gutter*(0.046+0.033*blot.r)+0.022*foot;
-		return vec3(dirt,0.049*gutter*drip,rust*(0.085*gutter*joint+0.035*foot));
+		float film = .073+.13*patch+.064*grain.g+.049*bloom+.055*gutter;
+		float flow = .28*wash+.075*bank*drip+.058*foot+.054*joint*(.25+patch);
+		float oxide = age_gate*(.08+.92*bank)*(.13*pits+.29*joint*trail+.19*foot*pits);
+		if (bj_roof) oxide += .11*age_gate*bank*patch*(.25+trail);
+		return vec3(film,flow,oxide);
 	}
 	float drop = coach_finish.x-pos.y;
 	float face = smoothstep(0.82,0.99,abs(normal.x))*smoothstep(1.45,1.55,across);
@@ -99,7 +101,8 @@ void vertex() {
 	view_pos = (MODELVIEW_MATRIX * v).xyz;
 }
 void fragment() {
-	float fade = local_weathering ? 1.0-smoothstep(36.0,82.0,length(view_pos))
+	float fade = local_weathering && coach_finish.w>0.5 ? 1.0-smoothstep(65.0,175.0,length(view_pos))
+			: local_weathering ? 1.0-smoothstep(36.0,82.0,length(view_pos))
 			: 1.0-smoothstep(22.0,40.0,length(view_pos));
 	if (fade <= 0.0) { discard; }
 	float h = stable_local.y - grime_floor;
@@ -181,7 +184,9 @@ void fragment() {
 					+film.b*mix(vec3(.20,.093,.026),vec3(.32,.182,.065),a.b);
 			}
 			float base = ALPHA;
-			float cover_age = min(0.90,total*vehicle_weathering)*fade;
+			// Keep the underlying recessed normal and dark seam visible at full wear.
+			float cap = coach_finish.w>0.5 ? 0.76 : 0.90;
+			float cover_age = min(cap,total*vehicle_weathering)*fade;
 			ALPHA = base+(1.0-base)*cover_age;
 			ALBEDO = (ALBEDO*base*(1.0-cover_age)+tint*cover_age/max(total,0.0001))/max(ALPHA,0.0001);
 			thickness += film.b*0.84 + film.r*0.23;

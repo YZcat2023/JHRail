@@ -22,6 +22,19 @@ func check_recess(mesh: Mesh, surface: int, paint: StandardMaterial3D) -> void:
 		assert(basis[4*j+2]>.99)
 		assert(absf(uv[j].x-(.5+vertices[j].z/1.208))<.001)
 
+# Outboard of the unit, neither the roof skin nor the end wall may
+# project above the installation plane. Check both ends on all three meshes.
+func check_open_ends(mesh: Mesh, limit: float) -> void:
+	var ends := {}
+	for i in mesh.get_surface_count():
+		var points: PackedVector3Array = mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+		for point in points:
+			if absf(point.z)<limit or absf(point.x)>1.243: continue
+			assert(point.y<=4.027, "Uncut crown outside HVAC")
+			if is_equal_approx(absf(point.z),12.75) and is_equal_approx(point.y,4.026):
+				ends[signf(point.z)]=true
+	assert(ends.size()==2)
+
 func check() -> void:
 	for id in ["yz25k","yz25g","yz25b","yz25t","rz25z","syz25b","syz25b_bj"]:
 		var spec := VehicleRegistry.build(id)
@@ -42,6 +55,8 @@ func check() -> void:
 			assert(other.get_instance_shader_parameter("vehicle_weathering")==2.)
 			assert(first.get_instance_shader_parameter("coach_pattern")==seed)
 			assert(other.get_instance_shader_parameter("coach_pattern")!=seed)
+			if id in ["yz25t","rz25z"]:
+				check_open_ends(first.mesh,a.roof_centers()[1]+1.24)
 			var types := {}
 			for i in first.mesh.get_surface_count():
 				var paint := first.get_active_material(i) as StandardMaterial3D
@@ -51,7 +66,7 @@ func check() -> void:
 				if not coat.get_shader_parameter("local_weathering"): continue
 				assert(paint.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED)
 				var profile: Vector4=coat.get_shader_parameter("coach_finish")
-				if id.begins_with("syz25b") and profile.w==1.:
+				if profile.w==1.:
 					check_recess(first.mesh,i,paint)
 					var flag = coat.get_shader_parameter("bj_roof")
 					if id=="syz25b_bj": assert(flag==true)
@@ -59,7 +74,10 @@ func check() -> void:
 				types[int(profile.w)]=true
 				assert(is_equal_approx(profile.x,4.059 if id.begins_with("syz25b") else 3.61))
 			assert(types.has(0) and types.has(1))
-		a.set_body_info({"number":number,"order":9,"weathering":.5},shared)
+		a.set_body_info({"number":number,"order":9},shared)
+		for level in 3:
+			var part: MeshInstance3D = a.get_node("Exterior/LOD%d"%level)
+			assert(part.get_instance_shader_parameter("vehicle_weathering")==1.)
 		assert(a.get_node("Exterior/LOD0").get_instance_shader_parameter("coach_pattern")==seed)
 		a.free()
 		b.free()

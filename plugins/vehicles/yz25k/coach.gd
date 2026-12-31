@@ -955,15 +955,19 @@ func _ac_roof(level: int) -> void:
 		angles.append(PI-paint_limit)
 		band = surface(CROWN_G,"crown")
 	angles.sort()
-	var a: float = roof_centers()[0]-OUTBOARD
+	# T and Z mount the condenser at the end. No short strip of barrel
+	# between the outboard grille and the end wall. K/G have a full roof bay.
+	var open_end := series in [Series.T,Series.Z]
+	var a: float = -12.75 if open_end else roof_centers()[0]-OUTBOARD
 	var b: float = roof_centers()[0]+(1.235 if series==Series.Z else INBOARD)
 	var c: float = roof_centers()[1]-(1.235 if series==Series.Z else INBOARD)
-	var d: float = roof_centers()[1]+OUTBOARD
+	var d: float = 12.75 if open_end else roof_centers()[1]+OUTBOARD
 	for j in angles.size()-1:
 		var t0 := angles[j]
 		var t1 := angles[j+1]
 		var trimmed := absf(1.555*cos((t0+t1)*.5))<POCKET_HALF
-		var ranges := [[-12.75,a],[b,c],[d,12.75]] if trimmed else [[-12.75,12.75]]
+		var ranges := [[-12.75,12.75]]
+		if trimmed: ranges = [[b,c]] if open_end else [[-12.75,a],[b,c],[d,12.75]]
 		var skin := band if is_g and (t1<=paint_limit or t0>=PI-paint_limit) else top
 		for span in ranges:
 			for k in [0,2,1,2,3,1]:
@@ -974,16 +978,36 @@ func _ac_roof(level: int) -> void:
 			for q in ([-1,j,j+1] if end<0 else [-1,j+1,j]):
 				var t := angles[q] if q>=0 else 0.
 				cap.set_normal(Vector3(0,0,end))
-				cap.add_vertex(Vector3(0,3.61,end*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),end*12.75))
+				var point := Vector3(0,3.61,end*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),end*12.75)
+				if open_end and trimmed: point.y=minf(point.y,DECK)
+				cap.add_vertex(point)
+			if open_end and not trimmed:
+				# The shoulder stands just above the tray. Close the small
+				# wedge between the two adjacent end-wall fans.
+				for t in [t0,t1]:
+					var x: float = 1.555*cos(t)
+					if not is_equal_approx(absf(x),POCKET_HALF): continue
+					var base := Vector3(0,3.61,end*12.75)
+					var low := Vector3(x,DECK,end*12.75)
+					var high := Vector3(x,crown_y(x),end*12.75)
+					for point in ([base,high,low] if x*end>0 else [base,low,high]):
+						cap.set_normal(Vector3.BACK*end)
+						cap.add_vertex(point)
 		if trimmed:
-			for z in [a,b,c,d]:
+			for z in ([b,c] if open_end else [a,b,c,d]):
 				var u := Vector3(1.555*cos(t0),3.61+.725*sin(t0),z)
 				var v := Vector3(1.555*cos(t1),3.61+.725*sin(t1),z)
 				roof_quad(edge,u,v,Vector3(u.x,DECK,z),Vector3(v.x,DECK,z),Vector3.BACK if z==a or z==c else Vector3.FORWARD)
 	for span in [[a,b],[c,d]]:
 		var lo: float = span[0]
 		var hi: float = span[1]
-		box("979792",0,DECK-.025,(lo+hi)*.5,2.*POCKET_HALF,.05,hi-lo)
+		if open_end:
+			# Single top surface: the clipped end wall already closes the tray.
+			var tray := surface("979792","fairing")
+			roof_quad(tray,Vector3(-POCKET_HALF,DECK,lo),Vector3(POCKET_HALF,DECK,lo),
+					Vector3(-POCKET_HALF,DECK,hi),Vector3(POCKET_HALF,DECK,hi),Vector3.UP)
+		else:
+			box("979792",0,DECK-.025,(lo+hi)*.5,2.*POCKET_HALF,.05,hi-lo)
 		for side in [-1,1]:
 			var x: float = side*POCKET_HALF
 			var h := crown_y(x)
