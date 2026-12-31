@@ -56,9 +56,17 @@ def check_clearance(nodes, parts, end):
     assert pin[:, 1].max() < 1.11 and pin[:, 1].max()-.983 > .099
     truck = truck[~((radius < .101) & (truck[:, 1] > .977))]
     route = nodes["Underframe"].reshape(-1, 3)
+    for side in (-1, 1):
+        sill = route[(abs(route[:, 0]*side-.204) < .063) & (route[:, 1] < 1.12)]
+        assert np.isclose((sill[:, 2]*end).max(), 11.666)
+        crossing = sill[(sill[:, 2]*end > 6.55) & (sill[:, 2]*end < 10.49)]
+        assert len(crossing) and crossing[:, 1].min() > .983
+    # Check the pipe independently of the longitudinal webs.
+    route = route[abs(route[:, 0]) > .415]
     run = route[(end*route[:, 2] > 6.65) & (end*route[:, 2] < 11.50)]
     assert (run[:, 1] > 1.11).all() and (run[:, 1] < 1.20).all()
     line = nodes["Underframe"]
+    line = line[abs(line[:, :, 0]).min(axis=1) > .415]
     span = line[(end*line[:, :, 2]).min(axis=1) < 8.5]
     span = span[(end*span[:, :, 2]).max(axis=1) > 10.8]
     assert len(span) and span[:, :, 1].min() > 1.11 and span[:, :, 1].max() < 1.20
@@ -113,6 +121,9 @@ def test_underframe():
                 assert len(grip) and np.ptp(grip[:, 2]) > .15, (level, side, bay)
         # Brake beams span both sides at each end and stop before the trucks.
         gear = nodes["Reservoir"]
+        assert gear[:, :, 1].min() > .62
+        hangers = boxes[(boxes[:, 1] > 1.) & (abs(boxes[:, 0]) > .5)]
+        assert len(hangers) and abs(hangers[:, 0]).max() < 1.23
         for direction in (-1, 1):
             beam = gear[np.isclose(gear[:, :, 2].mean(axis=1), direction*5.97, atol=.045)]
             assert np.ptp(beam[:, :, 0]) > 1.4 and beam[:, :, 1].min() > .55

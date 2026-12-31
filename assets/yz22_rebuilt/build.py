@@ -76,7 +76,7 @@ def build_underbody(level, box, tube, bridge, face, select):
     if not L:
      for s in (-1,1):
       box(iron,x+s*r,y+.109,at,.023,.224,.045)
-      pipe((x+s*r,y+.2,at),(x+s*r,.98,at),.014)
+      pipe((x+s*r,y+.2,at),(x+s*r,1.11,at),.014)
      at=z+e*half
      pipe((x,y,at-.012),(x,y,at+.012),r+.005,iron,20)
  select('Body')
@@ -94,31 +94,47 @@ def build_underbody(level, box, tube, bridge, face, select):
  # Only the centre sills run lengthwise. Keep the outer floor edge clear
  # above the access doors on both sides; no drop rail or one-sided skirt.
  for s in (-1,1):
-  box(steel,s*.204,.976,0,.065,.27,13.0)
-  if L<2:box(iron,s*.204,.834,0,.121,.016,13.02)
+  # Shallow the two centre webs over the trucks, keeping both sockets free.
+  # The end cap meets the back of the apron at 11.666 m on either end.
+  box(steel,s*.204,1.017,0,.065,.188,12.68)
+  if L<2:box(iron,s*.204,.917,0,.121,.016,12.68)
+  for e in (-1,1):
+   stations=[(6.34,.204,.923),(6.57,.204,1.013),(7.78,.204,1.013),
+             (8.16,.316,1.013),(8.84,.316,1.013),(9.22,.204,1.013),
+             (10.49,.204,1.013),(10.77,.204,.923),(11.666,.204,.923)]
+   for m,b in ((steel,.0325),(iron,.059)) if L<2 else ((steel,.0325),):
+    sections=[]
+    for z,x,y in stations:
+     low,high=(y,1.111) if m==steel else (y-.014,y+.001)
+     ring=[(s*x+dx,h,e*z) for dx,h in [(-b,low),(b,low),(b,high),(-b,high)]]
+     if e<0:ring.reverse()
+     if sections:bridge(m,sections[-1],ring)
+     sections.append(ring)
+    face(m,*sections[0][::-1])
+    face(m,*sections[-1])
  # Shallow cross ribs, including a paired pressing near the cylinder end.
- for z in (-6.43,-5.42,-2.12,-1.91,.23,1.38,3.51,4.12,6.43):
+ for z in (-6.43,-5.42,-1.62,-1.41,.23,1.38,3.51,4.12,6.43):
   if L==2 and abs(z)<6:continue
   for s in (-1,1):
-   box(steel,s*.852,1.036,z,1.246,.15,.038)
+   box(steel,s*.852,1.061,z,1.246,.100,.038)
    if not L:
-    box(iron,s*.852,.957,z,1.246,.011,.052)
-    box(iron,s*.284,.927,z,.084,.076,.055)
+    box(iron,s*.852,1.007,z,1.246,.011,.052)
+    box(iron,s*.284,.982,z,.084,.076,.055)
  # The fixed generator hanger ends below the floor; tie it to the last crossmember.
  box(steel,1.05,1.017,6.498,.273,.191,.187)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
  elbow([(-.47,.938,-11.71),(-.47,.938,-11.604),(-.47,1.155,-11.604),
-        (-.47,1.155,-6.46),(-.07,.793,-6.02),(-.07,.793,6.02),
+        (-.47,1.155,-6.46),(-.07,.875,-6.02),(-.07,.875,6.02),
         (.47,1.155,6.46),(.47,1.155,11.604),(.47,.938,11.604),
         (.47,.938,11.71)],.026,iron)
  if L<2:
-  pipe((.09,.806,-6.4),(.09,.806,6.4),.016)
+  pipe((.09,.888,-6.4),(.09,.888,6.4),.016)
   for z in (-5.95,-4.7,-3.15,-1.32,.23,1.38,3.51,5.26,5.95):
-   box(steel,0,.751,z,.452,.034,.049)
-   for x in (-.204,.204):box(steel,x,.796,z,.028,.081,.049)
+   box(steel,0,.834,z,.452,.034,.049)
+   for x in (-.204,.204):box(steel,x,.878,z,.028,.081,.049)
    if not L:
-    for x,r,y in ((-.07,.036,.793),(.09,.026,.806)):
+    for x,r,y in ((-.07,.036,.875),(.09,.026,.888)):
      pipe((x,y,z-.028),(x,y,z+.028),r,steel,10)
  select('EquipmentCase')
  # Different box lengths, but two broad covers with paired grips on each side.
@@ -127,10 +143,11 @@ def build_underbody(level, box, tube, bridge, face, select):
   box(steel,x,.977-h*.5,z,width,h,length)
   for k in (-1,1):
    az=z+k*(length*.5-.139)
-   box(iron,x,1.039,az,width+.089,.144,.095)
+   # Recess both top hangers behind the door plane; do not move the lids.
+   box(iron,x-s*.055,1.039,az,width-.155,.144,.095)
    if L<2:
-    box(iron,x,y-.012,az,width+.036,.025,.072)
-    for j in (-1,1):box(iron,x+j*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
+    box(iron,x-s*.035,y-.012,az,width-.084,.025,.072)
+    box(iron,x-s*(width*.5+.008),.977-h*.5,az,.017,h+.017,.068)
   wall=x+s*(width*.5+.003)
   if L<2:
    for j in (-1,1):
@@ -169,14 +186,14 @@ def build_underbody(level, box, tube, bridge, face, select):
    if s>0 and not L and j in (1,2):
     pipe((x,y,at),(x,y-.024,at),.046,iron,10)
   if L<2:
-   elbow([(x,.806,z-length*.5),(x,.806,z-length*.5-.125),
-          (s*.36,.806,z-length*.5-.125),(s*.36,1.111,z-length*.5-.125)],.021)
+   elbow([(x,.889,z-length*.5),(x,.889,z-length*.5-.125),
+          (s*.36,.889,z-length*.5-.125),(s*.36,1.111,z-length*.5-.125)],.021)
  select('Reservoir')
- tank(-.835,.706,-2.36,.994,.205,steel)
- tank(.905,.71,-2.008,.615,.173,iron)
+ tank(-.835,.856,-2.36,.994,.205,steel)
+ tank(.905,.860,-2.008,.615,.173,iron)
  # Plan view, dynamo to the right: two offset rocker arms connect the
  # piston to the longitudinal rigging. Keep the train pipe above the rods.
- rod_y=.631
+ rod_y=.781
  def pin(x,z,rad=.039):
   pipe((x,rod_y-.046,z),(x,rod_y+.049,z),rad,iron)
   if not L:pipe((x,rod_y-.059,z),(x,rod_y-.045,z),rad+.01,steel,8)
@@ -191,12 +208,12 @@ def build_underbody(level, box, tube, bridge, face, select):
    box(iron,x+e*.043,rod_y,z,.016,.031,.336)
  # Large reservoir and small cylinder stay on opposite sides. The piston
  # clevis drops to the lever plane, not into the longitudinal air line.
- pipe((.905,.71,-2.32),(.905,.71,-3.20),.033,iron)
- box(steel,.905,.674,-3.2,.076,.135,.086)
+ pipe((.905,.860,-2.32),(.905,.860,-3.20),.033,iron)
+ box(steel,.905,.824,-3.2,.076,.135,.086)
  rocker(-.18,.905,-3.2)
  rocker(.145,.905,-1.39)
  pipe((.905,rod_y,-1.39),(.905,rod_y,-1.69),.03,iron)
- box(steel,.905,.676,-1.69,.062,.122,.08)
+ box(steel,.905,.826,-1.69,.062,.122,.08)
  pipe((.59,rod_y,-3.2),(.59,rod_y,-1.39),.018,iron)
  for z in (-3.2,-1.39):pin(.59,z,.027)
  for e in (-1,1):
@@ -214,12 +231,12 @@ def build_underbody(level, box, tube, bridge, face, select):
   for side in (-1,1):
    sx=side*.719
    pipe((sx,rod_y,cross),(sx,rod_y,e*6.39),.019,iron)
-   box(steel,sx,.861,e*6.39,.068,.503,.079)
+   box(steel,sx,.936,e*6.39,.068,.353,.079)
   if L<2:
    hanger=e*4.27
-   box(steel,0,.575,hanger,.565,.026,.044)
+   box(steel,0,.725,hanger,.565,.026,.044)
    for side in (-1,1):
-    box(iron,side*.267,.716,hanger,.026,.294,.044)
+    box(iron,side*.267,.840,hanger,.026,.242,.044)
  # Small suspended case beside the end bearer, clear of the bogie sweep.
  box(steel,-1.08,.822,-5.02,.348,.206,.56)
  box(iron,-1.08,1.013,-5.02,.173,.2,.279)
@@ -228,25 +245,25 @@ def build_underbody(level, box, tube, bridge, face, select):
   for z in (-5.21,-4.83):
    box(steel,-1.08,1.005,z,.37,.216,.036)
  if L==2:return
- box(iron,.65,.768,-.362,.294,.27,.418)
- box(steel,.65,.997,-.362,.19,.23,.138)
- pipe((.65,.715,-.565),(.65,.715,-.91),.111,steel)
- elbow([(-.835,.706,-1.791),(-.835,.706,-1.09),(.65,.706,-1.09),(.65,.706,-.91)],.021)
- elbow([(.975,.71,-1.79),(.975,.71,-.36),(.795,.71,-.36)],.023)
- elbow([(.65,.764,-.16),(.65,.764,.033),(-.07,.764,.033),(-.07,.793,.033)],.015)
- elbow([(-.835,.706,-2.929),(-.835,.706,-3.152),(-.07,.706,-3.152),(-.07,.793,-3.152)],.018)
+ box(iron,.65,.918,-.362,.242,.27,.418)
+ box(steel,.65,1.072,-.362,.19,.08,.138)
+ pipe((.65,.865,-.565),(.65,.865,-.91),.111,steel)
+ elbow([(-.835,.856,-1.791),(-.835,.856,-1.09),(.65,.856,-1.09),(.65,.856,-.91)],.021)
+ elbow([(.975,.860,-1.79),(.975,.860,-.36),(.795,.860,-.36)],.023)
+ elbow([(.65,.914,-.16),(.65,.914,.033),(-.07,.914,.033),(-.07,.875,.033)],.015)
+ elbow([(-.835,.856,-2.929),(-.835,.856,-3.152),(-.07,.856,-3.152),(-.07,.875,-3.152)],.018)
  # Include the pivot bracket where the lateral link turns into the line.
- box(steel,-.55,.89,-1.09,.102,.443,.082)
- pipe((-.55,.706,-1.09),(-.55,.706,-1.58),.022,iron)
- box(iron,-.55,.894,-1.58,.12,.436,.092)
+ box(steel,-.55,.965,-1.09,.102,.293,.082)
+ pipe((-.55,.856,-1.09),(-.55,.856,-1.58),.022,iron)
+ box(iron,-.55,.969,-1.58,.12,.286,.092)
  if L:return
  for z in (-1.09,-1.58):
-  pipe((-.55,.674,z),(-.55,.745,z),.045,iron,10)
+  pipe((-.55,.824,z),(-.55,.895,z),.045,iron,10)
  for x in (.574,.719):
-  pipe((x,.593,-.285),(x,.65,-.285),.034,steel,6)
+  pipe((x,.743,-.285),(x,.80,-.285),.034,steel,6)
  for z in (-1.09,-3.152):
-  box(steel,-.418,.90,z,.038,.426,.045)
-  pipe((-.454,.706,z),(-.382,.706,z),.029,steel,8)
+  box(steel,-.418,.975,z,.038,.276,.045)
+  pipe((-.454,.856,z),(-.382,.856,z),.029,steel,8)
 
 def build_22_suspension(L,center,box,tube,face,bridge):
  """YZ22 side elevation; local Z runs between axles. Dimensions inferred
