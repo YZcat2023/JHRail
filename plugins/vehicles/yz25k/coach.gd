@@ -198,7 +198,7 @@ func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
 		st.set_tangent(Plane(Vector3(0,dir.y,dir.x),1.0))
 		st.set_uv(Vector2(u0 if i<2 else u1,0.0 if i%2==0 else 1.0))
 		st.set_color(colors[i])
-		st.add_vertex(Vector3(side*(1.564 if series==Series.T else 1.558),q.y,q.x))
+		st.add_vertex(Vector3(side*(1.564 if series in [Series.T,Series.B] else 1.558),q.y,q.x))
 
 func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 		height := .99, depth := .058, center_y := 2.635, radius := .0) -> void:
@@ -207,7 +207,8 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 	if radius<=0.: radius = depth*1.47
 	var center := Vector2(z,center_y)
 	var half := Vector2(width,height)*.5
-	var arc_steps := 4 if lod==0 else 1
+	# The silver trim must follow the exact corner samples of the B opening.
+	var arc_steps: int = [8,4,2][lod] if series==Series.B else (4 if lod==0 else 1)
 	var outer := PackedVector2Array()
 	var inside := PackedVector2Array()
 	for corner in 4:

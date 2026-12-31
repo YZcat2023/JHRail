@@ -33,6 +33,7 @@ func _check() -> void:
 		assert(shell.mesh!=k.get_node("Exterior"+lod).mesh)
 		assert(car.get_node("bogey_A"+lod).mesh!=k.get_node("bogey_A"+lod).mesh)
 		_check_end(shell.mesh)
+		_check_sashes(shell.mesh,car,level)
 		var palette := []
 		var roofs := 0
 		var crowns := 0
@@ -181,3 +182,28 @@ func _check_end(mesh: Mesh) -> void:
 								Vector3(side*.9,height,end*12.15),a,pts[ids[k+1]],pts[ids[k+2]])
 						if hit!=null: nearest=minf(nearest,origin.distance_to(hit))
 				assert(nearest>.54 and nearest<.72,"expected a deep, backed step well")
+
+func _check_sashes(mesh: Mesh, car: Variant, level: int) -> void:
+	var rims := PackedVector3Array()
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if mat and mat.albedo_color.to_html(false)==car.RIM:
+			rims.append_array(mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+	for side: int in [-1,1]:
+		for j in car.BAYS.size():
+			var z: float = car.BAYS[j]
+			var half: float = .3065 if j>=13 else .5585
+			var widths := {}
+			var corners := {}
+			for point in rims:
+				if absf(point.x*side-1.564)>.0001 or absf(point.z-z)>half+.001: continue
+				var delta := absf(point.y-car.BELT_Y)
+				if delta>.572: continue
+				if absf(delta-.4505)<.0002:
+					widths[roundi(absf(point.z-z)*10000.)]=true
+				if point.y>car.BELT_Y+.45 and point.z>z+half-.122:
+					corners[Vector2i(roundi(point.z*10000.),roundi(point.y*10000.))]=true
+			assert(widths.has(roundi(half*10000.)))
+			assert(widths.has(roundi((half-.065)*10000.)))
+			assert(corners.size()==[27,15,9][level])
+	print("PASS B silver frames: 13 wide + 2 narrow per side, LOD ",level)

@@ -267,15 +267,22 @@ func end_fittings(s: int, level: int) -> void:
 	for side in [-1,1]:
 		box("244b36",side*1.528,2.4095,s*12.763,.041,2.401,.033)
 
+# Silver face width, not the glass opening. Keep the original daylight
+# aperture and pier pitch; the extra metal grows into the green surround.
+const SASH_FACE := .065
+const SASH_HEIGHT := 1.143
+const MEETING_RAIL := .047
+
 func _bay(side: int, z: float, width: float, level: int) -> void:
 	var center := Vector3(side*1.51,BELT_Y,z)
+	var rim_width := width+.038
 	glazed_panel(center,Vector3.RIGHT*side,Vector2(width+.10,1.185),
-			Vector2(width,1.105),.102,.09,0.,GREEN,level)
-	if level<2:
-		window_trim(side,z,width,true,level,1.105,.046,BELT_Y,.102)
-	box("c2c8c9" if level<2 else CAP,side*1.524,BELT_Y+.019,z,.061,.039,width-.066)
+			Vector2(rim_width,SASH_HEIGHT),.121,.09,0.,GREEN,level)
+	# A single cross rail rather than the former doubled, offset divider.
+	window_trim(side,z,rim_width,false,level,SASH_HEIGHT,SASH_FACE,BELT_Y,.121)
+	box("c2c8c9",side*1.533,BELT_Y-.012,z,.067,MEETING_RAIL,rim_width-2.*SASH_FACE+.006)
 	if level==0:
-		box("555e61",side*1.543,BELT_Y-.01,z,.018,.014,width-.081)
+		box("555e61",side*1.546,BELT_Y-.041,z,.02,.011,rim_width-2.*SASH_FACE)
 
 func _pier(side: int, lo: float, hi: float) -> void:
 	assert(hi>lo)
