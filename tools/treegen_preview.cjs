@@ -19,6 +19,14 @@ for(const [kind,names] of Object.entries(groups))for(const species of names.spli
  const recipe={species,seed:413,resolution:256}
  if(kind==='tree')Object.assign(recipe,{height:10,radius:.18,branchCards:'crossed',cardLeaves:39,leafSize:.075})
  if(kind==='shrub')Object.assign(recipe,{height:1.55,branchCards:'crossed',cardLeaves:21})
+ // Separate near atlas: individual leaves must not sample the branch-card texture.
+ if(kind!=='grass'){
+   const near={...recipe,branchCards:'off'}
+   delete near.cardLeaves
+   delete near.leafSize
+   const bytes=Buffer.from(pack(gen(near),{profile:'game',count:1,system:'none',collision:'none'},{flutterHz:3}))
+   fs.writeFileSync(path.join(dir,species+'-near.treegen'),bytes,{flag:'wx'})
+ }
  const tree=gen(recipe)
  let b=Buffer.from(pack(tree,{profile:'mobile',count:3,system:'none',collision:'none'},{flutterHz:3}))
  // Cutout grasses: use TreeGen's three, two and one plane meshes.

@@ -18,12 +18,16 @@ func _initialize():
 		var path := dir.path_join(String(species)+"-413.treegen")
 		var tree = reader.read_tree(path)
 		assert(tree != null)
+		var near_tree = tree
+		if forms[id] != "grass":
+			near_tree = reader.read_tree(dir.path_join(String(species)+"-near.treegen"))
+			assert(near_tree != null and near_tree.get_meta("recipe").branchCards == "off")
 		var levels := []
 		var counts := []
 		for i in 3:
 			var mesh := ArrayMesh.new()
 			var count := 0
-			for part in tree.get_child(i).get_children():
+			for part in (near_tree if i == 0 else tree).get_child(i).get_children():
 				var src: ArrayMesh = part.mesh
 				var flags := src.surface_get_format(0) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,src.surface_get_arrays(0),[],{},flags)
@@ -34,6 +38,7 @@ func _initialize():
 		assert(counts[0]>counts[1] and counts[1]>counts[2])
 		print("TREE ",species," ",counts," bounds=",levels[0].get_aabb())
 		models[id] = levels
+		if near_tree != tree: near_tree.free()
 		tree.free()
 	bank.set_meta("forms",forms)
 	bank.set_meta("models",models)
