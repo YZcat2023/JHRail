@@ -158,13 +158,76 @@ func build_side(side: int, level: int) -> void:
 	_fill(side,10.995,11.035)
 	_bay(side,11.36,.57,12,level)
 	_fill(side,11.685,11.7065)
-	# Equipment skirt, swept up before either bogie. Keep the brake line and wheels free.
-	plate(SKIRT,side*1.495,.066,PackedVector2Array([
-		Vector2(-6.96,.98),Vector2(-6.72,.493),Vector2(6.72,.493),Vector2(6.96,.98)]))
-	if level<2:
-		box("1c2228",side*1.451,.502,0,.13,.04,13.45)
+	_equipment_skirt(side,level)
+
+# A quarter ellipse leaves the sill vertically and meets the underside horizontally.
+# Keep the existing longitudinal relief ahead of both bogies. Dimensions in metres.
+const SKIRT_DROP := .487
+const SKIRT_RETURN := .236
+const SKIRT_GAUGE := .024
+
+func _skirt_normal(side: int, angle: float) -> Vector3:
+	return Vector3(side*SKIRT_DROP*cos(angle),-SKIRT_RETURN*sin(angle),0).normalized()
+
+func _skirt_point(side: int, angle: float) -> Vector3:
+	return Vector3(side*(1.555-SKIRT_RETURN*(1.-cos(angle))),.98-SKIRT_DROP*sin(angle),0)
+
+# Each span shares its two edge normals with the adjacent spans, but the returns
+# and end caps are hard edges. Godot front faces use clockwise winding.
+func _skirt_span(st: SurfaceTool, a: Vector3, b: Vector3, na: Vector3, nb: Vector3,
+		left: Vector2, right: Vector2) -> void:
+	var vertices := [a+Vector3.BACK*left.x,a+Vector3.BACK*right.x,
+		b+Vector3.BACK*left.y,b+Vector3.BACK*right.y]
+	var flip := (b-a).cross(Vector3.BACK).dot(na+nb)<0.
+	for k in ([0,2,1,1,2,3] if flip else [0,1,2,1,3,2]):
+		st.set_normal(na if k<2 else nb)
+		st.add_vertex(vertices[k])
+
+func _equipment_skirt(side: int, level: int) -> void:
+	var skin := surface(SKIRT,"paint_break")
+	var seam := surface("181c21","panel_gap") if level<2 else skin
+	var steps: int = [16,8,4][level]
+	for i in steps:
+		var t := PI*.5*i/steps
+		var u := PI*.5*(i+1)/steps
+		var a := _skirt_point(side,t)
+		var b := _skirt_point(side,u)
+		var na := _skirt_normal(side,t)
+		var nb := _skirt_normal(side,u)
+		var inner_a := a-na*SKIRT_GAUGE
+		var inner_b := b-nb*SKIRT_GAUGE
+		var ends := Vector2(6.96-.24*sin(t),6.96-.24*sin(u))
+		# Inlay the joint strips in the skin, without floating straight bars.
+		var cuts := [-ends]
+		if level<2:
+			for j in range(-5,6):
+				cuts.append(Vector2.ONE*(j*1.227-.0045))
+				cuts.append(Vector2.ONE*(j*1.227+.0045))
+		cuts.append(ends)
+		for j in cuts.size()-1:
+			var lo: Vector2 = cuts[j]
+			var hi: Vector2 = cuts[j+1]
+			_skirt_span(skin if j%2==0 else seam,a,b,na,nb,lo,hi)
+			_skirt_span(skin,inner_a,inner_b,-na,-nb,lo,hi)
+			if i==0:
+				_skirt_span(skin,a,inner_a,Vector3.UP,Vector3.UP,Vector2.ONE*lo.x,Vector2.ONE*hi.x)
+			if i==steps-1:
+				var inward := Vector3.LEFT*side
+				_skirt_span(skin,b,inner_b,inward,inward,Vector2.ONE*lo.y,Vector2.ONE*hi.y)
+		for e: int in [-1,1]:
+			var za := Vector3.BACK*e*ends.x
+			var zb := Vector3.BACK*e*ends.y
+			var n := (b+zb-a-za).cross(inner_a-a).normalized()
+			if n.z*e<0: n = -n
+			roof_quad(skin,a+za,b+zb,inner_a+za,inner_b+zb,n)
+	if level==0:
+		var angle := asin((.98-.854)/SKIRT_DROP)
+		var normal := _skirt_normal(side,angle)
+		var latch := BoxMesh.new()
+		latch.size = Vector3(.01,.024,.083)
+		var basis := Basis(Vector3.BACK,atan2(normal.y*side,normal.x*side))
 		for j in range(-5,6):
-			box("181c21",side*1.53,.737,j*1.227,.006,.473,.009)
-			if level==0:
-				for edge in [-1,1]:
-					box("495055",side*1.536,.854,j*1.227+edge*.35,.01,.024,.083)
+			for edge in [-1,1]:
+				var pos := _skirt_point(side,angle)+normal*.003
+				pos.z = j*1.227+edge*.35
+				surface("495055").append_from(latch,0,Transform3D(basis,pos))

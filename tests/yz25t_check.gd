@@ -51,6 +51,7 @@ func _check() -> void:
 						covered=true
 						break
 				assert(covered,"missing painted shoulder above YZ25T window")
+		_check_skirt(shell.mesh,level)
 		var palette := []
 		for i in shell.mesh.get_surface_count():
 			var mat := shell.get_active_material(i) as StandardMaterial3D
@@ -79,3 +80,40 @@ func _check() -> void:
 	tv.free()
 	print("PASS YZ25T registry, shell, running gear, animation, doors, lights and mixed consist")
 	quit()
+
+# Read the generated panels, not the generator's input dimensions. Both sides
+# must close around the end and turn inward at the same height at every LOD.
+func _check_skirt(mesh: Mesh, level: int) -> void:
+	var rows := [{},{}]
+	var edges := {}
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if not mat or mat.albedo_color.to_html(false) not in ["282e33","181c21"]: continue
+		var arrays := mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var ids = arrays[Mesh.ARRAY_INDEX]
+		if ids==null or ids.is_empty(): ids = range(v.size())
+		for j in range(0,ids.size(),3):
+			var a: int = ids[j]
+			var b: int = ids[j+1]
+			var c: int = ids[j+2]
+			if absf(v[a].z)>7. or v[a].y>1.: continue
+			assert((v[c]-v[a]).cross(v[b]-v[a]).dot(n[a]+n[b]+n[c])>0.)
+			for pair in [[a,b],[b,c],[c,a]]:
+				var x: Vector3 = v[pair[0]]
+				var y: Vector3 = v[pair[1]]
+				var key := [x,y] if x<y else [y,x]
+				edges[key] = edges.get(key,0)+1
+				if n[pair[0]].x*signf(x.x)>.002 and absf(n[pair[0]].z)<.001 and n[pair[0]].y<.001:
+					rows[int(x.x>0)][x.y] = absf(x.x)
+	assert(not edges.is_empty())
+	for count in edges.values(): assert(count==2,"open or overlapping skirt edge")
+	for row in rows:
+		assert(row.size()==[16,8,4][level],str(row))
+		var heights: Array = row.keys()
+		heights.sort()
+		assert(is_equal_approx(row[heights.back()],1.555))
+		assert(row[heights.front()]<1.42)
+		for j in range(1,heights.size()): assert(row[heights[j]]>row[heights[j-1]])
+	print("PASS curved closed skirts LOD",level," edges=",edges.size())
