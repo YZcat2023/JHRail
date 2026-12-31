@@ -1559,8 +1559,9 @@ func _hud_data() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
-	if _editor_camera_locked and cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE:
-		cam_rig.enter_free()
+	if _editor_camera_locked:
+		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
+		if train_node != null: train_node.visible = false
 	if _route_tap_until and Time.get_ticks_msec() > _route_tap_until:
 		_flush_route_tap()
 	if frame_stats:
@@ -2809,6 +2810,9 @@ func _enter_editor_mode() -> void:
 		cam_rig.hover_target = -1
 	if train_node != null:
 		train_node.visible = false
+	for node in _static_cars.values():
+		if node != null and is_instance_valid(node) and String(node.get_meta("vehicle_id", "")).to_lower().contains("ss1"):
+			node.visible = false
 	_clear_coupler_hover()
 	if home != null and home.is_open():
 		home.close_home()
@@ -4397,6 +4401,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 				car.set_meta("pick_bounds",bounds)
 				add_child(car)
 			car.set_meta("identity",identity)
+			car.set_meta("vehicle_id",String(rec.id))
 			car.set_meta("record_index",index)
 			var station := Yard.station(track,rec)
 			car.transform = track.sample_transform(station)
