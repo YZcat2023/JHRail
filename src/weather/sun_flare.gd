@@ -137,9 +137,11 @@ void main(){
 	if(mode==0){
 		float a=atan(d.y,d.x+1e-7);
 		float rays=pow(abs(cos(7.*a)),24.);
-		f+=warm*2.4*rays*exp(-27.*r);
-		f+=vec3(ring(d,.365,.018),ring(d,.355,.016),ring(d,.345,.015))
-			*(.042+.10*smoothstep(-.3,.35,d.y));
+		f*=.55;
+		f+=warm*.85*rays*exp(-43.*r);
+		// Broad overlapping bands, fading out before the arc closes.
+		vec3 halo=vec3(ring(d,.359,.024),ring(d,.355,.024),ring(d,.351,.024));
+		f+=halo*.004*smoothstep(.06,.34,d.y-.32*d.x);
 	}else if(mode==1){
 		// Soft magenta veil and muted amber discs.
 		f+=vec3(.27,.18,.26)*exp(-4.*r);
