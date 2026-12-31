@@ -10,6 +10,52 @@ var _last_head_s := NAN
 var _roll_distance := 0.0
 const COUPLER_GAP := 1.35
 
+var _door_targets := {-1:false,1:false}
+
+func command_doors(side: int, opened: bool, speed_kmh: float) -> bool:
+	if not _door_targets.has(side) or (opened and absf(speed_kmh)>.01):
+		return false
+	var supported := false
+	for item in _items:
+		if item.node.has_method("set_doors"):
+			item.node.set_doors(side,opened)
+			supported = true
+	_door_targets[side] = opened and supported
+	return supported
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or event.get_modifiers_mask()!=0:
+		return
+	if event.keycode not in [KEY_COMMA,KEY_PERIOD] or include_first:
+		return
+	var scene := get_tree().current_scene
+	var train := get_parent() as TrainNode
+	if not scene or not train or train.sim==null or scene.get_node_or_null("Train")!=train:
+		return
+	if train.trailer_visual!=self or get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
+		return
+	if scene.get("_paused") or (scene.get("home") and scene.home.is_open()) or (scene.get("hud") and scene.hud.is_overlay_open()):
+		return
+	var side := -1 if event.keycode==KEY_COMMA else 1
+	if command_doors(side,not _door_targets[side],train.sim.speed_kmh()):
+		get_viewport().set_input_as_handled()
+
+func _process(_delta: float) -> void:
+	var scene := get_tree().current_scene
+	if not scene or _items.is_empty():
+		return
+	var sky := scene.get_node_or_null("Weather") as WeatherSystem
+	if sky and sky.model:
+		var height := sky.model.sun_direction(sky.model.time_hours).y
+		for item in _items:
+			if item.node.has_method("set_sun_height"):
+				item.node.set_sun_height(height)
+	if not include_first and (_door_targets[-1] or _door_targets[1]):
+		var train := get_parent() as TrainNode
+		if train and train.sim and absf(train.sim.speed_kmh())>.01:
+			for side in [-1,1]:
+				if _door_targets[side]: command_doors(side,false,0.)
+
 ## include_first=false：第一辆车交由 TrainNode 的机车模型显示（主列车）；
 ## include_first=true：整段编组全部由本节点绘制（解挂后独立留在轨道上的车列）。
 func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false) -> void:
@@ -20,6 +66,7 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 		remove_child(c)
 		c.queue_free()
 	_items.clear()
+	_door_targets = {-1:false,1:false}
 	if consist.vehicles.is_empty():
 		return
 	var offsets := consist.placement_offsets()
@@ -224,7 +271,10 @@ func _box(root: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: fl
 func _build_car(v: VehicleSpec) -> Node3D:
 	if v.raw.get("scene_trailer", false) and v.model_path.begins_with("res://plugins/vehicles/"):
 		var scene := load(v.model_path) as PackedScene
-		return scene.instantiate() as Node3D
+		var car := scene.instantiate() as Node3D
+		if v.raw.has("number_svg") and car.has_method("set_number_svg"):
+			car.set_number_svg(String(v.raw.number_svg))
+		return car
 	if v.id == "yz22":
 		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
 		if not v.raw.has("coach_options"): v.raw["coach_options"] = settings.randomize_record(settings.saved())
