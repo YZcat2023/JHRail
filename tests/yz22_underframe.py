@@ -11,7 +11,9 @@ def geometry(file):
     doc = json.loads(raw[20:20 + size])
     data = memoryview(raw)[28 + size:]
     nodes = {}
-    for node in doc["nodes"]:
+    # The truck's local rest transform must be included in coach-space checks.
+    parent = {child: node for node in doc["nodes"] for child in node.get("children", [])}
+    for index, node in enumerate(doc["nodes"]):
         if "mesh" not in node:
             continue
         triangles = []
@@ -23,7 +25,12 @@ def geometry(file):
             offset = view.get("byteOffset", 0) + pos.get("byteOffset", 0)
             xyz = np.frombuffer(data, "<f4", pos["count"] * 3, offset)
             triangles.append(xyz.reshape(-1, 3, 3))
-        nodes[node["name"]] = np.vstack(triangles) + node.get("translation", [0, 0, 0])
+        origin = np.array(node.get("translation", [0, 0, 0]), dtype=float)
+        if index in parent:
+            origin += parent[index]["translation"]
+        if node["name"] in ("Dynamo", "DynamoWheel", "Axle-1_-1", "Bogie-1"):
+            assert parent[index]["name"] == "bogey_A"
+        nodes[node["name"]] = np.vstack(triangles) + origin
     return nodes
 
 
@@ -91,14 +98,27 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir", "EquipmentCaseMounts")])
         counts.append(len(parts))
-        # The drive and both strands belong to the inboard axle at -Z only.
+        # Same +X flank, outside the -Z truck. The case rests on the
+        # side frame and sweeps with it, including the pulley and both strands.
         pulley = nodes["DynamoWheel"].reshape(-1, 3)
         dynamo = nodes["Dynamo"].reshape(-1, 3)
-        assert dynamo[:, 2].max() < -6 and pulley[:, 2].max() < -7.
-        assert np.isclose(dynamo[:, 1].max(), 1.1115)
-        assert np.isclose((pulley[:, 2].min()+pulley[:, 2].max())/2, -7.357817)
+        axle_z = -8.5 - 1.142183
+        assert np.isclose((pulley[:, 2].min()+pulley[:, 2].max())/2, axle_z)
         assert np.isclose((pulley[:, 1].min()+pulley[:, 1].max())/2, .456823)
-        assert np.ptp(pulley[:, 1]) > .47 and pulley[:, 0].max() < 1.55
+        assert np.ptp(pulley[:, 1]) > .47 and pulley[:, 0].min() > 1.30
+        assert dynamo[:, 0].min() > .8 and dynamo[:, 1].max() < .81
+        assert dynamo[:, 2].min() < axle_z-.85 and dynamo[:, 2].max() < -9.38
+        seat = dynamo[(dynamo[:, 1] > .69) & (dynamo[:, 2] > -10.085)]
+        assert len(seat) and seat[:, 2].max() > -9.98
+        # Minimum station of the inner step cheek is 10.803 m. Bound
+        # every swept vertex over the entire +/-9 degree yaw interval.
+        drive = np.vstack([pulley, dynamo])
+        extent = np.abs(drive[:, 2]+8.5)
+        horizontal = abs(drive[:, 0])
+        theta = np.minimum(np.arctan2(horizontal, extent), np.deg2rad(9))
+        swept = 8.5 + extent*np.cos(theta) + horizontal*np.sin(theta)
+        assert swept.max() < 10.803, swept.max()
+        print("LOD",level,"step margin (mm)",round(1000*(10.803-swept.max()),1))
         # The old floor hanger must not remain even with the dynamo disabled.
         frame_pts = nodes["Underframe"].reshape(-1, 3)
         assert not ((frame_pts[:, 2]>6.55) & (frame_pts[:, 0]>.9) & (frame_pts[:, 1]<.95)).any()
