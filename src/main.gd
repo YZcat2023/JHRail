@@ -1561,7 +1561,10 @@ func _hud_data() -> Dictionary:
 func _process(delta: float) -> void:
 	if _editor_camera_locked:
 		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
-		if train_node != null: train_node.visible = false
+		if train_node != null:
+			train_node.visible = false
+			if train_node.model_root != null: train_node.model_root.visible = false
+			if train_node.trailer_visual != null: train_node.trailer_visual.visible = false
 	if _route_tap_until and Time.get_ticks_msec() > _route_tap_until:
 		_flush_route_tap()
 	if frame_stats:
@@ -2826,6 +2829,8 @@ func _on_editor_closed() -> void:
 	_editor_camera_locked = false
 	if train_node != null:
 		train_node.visible = true
+		if train_node.model_root != null: train_node.model_root.visible = true
+		if train_node.trailer_visual != null: train_node.trailer_visual.visible = true
 	_sync_vegetation_paint_mode()
 	if _editor_open():
 		return
