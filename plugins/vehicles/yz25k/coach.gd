@@ -1778,7 +1778,7 @@ func _bg_suspension(side: int, level: int) -> void:
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:
-	if kind==1 and series in [Series.B,Series.G,Series.BJ]:
+	if kind==1 and series in [Series.B,Series.G]:
 		preload("markings.gd").prepare()
 		for side in [-1,1]:
 			_bg_suspension(side,level)
@@ -1838,9 +1838,9 @@ func gear(kind: int, level: int, original: Array) -> void:
 			st.append_from(m,0,Transform3D(Basis(Vector3.BACK,PI/2),Vector3(.72*s,0,0)))
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
-	# The wheelsets are common. B/G and the double-decker share the coil-sprung frame.
+	# The wheelsets are common. Only B/G use the coil-sprung frame; both double-deckers use K.
 	var family := series if kind==0 or (kind>=4 and kind<=8) or kind==3 else Series.K
-	if kind==1 and series in [Series.B,Series.G,Series.BJ]: family = Series.G
+	if kind==1 and series in [Series.B,Series.G]: family = Series.G
 	# G plug and hinged coaches share the running gear, not the shell or leaves.
 	var key: Variant = Vector2i(kind,family)
 	if is_g and (kind==0 or (kind>=5 and kind<=8)):

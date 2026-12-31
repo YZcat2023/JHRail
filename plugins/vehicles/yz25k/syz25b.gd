@@ -21,12 +21,6 @@ func _init(kind: Series = Series.S) -> void:
 	for fan: Node3D in get_node("ACRotors").get_children():
 		fan.position = _unit_transform(signi(int(fan.position.z)))*fan.position
 		fan.scale = Vector3(AC_SCALE.x,AC_SCALE.y,AC_SCALE.x)
-	if kind!=Series.BJ: return
-	for bog in [get_node("bogey_A"),get_node("bogey_B")]:
-		for child in bog.get_children():
-			if child is MeshInstance3D: child.scale.z = .96
-			else: child.position.z = signf(child.position.z)*1.2
-
 func bogie_spacing() -> float:
 	return 9.25
 
@@ -275,7 +269,9 @@ func body(level: int) -> void:
 		end_details(end,level)
 		build_side(end,level)
 		if series==Series.BJ:
-			box(STEEL,0,1.10,end*(12.75+_door_center()+.80)*.5,3.02,.18,12.75-_door_center()-.80)
+			var inner_end := 12.665 # Stop behind the liner, not coplanar with the painted end.
+			var start := _door_center()+.80
+			box(STEEL,0,1.10,end*(inner_end+start)*.5,2.90,.18,inner_end-start)
 			box(STEEL,0,.453,end*(_door_center()+.158),3.03,.114,.95)
 			box(STEEL,0,.747,end*(_door_center()+.653),3.04,.523,.077)
 			continue
@@ -313,7 +309,7 @@ func cabin(level: int) -> void:
 		box("dfd5bd",0,4.18,side*9.48,2.49,.33,.034)
 	for end: int in [-1,1]:
 		if series==Series.BJ:
-			box("665b52",0,LANDING-.034,end*(12.75+_door_center()+.80)*.5,2.94,.068,12.75-_door_center()-.80)
+			box("665b52",0,LANDING-.034,end*(12.665+_door_center()+.80)*.5,2.90,.068,12.665-_door_center()-.80)
 			box("665b52",0,LOW-.034,end*(_door_center()+.158),2.94,.068,.95)
 		else: box("665b52",0,LANDING-.034,end*9.62,2.94,.068,4.12)
 		if series!=Series.BJ: box("665b52",0,LANDING-.034,end*12.193,1.65,.068,1.026)

@@ -124,6 +124,15 @@ func check() -> void:
 	for board in boards:
 		var lower: float = board.position.y-board.mesh.size.y*.5
 		assert(absf(lower-1.955)<.001 and is_zero_approx(board.position.z))
+	var reference_car = load(VehicleRegistry.build("yz25k").model_path).instantiate()
+	for key in ["bogey_A","bogey_B"]:
+		var frame = bj.get_node(key)
+		assert(is_equal_approx(frame.get_node("Axle2").position.z-frame.get_node("Axle0").position.z,2.5))
+		for level in 3:
+			var lod := "LOD%d"%level
+			assert(frame.get_node(lod).mesh==reference_car.get_node(key).get_node(lod).mesh)
+			assert(frame.get_node(lod).scale.is_equal_approx(Vector3.ONE))
+	reference_car.free()
 	assert(bj.partners.size()==4)
 	bj.set_doors(1,true)
 	bj.advance_doors(2.)
@@ -154,7 +163,7 @@ func check() -> void:
 					var c:=v[ids[k+2]]
 					projected+=absf((b-a).cross(c-a).x)*.5
 				var expected: float=2.*(2.*coach.END_Z*3.048-2.*(.889*2.283 if coach==car else 1.23*1.919))
-				var clear:=.611*(19.*1.075+5.*.566) if coach==car else .82*(18.*.86+5.*.94+2.*.57)
+				var clear:=.611*(19.*1.075+5.*.566) if coach==car else .82*(18.*.78+5.*.94+2.*.57)
 				var steps: int=[8,4,2][level]
 				var corners:=.074*.074*(4.-2.*steps*sin(PI*.5/steps))
 				expected-=2.*(clear-corners*(24 if coach==car else 25))

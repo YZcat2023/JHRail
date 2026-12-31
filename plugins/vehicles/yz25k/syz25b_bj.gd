@@ -1,7 +1,7 @@
 extends "res://plugins/vehicles/yz25k/syz25b.gd"
 
 # Low, paired doors inboard of the bogies. Dimensions estimated from BJ photo.
-const BAY_WIDTH := .86
+const BAY_WIDTH := .78
 const PITCH := BAY_WIDTH + .55
 const DOOR := 4.5 * PITCH
 const HALF_LEAF := .615
