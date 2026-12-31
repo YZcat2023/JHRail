@@ -68,6 +68,8 @@ var _grabber_dis_tex: ImageTexture
 func _init() -> void:
 	theme_ref = JHRailMillenniumTheme.new()
 
+var compact := false
+
 func setup(p_model: WeatherModel) -> void:
 	model = p_model
 	_build()
@@ -197,7 +199,7 @@ func _build() -> void:
 	v.add_child(time_card)
 
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 1 if compact else 2
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -338,7 +340,8 @@ func _build_calendar(parent: VBoxContainer) -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 2)
 	card.add_child(column)
-	var row := HBoxContainer.new()
+	var row := BoxContainer.new()
+	row.vertical = compact
 	column.add_child(row)
 	row.add_theme_constant_override("separation", 10)
 	var caption := _lbl("月份", 14, JHRailHome.COL_TEXT, true)
@@ -352,7 +355,7 @@ func _build_calendar(parent: VBoxContainer) -> void:
 	month_slider.max_value = 12
 	month_slider.step = 1
 	month_slider.value = model.month
-	month_slider.custom_minimum_size = Vector2(318, 38)
+	month_slider.custom_minimum_size = Vector2(0 if compact else 318, 38)
 	month_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	month_slider.value_changed.connect(_on_month)
 	row.add_child(month_slider)

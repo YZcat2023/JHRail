@@ -1856,12 +1856,11 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	panel._title.hide()
 	panel._sub.hide()
 	panel._reset_btn.get_parent().hide()
+	# 全量天气面板：不隐藏任何环境调节项或自动恢复控件。
 	for card in panel._cards:
-		card.visible = (card.is_ancestor_of(panel.month_slider)
-			or card.is_ancestor_of(panel.time_slider) or card == panel._thickness_card
-			or card.is_ancestor_of(panel._sliders.temp) or card.is_ancestor_of(panel._sliders.wind))
-	panel._auto_buttons.temp.hide()
-	panel._auto_buttons.wind.hide()
+		card.visible = true
+	for auto_button in panel._auto_buttons.values():
+		auto_button.show()
 	panel.month_slider.scrollable = false
 	panel.month_slider.value_changed.connect(func(value: float):
 		doc.set_month(roundi(value))
@@ -2070,6 +2069,27 @@ func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 		if point==null:return
 		guess=point
 	place_vehicle(guess)
+
+func vehicle_drag_start(pixel: Vector2, cam: Camera3D) -> bool:
+	if _vehicle_mode != "move" or cam == null or main_ref == null or main_ref.track == null:
+		return false
+	var ray := cam.project_ray_normal(pixel)
+	var origin := cam.project_ray_origin(pixel)
+	var hit := pick_car(main_ref._static_cars.values(), origin, ray)
+	if hit < 0:
+		return false
+	_picked_car = hit
+	_rebuild_panel()
+	_set_status("拖动整组车辆到目标位置，松开右键确认")
+	return true
+
+func vehicle_drag_end(pixel: Vector2, cam: Camera3D) -> void:
+	if cam == null: return
+	var ray := cam.project_ray_normal(pixel)
+	var origin := cam.project_ray_origin(pixel)
+	var point: Variant = Plane(Vector3.UP, TrackPath.BASE_Y).intersects_ray(origin, ray)
+	if point != null:
+		place_vehicle(point)
 
 func _vehicle_hint()->String:
 	match _vehicle_mode:

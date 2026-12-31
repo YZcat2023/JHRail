@@ -2089,6 +2089,7 @@ var _route_tap_until := 0
 var _route_tap_tab := ""
 var _route_finger := -1
 var _route_right := false
+var _vehicle_dragging := false
 var _route_origin := Vector2.ZERO
 var _route_started := false
 
@@ -3311,6 +3312,14 @@ func _route_view_contains(pos: Vector2) -> bool:
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
 	if _route_camera_active() and route_editor.active_tab == "vehicles":
 		var placing := route_editor._vehicle_mode == "place"
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not placing:
+			if event.pressed and not event.canceled:
+				_vehicle_dragging = route_editor.vehicle_drag_start(event.position, cam_rig.cam)
+			else:
+				if _vehicle_dragging and not event.canceled:
+					route_editor.vehicle_drag_end(event.position, cam_rig.cam)
+				_vehicle_dragging = false
+			return true
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and placing:
 			if event.pressed and not event.canceled:
 				route_editor.vehicle_click(event.position,cam_rig.cam)
@@ -4467,6 +4476,7 @@ func refresh_route_water() -> void:
 		if not _rail_links.is_empty(): sync_rail_links(current_route_doc)
 		if terrain != null:
 			terrain.rebuild(field)
+			_refresh_slope_protection()
 
 func _edit_line(doc: JHRailRouteDoc) -> void:
 	var old := track.control_points_xz()
@@ -4493,6 +4503,7 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 	doc.build_track(track)
 	var patch := field.edit_corridor(bounds)
 	terrain.edit_patch(patch)
+	_refresh_slope_protection()
 	if track.curve.closed:
 		var old_root: Node3D = track_nodes.root
 		track_nodes = TrackBuilder.edit_sections(track,_track_build_options(doc,track),track_nodes)

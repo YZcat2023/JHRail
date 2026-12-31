@@ -486,8 +486,28 @@ func set_water_offsets(offsets: Dictionary) -> void:
 	water_offsets = offsets
 	version += 1
 
+func _edit_offset(x: float, z: float) -> float:
+	if water_offsets.is_empty(): return 0.0
+	var uv := Vector2(x,z) / CELL_SIZE
+	var cell := Vector2i(uv.floor())
+	var frac := uv - uv.floor()
+	return lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
+		lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
+
+func edited_height_at(x: float,z: float) -> float:
+	return natural_height_at(x,z) + _edit_offset(x,z)
+
 func ungraded_height(x: float, z: float) -> float:
+	var offset := _edit_offset(x,z)
 	var h := _corridor_height(natural_height_at(x, z), x, z)
+	# 填土从现有地表起算，受轨道净空与切坡约束。水体挖深仍在整平后执行。
+	if offset > 0:
+		var d := _main_distance(x,z)
+		var ceiling := TRACK_HEIGHT + maxf(0.0,d-FLAT_RADIUS)/CUT_RUN_PER_RISE
+		if not tunnel_spans.is_empty() and _tunnel_factor_point(x,z,d)>0.5:
+			h += offset
+		else:
+			h = maxf(h,minf(h+offset,ceiling))
 	for pad in _pad_grid.get(Vector2i(floori(x / PAD_GRID), floori(z / PAD_GRID)), []):
 		var dx := x - float(pad["x"])
 		var dz := z - float(pad["z"])
@@ -502,13 +522,7 @@ func ungraded_height(x: float, z: float) -> float:
 		h = _apply_road_carves(h, x, z)
 	if not _road_beds.is_empty():
 		h = _grade_bed(h, Vector2(x, z))
-	if not water_offsets.is_empty():
-		var uv := Vector2(x,z) / CELL_SIZE
-		var cell := Vector2i(uv.floor())
-		var frac := uv - uv.floor()
-		h += lerpf(lerpf(water_offsets.get(cell,0.0),water_offsets.get(cell+Vector2i.RIGHT,0.0),frac.x),
-			lerpf(water_offsets.get(cell+Vector2i.DOWN,0.0),water_offsets.get(cell+Vector2i.ONE,0.0),frac.x),frac.y)
-	return h
+	return h + minf(offset,0.0)
 
 func height_at(x: float,z: float) -> float:
 	var h := ungraded_height(x,z)
@@ -668,7 +682,7 @@ func is_cut_face(x: float, z: float) -> bool:
 	var d := distance_to_track(x, z)
 	if d <= FLAT_RADIUS:
 		return false
-	var hn := natural_height_at(x, z)
+	var hn := edited_height_at(x, z)
 	if hn <= TRACK_HEIGHT + 0.02:
 		return false
 	if not tunnel_spans.is_empty() and _tunnel_factor_point(x, z, d, hn) > 0.5:

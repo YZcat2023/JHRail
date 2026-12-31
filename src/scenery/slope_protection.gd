@@ -138,14 +138,14 @@ func _cut_depth_at(s: float, side: float) -> float:
 	var run := TerrainField.CUT_RUN_PER_RISE
 	var d_start := TerrainField.FLAT_RADIUS
 	var p0 := track.point_at(s, side * (d_start + 0.02), 0.0)
-	if field.natural_height_at(p0.x, p0.z) <= TerrainField.TRACK_HEIGHT + 0.025:
+	if field.edited_height_at(p0.x, p0.z) <= TerrainField.TRACK_HEIGHT + 0.025:
 		return 0.0
 	# 隧道洞身/洞门过渡段与公路下穿路堑不铺拱形骨架（由隧道与框架桥自身结构处理）。
 	if not field.is_cut_face(p0.x, p0.z) or field.road_cut_factor(p0.x, p0.z) > 0.01:
 		return 0.0
 	var prev_d := d_start + 0.12
 	var pp := track.point_at(s, side * prev_d, 0.0)
-	var prev_diff := (TerrainField.TRACK_HEIGHT + (prev_d - d_start) / run) - field.natural_height_at(pp.x, pp.z)
+	var prev_diff := (TerrainField.TRACK_HEIGHT + (prev_d - d_start) / run) - field.edited_height_at(pp.x, pp.z)
 	var max_d := d_start + run * 30.0
 	while prev_d < max_d:
 		var nd := prev_d + 0.25
@@ -153,7 +153,7 @@ func _cut_depth_at(s: float, side: float) -> float:
 		if field.road_cut_factor(np.x, np.z) > 0.01:
 			return 0.0
 		var face := TerrainField.TRACK_HEIGHT + (nd - d_start) / run
-		var diff := face - field.natural_height_at(np.x, np.z)
+		var diff := face - field.edited_height_at(np.x, np.z)
 		if diff >= 0.0:
 			if prev_diff < 0.0:
 				var frac := clampf(-prev_diff / maxf(diff - prev_diff, 1e-5), 0.0, 1.0)
