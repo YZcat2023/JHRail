@@ -11,8 +11,8 @@ const BELT_Y := 2.626
 const BAYS := [-9.51,-7.92,-6.34,-4.75,-3.17,-1.58,0.,1.58,3.17,4.75,6.34,7.92,9.51,10.62,11.34]
 const VENT_Z := [-10.55,-7.54,-4.53,-1.52,1.49,4.50,7.51,10.52]
 
-func _init() -> void:
-	super(Series.B)
+func _init(kind: Series = Series.B) -> void:
+	super(kind)
 	for key in leaves:
 		leaves[key].position = Vector3(key.x*HINGE_X,0,key.y*HINGE_Z)
 
@@ -40,39 +40,41 @@ func cut_crown(level: int) -> void:
 				wall.set_normal(Vector3.BACK*e)
 				wall.add_vertex(Vector3(0,3.61,e*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),e*12.75))
 
+# A roof-normal flange beds into the roof; the spigot, rim and crown
+# above it stay vertical/horizontal in vehicle coordinates on both flanks.
+const COWL_RADIUS := .212
+const COWL_RISE := .088
+const COWL_RIM := .112
+
 func roof_unit(end: int, level: int) -> void:
-	# end_details calls once per end. All cowls have an individual neck,
-	# annular inlet, drip rim and shallow domed top following the roof slope.
 	for z in VENT_Z:
 		if signf(z)!=end: continue
-		for side in [-1,1]:
-			var x: float = side*.795
+		for side: int in [-1,1]:
+			var x := side*.795
 			var y := crown_y(x)
-			var axis := Vector3(x/(1.555*1.555),(y-3.61)/(.725*.725),0).normalized()
+			var slope := Vector3(x/(1.555*1.555),(y-3.61)/(.725*.725),0).normalized()
 			var base := Vector3(x,y,z)
 			var seg: int = [20,12,8][level]
-			rod(CAP,base-axis*.042,base+axis*.02,.188,seg)
-			rod("41494e",base+axis*.02,base+axis*.083,.127,seg)
-			if level==0:
-				rod("838e94",base+axis*.066,base+axis*.083,.212,seg)
+			rod(CAP,base-slope*.042,base+slope*.016,.188,seg)
+			var rim := base+Vector3.UP*COWL_RIM
+			rod("41494e",base-Vector3.UP*.048,rim,.127,seg)
+			if level<2: rod("838e94",rim-Vector3.UP*.014,rim,COWL_RADIUS,seg)
 			var hat := surface(ROOF,"coach_paint")
-			var rings: int = [4,2,1][level]
-			var right := axis.cross(Vector3.BACK)
+			var rings: int = [5,3,2][level]
 			for ring in rings:
 				for j in seg:
 					for k in ([0,1,2] if ring==rings-1 else [0,1,2,2,1,3]):
-						var t: float = TAU*(j+k%2)/seg
+						var angle: float = TAU*(j+k%2)/seg
 						var phi: float = PI*.5*(ring+int(k/2))/rings
-						var radial := right*cos(t)+Vector3.BACK*sin(t)
-						hat.set_normal((radial*.072*cos(phi)+axis*.212*sin(phi)).normalized())
-						hat.add_vertex(base+axis*(.083+.072*sin(phi))+radial*.212*cos(phi))
-			# The underside remains visible when looking up at a vent.
+						var radial := Vector3(cos(angle),0,sin(angle))
+						hat.set_normal((radial*COWL_RISE*cos(phi)+Vector3.UP*COWL_RADIUS*sin(phi)).normalized())
+						hat.add_vertex(rim+Vector3.UP*COWL_RISE*sin(phi)+radial*COWL_RADIUS*cos(phi))
 			for j in seg:
 				for k in [-1,1,0]:
-					var t: float = TAU*(j+maxi(k,0))/seg
-					var radial := right*cos(t)+Vector3.BACK*sin(t)
-					hat.set_normal(-axis)
-					hat.add_vertex(base+axis*.083+radial*(0. if k<0 else .212))
+					var angle: float = TAU*(j+maxi(k,0))/seg
+					var radial := Vector3(cos(angle),0,sin(angle))
+					hat.set_normal(Vector3.DOWN)
+					hat.add_vertex(rim+radial*(0. if k<0 else COWL_RADIUS))
 
 # YZ22 build.py LeafRA/B: recessed 842 mm hinged steel leaf, high 654 x 966
 # light, lever and two inside kick-panel vents. The 25B floor is higher.
@@ -121,13 +123,16 @@ func build_leaf(side: int, end: int, level: int) -> void:
 		for k in [-1,1]:
 			box(IRON,side*.046,3.283,z+k*.247,.025,.023,.019)
 
+func door_paint() -> String:
+	return GREEN
+
 func vestibule_door(side: int, end: int, level: int) -> void:
 	# Fixed open stairwell: no moving lower skirt, sliding track or plug-door lip.
 	var z := end*DOOR_Z
 	var out := Vector3.RIGHT*side
 	box(STEEL,side*1.18,1.289,z,.755,.052,.885)
 	box(IRON,side*1.539,1.306,z,.077,.016,.85)
-	box(GREEN,side*1.514,3.453,z,.082,.194,.887)
+	box(door_paint(),side*1.514,3.453,z,.082,.194,.887)
 	for edge: int in [-1,1]:
 		var jamb := z+end*edge*.433
 		box(RUBBER,side*1.54,2.335,jamb,.026,2.04,.022)
@@ -139,7 +144,7 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 			grab(foot,foot+Vector3.UP*1.202,out,.061,.016,.036,level)
 	_boarding_steps(side,z,level)
 	if level<2:
-		box(GREEN,side*1.58,3.369,z,.11,.029,.955)
+		box(door_paint(),side*1.58,3.369,z,.11,.029,.955)
 		for y in [1.44,2.34,3.185]:
 			var pin := Vector3(side*1.536,y,end*HINGE_Z)
 			rod(IRON,pin-Vector3.UP*.052,pin+Vector3.UP*.052,.014,10)
@@ -152,7 +157,7 @@ const STEP_BACK := 1.113
 const STEP_TOP := 1.268
 const STEP_KNEE := .917
 const STEP_FLOOR := .552
-const STEP_TOE := 1.615
+const STEP_TOE := 1.566
 const STEP_HALF := .421
 const CHEEK := .022
 
@@ -161,11 +166,10 @@ func _step_cheek(side: int, z: float, level: int) -> void:
 	# Use its own non-indexed batch, never the BoxMesh index buffer.
 	var st := surface(GREEN,"paint_break")
 	var profile := PackedVector2Array([
-		Vector2(STEP_BACK,STEP_TOP),Vector2(1.543,STEP_TOP),
-		Vector2(1.543,.985),Vector2(1.468,.966),
-		Vector2(1.461,STEP_KNEE),Vector2(STEP_TOE,STEP_FLOOR),
-		Vector2(STEP_TOE,STEP_FLOOR-.036),Vector2(1.204,STEP_FLOOR-.036),
-		Vector2(STEP_BACK,STEP_KNEE)])
+		Vector2(.895,STEP_TOP),Vector2(1.351,STEP_TOP),
+		Vector2(1.351,1.098),Vector2(STEP_TOE,STEP_FLOOR),
+		Vector2(STEP_TOE,STEP_FLOOR-.036),Vector2(1.177,STEP_FLOOR-.036),
+		Vector2(.895,.982)])
 	var ids := Geometry2D.triangulate_polygon(profile)
 	var dz := CHEEK*.5
 	for face: int in [-1,1]:
@@ -186,8 +190,8 @@ func _step_cheek(side: int, z: float, level: int) -> void:
 		var offset := Vector3.BACK*CHEEK
 		roof_quad(st,u,v,u+offset,v+offset,Vector3(side*(a.y-b.y),b.x-a.x,0).normalized())
 	if level==0:
-		for y in [1.035,1.195]:
-			var foot := Vector3(side*1.542,y,z)
+		for y in [1.116,1.195]:
+			var foot := Vector3(side*1.35,y,z)
 			rod("41634b",foot,foot+Vector3.RIGHT*side*.007,.008,8)
 
 func _boarding_steps(side: int, z: float, level: int) -> void:
@@ -207,7 +211,7 @@ func _boarding_steps(side: int, z: float, level: int) -> void:
 	back.size = Vector3(.028,a.distance_to(b),width)
 	var slope := Basis(Vector3.BACK,atan2(b.x-a.x,a.y-b.y))
 	surface("1e392c").append_from(back,0,Transform3D(slope,(a+b)*.5))
-	box(GREEN,side*(1.204+STEP_TOE)*.5,STEP_FLOOR-.018,z,STEP_TOE-1.204,.036,width)
+	box(GREEN,side*(1.177+STEP_TOE)*.5,STEP_FLOOR-.018,z,STEP_TOE-1.177,.036,width)
 	if level<2:
 		box("386449",side*(STEP_TOE-.008),STEP_FLOOR+.003,z,.016,.012,width)
 		box("315740",side*1.349,STEP_KNEE-.006,z,.016,.012,width)
@@ -215,53 +219,28 @@ func _boarding_steps(side: int, z: float, level: int) -> void:
 			for j in 5:
 				box("365942",side*(1.268+.066*j),STEP_FLOOR+.001,z,.009,.002,width-.044)
 
-# The end sheet drops below the side sill on each side of the drawgear.
-# |x| is measured from the car centre, not outwards from the step well.
-# A tangent blend joins the outer diagonal to the short inner upturn.
-func _end_drop(side: int, end: int, level: int) -> void:
-	var st := surface(GREEN,"paint_break")
-	var outline := PackedVector2Array([Vector2(1.55,.976)])
-	var a := Vector2(1.057,.844)
-	var b := Vector2(.872,.7945)
-	var c := Vector2(.695,.855)
-	var steps: int = [10,5,2][level]
-	for j in steps+1:
-		var t := float(j)/steps
-		outline.append(a.lerp(b,t).lerp(b.lerp(c,t),t))
-	outline.append(Vector2(.612,.8834))
-	var back := end*12.593
-	var front := end*12.7505
-	var top := .982
-	for j in outline.size()-1:
-		var u := outline[j]
-		var v := outline[j+1]
-		var p := Vector3(side*u.x,u.y,front)
-		var q := Vector3(side*v.x,v.y,front)
-		var r := Vector3(p.x,top,front)
-		var h := Vector3(q.x,top,front)
-		var dz := Vector3.BACK*(back-front)
+# The outer edge sits above the centre sill. The flat portion is shared
+# with the coupler opening, rather than a curved valance below the sill.
+func end_side_wall(side: int, end: int, _level: int) -> void:
+	var st := surface(end_paint(),"paint_break")
+	var profile := [Vector2(.44,.982),Vector2(1.075,.982),Vector2(1.55,1.209)]
+	var dz := Vector3.BACK*end*.081
+	for i in 2:
+		var a: Vector2 = profile[i]
+		var b: Vector2 = profile[i+1]
+		var u := Vector3(side*a.x,a.y,end*12.6695)
+		var v := Vector3(side*b.x,b.y,end*12.6695)
+		var h := Vector3(u.x,3.61,u.z)
+		var k := Vector3(v.x,3.61,v.z)
 		var normal := Vector3.BACK*end
-		roof_quad(st,p,q,r,h,normal)
-		roof_quad(st,p+dz,q+dz,r+dz,h+dz,-normal)
-		# Smooth only the underside. The folded front edge stays sharp.
-		var nu := _drop_normal(outline,j,side)
-		var nv := _drop_normal(outline,j+1,side)
-		var pts := [p,q,p+dz,q+dz]
-		var flip := dz.cross(q-p).dot(nu+nv)<0.
-		for k in ([0,2,1,1,2,3] if flip else [0,1,2,1,3,2]):
-			st.set_normal(nu if k%2==0 else nv)
-			st.add_vertex(pts[k])
-		if j==0:
-			roof_quad(st,p,r,p+dz,r+dz,Vector3.RIGHT*side)
-		if j==outline.size()-2:
-			roof_quad(st,q,h,q+dz,h+dz,Vector3.LEFT*side)
-
-func _drop_normal(outline: PackedVector2Array, j: int, side: int) -> Vector3:
-	var tangent := outline[mini(j+1,outline.size()-1)]-outline[maxi(j-1,0)]
-	return Vector3(-side*tangent.y,tangent.x,0).normalized()
+		roof_quad(st,u,v,h,k,-normal)
+		roof_quad(st,u+dz,v+dz,h+dz,k+dz,normal)
+		roof_quad(st,u,v,u+dz,v+dz,Vector3(side*(b.y-a.y),a.x-b.x,0).normalized())
+		roof_quad(st,h,k,h+dz,k+dz,Vector3.UP)
+		if i==0: roof_quad(st,u,h,u+dz,h+dz,Vector3.LEFT*side)
+		if i==1: roof_quad(st,v,k,v+dz,k+dz,Vector3.RIGHT*side)
 
 func end_door(s: int, level: int) -> void:
-	for side in [-1,1]: _end_drop(side,s,level)
 	# One clear light across the centreline, without the K-series centre seal.
 	var out := Vector3.BACK*s
 	glazed_panel(Vector3(0,2.28,s*12.756),out,Vector2(.88,1.94),
@@ -286,7 +265,7 @@ func end_fittings(s: int, level: int) -> void:
 		rod(GREEN,pin,pin+out*.069,.036,8)
 		rod(IRON,pin+out*.069,pin+out*.085,.027,8)
 	for side in [-1,1]:
-		box("244b36",side*1.528,2.315,s*12.763,.041,2.59,.033)
+		box("244b36",side*1.528,2.4095,s*12.763,.041,2.401,.033)
 
 func _bay(side: int, z: float, width: float, level: int) -> void:
 	var center := Vector3(side*1.51,BELT_Y,z)
@@ -324,7 +303,7 @@ func build_side(side: int, level: int) -> void:
 		last = z+half
 	_pier(side,last,11.7065)
 	for e in [-1,1]:
-		box(GREEN,x,2.137,e*12.672,.09,2.314,.156)
+		box(GREEN,x,2.2515,e*12.672,.09,2.085,.156)
 		vestibule_door(side,e,level)
 
 func body(level: int) -> void:

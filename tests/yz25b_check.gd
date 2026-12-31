@@ -42,21 +42,35 @@ func _check() -> void:
 			palette.append(tint)
 			if tint==car.ROOF:
 				var pts: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
-				# Inspect the apex of each dome instead of counting its rim vertices.
+				# All sixteen tips must be vertical above the neck. Check the
+				# complete perimeter, not just the centre point or flange.
 				for z in car.VENT_Z:
-					for side in [-1,1]:
-						var x: float = side*.795
-						var y: float = car.crown_y(x)
-						var axis := Vector3(x/(1.555*1.555),(y-3.61)/(.725*.725),0).normalized()
-						var tip := Vector3(x,y,z)+axis*.155
+					for side: int in [-1,1]:
+						var x := side*.795
+						var rim := Vector3(x,car.crown_y(x)+.112,z)
+						var peak := false
+						var edges := {}
 						for pt in pts:
-							if pt.distance_to(tip)<.001:
-								roofs+=1
-								break
+							var diff: Vector3 = pt-rim
+							if diff.length()>.214: continue
+							if diff.distance_to(Vector3.UP*.088)<.0001: peak = true
+							if absf(Vector2(diff.x,diff.z).length()-.212)<.0001:
+								assert(absf(diff.y)<.0001,"rim must stay level on both roof slopes")
+								edges[Vector2i(roundi(diff.x*1000),roundi(diff.z*1000))] = true
+						assert(edges.size()==[20,12,8][level])
+						if peak: roofs+=1
 		assert(roofs==16,"two rows of eight cowls")
 		assert(shell.mesh.get_aabb().end.y<4.5)
 		for paint in [car.GREEN,car.STRAW,car.ROOF]: assert(paint in palette)
 		assert(car.BLUE not in palette and car.RED_G not in palette)
+	var proof := preload("res://src/train/body_info.gd").DEFAULT.duplicate()
+	for enabled in [false,true]:
+		car.set_body_info({"number":"348600","order":6,"technical_proof":enabled},proof)
+		var marks: Node = car.get_node("Markings")
+		assert(marks.find_children("Warning*","",false,false).is_empty())
+		assert(marks.find_children("InspectionProof*","",false,false).size()==(2 if enabled else 0))
+		assert(marks.find_children("Emblem*","",false,false).size()==2)
+	print("PASS end markings with and without technical proof")
 	var s := track.length*.45
 	tv.sync_to_track(s)
 	var item: Dictionary = tv._items[0]
@@ -123,27 +137,24 @@ func _check_end(mesh: Mesh) -> void:
 			var v := pts[idx]
 			if absf(v.z)>12.73 and absf(v.z)<12.78 and absf(v.x)<.015 and v.y>2.49 and v.y<2.72 and glass:
 				apertures[signf(v.z)]=true
-			if absf(absf(v.z)-12.7505)<.0001 and v.y<.98 and mat.albedo_color.to_html(false)=="28513c":
+			if absf(absf(v.z)-12.7505)<.0001 and v.y<1.22 and absf(v.x)>.8:
 				var key := Vector2(signf(v.x),signf(v.z))
-				if not drops.has(key): drops[key] = []
-				if not drops[key].has(v): drops[key].append(v)
+				if not drops.has(key): drops[key] = {}
+				drops[key][roundi(absf(v.x)*1000.)] = v.y
 			var dz := absf(v.z)-12.15
 			if absf(dz)>.445: continue
 			var corner := Vector2(signf(v.x),signf(v.z))
-			if absf(absf(v.x)-1.461)<.001 and absf(v.y-.917)<.001:
+			if absf(absf(v.x)-1.351)<.001 and absf(v.y-1.098)<.001:
 				brackets[Vector3(corner.x,corner.y,signf(dz))]=true
-			if absf(absf(v.x)-1.615)<.001 and absf(v.y-.552)<.001:
+			if absf(absf(v.x)-1.566)<.001 and absf(v.y-.552)<.001:
 				flares[corner]=true
 			if absf(absf(v.x)-1.137)<.001 and absf(v.y-1.268)<.001:
 				wells[corner]=true
-	assert(drops.size()==4,"both ends need mirrored lower corners")
-	for points in drops.values():
-		points.sort_custom(func(a: Vector3,b: Vector3):return absf(a.x)>absf(b.x))
-		assert(points.size()>=5)
-		var y_min := 1.
-		for point in points: y_min=minf(y_min,point.y)
-		assert(is_equal_approx(points.front().y,.976))
-		assert(y_min>.81 and y_min<.833 and points.back().y>y_min+.045)
+	assert(drops.size()==4)
+	for heights in drops.values():
+		assert(is_equal_approx(heights[1550],1.209))
+		assert(is_equal_approx(heights[1075],.982))
+		for h in heights.values(): assert(h>=.9819,"no sag below the centre sill")
 	assert(brackets.size()==8 and flares.size()==4 and wells.size()==4)
 	assert(apertures.size()==2,"both end doors need centre glazing")
 	# The former flush green panel and projecting second rung hid the well.

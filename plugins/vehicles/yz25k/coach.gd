@@ -13,7 +13,7 @@ const ORANGE_G := "e99031"
 const CROWN_G := "b18b71"
 const CROWN_RISE_G := .135
 const IVORY_G := "e6e5df"
-enum Series { K, G, T, B }
+enum Series { K, G, T, B, Z }
 var series := Series.K
 var is_g: bool:
 	get: return series==Series.G
@@ -81,7 +81,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if group in ["coach_paint","paint_break"] or (series in [Series.T,Series.B] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if group in ["coach_paint","paint_break"] or (series in [Series.T,Series.B,Series.Z] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -561,12 +561,15 @@ func end_door(s: int, level: int) -> void:
 			Vector2(.438,1.94),Vector2(.356,1.055),.049,.14,.276,"77776c",level)
 		box(ALLOY,x,1.973,s*12.843,.175,.024,.041)
 
+func end_side_wall(side: int, end: int, _level: int) -> void:
+	box(end_paint(),side*.995,2.296,end*12.71,1.11,2.628,.081)
+
 func end_details(s: int, level: int) -> void:
 	var wall := end_paint()
 	var z := s*12.71
 	# Split the original end wall AND its rubber backing around the opening.
 	for side in [-1,1]:
-		box(wall,side*.995,2.296,z,1.11,2.628,.081)
+		end_side_wall(side,s,level)
 		box(RUBBER,side*.53,2.31,s*12.77,.18,2.18,.04)
 	box(wall,0,1.146,z,.88,.328,.081)
 	box(wall,0,3.43,z,.88,.36,.081)
@@ -589,9 +592,9 @@ func end_details(s: int, level: int) -> void:
 	rod(RUBBER,Vector3(-.709,3.455,s*13.14),Vector3(.709,3.455,s*13.14),.136,[24,14,8][level])
 	for edge in [-1,1]:
 		gangway_cheek(s,edge,level)
-		if level<2 and series!=Series.B:
+		if level<2 and series not in [Series.B,Series.Z]:
 			end_socket(s,edge,false,level)
-	if level<2 and series!=Series.B:
+	if level<2 and series not in [Series.B,Series.Z]:
 		box(wall,-s*1.267,2.974,s*12.81,.334,.496,.14)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
@@ -894,6 +897,9 @@ func roof_quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: V
 		st.add_vertex(points[k])
 
 func cut_crown(level: int) -> void:
+	_ac_roof(level)
+
+func _ac_roof(level: int) -> void:
 	var top := surface("a7adb6","crown")
 	var cap := surface(end_paint(),"end")
 	var edge := surface("717477","cut")
@@ -912,8 +918,8 @@ func cut_crown(level: int) -> void:
 		band = surface(CROWN_G,"crown")
 	angles.sort()
 	var a: float = roof_centers()[0]-OUTBOARD
-	var b: float = roof_centers()[0]+INBOARD
-	var c: float = roof_centers()[1]-INBOARD
+	var b: float = roof_centers()[0]+(1.235 if series==Series.Z else INBOARD)
+	var c: float = roof_centers()[1]-(1.235 if series==Series.Z else INBOARD)
 	var d: float = roof_centers()[1]+OUTBOARD
 	for j in angles.size()-1:
 		var t0 := angles[j]
@@ -995,8 +1001,11 @@ func roof_fairing(end: int, ac: float, level: int) -> void:
 		tube("c3beb4",rim,.01)
 
 func roof_unit(s: int, level: int) -> void:
+	_ac_unit(s,level)
+
+func _ac_unit(s: int, level: int) -> void:
 	var ac: float = roof_centers()[0 if s<0 else 1]
-	roof_fairing(s,ac,level)
+	if series!=Series.Z: roof_fairing(s,ac,level)
 	var shell := surface(AC_ALLOY,"arched")
 	var back := surface("262b30","cavity")
 	var caps := surface(AC_ALLOY,"caps")
@@ -1554,7 +1563,7 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T,series==Series.B)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g,series==Series.T,series==Series.B,series==Series.Z)
 
 func _init(variant: Series = Series.K) -> void:
 	series = variant
@@ -1566,7 +1575,7 @@ func _init(variant: Series = Series.K) -> void:
 			leaves[Vector2i(side,e)] = leaf
 			add_lods(leaf,4+leaves.size(),side,e)
 	for s in [-1,1]:
-		if series!=Series.B:
+		if series not in [Series.B,Series.Z]:
 			for side in [-1,1]:
 				add_lower_socket(s,side)
 		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*BOGIE_OFFSET))

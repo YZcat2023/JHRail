@@ -4,6 +4,7 @@ const Info = preload("res://src/train/body_info.gd")
 const Settings = preload("res://assets/yz22_rebuilt/settings.gd")
 var draft: Dictionary
 var shared: Dictionary
+var service_policy := ""
 var initial_board: Dictionary
 var board_store := Info.LAST_BOARD
 var profile: Dictionary
@@ -75,15 +76,19 @@ func _color_picker(row: Control, key: String, title: String, base: String) -> vo
 	picker.name = key
 	picker.edit_alpha = false
 	picker.custom_minimum_size = Vector2(56,30)
-	picker.color = Color.from_string(str(shared.get(key,base)),Color(base))
-	picker.tooltip_text = "点击选择"+title+"颜色"
+	var shown := Info.Express.service_board(shared,service_policy)
+	picker.color = Color.from_string(str(shown.get(key,base)),Color(base))
+	if key=="band_color" and service_policy in ["green_only","red_blue"]:
+		picker.disabled = true
+		picker.tooltip_text = "色带由服务等级决定"
+	if not picker.disabled: picker.tooltip_text = "点击选择"+title+"颜色"
 	row.add_child(picker)
 	inputs[key] = picker
 	var hex := _label(row,"#"+picker.color.to_html(false).to_upper())
 	picker.color_changed.connect(func(value: Color):
 		var code := "#"+value.to_html(false)
 		hex.text = code.to_upper()
-		var default_color := Info.Express.preset(shared) if key=="band_color" else Info.Express.PAPER
+		var default_color := Info.Express.preset(Info.Express.service_board(shared,service_policy)) if key=="band_color" else Info.Express.PAPER
 		if code==default_color: shared.erase(key)
 		else: shared[key] = code
 		if debounce.is_inside_tree(): debounce.start()
@@ -123,6 +128,7 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		draft.coach_options = options
 	Info.ensure(draft,profile,used)
 	shared = Info.formation(draft.get("formation",draft.get("coach_options",{})))
+	service_policy = str(profile.get("service_policy",""))
 	initial_board = shared.duplicate()
 	initial_board.origin_en = shared.get("origin_en",Info.Express.roman(shared.origin))
 	initial_board.dest_en = shared.get("dest_en",Info.Express.roman(shared.dest))
@@ -212,17 +218,31 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 	colors.add_theme_constant_override("h_separation",16)
 	group.add_child(colors)
 	_color_picker(Kit.make_hbox(colors,6),"paper_color","底板",Info.Express.PAPER)
-	_color_picker(Kit.make_hbox(colors,6),"band_color","拼音色带",Info.Express.preset(shared))
+	var shown := Info.Express.service_board(shared,service_policy)
+	_color_picker(Kit.make_hbox(colors,6),"band_color","拼音色带",Info.Express.preset(shown))
 	_button(colors,"恢复预设",func():
 		_reset_color("paper_color",Info.Express.PAPER)
-		_reset_color("band_color",Info.Express.preset(shared))
+		if service_policy!="green_only":
+			shared.erase("band_color")
+			shared.erase("band_explicit")
+			shared.band=0
+			var reset := Info.Express.service_board(shared,service_policy)
+			inputs.band.selected=reset.band
+			_reset_color("band_color",Info.Express.preset(reset))
 		_refresh()
 	)
 	var controls := Kit.make_vbox(Kit.make_card(group,10,8),7)
 	_choice(controls,"所属局 / 段","bureau",Info.BUREAUS,Info.BUREAUS.find(shared.bureau))
 	_choice(controls,"安装方式","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
 	_choice(controls,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(_layout_changed)
-	_choice(controls,"色带预设","band",["深蓝","红色","湖蓝"],int(shared.band)).item_selected.connect(func(i):
+	var grades := _choice(controls,"服务等级","band",Info.Express.GRADES,int(shown.band))
+	grades.disabled = service_policy=="green_only"
+	if service_policy=="red_blue":
+		for i in range(2,grades.item_count): grades.set_item_disabled(i,true)
+	grades.item_selected.connect(func(i):
+		if grades.disabled or grades.is_item_disabled(i): return
+		shared.erase("band_color")
+		shared.band_explicit = true
 		shared.band = i
 		_reset_color("band_color",Info.Express.preset(shared))
 		_refresh()
@@ -292,7 +312,6 @@ func _preview_incomplete(index: int) -> void:
 func _refresh() -> void:
 	for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
 		shared[key] = inputs[key].text.strip_edges()
-	shared.band = inputs.band.selected
 	shared.layout_id = inputs.layout_id.selected
 	shared.relay = inputs.relay.button_pressed
 	shared.bureau = Info.BUREAUS[inputs.bureau.selected]
@@ -305,7 +324,7 @@ func _refresh() -> void:
 	_render_board(shared)
 
 func _render_board(value: Dictionary) -> void:
-	var code := Info.Express.svg(value)
+	var code := Info.Express.svg(Info.Express.service_board(value,service_policy))
 	if code.is_empty(): return
 	var image := Image.new()
 	if image.load_svg_from_string(code,1.25)==OK:

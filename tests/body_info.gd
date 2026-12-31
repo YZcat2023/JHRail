@@ -39,12 +39,10 @@ func run():
 	assert(ui.inputs.paper_color is ColorPickerButton and ui.inputs.band_color is ColorPickerButton)
 	assert(ui.inputs.paper_color.get_global_rect().end.y<=ui.tabs.get_global_rect().end.y)
 	ui._reset_color("paper_color","#fff1ce")
-	ui._reset_color("band_color","#217957")
 	ui.inputs.band.selected = 1
 	ui.inputs.band.item_selected.emit(1)
 	assert(not ui.shared.has("band_color") and ui.shared.paper_color=="#fff1ce")
 	assert(Info.Express.svg(ui.shared).contains(Info.Express.COLORS[1]))
-	ui._reset_color("band_color","#217957")
 	var invalid := ui.shared.duplicate()
 	invalid.band_color = "#abcdef\"/>"
 	assert(Info.Express.svg(invalid).is_empty())
@@ -80,9 +78,9 @@ func run():
 	assert(a.body.number!=b.body.number and b.formation.origin=="杭州" and b.formation.mount=="flat")
 	assert(b.formation.bureau==Info.DEFAULT.bureau)
 	for config in [b.formation,cars[0].formation,cars[1].formation]:
-		assert(config.band_color=="#217957" and config.paper_color=="#fff1ce")
+		assert(Info.Express.service_board(config,"red_blue").band==1 and config.paper_color=="#fff1ce")
 		var art := Info.Express.svg(config)
-		assert(art.contains("#fff1ce") and art.contains("#217957"))
+		assert(art.contains("#fff1ce") and art.contains("#cd2430"))
 	print("PASS direct typing, multi-stop, custom colors, saved garage and consist")
 	var gallery := preload("res://src/ui/garage_view.gd").new()
 	gallery.board_store = ui.board_store
@@ -104,7 +102,7 @@ func run():
 	var saved := JHRailRouteDoc.from_dict(JSON.parse_string(JSON.stringify(doc.to_dict())))
 	var reloaded: Array = saved.scenery.vehicles
 	Yard.reconcile(track,reloaded)
-	assert(reloaded[1].formation.paper_color=="#fff1ce" and reloaded[0].formation.band_color=="#217957")
+	assert(reloaded[1].formation.paper_color=="#fff1ce" and reloaded[0].formation.band==1)
 	assert(reloaded[0].body.number==first and reloaded[1].body.number=="030211")
 	var packed := Yard.pack(reloaded,Yard.groups(track,reloaded)[0])
 	var copy: Array = Yard.place(track,cars,packed,track.length*.8).cars
@@ -153,7 +151,7 @@ func run():
 	var texture: Texture2D = car.get_node("Markings/DirectionBoard").mesh.material.albedo_texture
 	var pixels := texture.get_image()
 	assert(pixels.get_pixel(4,4).to_html(false)=="fff1ce")
-	assert(pixels.get_pixel(4,pixels.get_height()-4).to_html(false)=="217957")
+	assert(pixels.get_pixel(4,pixels.get_height()-4).to_html(false)=="cd2430")
 	assert(not car.has_node("Markings/BoardFrame"))
 	var flat: float = car.get_node("Markings/DirectionBoard").position.x
 	car.set_body_info(other.raw.body,Info.DEFAULT)

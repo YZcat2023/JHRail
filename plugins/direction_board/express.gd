@@ -5,7 +5,7 @@ const STATIONS = preload("board.gd").STATIONS
 
 const EXTRA = {"北京西":"BEIJINGXI","乌鲁木齐":"WULUMUQI","大连":"DALIAN","成都":"CHENGDU","大庆":"DAQING","东胜西":"DONGSHENGXI","呼和浩特东":"HUHEHAOTEDONG","哈尔滨":"HAERBIN","加格达奇":"JIAGEDAQI","漠河":"MOHE","上海南":"SHANGHAINAN","南京西":"NANJINGXI","广州东":"GUANGZHOUDONG"}
 const PAPER := "#fffcf3"
-const COLORS = ["#083cae","#cd2430","#1d71bb"]
+const COLORS = ["#083cae","#cd2430","#1d71bb","#2d7d46"]
 const LAYOUTS = ["单程","三站双徽","两组区间","分行合并"]
 static func roman(station: String) -> String:
 	var lines := PackedStringArray()
@@ -18,6 +18,33 @@ static func fields(b: Dictionary) -> Array:
 	if b.relay: service += "  " + str(b.next)
 	return [b.origin,b.dest,b.get("origin_en",roman(b.origin)),
 		b.get("dest_en",roman(b.dest)),b.left,b.right,service]
+
+# Service is a constraint on the rendered sign, never a mutation of a shared
+# consist record. A saved explicit colour remains available to other vehicles.
+const GREEN := 3
+const GRADES := ["蓝色 · 特快","红色 · 快速","湖蓝","绿色 · 普快"]
+
+static func service_board(source: Dictionary, policy: String) -> Dictionary:
+	var board := source.duplicate()
+	var band := clampi(int(board.get("band",0)),0,COLORS.size()-1)
+	var explicit := bool(board.get("band_explicit",false)) or band!=0 or board.has("band_color")
+	match policy:
+		"green_only":
+			band = GREEN
+			board.erase("band_color")
+		"red_blue":
+			if band!=1: band = 0
+			if board.has("band_color"):
+				var custom := Color.from_string(str(board.band_color),Color.BLACK)
+				if custom.r>maxf(custom.g,custom.b): band = 1
+				elif custom.b>maxf(custom.r,custom.g): band = 0
+				board.erase("band_color")
+		"red_default":
+			if not explicit: band = 1
+		"green_default":
+			if not explicit: band = GREEN
+	board.band = band
+	return board
 
 static func preset(b: Dictionary) -> String:
 	return COLORS[clampi(int(b.get("band",0)),0,COLORS.size()-1)]

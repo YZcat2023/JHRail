@@ -22,7 +22,8 @@
         "max": 399999,
         "order": true,
         "board": true,
-        "technical_proof": true
+        "technical_proof": true,
+        "service_policy": "red_blue"
       },
       "show_in_catalog": true
     },
@@ -32,7 +33,16 @@
       "display_name": "25G型硬座客车 YZ25G",
       "model_name": "YZ25G",
       "model_path": "res://plugins/vehicles/yz25k/yz25g.tscn",
-      "max_speed_kmh": 120
+      "max_speed_kmh": 120,
+      "body_info": {
+        "digits": 6,
+        "min": 300000,
+        "max": 399999,
+        "order": true,
+        "board": true,
+        "technical_proof": true,
+        "service_policy": "red_default"
+      }
     },
     "yz25t": {
       "role": "variant",
@@ -40,7 +50,16 @@
       "display_name": "25T型硬座客车 YZ25T",
       "model_name": "YZ25T",
       "model_path": "res://plugins/vehicles/yz25k/yz25t.tscn",
-      "max_speed_kmh": 160
+      "max_speed_kmh": 160,
+      "body_info": {
+        "digits": 6,
+        "min": 300000,
+        "max": 399999,
+        "order": true,
+        "board": true,
+        "technical_proof": true,
+        "service_policy": ""
+      }
     },
     "yz25b": {
       "role": "variant",
@@ -48,7 +67,35 @@
       "display_name": "25B型硬座客车 YZ25B",
       "model_name": "YZ25B",
       "model_path": "res://plugins/vehicles/yz25k/yz25b.tscn",
-      "max_speed_kmh": 120
+      "max_speed_kmh": 120,
+      "show_in_catalog": true,
+      "body_info": {
+        "digits": 6,
+        "min": 300000,
+        "max": 399999,
+        "order": true,
+        "board": true,
+        "technical_proof": true,
+        "service_policy": "green_only"
+      }
+    },
+    "rz25z": {
+      "role": "variant",
+      "base": "yz25b",
+      "display_name": "25Z型软座客车 RZ25Z",
+      "model_name": "RZ25Z",
+      "model_path": "res://plugins/vehicles/yz25k/rz25z.tscn",
+      "max_speed_kmh": 140,
+      "cargo": "软座客车",
+      "body_info": {
+        "digits": 6,
+        "min": 100000,
+        "max": 199999,
+        "order": true,
+        "board": true,
+        "technical_proof": false,
+        "service_policy": ""
+      }
     }
   }
 }
