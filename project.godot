@@ -60,3 +60,6 @@ foliage_weather={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/treegen/plugin.cfg")
