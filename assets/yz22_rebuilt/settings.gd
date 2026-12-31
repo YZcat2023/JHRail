@@ -1,6 +1,6 @@
 extends RefCounted
 
-const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false}
+const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false,"service_level":"普快","service_color":"#2d7d46"}
 const STATIONS := ["北京","天津","济南","南京","上海"]
 const PAINTS := ["松绿黄带","深绿米带","米红直达","青绿黄带"]
 static func randomize_record(data:Dictionary) -> Dictionary:

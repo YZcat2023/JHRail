@@ -118,25 +118,17 @@ func install_markings(body_data:Dictionary={}, shared:Dictionary={}) -> void:
     markings_root=Node3D.new()
     markings_root.name="Markings"
     add_child(markings_root)
-    var body:Dictionary={"number":str(body_data.get("number",options.serial)),
-        "order":int(body_data.get("order",options.order)),
-        "technical_proof":true}
-    var bureau:=str(shared.get("bureau","京局京段"))
-    var marks:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://assets/rail_marks_25.json"))
-    if not marks.marks.has(bureau):
-        bureau="京局京段"
-    var shared_marks:Dictionary={
-        "bureau":bureau,"mount":"flush",
-        "origin":str(options.get("origin","北京")),
-        "dest":str(options.get("dest","上海")),
-        "origin_en":str(options.get("origin_en","")),
-        "dest_en":str(options.get("dest_en","")),
-        "left":str(options.order),"right":str(options.serial),
-        "train":str(options.get("train","K22")),
-        "relay":bool(options.get("relay",false)),
-        "next":str(options.get("next","K21"))}
-    preload("res://plugins/vehicles/yz25k/markings.gd").install(
-        markings_root,body,shared_marks,11.82,false)
+    var body:Dictionary={
+        "number":str(body_data.get("number",options.get("serial",471025))),
+        "order":int(body_data.get("order",options.get("order",1)))}
+    var formation:Dictionary={
+        "bureau":str(shared.get("bureau",options.get("bureau","京局京段"))),
+        "service_level":str(shared.get("service_level",options.get("service_level","普快"))),
+        "service_color":str(shared.get("service_color",options.get("service_color","#2d7d46")))}
+    preload("markings.gd").install(markings_root,body,formation)
+
+func set_body_info(body_data:Dictionary, shared:Dictionary) -> void:
+    install_markings(body_data,shared)
 
 func update_finish() -> void:
     var controls := Vector4(dust,streaks,rust,fade)
@@ -163,7 +155,8 @@ func set_exterior_enabled(enabled: bool) -> void:
     $Medium.visible=enabled and lod_index==1
     $Far.visible=enabled and lod_index==2
     for hose in hoses.values(): hose.visible=enabled
-    if markings_root: markings_root.visible=enabled and lod_index==0
+    if markings_root:
+        markings_root.visible=enabled and lod_index==0
 
 func update_lod(distance:float)->void:
     var next := 0 if distance < (48.0 if lod_index==0 else 42.0) else (2 if distance >= (142.0 if lod_index==2 else 158.0) else 1)
