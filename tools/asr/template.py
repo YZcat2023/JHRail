@@ -19,10 +19,12 @@ extra = {}
 if "--zero-test" in sys.argv:
     if "--ml-test" in sys.argv or "--control" not in sys.argv or b"JH_ML_LAYERS" in engine:
         raise RuntimeError("ZeroFG requires a separate Android control engine without ML emulation")
-    if not all(marker in engine for marker in (b"jh_zero_present_v7", b"jh_zero_control", b"JH_ZERO_DEVICE", b"jh_graphics_boot_v1")):
+    if not all(marker in engine for marker in (b"jh_zero_present_v7", b"jh_zero_control", b"JH_ZERO_DEVICE", b"libjh_zerofg11.so", b"jh_graphics_boot_v1")):
         raise RuntimeError("Missing ZeroFG driver hooks")
     import build_zero
     build_zero.build()
+    compat = build_zero.build(legacy=True)
+    extra["lib/arm64-v8a/" + compat.name] = compat.read_bytes()
     extra["assets/licenses/SGSR-LICENSE.txt"] = Path(__file__).with_name("SGSR-LICENSE.txt").read_bytes()
     target = base / "asr/arm64/android_zero_test.apk"
     extra["lib/arm64-v8a/" + build_zero.out.name] = build_zero.out.read_bytes()
@@ -30,7 +32,7 @@ if "--zero-test" in sys.argv:
     extra["assets/licenses/ZeroFG-NOTICE.txt"] = (
         "ZeroFG — frame generation for mobile GPUs\nhttps://github.com/ZeroFGLabs/ZeroFG\n"
         "Copyright 2026 hy300leosquizz and the ZeroFG contributors\n"
-        f"Version: 1.3.0 (commit {build_zero.pin})\nUsed under: Apache-2.0\nLocal changes: none to ZeroFG core; JHRail handles scheduling and compositing\n"
+        f"Version: 1.3.0 (commit {build_zero.pin})\nUsed under: Apache-2.0\nLocal changes: separate Vulkan 1.1 backend with legacy barriers and recompiled shaders; JHRail handles scheduling and compositing\n"
     ).encode()
 elif b"jh_zero_present" in engine:
     raise RuntimeError("Refusing to place ZeroFG engine in non-ZeroFG template")

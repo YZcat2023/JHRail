@@ -105,13 +105,13 @@ if ($features -match 'jh_zero_test') {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $tplZip = [IO.Compression.ZipFile]::OpenRead($tplPath)
   try {
-    foreach ($lib in 'libgodot_android.so','libjh_zerofg.so') {
+    foreach ($lib in 'libgodot_android.so','libjh_zerofg.so','libjh_zerofg11.so') {
       $entry = $tplZip.GetEntry("lib/arm64-v8a/$lib")
       if (!$entry) { throw "Android 模板缺少 $lib" }
       $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::ASCII, $false)
       try { $blob = $reader.ReadToEnd() } finally { $reader.Dispose() }
       if (!$blob.Contains('jh_zero_present_v7') -or !$blob.Contains('jh_zero_control') -or
-          ($lib -eq 'libgodot_android.so' -and !$blob.Contains('jh_graphics_boot_v1'))) {
+          ($lib -eq 'libgodot_android.so' -and (!$blob.Contains('jh_graphics_boot_v1') -or !$blob.Contains('libjh_zerofg11.so')))) {
         throw "Android 模板 $lib 缺少启动恢复或插帧接口不匹配。请用 tools/asr/build.ps1 -BuildEngine -Control -ZeroTest 重建。"
       }
       $blob = $null

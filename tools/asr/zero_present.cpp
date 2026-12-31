@@ -412,8 +412,14 @@ struct Presenter {
         info.vulkan = {s.instance,s.gpu,dev,vkGetInstanceProcAddr};
         info.frame_context_count = multiplier + 1; // distinct descriptor slots for the phases of a pair
         auto &caps = info.capabilities;
+#if JH_ZERO_LEGACY
+        caps.effective_api_version = VK_API_VERSION_1_1;
+        caps.shader_storage_image_extended_formats_enabled = true;
+        info.backend = zerofg::Backend::kCompat;
+#else
         caps.effective_api_version = VK_API_VERSION_1_3;
         caps.synchronization2_enabled = caps.shader_storage_image_extended_formats_enabled = true;
+#endif
         caps.shader_float16_supported = caps.shader_float16_enabled = s.fp16;
         zerofg::Status code{};
         if (multiplier > 1) {

@@ -92,7 +92,9 @@ extern thread_local uint64_t jh_sgsr_draw;""")
     edit(ctx, "app_info.apiVersion = application_api_version;", """extern int jh_graphics_boot(int, int);
     unsetenv("JH_ZERO_API");
     app_info.apiVersion = jh_graphics_boot(2, 4) && instance_api_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : application_api_version;
-    if (app_info.apiVersion >= VK_API_VERSION_1_3) setenv("JH_ZERO_API", "13", 1);""")
+    if (app_info.apiVersion >= VK_API_VERSION_1_3) setenv("JH_ZERO_API", "13", 1);
+    else if (instance_api_version >= VK_API_VERSION_1_1 && app_info.apiVersion >= VK_API_VERSION_1_1)
+        setenv("JH_ZERO_API", "11", 1);""")
     edit(bind, "namespace CoreBind {", """#include <dlfcn.h>
 #include <atomic>
 extern std::atomic<bool> jh_sgsr_enabled;
@@ -124,11 +126,11 @@ static String jh_zerofg(int mode) {
     }
     if (!jh_fg_ready.load() || !jh_graphics_boot(2, 4)) {
         if (mode == -3) return "0";
-        return "0|当前图形路径未启用插帧";
+        return String::utf8("0|当前图形路径未启用插帧");
     }
     if (mode >= 2 && mode <= 4) mode = jh_graphics_boot(2, mode);
     if (mode >= 122 && mode <= 124) mode = 120 + jh_graphics_boot(2, mode - 120);
-    static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
+    static auto lib = dlopen(getenv("JH_ZERO_LEGACY") ? "libjh_zerofg11.so" : "libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
     using Fn = void (*)(int, char *, size_t);
     static auto control = lib ? reinterpret_cast<Fn>(dlsym(lib, "jh_zero_control")) : nullptr;
     if (!control) return "0|ZeroFG: load error";
@@ -163,7 +165,7 @@ static bool jh_zero(JhZeroCall &call) {
     } else if (!registered.load()) {
         return false;
     }
-    static auto lib = dlopen("libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
+    static auto lib = dlopen(getenv("JH_ZERO_LEGACY") ? "libjh_zerofg11.so" : "libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
     static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v7")) : nullptr;
     return fn && fn(&call);
 }
@@ -175,8 +177,12 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
 """ + anchor)
     anchor = "VkDeviceCreateInfo create_info = {};"
     edit(driver, anchor, """unsetenv("JH_ZERO_DEVICE");
+    unsetenv("JH_ZERO_LEGACY");
+    const char *jh_api = getenv("JH_ZERO_API");
+    const bool jh_modern = jh_api && strcmp(jh_api, "13") == 0 &&
+            physical_device_properties.apiVersion >= VK_API_VERSION_1_3;
     VkPhysicalDeviceSynchronization2Features jh_sync{};
-    if (getenv("JH_ZERO_API") && physical_device_properties.apiVersion >= VK_API_VERSION_1_3 &&
+    if (jh_modern &&
             context_driver->functions_get().GetPhysicalDeviceFeatures2) {
         VkPhysicalDeviceFeatures2 query{};
         query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -188,7 +194,15 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
             create_info_next = &jh_sync;
             setenv("JH_ZERO_DEVICE", "ready", 1);
         }
+    } else if (!jh_modern && jh_api && physical_device_properties.apiVersion >= VK_API_VERSION_1_1 &&
+            requested_device_features.shaderStorageImageExtendedFormats && jh_graphics_boot(2, 4)) {
+        setenv("JH_ZERO_LEGACY", "1", 1);
+        setenv("JH_ZERO_DEVICE", "legacy", 1);
     }
+    print_line(vformat("ZeroFG Vulkan api=%d instance=%s storage=%d sync2=%d path=%s",
+            physical_device_properties.apiVersion, String(jh_api ? jh_api : "off"),
+            int(requested_device_features.shaderStorageImageExtendedFormats), int(jh_sync.synchronization2),
+            String(getenv("JH_ZERO_DEVICE") ? getenv("JH_ZERO_DEVICE") : "off")));
     """ + anchor)
     anchor = "_register_requested_device_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true);"
     edit(driver, anchor, anchor + """
@@ -232,7 +246,10 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
         """ + anchor + """
         if (err == VK_SUCCESS) jh_graphics_boot(9, 0);
     }
-    jh_fg_ready.store(jh_capable && err == VK_SUCCESS);""")
+    jh_fg_ready.store(jh_capable && err == VK_SUCCESS);
+    print_line(vformat("ZeroFG swapchain cap=%d transfer=%d min=%d max=%d result=%d ready=%d",
+            jh_limit, int((surface_capabilities.supportedUsageFlags & jh_transfer) == jh_transfer),
+            surface_capabilities.minImageCount, surface_capabilities.maxImageCount, int(err), int(jh_fg_ready.load())));""")
     anchor = "err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);"
     edit(driver, anchor, """JhZeroCall jh{};
     jh.chain = swap_chain->vk_swapchain;
