@@ -64,9 +64,37 @@ func _check() -> void:
 	for ds in [.25,.25,0.,-.25]:
 		tv.sync_to_track(s+ds)
 		for wheel in item.wheels: assert(absf(wheel.node.rotation.y-wheel.rest_y+ds/wheel.radius)<.001)
-	car.set_doors(1,true)
-	car.advance_doors(2.)
-	assert(car.leaves[Vector2i(1,1)].position.z<-.9)
+	# YZ22-style inward sweep: the post must not move and the latch cannot
+	# slide along the side sheet. Check both hands, reversal and return to rest.
+	for side: int in [-1,1]:
+		car.set_doors(side,true)
+		car.advance_doors(.5/1.15)
+		for end: int in [-1,1]:
+			var leaf: Node3D = car.leaves[Vector2i(side,end)]
+			assert(leaf.position.is_equal_approx(Vector3(1.493*side,0,12.571*end)))
+			assert(is_equal_approx(leaf.rotation.y,side*end*.779))
+			assert(is_zero_approx(car.leaves[Vector2i(-side,end)].rotation.y))
+			for level in 3:
+				var bounds: AABB = leaf.get_node("LOD%d"%level).mesh.get_aabb()
+				assert(bounds.position.y>1.31 and bounds.end.y<3.36)
+				assert(is_equal_approx(bounds.size.z,.842))
+		car.advance_doors(1.)
+		for end: int in [-1,1]:
+			var leaf: Node3D = car.leaves[Vector2i(side,end)]
+			var latch: Vector3 = leaf.transform*Vector3(0,2.104,-end*.794)
+			assert(absf(latch.x)<.71 and absf(latch.z-end*12.571)<.012)
+			assert(is_equal_approx(leaf.rotation.y,side*end*1.558))
+		car.set_doors(side,false)
+		car.advance_doors(.2)
+		car.set_doors(side,true)
+		car.advance_doors(.1)
+		car.set_doors(side,false)
+		car.advance_doors(1.)
+		for end: int in [-1,1]:
+			var leaf: Node3D = car.leaves[Vector2i(side,end)]
+			assert(leaf.basis.is_equal_approx(Basis.IDENTITY))
+			assert(leaf.position.is_equal_approx(Vector3(1.493*side,0,12.571*end)))
+	print("PASS all four YZ22-style hinges, fixed steps, partial and full swings")
 	car.set_sun_height(-.1)
 	assert(car.night and car.cabin_lights[0].visible and car.cabin_glow[0].emission_enabled)
 	assert(not k.night)

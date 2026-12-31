@@ -13,6 +13,8 @@ const VENT_Z := [-10.55,-7.54,-4.53,-1.52,1.49,4.50,7.51,10.52]
 
 func _init() -> void:
 	super(Series.B)
+	for key in leaves:
+		leaves[key].position = Vector3(key.x*HINGE_X,0,key.y*HINGE_Z)
 
 func end_paint() -> String:
 	return GREEN
@@ -72,16 +74,82 @@ func roof_unit(end: int, level: int) -> void:
 					hat.set_normal(-axis)
 					hat.add_vertex(base+axis*.083+radial*(0. if k<0 else .212))
 
+# YZ22 build.py LeafRA/B: recessed 842 mm hinged steel leaf, high 654 x 966
+# light, lever and two inside kick-panel vents. The 25B floor is higher.
+const DOOR_Z := 12.15
+const HINGE_Z := DOOR_Z+.421
+const HINGE_X := 1.493
+const SWING := 1.558
+const THRESHOLD := 1.326
+
+func advance_doors(delta: float) -> void:
+	for side: int in [-1,1]:
+		var target := 1. if opening[side] else 0.
+		if phase[side]==target: continue
+		var t := move_toward(float(phase[side]),target,delta*1.15)
+		phase[side] = t
+		for end: int in [-1,1]:
+			var leaf: Node3D = leaves[Vector2i(side,end)]
+			leaf.rotation.y = side*end*SWING*smoothstep(0.,1.,t)
+
 func build_leaf(side: int, end: int, level: int) -> void:
-	var x := side*1.522
-	var z := end*12.15
-	box(GREEN,x,1.3145,z,.074,1.481,.889)
-	glazed_panel(Vector3(x,2.6745,z),Vector3.RIGHT*side,
-			Vector2(.889,1.239),Vector2(.484,.951),.075,.074,.008,GREEN,level)
+	# The leaf mesh itself uses the hinge frame; the three LODs rotate together.
+	var z := -end*.421
+	var out := Vector3.RIGHT*side
+	box(GREEN,0,(THRESHOLD+2.105)*.5,z,.072,2.105-THRESHOLD,.842)
+	# A single continuous glazed panel, including the steel above the window.
+	glazed_panel(Vector3(0,2.7235,z),out,Vector2(.842,1.237),
+		Vector2(.654,.966),.085,.072,-.0705,GREEN,level)
+	box("c9bea4",-side*.041,1.713,z,.011,.763,.829)
+	for y in [THRESHOLD-.006,3.349]:
+		box(RUBBER,side*.01,y,z,.066,.012,.842)
+	if level==2: return
+	for k in [-1,1]:
+		var center: float = z+k*.192
+		box("767569",-side*.051,1.55,center,.01,.23,.292)
+		for j in (6 if level==0 else 3):
+			var y := 1.455+j*(.037 if level==0 else .092)
+			box("d6ccb1",-side*.061,y,center,.018,.014,.291)
+	var lock := Vector3(side*.044,2.104,z-end*.373)
+	box(IRON,lock.x,2.073,lock.z,.019,.139,.045)
+	var lever := lock+out*.045
+	rod(ALLOY,lock,lever,.019,10)
+	rod(ALLOY,lever,lever+Vector3.BACK*end*.136,.014,10)
+	if level==0:
+		for k in [-1,1]:
+			box(IRON,side*.046,3.283,z+k*.247,.025,.023,.019)
+
+func vestibule_door(side: int, end: int, level: int) -> void:
+	# Fixed open stairwell: no moving lower skirt, sliding track or plug-door lip.
+	var z := end*DOOR_Z
+	var out := Vector3.RIGHT*side
+	box(GREEN,side*1.514,1.14,z,.082,.32,.887)
+	box(STEEL,side*1.18,1.289,z,.755,.052,.885)
+	box(IRON,side*1.539,1.306,z,.077,.016,.85)
+	box(GREEN,side*1.514,3.453,z,.082,.194,.887)
+	for edge: int in [-1,1]:
+		var jamb := z+end*edge*.433
+		box(RUBBER,side*1.54,2.335,jamb,.026,2.04,.022)
+		# Leave the hinge-side return clear of the inward swing and lever.
+		var cheek := z+end*edge*(.539 if edge>0 else .469)
+		box("bcb7ac",side*1.13,2.331,cheek,.68,2.03,.024)
+		box(STEEL,side*1.191,.906,z+edge*.442,.68,.803,.033)
+		if level<2:
+			var foot := Vector3(side*1.549,1.275,z+edge*.456)
+			grab(foot,foot+Vector3.UP*1.202,out,.061,.016,.036,level)
+	for j in 3:
+		var high := 1.074-.237*j
+		var x := side*(.946+.225*j)
+		box(STEEL,x,high,z,.229,.045,.858)
+		if level<2:
+			box("999590",x+side*.106,high+.016,z,.032,.022,.852)
+			box(LINK,x-side*.112,high+.118,z,.023,.244,.85)
 	if level<2:
-		box(ALLOY,side*1.566,1.815,end*11.888,.016,.146,.051)
-		var h := Vector3(side*1.567,1.859,end*11.879)
-		grab(h,h+Vector3.BACK*end*.164,Vector3.RIGHT*side,.038,.011,.023,level)
+		box(GREEN,side*1.58,3.369,z,.11,.029,.955)
+		for y in [1.44,2.34,3.185]:
+			var pin := Vector3(side*1.536,y,end*HINGE_Z)
+			rod(IRON,pin-Vector3.UP*.052,pin+Vector3.UP*.052,.014,10)
+			if level==0: box(IRON,side*1.535,y,end*(HINGE_Z+.015),.014,.068,.06)
 
 func _bay(side: int, z: float, width: float, level: int) -> void:
 	var center := Vector3(side*1.51,BELT_Y,z)
@@ -101,7 +169,10 @@ func build_side(side: int, level: int) -> void:
 	var x := side*1.51
 	# The short end strips and door leaves stay green. Both straw lines
 	# terminate at the inside door jamb, not across the glazing.
-	box(GREEN,x,3.452,0,.09,.316,25.5)
+	box(GREEN,x,3.452,0,.09,.316,23.413)
+	for end in [-1,1]:
+		box(GREEN,x,3.452,end*12.672,.09,.316,.156)
+		box(GREEN,x,3.58,end*DOOR_Z,.09,.06,.887)
 	box(GREEN,side*1.56,3.596,0,.026,.027,25.5)
 	for band in [[GREEN,.98,1.886],[STRAW,1.886,2.0335],
 			[STRAW,3.2185,3.294]]:
