@@ -714,14 +714,17 @@ func snow_buried() -> bool:
 	return _snow_ground > SNOW_BURY_COVER
 
 ## 统一决定草层是否可见：画质 off 或雪埋都整层关闭渲染与每帧更新。
+func _uses_treegen_cover() -> bool:
+	return track != null and track.seed_value == TrackPath.XIHE
+
 func _refresh_grass_visibility() -> void:
 	var show := quality != "off" and not snow_buried()
 	for herb in herb_layers.values():
 		herb.set_quality(show, quality == "low", current_load_radius())
 	for node in _layer_nodes:
 		if node != null and is_instance_valid(node):
-			node.visible = show
-			node.set_process(show)
+			node.visible = show and not _uses_treegen_cover()
+			node.set_process(node.visible)
 	for node in _painted_nodes:
 		if node != null and is_instance_valid(node):
 			node.visible = show
@@ -860,7 +863,7 @@ func _apply_node_quality(node: OpenGrass3D) -> void:
 	if node == null:
 		return
 	node.set_motion_lod(_motion_lod)
-	if quality == "off" or snow_buried():
+	if quality == "off" or snow_buried() or (_uses_treegen_cover() and node in _layer_nodes):
 		node.visible = false
 		node.set_process(false)
 	else:

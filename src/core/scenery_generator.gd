@@ -61,8 +61,7 @@ func _init() -> void:
 func reset_catalog(include_houses: bool = true) -> void:
 	catalog.clear()
 	_builtin_ids = PackedStringArray()
-	# 树 / 灌木 / 草全部来自第三方：树 = TreeGen Studio 离线资源，草 = OpenGrass。
-	# 这里只保留非植物道具。
+	# 三类植被共用 TreeGen 离线资源。
 	_register_builtin("rock", func() -> Mesh: return PropMeshFactory.rock_mesh(), 0.7, "tree", Vector2(0.60, 1.80), true)
 	if not include_houses:
 		# 开屏速览：房屋会挡住环绕镜头，也不该在首屏花时间建网格，这里只留石材。
@@ -76,15 +75,21 @@ func reset_catalog(include_houses: bool = true) -> void:
 		SurfaceNormalManager.apply_builtin_metadata("house", catalog[id])
 	_pending_catalog_rebuild = true
 
-	var library: Dictionary = preload("res://assets/treegen_library.res").get_meta("models")
+	var bank := preload("res://assets/treegen_library.res")
+	var library: Dictionary = bank.get_meta("models")
+	var forms: Dictionary = bank.get_meta("forms")
 	for id in library:
 		var levels: Array = library[id]
-		catalog[id] = {"category":"tree","weight":1.0,"scale":Vector2(0.76,1.12),"shadow":true,
-			"builtin":true,"flora_form":"tree","_mesh":levels[0],"_mesh_far":levels[1],"_distant":levels[2],
-			"name":{"tg_siberian_elm":"榆树","tg_white_poplar":"白杨","tg_black_locust":"刺槐","tg_golden_ash":"金枝白蜡","tg_scots_pine":"欧洲赤松"}[id]}
+		var form: String = forms[id]
+		catalog[id] = {"category":form,"weight":1.0,"scale":Vector2(0.76,1.12),"shadow":true,
+			"builtin":true,"flora_form":form,"_mesh":levels[0],"_mesh_far":levels[1],"_distant":levels[2],
+			"name":String(id).trim_prefix("tg_").capitalize()}
 
 static func tree_range(item: MultiMeshInstance3D, level: int, limit: float) -> void:
 	var edges := [0.0,40.0,112.0,limit]
+	match item.get_meta("tg_form","tree"):
+		"grass": edges = [0.0,14.0,32.0,minf(65.0,limit)]
+		"shrub": edges = [0.0,24.0,58.0,minf(145.0,limit)]
 	item.visibility_range_begin = edges[level]
 	item.visibility_range_end = edges[level+1]
 	item.visibility_range_begin_margin = 0
@@ -110,7 +115,8 @@ static func tree_batch(parent: Node3D, id: String, entry: Dictionary, transforms
 		item.multimesh = batch
 		item.custom_aabb = bounds.grow(.65)
 		item.set_meta("tg_level",level)
-		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if level==2 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		item.set_meta("tg_form",entry.flora_form)
+		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if level==2 or entry.flora_form=="grass" else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		tree_range(item,level,limit)
 		parent.add_child(item)
 

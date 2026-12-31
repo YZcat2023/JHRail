@@ -732,6 +732,26 @@ func _ridge_grove(items: Dictionary) -> void:
 static func landscape(gen,ci: int,items: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 721+ci
+	var herbs: Array = gen.catalog.keys().filter(func(key): return gen.catalog[key].get("flora_form")=="grass")
+	var bushes: Array = gen.catalog.keys().filter(func(key): return gen.catalog[key].get("flora_form")=="shrub")
+	assert(herbs.size()==10 and bushes.size()==10)
+	# Group neighbouring plants by species, varying the mix between chunks.
+	for side in [-1,1]:
+		for patch in 48:
+			var shrub := patch%6==0
+			var pool: Array = bushes if shrub else herbs
+			var index := (ci*3+int(side)+int(patch/12)+10)%pool.size()
+			var station: float = ci*gen.chunk_len+rng.randf_range(2.0,gen.chunk_len-2.0)
+			var lateral := rng.randf_range(12,32) if shrub else rng.randf_range(7,19)
+			for stem in (2 if shrub else 12):
+				var u := station+rng.randf_range(-1.9,1.9)
+				if u>=gen.track.length: continue
+				var pos: Vector3 = gen.track.point_at(u,side*(lateral+rng.randf_range(-1.0,1.0)))
+				if gen._in_keep_clear(pos.x,pos.z): continue
+				pos.y = gen.field.mesh_height_at(pos.x,pos.z)-0.015
+				var size := rng.randf_range(0.55,0.87) if shrub else rng.randf_range(0.68,1.08)
+				var basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size)
+				gen._add_item(items,pool[index],Transform3D(basis,pos))
 	# 里程起止、侧别、横距、株距、树种与保留率。交错留出瞭望空隙。
 	var belts := [
 		[10,910,-1,60,14,"ash",0.71],[490,1430,1,63,16,"ash",0.65],
@@ -748,7 +768,7 @@ static func landscape(gen,ci: int,items: Dictionary) -> void:
 		[2280,2700,1,14,5,"bush",0.64],[2900,2980,1,14,7,"spruce",0.86]]
 	for band in belts:
 		var pool := []
-		for id in {"ash":["tg_golden_ash","tg_siberian_elm","tg_black_locust","tg_white_poplar"],"spruce":["tg_scots_pine"],"bush":[]}[band[5]]:
+		for id in {"ash":["tg_golden_ash","tg_siberian_elm","tg_black_locust","tg_white_poplar","tg_ginkgo","tg_chinese_pistache","tg_japanese_zelkova","tg_white_willow"],"spruce":["tg_scots_pine","tg_dawn_redwood"],"bush":bushes}[band[5]]:
 			if gen.catalog.has(id): pool.append(id)
 		if pool.is_empty(): continue
 		for u in range(band[0],band[1],band[4]):

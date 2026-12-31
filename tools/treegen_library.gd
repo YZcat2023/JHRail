@@ -8,8 +8,14 @@ func _initialize():
 	var reader = parser.new()
 	var bank := Resource.new()
 	var models := {}
-	for species in ["Siberian Elm","White Poplar","Black Locust","Golden Ash","Scots Pine"]:
-		var path := OS.get_cmdline_user_args()[0].path_join(species+"-413.treegen")
+	var forms := {}
+	var dir := OS.get_cmdline_user_args()[0]
+	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("manifest.json")))
+	assert(manifest.size()==30)
+	for species in manifest:
+		var id := "tg_"+String(species).to_lower().replace(" ","_")
+		forms[id] = manifest[species]
+		var path := dir.path_join(String(species)+"-413.treegen")
 		var tree = reader.read_tree(path)
 		assert(tree != null)
 		var levels := []
@@ -27,7 +33,8 @@ func _initialize():
 			counts.append(count)
 		assert(counts[0]>counts[1] and counts[1]>counts[2])
 		print("TREE ",species," ",counts," bounds=",levels[0].get_aabb())
-		models["tg_"+species.to_lower().replace(" ","_")] = levels
+		models[id] = levels
 		tree.free()
+	bank.set_meta("forms",forms)
 	bank.set_meta("models",models)
 	quit(ResourceSaver.save(bank,"res://assets/treegen_library.res",ResourceSaver.FLAG_COMPRESS))
