@@ -36,18 +36,18 @@ func surface(color: String, group := "") -> SurfaceTool:
 
 func build_leaf(side: int, end: int, level: int) -> void:
 	var z := -end*.421
-	box(CREAM,0,(THRESHOLD+2.069)*.5,z,.072,2.069-THRESHOLD,.842)
-	glazed_panel(Vector3(0,2.7055,z),Vector3.RIGHT*side,Vector2(.842,1.273),
-		Vector2(.63,1.066),.096,.072,-.047,CREAM,level)
-	for y in [THRESHOLD-.006,3.349]: box(RUBBER,side*.01,y,z,.066,.012,.842)
+	box(CREAM,0,(THRESHOLD+1.984)*.5,z,.072,1.984-THRESHOLD,.842)
+	glazed_panel(Vector3(0,(1.984+LEAF_TOP)*.5,z),Vector3.RIGHT*side,Vector2(.842,LEAF_TOP-1.984),
+		Vector2(.63,1.066),.096,.072,-.0495,CREAM,level)
+	for y in [THRESHOLD-.006,LEAF_TOP+.007]: box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return
-	var lock := Vector3(side*.045,2.102,z-end*.371)
-	box(ALLOY,lock.x,2.082,lock.z,.018,.142,.046)
+	var lock := Vector3(side*.045,2.017,z-end*.371)
+	box(ALLOY,lock.x,1.997,lock.z,.018,.142,.046)
 	var lever := lock+Vector3.RIGHT*side*.045
 	rod(ALLOY,lock,lever,.019,10)
 	rod(ALLOY,lever,lever+Vector3.BACK*end*.136,.014,10)
 	if level==0:
-		box("c5c2b5",-side*.041,1.705,z,.011,.735,.829)
+		box("c5c2b5",-side*.041,1.6625,z,.011,.650,.829)
 		box(IRON,side*.039,1.63,z,.007,.022,.146)
 
 # Two breaks in the blue waist band point in the same direction: the
@@ -61,8 +61,15 @@ func _paint(side: int, end: int, color: String, lo: float, hi: float,
 		Vector3(x,top,end*(lo+left_shift)),Vector3(x,top,end*(hi+right_shift)),
 		Vector3.RIGHT*side)
 
-const STRIPE_BASE := 3.038
-const STRIPE_TOP := 3.205
+const Z_WINDOW_H := 1.017
+const Z_PANEL_H := 1.14
+const STRIPE_TOP := SASH_Y+Z_PANEL_H*.5
+const STRIPE_BASE := STRIPE_TOP-.167
+const PANEL_BOTTOM := SASH_Y-Z_PANEL_H*.5
+const SLASH_Y := STRIPE_TOP-.079
+
+func cabin_window_height() -> float:
+	return Z_WINDOW_H
 
 # Cut a convex face at an actual paint boundary. Both colours share exactly
 # the same edge, with no floating decals over the glass or exposed square corners.
@@ -112,10 +119,10 @@ func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 	var along := Vector3.BACK*signf(a.z)
 	if absf(a.z)<10.6:
 		# Clip the ivory slash to the first narrow aperture as well.
-		var high := _split_paint(skin,Plane(Vector3.UP,3.126))
+		var high := _split_paint(skin,Plane(Vector3.UP,SLASH_Y))
 		var slope := (along-Vector3.UP*(.041/.079)).normalized()
-		var left := _split_paint(high[0],Plane(slope,along*10.155+Vector3.UP*3.126))
-		var right := _split_paint(left[0],Plane(slope,along*10.365+Vector3.UP*3.126))
+		var left := _split_paint(high[0],Plane(slope,along*10.155+Vector3.UP*SLASH_Y))
+		var right := _split_paint(left[0],Plane(slope,along*10.365+Vector3.UP*SLASH_Y))
 		_paint_face(high[1],CYAN,normal)
 		_paint_face(left[1],CYAN,normal)
 		_paint_face(right[0],CYAN,normal)
@@ -126,7 +133,7 @@ func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 	var upper := _split_paint(skin,Plane(Vector3.UP,STRIPE_BASE))
 	var pier := _split_paint(upper[1],Plane(along,10.916))
 	var ramp := (along-Vector3.UP*(.036/.067)).normalized()
-	var foot := _split_paint(pier[1],Plane(ramp,along*10.88+Vector3.UP*2.065))
+	var foot := _split_paint(pier[1],Plane(ramp,along*10.88+Vector3.UP*PANEL_BOTTOM))
 	_paint_face(upper[0],CYAN,normal)
 	_paint_face(pier[0],CREAM,normal)
 	_paint_face(foot[0],CREAM,normal)
@@ -134,17 +141,20 @@ func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 
 func _infill(side: int, lo: float, hi: float, color: String) -> void:
 	assert(hi>lo)
-	box(color,side*1.51,2.635,(lo+hi)*.5,.09,1.14,hi-lo)
+	box(color,side*1.51,SASH_Y,(lo+hi)*.5,.09,Z_PANEL_H,hi-lo)
 
 func _saloon_window(side: int, z: float, narrow: bool, level: int) -> void:
 	var w := .654 if narrow else 1.397
 	var panel := CREAM if absf(z)>10.6 else CYAN
-	glazed_panel(Vector3(side*1.51,2.635,z),Vector3.RIGHT*side,
-		Vector2(w+.08,1.14),Vector2(w,1.017),.107,.09,0.,panel,level)
+	glazed_panel(Vector3(side*1.51,SASH_Y,z),Vector3.RIGHT*side,
+		Vector2(w+.08,Z_PANEL_H),Vector2(w,Z_WINDOW_H),.107,.09,0.,panel,level)
 	if narrow:
+		# The enamel surround bypasses window_trim. Include the service
+		# apertures in the lining cutouts as well as the ten saloon bays.
+		if level==0: _openings.append(Vector4(side,SASH_Y,z,w))
 		_narrow_surround(side,z,level)
 	elif level<2:
-		window_trim(side,z,w,false,level,1.017,.044,2.635,.107)
+		window_trim(side,z,w,false,level,Z_WINDOW_H,.044,SASH_Y,.107)
 
 # Follow the exact corner centres and subdivision of glazed_panel. The
 # enamel return wraps the raised rubber reveal, not four separate bars.
@@ -152,7 +162,7 @@ const IVORY_RIM := "d4cfc0"
 func _narrow_surround(side: int, z: float, level: int) -> void:
 	var axis := Vector3.RIGHT*side
 	var along := Vector3.UP.cross(axis)
-	var origin := Vector3(0,2.635,z)
+	var origin := Vector3(0,SASH_Y,z)
 	var frame := surface(IVORY_RIM,"narrow_surround")
 	var steps: int = [8,4,2][level]
 	var section := [Vector2(.113,1.554),Vector2(.113,1.565),
@@ -177,14 +187,14 @@ func _narrow_surround(side: int, z: float, level: int) -> void:
 			roof_quad(frame,centers[i]+axis*a.y+radial[i]*a.x,centers[j]+axis*a.y+radial[j]*a.x,
 				centers[i]+axis*b.y+radial[i]*b.x,centers[j]+axis*b.y+radial[j]*b.x,normal)
 	# Meet the inside returns on both sides without a detached crossbar.
-	box(IVORY_RIM,side*1.539,2.827,z,.056,.059,.594)
+	box(IVORY_RIM,side*1.539,SASH_Y+.192,z,.056,.059,.594)
 
 func build_side(side: int, level: int) -> void:
 	var x := side*1.51
-	box(CREAM,x,3.452,0,.09,.316,23.413)
-	box("aab2b2",side*1.561,3.596,0,.028,.03,25.5)
-	for band in [[CYAN,.98,1.17],[CREAM,1.17,1.838],[CYAN,1.838,1.988],
-			[CREAM,1.988,2.065],[CREAM,3.205,3.294]]:
+	box(CREAM,x,(STRIPE_TOP+eave_y)*.5,0,.09,eave_y-STRIPE_TOP,23.413)
+	box("aab2b2",side*1.561,eave_y-.014,0,.028,.03,25.5)
+	for band in [[CYAN,.98,1.17],[CREAM,1.17,1.753],[CYAN,1.753,1.903],
+			[CREAM,1.903,PANEL_BOTTOM]]:
 		var half: float = 10.67 if band[0]==CYAN and band[1]>1.5 else 11.7065
 		box(band[0],x,(band[1]+band[2])*.5,0,.09,band[2]-band[1],2.*half)
 	var last := -9.61
@@ -200,15 +210,13 @@ func build_side(side: int, level: int) -> void:
 			_infill(side,minf(a,b),maxf(a,b),span[2])
 		for centre in [10.04,11.016]:
 			_saloon_window(side,e*centre,true,level)
-		box(CREAM,x,1.913,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
-		_paint(side,e,CYAN,10.668,10.756,1.838,1.988,0.,.082)
-		_paint(side,e,CYAN,9.93,10.838,1.988,2.065,.035,.042)
+		box(CREAM,x,1.828,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
+		_paint(side,e,CYAN,10.668,10.756,1.753,1.903,0.,.082)
+		_paint(side,e,CYAN,9.93,10.838,1.903,PANEL_BOTTOM,.035,.042)
 		# Continue the band flush from the outermost pane to the door jamb.
-		for band in [[CREAM,2.065,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
+		for band in [[CREAM,PANEL_BOTTOM,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
 			box(band[0],x,(band[1]+band[2])*.5,e*11.54475,.09,band[2]-band[1],.3235)
-		_paint(side,e,CREAM,9.411,9.455,2.423,2.784)
-		box(CREAM,x,3.452,e*12.672,.09,.316,.156)
-		box(CREAM,x,3.58,e*DOOR_Z,.09,.06,.887)
-		box(CREAM,x,2.2515,e*12.672,.09,2.085,.156)
-		_paint(side,e,CYAN,12.594,12.75,3.038,3.205)
+		_paint(side,e,CREAM,9.411,9.455,2.338,2.699)
+		box(CREAM,x,(1.209+eave_y)*.5,e*12.672,.09,eave_y-1.209,.156)
+		_paint(side,e,CYAN,12.594,12.75,STRIPE_BASE,STRIPE_TOP)
 		vestibule_door(side,e,level)

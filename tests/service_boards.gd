@@ -94,7 +94,7 @@ func _check():
 		ui.free()
 		if not spec.raw.get("scene_trailer",false): continue
 		var car=load(spec.model_path).instantiate()
-		var sills := {"yz25k":2.03,"yz25g":2.03,"yz25t":2.0785,"yz25b":2.0735,"rz25z":2.1265}
+		var sills := {"yz25k":2.03,"yz25g":2.03,"yz25t":2.0785,"yz25b":1.9975,"rz25z":2.0415}
 		for mount in ["flat","raised"]:
 			var cfg := shared.duplicate()
 			cfg.mount = mount

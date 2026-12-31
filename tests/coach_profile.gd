@@ -37,7 +37,7 @@ func _profile(mesh: Mesh, car, model: String) -> void:
 		assert(sash.is_equal_approx(Vector2(2.0764,3.0236)),str(sash))
 
 func _check() -> void:
-	for model in ["yz25k","yz25g","yz25g_zy","yz25t","syz25b","syz25b_bj"]:
+	for model in ["yz25k","yz25g","yz25g_zy","yz25t","yz25b","rz25z","syz25b","syz25b_bj"]:
 		var scene: PackedScene = load(VehicleRegistry.build(model).model_path)
 		var car = scene.instantiate()
 		var other = scene.instantiate()
@@ -48,6 +48,16 @@ func _check() -> void:
 			var liner: MeshInstance3D = car.get_node("Interior/LOD%d"%level)
 			assert((shell.layers & car.CABIN_LAYER)==0 and (liner.layers & car.CABIN_LAYER)!=0)
 			if not model.begins_with("s"): _profile(shell.mesh,car,model)
+			if model in ["yz25b","rz25z"]:
+				var openings: Array = car.get_node("Exterior/LOD0").mesh.get_meta("saloon_openings")
+				assert(openings.size()==(30 if model=="yz25b" else 28))
+				var faces := liner.mesh.get_faces()
+				for bay in openings:
+					assert(is_equal_approx(bay.y,2.55))
+					var start := Vector3(1.42*bay.x,bay.y,bay.z)
+					var stop := Vector3(1.47*bay.x,bay.y,bay.z)
+					for j in range(0,faces.size(),3):
+						assert(Geometry3D.segment_intersects_triangle(start,stop,faces[j],faces[j+1],faces[j+2])==null,"Blocked glazing")
 			var lined := false
 			for i in liner.mesh.get_surface_count():
 				if liner.mesh.surface_get_material(i).albedo_color.to_html(false) in ["ded9ca","d9d2c3"]:

@@ -6,7 +6,10 @@ const GREEN := "28513c"
 const STRAW := "f5e6a0"
 const ROOF := "b7c1c9"
 const CAP := "a2aeb7"
-const BELT_Y := 2.626
+const BELT_Y := SASH_Y
+const PANEL_H := 1.185
+const STRAW_LOW := BELT_Y-PANEL_H*.5
+const STRAW_HIGH := BELT_Y+PANEL_H*.5
 # Rectified centres, in order from the near doorway of the reference.
 const BAYS := [-9.51,-7.92,-6.34,-4.75,-3.17,-1.58,0.,1.58,3.17,4.75,6.34,7.92,9.51,10.62,11.34]
 const VENT_Z := [-10.55,-7.54,-4.53,-1.52,1.49,4.50,7.51,10.52]
@@ -32,13 +35,13 @@ func cut_crown(level: int) -> void:
 	for j in steps:
 		for k in [0,2,1,2,3,1]:
 			var t: float = PI*(j+k%2)/steps
-			roof_vertex(shell,Vector3(1.555*cos(t),3.61+.725*sin(t),-12.75 if k<2 else 12.75),
-					Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
+			roof_vertex(shell,Vector3(1.555*cos(t),_section(sin(t)),-12.75 if k<2 else 12.75),
+					Vector3(cos(t)/1.555,sin(t)/_rise_rate(sin(t)),0).normalized())
 		for e in [-1,1]:
 			for q in ([-1,j,j+1] if e<0 else [-1,j+1,j]):
 				var t: float = PI*q/steps
 				wall.set_normal(Vector3.BACK*e)
-				wall.add_vertex(Vector3(0,3.61,e*12.75) if q<0 else Vector3(1.555*cos(t),3.61+.725*sin(t),e*12.75))
+				wall.add_vertex(Vector3(0,eave_y,e*12.75) if q<0 else Vector3(1.555*cos(t),_section(sin(t)),e*12.75))
 
 # A roof-normal flange beds into the roof; the spigot, rim and crown
 # above it stay vertical/horizontal in vehicle coordinates on both flanks.
@@ -52,7 +55,8 @@ func roof_unit(end: int, level: int) -> void:
 		for side: int in [-1,1]:
 			var x := side*.795
 			var y := crown_y(x)
-			var slope := Vector3(x/(1.555*1.555),(y-3.61)/(.725*.725),0).normalized()
+			var sine := sqrt(1.-x*x/(1.555*1.555))
+			var slope := Vector3(x/(1.555*1.555),sine/_rise_rate(sine),0).normalized()
 			var base := Vector3(x,y,z)
 			var seg: int = [20,12,8][level]
 			rod(CAP,base-slope*.042,base+slope*.016,.188,seg)
@@ -83,6 +87,10 @@ const HINGE_Z := DOOR_Z+.421
 const HINGE_X := 1.493
 const SWING := 1.558
 const THRESHOLD := 1.326
+# Keep the fixed steps and hinge pivot. Only re-register the upper leaf
+# and its surround, so the opening stays flush at the platform threshold.
+const LEAF_TOP := 3.262
+const HEADER := LEAF_TOP+.014
 
 func advance_doors(delta: float) -> void:
 	for side: int in [-1,1]:
@@ -98,12 +106,12 @@ func build_leaf(side: int, end: int, level: int) -> void:
 	# The leaf mesh itself uses the hinge frame; the three LODs rotate together.
 	var z := -end*.421
 	var out := Vector3.RIGHT*side
-	box(GREEN,0,(THRESHOLD+2.105)*.5,z,.072,2.105-THRESHOLD,.842)
+	box(GREEN,0,(THRESHOLD+2.025)*.5,z,.072,2.025-THRESHOLD,.842)
 	# A single continuous glazed panel, including the steel above the window.
-	glazed_panel(Vector3(0,2.7235,z),out,Vector2(.842,1.237),
+	glazed_panel(Vector3(0,2.6435,z),out,Vector2(.842,1.237),
 		Vector2(.654,.966),.085,.072,-.0705,GREEN,level)
-	box("c9bea4",-side*.041,1.713,z,.011,.763,.829)
-	for y in [THRESHOLD-.006,3.349]:
+	box("c9bea4",-side*.041,1.673,z,.011,.683,.829)
+	for y in [THRESHOLD-.006,LEAF_TOP+.007]:
 		box(RUBBER,side*.01,y,z,.066,.012,.842)
 	if level==2: return
 	# Small pressed strip low on the outside of the hinged door.
@@ -114,14 +122,14 @@ func build_leaf(side: int, end: int, level: int) -> void:
 		for j in (6 if level==0 else 3):
 			var y := 1.455+j*(.037 if level==0 else .092)
 			box("d6ccb1",-side*.061,y,center,.018,.014,.291)
-	var lock := Vector3(side*.044,2.104,z-end*.373)
-	box(IRON,lock.x,2.073,lock.z,.019,.139,.045)
+	var lock := Vector3(side*.044,2.024,z-end*.373)
+	box(IRON,lock.x,1.993,lock.z,.019,.139,.045)
 	var lever := lock+out*.045
 	rod(ALLOY,lock,lever,.019,10)
 	rod(ALLOY,lever,lever+Vector3.BACK*end*.136,.014,10)
 	if level==0:
 		for k in [-1,1]:
-			box(IRON,side*.046,3.283,z+k*.247,.025,.023,.019)
+			box(IRON,side*.046,3.203,z+k*.247,.025,.023,.019)
 
 func door_paint() -> String:
 	return GREEN
@@ -132,20 +140,20 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 	var out := Vector3.RIGHT*side
 	box(STEEL,side*1.18,1.289,z,.755,.052,.885)
 	box(IRON,side*1.539,1.306,z,.077,.016,.85)
-	box(door_paint(),side*1.514,3.453,z,.082,.194,.887)
+	box(door_paint(),side*1.514,(HEADER+eave_y)*.5,z,.082,eave_y-HEADER,.887)
 	for edge: int in [-1,1]:
 		var jamb := z+end*edge*.433
-		box(RUBBER,side*1.54,2.335,jamb,.026,2.04,.022)
+		box(RUBBER,side*1.54,2.295,jamb,.026,1.96,.022)
 		# Leave the hinge-side return clear of the inward swing and lever.
 		var cheek := z+end*edge*(.539 if edge>0 else .469)
-		box("bcb7ac",side*1.13,2.331,cheek,.68,2.03,.024)
+		box("bcb7ac",side*1.13,2.291,cheek,.68,1.95,.024)
 		if level<2:
 			var foot := Vector3(side*1.549,1.275,z+edge*.456)
 			grab(foot,foot+Vector3.UP*1.202,out,.061,.016,.036,level)
 	_boarding_steps(side,z,level)
 	if level<2:
-		box(door_paint(),side*1.58,3.369,z,.11,.029,.955)
-		for y in [1.44,2.34,3.185]:
+		box(door_paint(),side*1.58,HEADER+.013,z,.11,.029,.955)
+		for y in [1.44,2.34,3.105]:
 			var pin := Vector3(side*1.536,y,end*HINGE_Z)
 			rod(IRON,pin-Vector3.UP*.052,pin+Vector3.UP*.052,.014,10)
 			if level==0: box(IRON,side*1.535,y,end*(HINGE_Z+.015),.014,.068,.06)
@@ -230,8 +238,8 @@ func end_side_wall(side: int, end: int, _level: int) -> void:
 		var b: Vector2 = profile[i+1]
 		var u := Vector3(side*a.x,a.y,end*12.6695)
 		var v := Vector3(side*b.x,b.y,end*12.6695)
-		var h := Vector3(u.x,3.61,u.z)
-		var k := Vector3(v.x,3.61,v.z)
+		var h := Vector3(u.x,eave_y,u.z)
+		var k := Vector3(v.x,eave_y,v.z)
 		var normal := Vector3.BACK*end
 		roof_quad(st,u,v,h,k,-normal)
 		roof_quad(st,u+dz,v+dz,h+dz,k+dz,normal)
@@ -265,7 +273,7 @@ func end_fittings(s: int, level: int) -> void:
 		rod(GREEN,pin,pin+out*.069,.036,8)
 		rod(IRON,pin+out*.069,pin+out*.085,.027,8)
 	for side in [-1,1]:
-		box("244b36",side*1.528,2.4095,s*12.763,.041,2.401,.033)
+		box("244b36",side*1.528,(1.209+eave_y)*.5,s*12.763,.041,eave_y-1.209,.033)
 
 # Silver face width, not the glass opening. Keep the original daylight
 # aperture and pier pitch; the extra metal grows into the green surround.
@@ -273,10 +281,13 @@ const SASH_FACE := .065
 const SASH_HEIGHT := 1.143
 const MEETING_RAIL := .047
 
+func cabin_window_height() -> float:
+	return SASH_HEIGHT
+
 func _bay(side: int, z: float, width: float, level: int) -> void:
 	var center := Vector3(side*1.51,BELT_Y,z)
 	var rim_width := width+.038
-	glazed_panel(center,Vector3.RIGHT*side,Vector2(width+.10,1.185),
+	glazed_panel(center,Vector3.RIGHT*side,Vector2(width+.10,PANEL_H),
 			Vector2(rim_width,SASH_HEIGHT),.121,.09,0.,GREEN,level)
 	# A single cross rail rather than the former doubled, offset divider.
 	window_trim(side,z,rim_width,false,level,SASH_HEIGHT,SASH_FACE,BELT_Y,.121)
@@ -286,19 +297,15 @@ func _bay(side: int, z: float, width: float, level: int) -> void:
 
 func _pier(side: int, lo: float, hi: float) -> void:
 	assert(hi>lo)
-	box(GREEN,side*1.51,BELT_Y,(lo+hi)*.5,.09,1.185,hi-lo)
+	box(GREEN,side*1.51,BELT_Y,(lo+hi)*.5,.09,PANEL_H,hi-lo)
 
 func build_side(side: int, level: int) -> void:
 	var x := side*1.51
 	# The short end strips and door leaves stay green. Both straw lines
 	# terminate at the inside door jamb, not across the glazing.
-	box(GREEN,x,3.452,0,.09,.316,23.413)
-	for end in [-1,1]:
-		box(GREEN,x,3.452,end*12.672,.09,.316,.156)
-		box(GREEN,x,3.58,end*DOOR_Z,.09,.06,.887)
-	box(GREEN,side*1.56,3.596,0,.026,.027,25.5)
-	for band in [[GREEN,.98,1.886],[STRAW,1.886,2.0335],
-			[STRAW,3.2185,3.294]]:
+	box(GREEN,side*1.56,eave_y-.014,0,.026,.027,25.5)
+	for band in [[GREEN,.98,STRAW_LOW-.1475],[STRAW,STRAW_LOW-.1475,STRAW_LOW],
+			[STRAW,STRAW_HIGH,STRAW_HIGH+.0755],[GREEN,STRAW_HIGH+.0755,eave_y]]:
 		box(band[0],x,(band[1]+band[2])*.5,0,.09,band[2]-band[1],23.413)
 	var last := -11.7065
 	for j in BAYS.size():
@@ -310,7 +317,7 @@ func build_side(side: int, level: int) -> void:
 		last = z+half
 	_pier(side,last,11.7065)
 	for e in [-1,1]:
-		box(GREEN,x,2.2515,e*12.672,.09,2.085,.156)
+		box(GREEN,x,(1.209+eave_y)*.5,e*12.672,.09,eave_y-1.209,.156)
 		vestibule_door(side,e,level)
 
 func body(level: int) -> void:

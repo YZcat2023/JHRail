@@ -98,12 +98,12 @@ func _check() -> void:
 			assert(is_zero_approx(car.leaves[Vector2i(-side,end)].rotation.y))
 			for level in 3:
 				var bounds: AABB = leaf.get_node("LOD%d"%level).mesh.get_aabb()
-				assert(bounds.position.y>1.31 and bounds.end.y<3.36)
+				assert(bounds.position.y>1.31 and is_equal_approx(bounds.end.y,3.275))
 				assert(is_equal_approx(bounds.size.z,.842))
 		car.advance_doors(1.)
 		for end: int in [-1,1]:
 			var leaf: Node3D = car.leaves[Vector2i(side,end)]
-			var latch: Vector3 = leaf.transform*Vector3(0,2.104,-end*.794)
+			var latch: Vector3 = leaf.transform*Vector3(0,2.024,-end*.794)
 			assert(absf(latch.x)<.71 and absf(latch.z-end*12.571)<.012)
 			assert(is_equal_approx(leaf.rotation.y,side*end*1.558))
 		car.set_doors(side,false)

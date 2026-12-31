@@ -61,17 +61,17 @@ func _check() -> void:
 				if absf(pt.x)<1.564: continue
 				var centre := 10.04 if absf(pt.z)<10.53 else 11.016
 				var dz := absf(pt.z)-centre
-				var dy: float = pt.y-2.635
+				var dy: float = pt.y-2.55
 				if absf(dz)>.24 and absf(dy)>.42:
 					corners[[signf(pt.x),signf(pt.z),centre,signf(dz),signf(dy)]]=true
 		for side in [-1,1]:
 			for end in [-1,1]:
-				for sample in [Vector2(10.68,3.129),Vector2(11.349,3.129),Vector2(10.68,2.128)]:
+				for sample in [Vector2(10.68,3.044),Vector2(11.349,3.044),Vector2(10.68,2.043)]:
 					assert(_paint_at(shell.mesh,side,end*sample.x,sample.y,1.555,car.CYAN))
 				var leaf: MeshInstance3D = car.leaves[Vector2i(side,end)].get_node("LOD%d"%level)
 				for offset in [-.303,.013,.303]:
-					assert(_paint_at(leaf.mesh,side,-end*.421+offset,3.199,.036,car.CYAN))
-				assert(_paint_at(leaf.mesh,side,-end*.421+.017,3.219,.036,car.CREAM))
+					assert(_paint_at(leaf.mesh,side,-end*.421+offset,3.114,.036,car.CYAN))
+				assert(_paint_at(leaf.mesh,side,-end*.421+.017,3.134,.036,car.CREAM))
 		assert(corners.size()==32,"Every corner of all eight narrow windows needs a continuous rim")
 		assert(vents.size()==2 and treads.size()==4,str([vents,treads]))
 		assert(car.CYAN in palette and car.CREAM in palette and car.GREEN not in palette,str(palette))

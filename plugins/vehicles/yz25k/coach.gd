@@ -26,7 +26,7 @@ const BELT_TOP := 3.200
 const LOW_EAVE := 3.50
 const OLD_EAVE := 3.61
 var eave_y: float:
-	get: return LOW_EAVE if series in [Series.K,Series.G,Series.T] else OLD_EAVE
+	get: return OLD_EAVE if series in [Series.S,Series.BJ] else LOW_EAVE
 const IVORY_G := "e6e5df"
 enum Series { K, G, T, B, Z, S, BJ }
 var series := Series.K
@@ -1242,18 +1242,21 @@ func curtain(side: int,z: float,width: float,style: int,level: int) -> void:
 			box(c,side*(1.435+.012*(j%2)),SASH_Y,z+edge*offset,.019,SASH_H-.021,span/folds+.002)
 
 func underframe(level: int) -> void:
+	# The B and Z use this same suspended equipment layout, not the
+	# shallow set behind the T skirt. Keep all mounts at their floor datum.
+	var deep_equipment := series in [Series.K,Series.B,Series.Z]
 	# Camera +X looks along -X: positive longitudinal Z is screen left.
 	box(STEEL,0,.93,0,.08,.08,25.5)
 	for side in [-1,1]:
 		box(STEEL,side*1.31,.965,0,.108,.11,22.6)
 		for e in [-1,1]:
-			var bottom := (.14 if e>0 else .23) if series==Series.K else .478
+			var bottom := (.14 if e>0 else .23) if deep_equipment else .478
 			var case_y := (.938+bottom)*.5
 			box(FRAME,side*1.026,case_y,e*11.268,.52,.938-bottom,.555)
 			if level<2:
 				box("48453f",side*1.3,case_y,e*11.268,.04,.920-bottom,.539)
 				rod(IRON,Vector3(side*1.316,case_y-.067,e*11.31),Vector3(side*1.342,case_y-.067,e*11.31),.043)
-	var tank_y := .602 if series==Series.K else .717
+	var tank_y := .602 if deep_equipment else .717
 	# Corrugated floor, transverse braces and brake manifold. Keep wheel sweep clear.
 	if level<2:
 		for j in range(-11,12):
@@ -1279,7 +1282,7 @@ func underframe(level: int) -> void:
 			box(LINK,j*.90,.622,2.12,.458,.016,.696)
 			for k in [-1,1]:
 				box(STEEL,j*.90,.607,2.12+k*.295,.515,.018,.043)
-	var box_h := .59 if series==Series.K else .335
+	var box_h := .59 if deep_equipment else .335
 	var box_y := .9495-box_h*.5
 	box(FRAME,0,box_y,5.0,1.91,box_h,1.03)
 	for side in [-1,1]:
@@ -1470,15 +1473,19 @@ func set_sun_height(height: float) -> void:
 	for spot in window_spill: spot.visible = night
 	for mat in cabin_glow: mat.emission_enabled = night
 
-# The tallest saloon aperture is the B (2.626 + 1.105 / 2).
+# The B has the tallest sash. Its lining stops at the outer rim.
 # Keep both sides of the shared lining and the entire rack outside the glazing.
 const RACK_BOTTOM := 3.230
 const CEILING := 3.610
+func cabin_window_height() -> float:
+	return SASH_H
+
 func cabin(level: int) -> void:
 	var saloon := 23.36
 	box("ded9ca",0,CEILING+.025,0,2.94,.05,25.38)
-	var sill := SASH_LOW if series in [Series.K,Series.G,Series.T] else 2.063
-	var lintel := SASH_TOP if series in [Series.K,Series.G,Series.T] else 3.192
+	var half_opening := cabin_window_height()*.5
+	var sill := SASH_Y-half_opening
+	var lintel := SASH_Y+half_opening
 	# Inward faces between the actual apertures, never across a pane.
 	for side in [-1,1]:
 		var left := -saloon*.5
