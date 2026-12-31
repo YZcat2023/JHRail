@@ -91,6 +91,10 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if bg_cast:
 			mat.roughness = .86
 			mat.metallic_specular = .17
+		if group=="window_reveal":
+			mat.resource_name = "WindowRevealAluminium"
+			mat.metallic = .43
+			mat.roughness = .42
 		if color == RIM:
 			mat.normal_enabled = true
 			mat.normal_texture = PROFILE
@@ -116,7 +120,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if equipment or group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if equipment or group in ["coach_paint","paint_break","belt_panel","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -254,6 +258,10 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 
 const AC_ALLOY := "a7a8a5"
 const ALLOY := "a1a8b0"
+const WINDOW_ALUMINIUM := "bdc1c4"
+
+func window_reveal() -> SurfaceTool:
+	return surface(WINDOW_ALUMINIUM,"window_reveal")
 const IRON := "504d49"
 const RUBBER := "26262a"
 const PISTON := "93948e"
@@ -543,6 +551,9 @@ func glazed_panel(origin: Vector3, normal: Vector3, panel: Vector2, opening: Vec
 	var right := Vector3.UP.cross(normal)
 	var frame := surface(paint,"door_panel")
 	var bead := surface(RUBBER,"door_reveal")
+	# Only fixed side lights have a deep aluminium return. Preserve the
+	# two thin rubber lips and both faces of the seal on actual doors.
+	var reveal := window_reveal() if absf(origin.x)>1.4 and absf(origin.z)<11.7 else bead
 	var glass := surface(DOOR_GLASS,"door_glass")
 	var steps: int = [8,4,2][level]
 	var outer := PackedVector3Array()
@@ -571,7 +582,7 @@ func glazed_panel(origin: Vector3, normal: Vector3, panel: Vector2, opening: Vec
 		var tangent := (outer[nxt]-outer[k]).normalized()
 		var inward := normal.cross((lip[nxt]-lip[k]).normalized())
 		roof_quad(frame,outer[k]+front,outer[nxt]+front,outer[k]-front,outer[nxt]-front,tangent.cross(normal))
-		roof_quad(bead,lip[k]+sill,lip[nxt]+sill,lip[k]-sill,lip[nxt]-sill,inward)
+		roof_quad(reveal,lip[k]+sill,lip[nxt]+sill,lip[k]-sill,lip[nxt]-sill,inward)
 		for face in [-1,1]:
 			var f: Vector3 = front*face
 			var g: Vector3 = sill*face
@@ -1545,6 +1556,34 @@ func body(level: int) -> void:
 		build_side(s,level)
 	cut_crown(level)
 
+# In the K/G belt each pier and sill used to be a closed painted box.
+# Draw its two painted faces and the exposed returns separately: no
+# coincident red/blue faces behind the aluminium, even at grazing angles.
+func _belt_panel(side: int, lo: float, hi: float, bottom: float, top: float,
+		left: bool, right: bool, cap_y := 0.) -> void:
+	var paint := surface(BLUE,"belt_panel")
+	var metal := window_reveal()
+	var p := Vector3(side*1.465,bottom,lo)
+	var x := Vector3.RIGHT*side*.09
+	var y := Vector3.UP*(top-bottom)
+	var z := Vector3.BACK*(hi-lo)
+	roof_quad(paint,p,p+y,p+z,p+y+z,Vector3.LEFT*side)
+	roof_quad(paint,p+x,p+x+y,p+x+z,p+x+y+z,Vector3.RIGHT*side)
+	if cap_y!=0.:
+		var edge := p+y if cap_y>0. else p
+		roof_quad(metal,edge,edge+x,edge+z,edge+x+z,Vector3.UP*cap_y)
+		return
+	# Pier returns stop at the sill and header, except the door jambs.
+	var inset := Vector3.UP*WINDOW_INSET
+	for at_right in [false,true]:
+		var exposed := right if at_right else left
+		var edge := p+z if at_right else p
+		var a := edge+inset if exposed else edge
+		var b := edge+y-inset if exposed else edge+y
+		roof_quad(metal if exposed else paint,a,a+x,b,b+x,Vector3.BACK if at_right else Vector3.FORWARD)
+
+const WINDOW_INSET := .058*.80
+
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
 	# Painted drip rail beneath the roof skin; recessed joints are in the roof normal map.
@@ -1591,16 +1630,16 @@ func build_side(s: int, level: int) -> void:
 		curtain(s,z,b-a,DRAPES[slot] if s>0 else 0,level)
 		if (s>0 and slot in [1,2,15]) or (s<0 and index in [1,2,15]):
 			box("98acaf",s*1.423,SASH_Y,z,.021,SASH_H-.02,b-a-.04)
-		var inset := minf(.058,(b-a)*.14)*.80
-		box(BLUE,x,SASH_Y,(last+a+inset)/2,.09,SASH_H,a+inset-last)
+		var inset := WINDOW_INSET
+		_belt_panel(s,last,a+inset,SASH_LOW,SASH_TOP,index>1,true)
 		last = b-inset
 		var clear_width := b-a-2*inset
-		for y in [SASH_LOW+inset*.5,SASH_TOP-inset*.5]:
-			box(BLUE,x,y,z,.09,inset,clear_width)
+		_belt_panel(s,a+inset,b-inset,SASH_LOW,SASH_LOW+inset,false,false,1.)
+		_belt_panel(s,a+inset,b-inset,SASH_TOP-inset,SASH_TOP,false,false,-1.)
 		box(GLASS if level<2 else "233a49",x,SASH_Y,z,.016,SASH_H-2*inset,clear_width)
 		if level<2:
 			window_trim(s,z,b-a,split,level)
-	box(BLUE,x,SASH_Y,(last+11.706)/2,.09,SASH_H,11.706-last)
+	_belt_panel(s,last,11.706,SASH_LOW,SASH_TOP,true,false)
 	for e in [-1,1]:
 		box(BLUE,x,SASH_Y,e*12.672,.09,SASH_H,.156)
 		vestibule_door(s,e,level)

@@ -36,6 +36,32 @@ func _profile(mesh: Mesh, car, model: String) -> void:
 		assert(stripe.is_equal_approx(Vector2(1.70,1.88)),str(stripe))
 		assert(sash.is_equal_approx(Vector2(2.0764,3.0236)),str(sash))
 
+func _check_reveals(mesh: Mesh, model: String) -> void:
+	var count := 0
+	var directions := {}
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if mat.resource_name!="WindowRevealAluminium": continue
+		assert(mat.metallic>.3 and mat.roughness>.3 and mat.albedo_color.a==1.)
+		var data := mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+		for j in range(0,v.size(),3):
+			var a := v[j]
+			var b := v[j+1]
+			var c := v[j+2]
+			assert((c-a).cross(b-a).dot(n[j])>0.)
+			assert(maxf(absf(a.x-b.x),absf(a.x-c.x))>.085)
+			# BJ has an inboard door and a window beyond it at each end.
+			assert(absf(a.x)>1.45 and absf(a.z)<(12.36 if model=="syz25b_bj" else 11.7))
+			if absf(n[j].y)>.999 or absf(n[j].z)>.999:
+				var key := Vector3i(roundi(signf(a.x)),roundi(n[j].y),roundi(n[j].z))
+				directions[key]=directions.get(key,0)+1
+		count+=1
+	assert(count==1 and directions.size()==8,model)
+	var per_side := {"yz25k":15,"yz25g":15,"yz25g_zy":15,"yz25t":13,"yz25b":15,"rz25z":14,"syz25b":24,"syz25b_bj":25}
+	for total in directions.values(): assert(total==2*per_side[model],str([model,total]))
+
 func _check() -> void:
 	for model in ["yz25k","yz25g","yz25g_zy","yz25t","yz25b","rz25z","syz25b","syz25b_bj"]:
 		var scene: PackedScene = load(VehicleRegistry.build(model).model_path)
@@ -47,6 +73,7 @@ func _check() -> void:
 			var shell: MeshInstance3D = car.get_node("Exterior/LOD%d"%level)
 			var liner: MeshInstance3D = car.get_node("Interior/LOD%d"%level)
 			assert((shell.layers & car.CABIN_LAYER)==0 and (liner.layers & car.CABIN_LAYER)!=0)
+			_check_reveals(shell.mesh,model)
 			if not model.begins_with("s"): _profile(shell.mesh,car,model)
 			if model in ["yz25b","rz25z"]:
 				var openings: Array = car.get_node("Exterior/LOD0").mesh.get_meta("saloon_openings")

@@ -32,6 +32,7 @@ static func texture(bj: bool) -> Texture2D:
 var outer: SurfaceTool
 var inside: SurfaceTool
 var seal: SurfaceTool
+var reveal: SurfaceTool
 var glass: SurfaceTool
 var side: int
 var front: float
@@ -49,6 +50,7 @@ func _init(car, flank: int,door := false) -> void:
 	outer = car.surface("ffffff","skin")
 	inside = car.surface(LINING,"liner")
 	seal = car.surface(SEAL,"seal")
+	reveal = seal if leaf else car.window_reveal()
 	glass = car.surface(GLASS,"pane")
 
 func _uv(p: Vector3) -> Vector2:
@@ -122,8 +124,8 @@ func opening(center: Vector2,size: Vector2,radius: float,level: int) -> void:
 		var b := _point(lip[k],front+.004)
 		var c := _point(lip[j],back-.004)
 		var e := _point(lip[k],back-.004)
-		_tri(seal,a,b,c,n)
-		_tri(seal,c,b,e,n)
+		_tri(reveal,a,b,c,n)
+		_tri(reveal,c,b,e,n)
 
 func notch(x: float,width: float,bottom: float,top: float) -> void:
 	for y in [_row(bottom),_row(top)]:
