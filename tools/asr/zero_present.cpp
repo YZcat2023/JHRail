@@ -245,10 +245,6 @@ struct QueueLock {
     explicit QueueLock(const JhZeroCall &p) : call(p) { call.queue_lock(call.queue_mutex,true); }
     ~QueueLock() { call.queue_lock(call.queue_mutex,false); }
 };
-VkExtent2D work_size(VkExtent2D render,VkExtent2D display) {
-    const auto e = jh_zero::oriented({render.width,render.height},{display.width,display.height});
-    return {e.width,e.height};
-}
 struct Presenter {
     VkDevice dev{};
     VkQueue queue{};
@@ -391,7 +387,7 @@ struct Presenter {
         owner = p; owner.present = nullptr;
         dev = s.device; queue = p.queue;
         display = s.extent; internal = p.internal;
-        size = work_size(internal,display);
+        size = internal; // ZeroFG works in logical scene coordinates, never in WSI orientation.
         if (std::min(size.width,size.height) < 64) throw std::runtime_error("extent");
         uint32_t n = 0;
         CHECK(vkGetSwapchainImagesKHR(dev,s.chain,&n,nullptr));
@@ -404,8 +400,6 @@ struct Presenter {
             vkGetPhysicalDeviceFormatProperties(s.gpu,format,&props);
             if ((props.optimalTilingFeatures & bits) != bits) throw std::runtime_error("sample/blit/storage format");
         };
-        require(s.format,VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-                         VK_FORMAT_FEATURE_BLIT_DST_BIT);
         require(rgba,VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                      VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
         zerofg::CreateInfo info{};
@@ -426,7 +420,7 @@ struct Presenter {
             fg = zerofg::Interpolator::Create(info,&code);
             check_engine(code,"Create");
             if (!fg) throw std::runtime_error("null engine");
-            check_engine(fg->Resize(size.width,size.height,s.format,rgba),"Resize");
+            check_engine(fg->Resize(size.width,size.height,rgba,rgba),"Resize");
         }
         VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pool_info.queueFamilyIndex = p.family;
@@ -444,7 +438,7 @@ struct Presenter {
             CHECK(vkCreateSemaphore(dev,&sem,nullptr,&acquired[i]));
         for (auto &r : ready) CHECK(vkCreateSemaphore(dev,&sem,nullptr,&r));
         for (auto &in : inputs) {
-            in.create(s,size,s.format,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
+            in.create(s,size,rgba,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
             in.im.layout = sampled;
         }
         for (unsigned i = 0; i < multiplier - 1; ++i) {
@@ -459,7 +453,7 @@ struct Presenter {
             if (!refresh || !s.direct) history = nullptr;
         }
         surface_direct = s.direct;
-        resolve.init(s,size,images,multiplier);
+        resolve.init(s,size,p.logical,images,multiplier);
         sample.init(s);
         period = p.refresh;
         epoch = Clock::now();
@@ -607,41 +601,41 @@ struct Presenter {
         auto &cur = inputs[bank].im;
         auto &prev = inputs[(seq+1) & 1].im;
         cur.sequence = ++seq;
-        auto real = images.at(indices[extra]);
+        // Both resources were sampled by Godot before signaling the present
+        // semaphore. Restore the RD layout before the queue sees another frame.
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         CHECK(vkBeginCommandBuffer(cmd,&begin));
-        transition(cmd,real,present,src);
+        transition(cmd,p.scene,sampled,src);
         transition(cmd,cur.image,discard,dst);
-        const bool same = display.width == size.width && display.height == size.height;
-        if (same) copy(cmd,real,cur.image,size);
-        else blit(cmd,real,display,cur.image,size);
-        resolve.save(cmd,real,bank);
+        const bool same = p.logical.width == size.width && p.logical.height == size.height;
+        if (same) copy(cmd,p.scene,cur.image,size);
+        else blit(cmd,p.scene,p.logical,cur.image,size);
+        resolve.save(cmd,p.scene,bank);
+        transition(cmd,p.scene,src,sampled);
         transition(cmd,cur.image,dst,sampled);
-        // The render pass discards the acquired destination only after its
-        // full-resolution reference has been saved above.
-        transition(cmd,real,src,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        for (uint32_t slot = 0; slot < plan.count; ++slot) {
-            const bool is_real = slot == extra;
+        // Never redraw the real endpoint. Only synthetic phases sample the
+        // current full-resolution Canvas, after optical flow and correction.
+        for (uint32_t slot = 0; slot < extra; ++slot) {
             auto screen = images.at(indices[slot]);
-            VkImageView source = cur.view;
-            if (!is_real) {
-                auto &out = synthetic[slot].im;
-                transition(cmd,out.image,discard,general);
-                check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
-                transition(cmd,out.image,general,sampled);
-                source = out.view;
-            }
-            if (!is_real) transition(cmd,screen,discard,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            resolve.draw(cmd,slot,indices[slot],bank,prev.view,cur.view,source,is_real,pair,sr);
+            auto &out = synthetic[slot].im;
+            transition(cmd,out.image,discard,general);
+            check(int(fg->Interpolate(cmd,slot,prev,cur,plan.outputs[slot].phase,out)),"Interpolate");
+            transition(cmd,out.image,general,sampled);
+            transition(cmd,screen,discard,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            resolve.draw(cmd,slot,indices[slot],bank,prev.view,cur.view,out.view,p.canvas,p.rotation,sr);
             constexpr auto drawn = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             if (sample.pixels) {
                 transition(cmd,screen,drawn,src);
-                sample.record(cmd,screen,is_real ? 0 : slot+1);
+                sample.record(cmd,screen,slot+1);
                 transition(cmd,screen,src,present);
             } else transition(cmd,screen,drawn,present);
         }
         if (sample.pixels) {
+            auto real = images.at(indices[extra]);
+            transition(cmd,real,present,src);
+            sample.record(cmd,real,0);
+            transition(cmd,real,src,present);
             VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             b.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -683,7 +677,7 @@ struct Presenter {
             char probe[48];
             if (sample.valid) snprintf(probe,sizeof(probe),"近重复 %u/%u",sample.copies,sample.valid);
             else snprintf(probe,sizeof(probe),"近重复 --");
-            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u\n原%.1f 生%.1f 提%.1f/s\n配%u 申%u 缺%u 限%u 自适应%s\n原间隔%.1f 屏周期%.3fms\n%s %s\n主等%.1f GPU等%.1fms %s",
+            snprintf(msg,sizeof(msg),"×%u 3D %u×%u → FG %u×%u · UI 分离\n原%.1f 生%.1f 提%.1f/s\n配%u 申%u 缺%u 限%u 自适应%s\n原间隔%.1f 屏周期%.3fms\n%s %s\n主等%.1f GPU等%.1fms %s",
                      multiplier,internal.width,internal.height,size.width,size.height,
                      frames/elapsed,generated.exchange(0)/elapsed,submitted.exchange(0)/elapsed,
                      groups,attempts,no_image,limited,adaptive ? (tick ? "开":"无周期"):"关",
@@ -716,7 +710,7 @@ void stop(JhZeroCall &p) {
     paced = false;
 }
 } // namespace
-extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v7(JhZeroCall *p) {
+extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v8(JhZeroCall *p) {
     if (p->before_acquire) {
         if (!active || p->chain != surface.chain) return false;
         p->result = static_cast<VkResult>(active->before_acquire());
@@ -754,12 +748,23 @@ extern "C" __attribute__((visibility("default"))) bool jh_zero_present_v7(JhZero
         recovery_state.store(recovery.checking ? 1 : 0);
     }
     const unsigned target = suspended.load() || device_lost.load() ? 0 : wanted.load();
-    if (active && (active->multiplier != target || active->internal.width != p->internal.width ||
+    if (active && (active->owner.rotation != p->rotation ||
+                   active->owner.logical.width != p->logical.width || active->owner.logical.height != p->logical.height ||
+                   active->multiplier != target || active->internal.width != p->internal.width ||
                    active->internal.height != p->internal.height)) stop(*p);
     if (!target) {
         recovery.begin(false);
         recovery_state.store(0);
         startup = {};
+        return false;
+    }
+    const bool rotated = p->rotation == 90 || p->rotation == 270;
+    if (!p->scene || !p->canvas || p->rotation % 90 || p->rotation >= 360 ||
+        p->logical.width != (rotated ? surface.extent.height : surface.extent.width) ||
+        p->logical.height != (rotated ? surface.extent.width : surface.extent.height)) {
+        if (active) stop(*p);
+        startup = {};
+        report("等待独立 3D 输入 · 未向插帧提交 UI");
         return false;
     }
     if (p->present->pNext || !p->queue_lock || !p->queue_mutex) {

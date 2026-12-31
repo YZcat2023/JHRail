@@ -38,7 +38,9 @@ func _init() -> void:
 	name = "ScreenTrail"
 	material = ShaderMaterial.new()
 	material.shader = SHADER
-	material.render_priority = 127
+	# screen_tex contains opaque surfaces only. Draw before transparent snow,
+	# glass and particles, otherwise this full-screen quad erases them.
+	material.render_priority = Material.RENDER_PRIORITY_MIN + 2
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(2.0, 2.0)
 	mesh.material = material
@@ -242,4 +244,6 @@ func _reset() -> void:
 	_have_pose = false
 
 func _basis_angle(a: Basis, b: Basis) -> float:
-	return a.get_rotation_quaternion().angle_to(b.get_rotation_quaternion())
+	# acos(dot) loses slow orbit steps close to identity on float builds.
+	var dq := a.get_rotation_quaternion().inverse() * b.get_rotation_quaternion()
+	return 2.0 * atan2(Vector3(dq.x, dq.y, dq.z).length(), absf(dq.w))

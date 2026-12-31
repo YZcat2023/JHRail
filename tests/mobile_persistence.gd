@@ -253,6 +253,27 @@ func _run() -> void:
 	for y in [180,137,201]:
 		var soft := _nonbinary(img,y,300,340)
 		_check("接触网参与模糊、车顶保持清晰 y=%s" % y, soft==0 if y==201 else soft>0, "soft=%d" % soft)
+	# A stationary train must never trigger the trail on a slow orbit.
+	var center := Vector3(0,0,-20)
+	for step in [0.02,0.035,0.05,0.35]:
+		trail.set_trail(12)
+		var false_starts := 0
+		for i in 41:
+			cam.position = center + Vector3(0,3,20).rotated(Vector3.UP, deg_to_rad(i*step))
+			cam.look_at(center)
+			trail.advance(cam,DT,Transform3D(Basis.IDENTITY,center),train_min,train_max,true)
+			false_starts += int(trail.visible)
+		_check("静止环绕 %s°" % step, false_starts == 0, "误触发=%d" % false_starts)
+	# The screen snapshot predates transparent geometry. A late full-screen
+	# trail erases this coat even on pixels with little or no motion.
+	await _prepare(0.0,12)
+	var coat := _box(Vector3(0,0,-4),Vector3(8,5,0.1),Color.GREEN)
+	var mat := coat.mesh.surface_get_material(0) as StandardMaterial3D
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0,1,0,0.95)
+	await _frame()
+	img = await _frame(0.1)
+	_check("暂留不抹除透明覆盖层", trail.visible and img.get_pixel(320,180).g > 0.85)
 	print("mobile persistence failures: ", failures)
 	quit(1 if failures else 0)
 

@@ -24,6 +24,11 @@ struct JhZeroCall {
     VkExtent2D internal;
     void *queue_mutex;
     void (*queue_lock)(void *, bool);
+    // Render-thread snapshot for this present only, never part of surface state.
+    VkImage scene;
+    VkImageView canvas;
+    VkExtent2D logical;
+    uint32_t rotation;
     bool before_acquire;
     bool high_priority;
     bool sgsr;

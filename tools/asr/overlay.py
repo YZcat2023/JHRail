@@ -260,6 +260,9 @@ if "--zero-test" not in sys.argv and not lab:
     jni = "platform/android/java_godot_lib_jni.cpp"
     if "jh_graphics_boot" in (root/jni).read_text(encoding="utf8"):
         changes[jni] = subprocess.check_output(["git", "show", "HEAD:"+jni], cwd=root).decode()
+    compositor = rd + "renderer_compositor_rd.cpp"
+    if "jh_publish_canvas" in (root/compositor).read_text(encoding="utf8"):
+        changes[compositor] = subprocess.check_output(["git", "show", "HEAD:"+compositor], cwd=root).decode()
     for relative in ("effects/copy_effects.cpp", "shaders/effects/copy_to_fb.glsl"):
         name = rd + relative
         if "jh_sgsr_copy" in (root/name).read_text(encoding="utf8") or "sgsr1(" in (root/name).read_text(encoding="utf8"):

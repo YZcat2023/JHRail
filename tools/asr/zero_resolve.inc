@@ -1,10 +1,10 @@
-// Shared final pass for real and generated images. Endpoint textures retain the actual
-// swapchain pixel grid, independent of the 3D render scale and orientation.
+// Only synthetic images pass through this stage. Scene references remain
+// at Canvas resolution; rotation into the physical framebuffer happens last.
 #include "resolve_spv.h"
 
 struct Resolve {
     VkDevice dev{};
-    VkExtent2D display{};
+    VkExtent2D display{}, logical{};
     VkRenderPass pass{};
     VkPipelineLayout layout{};
     VkPipeline graphics{}, compute{};
@@ -46,11 +46,12 @@ struct Resolve {
         info.stage = stage; info.module = modules[i]; info.pName = "main";
         return info;
     }
-    void init(const JhZeroCall &s,VkExtent2D size,const std::vector<VkImage> &images,unsigned slots) {
+    void init(const JhZeroCall &s,VkExtent2D size,VkExtent2D canvas_size,const std::vector<VkImage> &images,unsigned slots) {
         dev = s.device; display = s.extent;
-        native = display.width == size.width && display.height == size.height;
+        logical = canvas_size;
+        native = logical.width == size.width && logical.height == size.height;
         if (!native) for (auto &r : refs)
-            r.create(s,display,s.format,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            r.create(s,logical,rgba,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(s.gpu,&props);
         stride = std::max<VkDeviceSize>(16,props.limits.minStorageBufferOffsetAlignment);
@@ -71,13 +72,13 @@ struct Resolve {
         CHECK(vkCreateSampler(dev,&sc,nullptr,&sampler));
         const auto tex = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         const auto buf = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        VkDescriptorSetLayoutBinding b[4]{};
-        for (unsigned i=0;i<4;++i)
+        VkDescriptorSetLayoutBinding b[5]{};
+        for (unsigned i=0;i<5;++i)
             b[i] = {i,i==3 ? buf : tex,1,VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
         VkDescriptorSetLayoutCreateInfo dc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dc.bindingCount = 4; dc.pBindings = b;
+        dc.bindingCount = 5; dc.pBindings = b;
         CHECK(vkCreateDescriptorSetLayout(dev,&dc,nullptr,&bindings));
-        VkDescriptorPoolSize sizes[] = {{tex,3*slots},{buf,slots}};
+        VkDescriptorPoolSize sizes[] = {{tex,4*slots},{buf,slots}};
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pc.maxSets = slots; pc.poolSizeCount = 2; pc.pPoolSizes = sizes;
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
@@ -145,28 +146,27 @@ struct Resolve {
         if (native) return;
         auto dst_image = refs[bank].im.image;
         transition(cmd,dst_image,discard,dst);
-        copy(cmd,real,dst_image,display);
+        copy(cmd,real,dst_image,logical);
         transition(cmd,dst_image,dst,sampled);
     }
     void draw(VkCommandBuffer cmd,unsigned slot,unsigned screen,unsigned bank,
-              VkImageView a,VkImageView b,VkImageView m,bool real,bool have_pair,bool sgsr) {
+              VkImageView a,VkImageView b,VkImageView m,VkImageView canvas,uint32_t rotation,bool sgsr) {
         if (!native) { a=refs[bank^1].im.view; b=refs[bank].im.view; }
-        if (!have_pair) a=b;
-        uint32_t options=(real ? 1u : 0u) | (sgsr ? 2u : 0u);
+        uint32_t options=(rotation / 90u) | (sgsr ? 4u : 0u);
         const auto set=sets[slot];
-        VkDescriptorImageInfo reads[]={{sampler,a,sampled},{sampler,b,sampled},{sampler,m,sampled}};
+        VkDescriptorImageInfo reads[]={{sampler,a,sampled},{sampler,b,sampled},{sampler,m,sampled},{sampler,canvas,sampled}};
         VkDescriptorBufferInfo ssbo{bias,slot*stride,16};
-        VkWriteDescriptorSet writes[4]{};
-        for (unsigned i=0;i<4;++i) {
+        VkWriteDescriptorSet writes[5]{};
+        for (unsigned i=0;i<5;++i) {
             auto &w=writes[i];
             w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w.dstSet=set; w.dstBinding=i; w.descriptorCount=1;
             w.descriptorType=i==3 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             if (i==3) w.pBufferInfo=&ssbo;
-            else w.pImageInfo=&reads[i];
+            else w.pImageInfo=&reads[i==4 ? 3 : i];
         }
-        vkUpdateDescriptorSets(dev,4,writes,0,nullptr);
-        if (!real) {
+        vkUpdateDescriptorSets(dev,5,writes,0,nullptr);
+        {
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,compute);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
             vkCmdDispatch(cmd,1,1,1);

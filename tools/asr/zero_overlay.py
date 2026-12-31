@@ -43,6 +43,8 @@ thread_local uint64_t jh_sgsr_draw = 0;""")
                 if (vp->internal_size.x > 0 && vp->internal_size.y > 0)
                     jh_zero_main_extent(vp->internal_size.x, vp->internal_size.y);
             }""")
+    import zero_canvas
+    zero_canvas.apply(edit, viewport)
     # Route the internal tonemapped scene through the existing scaling pass
     # before Canvas/UI. Do not resample the composed swapchain for real frames.
     rd = "servers/rendering/renderer_rd/"
@@ -93,13 +95,15 @@ extern thread_local uint64_t jh_sgsr_draw;""")
     unsetenv("JH_ZERO_API");
     app_info.apiVersion = jh_graphics_boot(2, 4) && instance_api_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : application_api_version;
     if (app_info.apiVersion >= VK_API_VERSION_1_3) setenv("JH_ZERO_API", "13", 1);
-    else if (instance_api_version >= VK_API_VERSION_1_1 && app_info.apiVersion >= VK_API_VERSION_1_1)
-        setenv("JH_ZERO_API", "11", 1);""")
+    else if (instance_api_version >= VK_API_VERSION_1_1 && app_info.apiVersion >= VK_API_VERSION_1_1) {
+        setenv("JH_ZERO_API", "11", 1);
+    }""")
     edit(bind, "namespace CoreBind {", """#include <dlfcn.h>
 #include <atomic>
 extern std::atomic<bool> jh_sgsr_enabled;
 extern std::atomic<uint64_t> jh_sgsr_extent;
 extern std::atomic<bool> jh_fg_ready;
+extern std::atomic<bool> jh_canvas_requested;
 extern int jh_graphics_boot(int, int);
 namespace CoreBind {""")
     anchor = "void OS::_bind_methods() {"
@@ -136,6 +140,8 @@ static String jh_zerofg(int mode) {
     if (!control) return "0|ZeroFG: load error";
     char buffer[384] = {};
     control(mode, buffer, sizeof(buffer));
+    if (mode == 0 || mode == 120 || mode == 121) jh_canvas_requested.store(false);
+    if ((mode >= 2 && mode <= 4) || (mode >= 122 && mode <= 124)) jh_canvas_requested.store(true);
     return String::utf8(buffer);
 }
 void OS::_bind_methods() {
@@ -144,6 +150,20 @@ void OS::_bind_methods() {
     edit(driver, anchor, r"""
 #include "zero_api.h"
 #include <atomic>
+static thread_local JhZeroCall jh_planes{};
+void jh_publish_canvas(uint64_t image, uint64_t view, uint32_t w, uint32_t h, uint32_t rotation) {
+    jh_planes.scene = (VkImage)image;
+    jh_planes.canvas = (VkImageView)view;
+    jh_planes.logical = {w,h};
+    jh_planes.rotation = rotation;
+}
+static void jh_take_canvas(JhZeroCall &call) {
+    call.scene = jh_planes.scene;
+    call.canvas = jh_planes.canvas;
+    call.logical = jh_planes.logical;
+    call.rotation = jh_planes.rotation;
+    jh_planes = {};
+}
 extern std::atomic<uint64_t> jh_sgsr_extent;
 extern int jh_graphics_boot(int, int);
 std::atomic<bool> jh_fg_ready{false};
@@ -166,7 +186,7 @@ static bool jh_zero(JhZeroCall &call) {
         return false;
     }
     static auto lib = dlopen(getenv("JH_ZERO_LEGACY") ? "libjh_zerofg11.so" : "libjh_zerofg.so", RTLD_NOW | RTLD_LOCAL);
-    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v7")) : nullptr;
+    static auto fn = lib ? reinterpret_cast<bool (*)(JhZeroCall *)>(dlsym(lib, "jh_zero_present_v8")) : nullptr;
     return fn && fn(&call);
 }
 static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uint32_t multiplier) {
@@ -288,6 +308,7 @@ static void jh_pace(VkDevice device, VkSwapchainKHR chain, uint64_t refresh, uin
         JhZeroCall jh{};
         if (swapchains.size() == 1 && (queue_family_properties[command_queue->queue_family].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
             jh.chain = swapchains[0];
+            jh_take_canvas(jh);
             jh.queue = device_queue.queue;
             jh.family = command_queue->queue_family;
             jh.sgsr = jh_sgsr_extent.load() != 0;
