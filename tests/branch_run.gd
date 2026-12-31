@@ -9,6 +9,23 @@ func check(ok: bool, label: String) -> void:
 		push_error(label)
 
 func _initialize() -> void:
+	for sign_value: int in [-1, 1]:
+		var terminal_sim := TrainSim.new()
+		var bounds := terminal_sim.terminal_limits(1000.0)
+		var endpoint := bounds.y if sign_value > 0 else bounds.x
+		terminal_sim.select_direction(sign_value)
+		terminal_sim.set_state(endpoint - sign_value * 0.1, 5.0)
+		terminal_sim.update(0.1, INF, 1000.0)
+		check(terminal_sim.stopped_at_terminal and terminal_sim.emergency and terminal_sim.s == endpoint, "terminal stop")
+		check(terminal_sim.release_terminal_brake(), "terminal release")
+		for frame in 60:
+			terminal_sim.update(1.0 / 60.0, INF, 1000.0)
+		check(not terminal_sim.emergency and terminal_sim.brake == 0.0 and terminal_sim.s == endpoint, "terminal release persists")
+		terminal_sim.select_direction(-sign_value)
+		terminal_sim.throttle = 1.0
+		for frame in 120:
+			terminal_sim.update(1.0 / 60.0, INF, 1000.0)
+		check((terminal_sim.s - endpoint) * sign_value < 0.0, "reverse away from terminal")
 	var doc := JHRailRouteDoc.new()
 	doc.route_id = "qingling"
 	doc.control_points.assign([Vector2.ZERO,Vector2(100,0),Vector2(200,0),Vector2(300,0),Vector2(400,0)])

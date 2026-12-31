@@ -1790,6 +1790,18 @@ func _driving_blocked() -> bool:
 func _on_emergency_pressed() -> void:
 	if _driving_blocked() or train_sim == null:
 		return
+	if signal_system != null and signal_system.is_trip_active():
+		if hud != null:
+			hud.show_toast("信号冒进停车：停稳后按 R 解锁", "warning")
+		return
+	if train_sim.release_terminal_brake():
+		_emergency_latched = false
+		_emergency_moved = false
+		_emergency_stopped_for = 0.0
+		if hud != null:
+			hud.show_toast("端点制动已缓解，换向后可驶离", "success")
+			hud.update_hud(_hud_data())
+		return
 	if _emergency_latched:
 		if hud != null:
 			hud.show_toast("紧急制动已施加，列车停稳后自动缓解", "warning")

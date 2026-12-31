@@ -255,7 +255,8 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 	if is_finite(line_length):
 		var bounds := terminal_limits(line_length)
 		var remaining := bounds.y-s if travel_sign>0 else s-bounds.x
-		if ds >= remaining:
+		# A stationary train on the boundary must not reapply the brake after release.
+		if remaining < 0.0 or (ds > 0.0 and ds >= remaining):
 			s = bounds.y if travel_sign>0 else bounds.x
 			odometer += maxf(remaining,0)
 			throttle = 0
@@ -275,6 +276,16 @@ func update(dt: float, limit_kmh: float = INF, line_length: float = INF) -> void
 	last_brake = f_brake
 	last_res = f_res
 	last_accel = accel
+
+func release_terminal_brake() -> bool:
+	if not stopped_at_terminal or v > 0.0:
+		return false
+	stopped_at_terminal = false
+	emergency = false
+	throttle = 0.0
+	traction_notch = 0.0
+	brake = 0.0
+	return true
 
 func set_state(p_s: float, p_v: float) -> void:
 	s = p_s
