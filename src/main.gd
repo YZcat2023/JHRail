@@ -4603,11 +4603,11 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 					var cut := 24.0
 					var trimmed := []
 					for span in spans:
-						var a := float(span.x)
-						var b := float(span.y)
-						if forks[0] and a < cut: a = minf(b, cut)
-						if forks[1] and b > line.length-cut: b = maxf(a, line.length-cut)
-						if b-a > 0.5: trimmed.append(Vector2(a,b))
+						var span_a := float(span.x)
+						var span_b := float(span.y)
+						if forks[0] and span_a < cut: span_a = minf(span_b, cut)
+						if forks[1] and span_b > line.length-cut: span_b = maxf(span_a, line.length-cut)
+						if span_b-span_a > 0.5: trimmed.append(Vector2(span_a,span_b))
 					spans = trimmed
 				acc[id] = doc.accessory_options(id,scenery.catalog if scenery!=null else {},spans)
 			var built := TrackBuilder.build(line,{"bed_style":doc.bed_style,"sleeper_style":doc.sleeper_style,"sleeper_spacing":doc.sleeper_spacing_m,"mast_spacing":doc.mast_spacing_m,"accessories":acc,"tunnel_spans":works.tunnels})
