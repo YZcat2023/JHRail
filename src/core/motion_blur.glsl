@@ -82,6 +82,7 @@ void main() {
 	if (any(greaterThanEqual(p, ivec2(params.size)))) return;
 	vec4 center = texelFetch(exposed, p, 0);
 	vec2 v = -motion(p); // 从当前物体所在处反推本屏幕点在过去看到的颜色
+	vec2 raw_flow = -v;
 	float distance_px = length(v);
 	float sweep = distance_px * params.tau / params.dt;
 	float strength = smoothstep(0.5, 3.0, sweep);
@@ -115,6 +116,9 @@ void main() {
 		float offset = ((i & 1) == 0 ? -1.0 : 1.0) * softness;
 		vec2 q = pos + axis * ((float(i) + 0.5) * step_px) + normal * offset;
 		if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, params.size))) break;
+		// 跟车时轨面和车底深度接近，不能把静止车体沿轨面拖到车头前方。
+		// 两侧都用投影修正前的矢量比较，遇到运动边界就停止积分。
+		if (dot(motion(ivec2(q)), raw_flow) <= 0.1 * distance_px * distance_px) break;
 		// 双线性颜色涉及四个像素。只检查中心深度，会在车窗边缘拉出间断的亮点。
 		vec4 zs = textureGather(depth, q / params.size, 0);
 		float near_z = max(max(zs.x, zs.y), max(zs.z, zs.w));
