@@ -9,7 +9,7 @@ static func formation(source: Dictionary) -> Dictionary:
 	var value := DEFAULT.duplicate()
 	for k in DEFAULT:
 		if source.has(k): value[k] = source[k]
-	for k in ["origin_en","dest_en"]:
+	for k in ["origin_en","dest_en","band_color","paper_color"]:
 		if source.has(k): value[k] = source[k]
 	return value
 

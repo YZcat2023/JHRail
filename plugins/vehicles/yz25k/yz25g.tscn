@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://plugins/vehicles/yz25k/yz25g.gd" id="1"]
+
+[node name="YZ25G" type="Node3D"]
+script = ExtResource("1")

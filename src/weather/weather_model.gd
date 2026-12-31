@@ -10,6 +10,8 @@ extends RefCounted
 
 ## 只让渲染层重抽云场，不推进天气模型或改变手动覆盖。
 signal cloud_shuffle_requested
+signal horizon_crossed(sun_height: float)
+var _above_horizon := true
 
 enum Type { CLEAR, PARTLY_CLOUDY, OVERCAST, RAIN, THUNDER_RAIN, THUNDERSTORM, SNOW, FOG }
 const TYPE_COUNT := 8
@@ -228,6 +230,7 @@ func set_month(value: int) -> void:
 	_release_demo()
 	month = clampi(value, 1, 12)
 	season = calendar.season_at(month)
+	_sync_horizon()
 	if not is_winter():
 		# 非冬季禁止降雪与积雪：清掉手动积雪覆盖，避免切到夏季后屋顶仍白。
 		snow_cover_manual = -1.0
@@ -356,6 +359,13 @@ func cycle(step: int) -> void:
 
 func set_time(h: float) -> void:
 	time_hours = fposmod(h, 24.0)
+	_sync_horizon()
+
+func _sync_horizon() -> void:
+	var height := sun_direction(time_hours).y
+	if _above_horizon != (height>=0.):
+		_above_horizon = height>=0.
+		horizon_crossed.emit(height)
 
 func set_manual(key: String, value: float) -> void:
 	_release_demo()

@@ -4,6 +4,7 @@ static var art: Dictionary = {}
 const STATIONS = preload("board.gd").STATIONS
 
 const EXTRA = {"北京西":"BEIJINGXI","乌鲁木齐":"WULUMUQI","大连":"DALIAN","成都":"CHENGDU","大庆":"DAQING","东胜西":"DONGSHENGXI","呼和浩特东":"HUHEHAOTEDONG","哈尔滨":"HAERBIN","加格达奇":"JIAGEDAQI","漠河":"MOHE","上海南":"SHANGHAINAN","南京西":"NANJINGXI","广州东":"GUANGZHOUDONG"}
+const PAPER := "#fffcf3"
 const COLORS = ["#083cae","#cd2430","#1d71bb"]
 const LAYOUTS = ["单程","三站双徽","两组区间","分行合并"]
 static func roman(station: String) -> String:
@@ -18,7 +19,15 @@ static func fields(b: Dictionary) -> Array:
 	return [b.origin,b.dest,b.get("origin_en",roman(b.origin)),
 		b.get("dest_en",roman(b.dest)),b.left,b.right,service]
 
+static func preset(b: Dictionary) -> String:
+	return COLORS[clampi(int(b.get("band",0)),0,COLORS.size()-1)]
+
 static func validate(b: Dictionary) -> String:
+	for key in ["band_color","paper_color"]:
+		if b.has(key):
+			var value := str(b[key])
+			if value.length()!=7 or not value.begins_with("#") or not Color.html_is_valid(value):
+				return "颜色须为 #RRGGBB"
 	if art.is_empty():
 		art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/direction_board/express.json"))
 	if b.origin == b.dest: return "两站不能相同"
@@ -79,9 +88,10 @@ static func svg(board: Dictionary) -> String:
 	if not validate(board).is_empty(): return ""
 	var v := fields(board)
 	var layout := int(board.get("layout_id",0))
-	var band: String = COLORS[clampi(int(board.get("band",0)),0,2)]
+	var band := "#"+Color.html(board.get("band_color",preset(board))).to_html(false)
+	var paper := "#"+Color.html(board.get("paper_color",PAPER)).to_html(false)
 	var code := '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="150" viewBox="0 0 800 150">'
-	code += '<rect width="800" height="150" fill="#fffcf3"/>'
+	code += '<rect width="800" height="150" fill="%s"/>' % paper
 	var services := [str(board.train),str(board.next) if board.relay else ""]
 	match layout:
 		1:

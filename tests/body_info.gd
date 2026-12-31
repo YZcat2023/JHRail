@@ -33,8 +33,42 @@ func run():
 	ui._save()
 	assert(not ui.message.text.is_empty() and cars[0].formation.bureau=="京局京段")
 	ui.inputs.number.text = "030211"
-	ui.inputs.origin.text = "杭州"
-	ui.inputs.origin.text_changed.emit("杭州")
+	ui.tabs.current_tab = 1
+	await process_frame
+	await process_frame
+	assert(ui.inputs.paper_color is ColorPickerButton and ui.inputs.band_color is ColorPickerButton)
+	assert(ui.inputs.paper_color.get_global_rect().end.y<=ui.tabs.get_global_rect().end.y)
+	ui._reset_color("paper_color","#fff1ce")
+	ui._reset_color("band_color","#217957")
+	ui.inputs.band.selected = 1
+	ui.inputs.band.item_selected.emit(1)
+	assert(not ui.shared.has("band_color") and ui.shared.paper_color=="#fff1ce")
+	assert(Info.Express.svg(ui.shared).contains(Info.Express.COLORS[1]))
+	ui._reset_color("band_color","#217957")
+	var invalid := ui.shared.duplicate()
+	invalid.band_color = "#abcdef\"/>"
+	assert(Info.Express.svg(invalid).is_empty())
+	ui.inputs.layout_id.selected = 2
+	ui._layout_changed(2)
+	ui.preview.start_edit(ui.preview._rect(Rect2(469,0,140,105)).get_center())
+	assert(ui.preview.active=="origin" and ui.preview.piece==1)
+	ui.preview.edit.text_changed.emit("广州")
+	ui.preview.finish()
+	assert(ui.inputs.origin.text=="北京;广州" and ui.inputs.origin_en.text=="BEIJING;GUANGZHOU")
+	ui.preview.start_edit(ui.preview._rect(Rect2(659,0,140,105)).get_center())
+	ui.preview.edit.text_changed.emit("南京")
+	ui.preview.finish()
+	ui._refresh()
+	assert(ui.message.text=="" and ui.inputs.dest.text=="上海;南京")
+	ui.inputs.layout_id.selected = 0
+	ui.inputs.dest.text = "上海"
+	ui.inputs.dest.text_changed.emit("上海")
+	ui._layout_changed(0)
+	ui.preview.start_edit(ui.preview._rect(Rect2(0,0,300,105)).get_center())
+	assert(ui.preview.active=="origin" and ui.preview.edit.visible)
+	ui.preview.edit.text = "杭州"
+	ui.preview.edit.text_changed.emit("杭州")
+	ui.preview.finish()
 	ui._save()
 	assert(cars[0].formation.bureau=="上局浦段" and cars[1].formation==cars[0].formation)
 	assert(cars[0].body.number==first and cars[1].body.number=="030211")
@@ -45,6 +79,11 @@ func run():
 	var b := Info.garage_identity(chosen,rng,ui.board_store)
 	assert(a.body.number!=b.body.number and b.formation.origin=="杭州" and b.formation.mount=="flat")
 	assert(b.formation.bureau==Info.DEFAULT.bureau)
+	for config in [b.formation,cars[0].formation,cars[1].formation]:
+		assert(config.band_color=="#217957" and config.paper_color=="#fff1ce")
+		var art := Info.Express.svg(config)
+		assert(art.contains("#fff1ce") and art.contains("#217957"))
+	print("PASS direct typing, multi-stop, custom colors, saved garage and consist")
 	var gallery := preload("res://src/ui/garage_view.gd").new()
 	gallery.board_store = ui.board_store
 	gallery._serial_rng.seed = 42
@@ -65,6 +104,7 @@ func run():
 	var saved := JHRailRouteDoc.from_dict(JSON.parse_string(JSON.stringify(doc.to_dict())))
 	var reloaded: Array = saved.scenery.vehicles
 	Yard.reconcile(track,reloaded)
+	assert(reloaded[1].formation.paper_color=="#fff1ce" and reloaded[0].formation.band_color=="#217957")
 	assert(reloaded[0].body.number==first and reloaded[1].body.number=="030211")
 	var packed := Yard.pack(reloaded,Yard.groups(track,reloaded)[0])
 	var copy: Array = Yard.place(track,cars,packed,track.length*.8).cars
@@ -78,7 +118,7 @@ func run():
 	app.sync_static_vehicles(saved)
 	assert(app._static_cars.size()==2 and app._yard_sets[0].collectable)
 	var tail: Node3D = app._static_cars.values()[1].get_child(0).get_child(0)
-	assert(tail.has_node("TailSignal/EndGuard"))
+	assert(tail.has_node("TailSignal") and not tail.has_node("TailSignal/EndGuard"))
 	assert(not app._static_cars.values()[0].get_child(0).get_child(0).has_node("TailSignal"))
 	reloaded[1].reverse = true
 	app.sync_static_vehicles(saved)
@@ -110,6 +150,10 @@ func run():
 	assert(bounds.has_surface())
 	var car := stage.get_child(0)
 	assert(car.get_node("Markings").find_children("CarNumber*","",false,false).size()==4)
+	var texture: Texture2D = car.get_node("Markings/DirectionBoard").mesh.material.albedo_texture
+	var pixels := texture.get_image()
+	assert(pixels.get_pixel(4,4).to_html(false)=="fff1ce")
+	assert(pixels.get_pixel(4,pixels.get_height()-4).to_html(false)=="217957")
 	assert(not car.has_node("Markings/BoardFrame"))
 	var flat: float = car.get_node("Markings/DirectionBoard").position.x
 	car.set_body_info(other.raw.body,Info.DEFAULT)

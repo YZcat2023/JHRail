@@ -70,7 +70,7 @@ static func catalog(dir_path: String = VEHICLE_DIR) -> Array[VehicleSpec]:
 			templates[record.base] = true
 	var result: Array[VehicleSpec] = []
 	for id in records:
-		if templates.has(id) and _is_base(records[id]):
+		if templates.has(id) and _is_base(records[id]) and not records[id].get("show_in_catalog",false):
 			continue
 		var data := _resolve_record(id, records, {})
 		if _is_displayable(data):

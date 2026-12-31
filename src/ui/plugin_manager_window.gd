@@ -1593,6 +1593,7 @@ func _collect_entries() -> Array:
 	if gui_mods != null:
 		for rec in gui_mods.get_mod_list():
 			out.append(_normalize(rec, TYPE_MOD))
+	_append_vehicle_packs(out)
 	# 计算反向依赖
 	for e in out:
 		var entry: Dictionary = e
@@ -1619,6 +1620,37 @@ func _collect_entries() -> Array:
 		entry3["tags"] = tags
 	return out
 
+
+# Vehicle manifests are read by the registry, not enabled by the scenery plugin loader.
+# Merge installed plugin metadata by directory; standalone manifests have no toggle.
+func _append_vehicle_packs(out: Array) -> void:
+	var entries_by_dir := {}
+	for entry in out:
+		if entry.type == TYPE_CONTENT:
+			entries_by_dir[entry.dir.trim_suffix("/")] = entry
+	var packs := {}
+	var manifests := {}
+	for spec in VehicleRegistry.catalog():
+		var folder := spec.manifest_path.get_base_dir()
+		if not packs.has(folder): packs[folder] = PackedStringArray()
+		packs[folder].append(spec.model_name)
+		manifests[folder] = spec.manifest_path.get_file()
+	for folder in packs:
+		var models := " / ".join(packs[folder])
+		if entries_by_dir.has(folder):
+			var entry: Dictionary = entries_by_dir[folder]
+			entry.description += "\n车型：" + models
+			entry.tags.append_array(Array(packs[folder]))
+			continue
+		var built_in: bool = folder.begins_with("res://")
+		out.append(_normalize({
+			"id": "vehicle." + ("builtin." if built_in else "installed.") + folder.get_file(),
+			"dir": folder, "name": models, "category": "车辆与编组",
+			"description": "车型：" + models + "\n由车辆注册表加载，不单独启停。",
+			"entry": manifests[folder], "version": VehicleRegistry.SCHEMA,
+			"source": "项目内置" if built_in else "用户安装",
+			"enabled": true, "registry_only": true, "tags": Array(packs[folder])
+		}, TYPE_CONTENT))
 
 func _normalize(rec: Dictionary, kind: String) -> Dictionary:
 	var e := rec.duplicate(true)
@@ -2415,8 +2447,9 @@ class EnableSwitch extends Control:
 func _make_enable_switch(e: Dictionary) -> Control:
 	var sw := EnableSwitch.new()
 	sw.on = bool(e.get("enabled", false))
-	sw.interactive = bool(e.get("valid", true))
+	sw.interactive = bool(e.get("valid", true)) and not e.get("registry_only",false)
 	sw.tooltip_text = ("停用" if sw.on else "启用") + String(e.get("name", ""))
+	if e.get("registry_only",false): sw.tooltip_text = "车辆注册表已加载"
 	if not sw.interactive:
 		sw.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN
 	sw.gui_input.connect(func(ev: InputEvent) -> void:
@@ -2432,7 +2465,8 @@ func _make_enable_switch(e: Dictionary) -> Control:
 func _make_status_button(e: Dictionary) -> Button:
 	var enabled := bool(e.get("enabled", false))
 	var b := _button("停用" if enabled else "启用", 68, 28)
-	b.disabled = not bool(e.get("valid", true))
+	b.disabled = not bool(e.get("valid", true)) or e.get("registry_only",false)
+	if e.get("registry_only",false): b.text = "已加载"
 	b.add_theme_font_size_override("font_size", 14)
 	b.pressed.connect(_toggle_entry.bind(String(e.get("key", ""))))
 	return b
@@ -2659,9 +2693,12 @@ func _open_context_menu(key: String) -> void:
 		context_menu.set_item_disabled(0, true)
 		context_menu.add_separator()
 	context_menu.add_item("查看详细信息", 1)
-	context_menu.add_item("停用" if bool(e.get("enabled", false)) else "启用", 2)
+	if not e.get("registry_only",false): context_menu.add_item("停用" if bool(e.get("enabled", false)) else "启用", 2)
 	context_menu.add_item("取消收藏" if bool(e.get("favorite", false)) else "收藏", 3)
 	context_menu.add_item("打开插件目录", 4)
+	if e.get("registry_only",false):
+		context_menu.open_at(root.get_local_mouse_position())
+		return
 	context_menu.add_separator()
 	var edit_item := context_menu.item_count
 	context_menu.add_item("编辑插件（参数 / 贴图）", 7)
@@ -2762,7 +2799,8 @@ func _build_detail_content(e: Dictionary) -> void:
 	actions.add_theme_constant_override("v_separation", 6)
 	detail_box.add_child(actions)
 	var toggle := _button("停用" if bool(e.get("enabled", false)) else "启用", 82, 30)
-	toggle.disabled = not bool(e.get("valid", true))
+	toggle.disabled = not bool(e.get("valid", true)) or e.get("registry_only",false)
+	if e.get("registry_only",false): toggle.text = "已加载"
 	toggle.pressed.connect(_toggle_entry.bind(key))
 	actions.add_child(toggle)
 	var fav := _button("取消收藏" if bool(e.get("favorite", false)) else "收藏", 92, 30)
@@ -2771,7 +2809,7 @@ func _build_detail_content(e: Dictionary) -> void:
 	var folder := _button("打开目录", 92, 30)
 	folder.pressed.connect(_open_entry_dir.bind(key))
 	actions.add_child(folder)
-	if String(e.get("source", "")) == "用户安装":
+	if String(e.get("source", "")) == "用户安装" and not e.get("registry_only",false):
 		var remove := _button("移除", 72, 30)
 		remove.pressed.connect(_confirm_remove.bind(key))
 		actions.add_child(remove)
@@ -2917,7 +2955,7 @@ func _select_entry(key: String) -> void:
 
 func _toggle_entry(key: String) -> void:
 	var e := _entry_by_key(key)
-	if e.is_empty():
+	if e.is_empty() or e.get("registry_only",false):
 		return
 	var want := not bool(e.get("enabled", false))
 	var ok := false
@@ -2939,6 +2977,7 @@ func _batch_set_enabled(want: bool) -> void:
 	var failed := 0
 	for e in _selected_entries():
 		var entry: Dictionary = e
+		if entry.get("registry_only",false): continue
 		var ok := false
 		if String(entry.get("type", "")) == TYPE_CONTENT and manager != null:
 			ok = manager.stage_enabled(String(entry.get("id", "")), want)
@@ -2950,7 +2989,7 @@ func _batch_set_enabled(want: bool) -> void:
 			failed += 1
 	_set_status("批量%s：成功 %d，失败 %d（重启 JHRail 后生效）" % ["启用" if want else "停用", changed, failed])
 	for e2 in _selected_entries():
-		(e2 as Dictionary)["enabled"] = want
+		if not e2.get("registry_only",false): (e2 as Dictionary)["enabled"] = want
 	refresh_all(true)
 
 

@@ -48,8 +48,9 @@ func _check():
 	assert(coach.opening[1])
 	for hour in [12.,23.,0.,10.]:
 		sky.model.set_time(hour)
-		tv._process(.016)
 		var lit: bool = hour==23. or hour==0.
+		assert(coach.night==lit,"clock changes must take effect before the next process tick")
+		tv._process(.016)
 		assert(coach.night==lit and (coach.cabin_lights[0].light_energy>0)==lit)
 		assert(coach.cabin_glow[0].emission_enabled==lit)
 	var outer: MeshInstance3D = car.get_node("Exterior/LOD0")
@@ -104,12 +105,10 @@ func _check():
 		assert(checked>0)
 	coach.link_end(1,null)
 	assert(car.find_children("EndGuard*","",true,false).is_empty())
-	coach.set_tail_end(-1)
-	assert(car.has_node("TailSignal/EndGuard"))
-	assert(car.get_node("TailSignal/EndGuard").global_position.z < -13.)
-	coach.set_tail_end(1)
-	assert(car.get_node("TailSignal/EndGuard").global_position.z > 13.)
-	assert(car.find_children("EndGuard*","",true,false).size()==1)
+	for end in [-1,1]:
+		coach.set_tail_end(end)
+		assert(car.get_node("TailSignal").position.z*end>12.)
+		assert(car.find_children("EndGuard*","",true,false).is_empty())
 	for mi in car.get_node("TailSignal").find_children("LOD*","MeshInstance3D",false,false):
 		var vertices: PackedVector3Array = mi.mesh.get_faces()
 		for j in range(0,vertices.size(),3):

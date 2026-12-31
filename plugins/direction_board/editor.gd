@@ -1,7 +1,7 @@
 extends ColorRect
 const Board=preload("board.gd")
 var data:Dictionary
-var preview:=TextureRect.new()
+var preview:=preload("editable_board.gd").new()
 var status:=Label.new()
 var fields:Dictionary={}
 var colors:Array[ColorPickerButton]=[]
@@ -43,11 +43,10 @@ func refresh()->void:
     if syncing:return
     status.text=Board.validate(data)
     if not status.text.is_empty():
-        preview.texture=null
         return
-    var img:=Board.raster(data,.53)
+    var img:=Board.raster(data,1.)
     if img!=null:preview.texture=ImageTexture.create_from_image(img)
-    status.text="站名可输入或选取 · 车上文字均为矢量路径"
+    status.text="直接点击牌面文字编辑 · 回车确认，Esc 撤销"
 
 func choose(index:int)->void:
     syncing=true
@@ -64,7 +63,7 @@ func open(host:Control,source:Dictionary,apply:Callable)->void:
     name="DirectionBoardEditor"
     data=Board.normalize(source.duplicate(true))
     accept=apply
-    color=Color("dc0a151a")
+    color=Color(0.02,0.035,0.06,.76)
     host.add_child(self)
     add_to_group("jh_board_editors")
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -135,12 +134,16 @@ func open(host:Control,source:Dictionary,apply:Callable)->void:
             fields[k].text_changed.emit(station)
         )
     var grid:=GridContainer.new()
+    grid.visible=false
+    action(content,"文字字段  /  展开或收起",func():grid.visible=not grid.visible)
     grid.columns=4
     grid.add_theme_constant_override("h_separation",9)
     content.add_child(grid)
     for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
         field(grid,{"train":"车次","next":"套跑车次"}.get(key,Board.FIELDS.get(key,"")),key)
     var relay:=CheckBox.new()
+    fields.relay=relay
+    preview.bind(fields,data,true)
     relay.text="在牌面同时显示套跑车次"
     relay.button_pressed=data.relay
     fields.next.editable=data.relay
@@ -202,7 +205,7 @@ func open(host:Control,source:Dictionary,apply:Callable)->void:
     if accept.is_valid():
         action(bar,"应用到本车",func():
             refresh()
-            if preview.texture!=null:
+            if Board.validate(data).is_empty() and preview.texture!=null:
                 accept.call(data.duplicate(true))
                 queue_free()
         )

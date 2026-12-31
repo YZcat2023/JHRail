@@ -11,27 +11,28 @@ var used: Dictionary
 var accepted: Callable
 var inputs := {}
 var message := Label.new()
-var preview := TextureRect.new()
+const Kit = preload("res://src/editor/editor_kit.gd")
+var fonts := JHRailHomeWidgets.Fonts.new()
+var preview := preload("res://plugins/direction_board/editable_board.gd").new()
 var debounce := Timer.new()
 var tabs := TabContainer.new()
 
 func _button(parent: Control, title: String, action: Callable) -> Button:
-	var button := Button.new()
-	button.text = title
+	var button := Kit.PillButton.new(fonts)
+	button.configure(title,title.begins_with("保存"))
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button
 
 func _label(parent: Control, value: String) -> Label:
-	var text := Label.new()
-	text.text = value
+	var text := Kit.make_label(fonts,value,14,Kit.COL_MUTED)
 	parent.add_child(text)
 	return text
 
 func _page(title: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.name = title
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	Kit.style_scroll(scroll)
 	tabs.add_child(scroll)
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -46,8 +47,7 @@ func _row(column: Control, title: String) -> HBoxContainer:
 	return row
 
 func _entry(column: Control, title: String, key: String, value: String) -> LineEdit:
-	var edit := LineEdit.new()
-	edit.text = value
+	var edit := Kit.make_line_edit(fonts,value,94,14)
 	edit.name = key
 	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_row(column,title).add_child(edit)
@@ -56,12 +56,43 @@ func _entry(column: Control, title: String, key: String, value: String) -> LineE
 
 func _choice(column: Control, title: String, key: String, items: Array, index: int) -> OptionButton:
 	var menu := OptionButton.new()
+	menu.custom_minimum_size.y = 32
+	menu.fit_to_longest_item = false
+	menu.add_theme_font_override("font",fonts.ui)
+	for state in ["normal","hover","pressed","focus"]:
+		var focused: bool = state!="normal"
+		menu.add_theme_stylebox_override(state,Kit.flat_style(Color(1,1,1,.10 if focused else .06),Color(1,1,1,.39 if focused else .19),10,11,4))
 	for item in items: menu.add_item(item)
 	menu.selected = index
 	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_row(column,title).add_child(menu)
 	inputs[key] = menu
 	return menu
+
+func _color_picker(row: Control, key: String, title: String, base: String) -> void:
+	_label(row,title)
+	var picker := ColorPickerButton.new()
+	picker.name = key
+	picker.edit_alpha = false
+	picker.custom_minimum_size = Vector2(56,30)
+	picker.color = Color.from_string(str(shared.get(key,base)),Color(base))
+	picker.tooltip_text = "点击选择"+title+"颜色"
+	row.add_child(picker)
+	inputs[key] = picker
+	var hex := _label(row,"#"+picker.color.to_html(false).to_upper())
+	picker.color_changed.connect(func(value: Color):
+		var code := "#"+value.to_html(false)
+		hex.text = code.to_upper()
+		var default_color := Info.Express.preset(shared) if key=="band_color" else Info.Express.PAPER
+		if code==default_color: shared.erase(key)
+		else: shared[key] = code
+		if debounce.is_inside_tree(): debounce.start()
+	)
+
+func _reset_color(key: String, value: String) -> void:
+	var picker: ColorPickerButton = inputs[key]
+	picker.color = Color(value)
+	picker.color_changed.emit(picker.color)
 
 func _toggle(column: Control, title: String, key: String, value: bool) -> CheckBox:
 	var toggle := CheckBox.new()
@@ -77,8 +108,8 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 	host.add_child(self)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = Theme.new()
-	theme.default_font = preload("res://assets/fonts/NotoSansSC.ttf")
-	theme.default_font_size = 17
+	theme.default_font = fonts.ui
+	theme.default_font_size = 14
 	for type in ["Label","Button","OptionButton","LineEdit","CheckBox"]:
 		theme.set_color("font_color",type,Color("edf6ff"))
 	theme.set_color("font_uneditable_color","LineEdit",Color("abd1ec"))
@@ -98,34 +129,45 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 	var center := CenterContainer.new()
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel := PanelContainer.new()
-	center.add_child(panel)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("172637")
-	style.set_corner_radius_all(12)
-	style.set_content_margin_all(14)
-	panel.add_theme_stylebox_override("panel",style)
-	var stack := VBoxContainer.new()
-	stack.custom_minimum_size = Vector2(clampf(host.size.x-80,370,550),clampf(host.size.y-68,256,620))
-	panel.add_child(stack)
-	var title := _label(stack,"车体信息   /   "+spec.display_name)
-	title.add_theme_font_size_override("font_size",19)
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var panel := Kit.make_glass_panel(center,Kit.LOOK_PANEL,19,16)
+	var stack := Kit.make_vbox(panel,8)
+	stack.custom_minimum_size = Vector2(clampf(host.size.x-72,326,676),clampf(host.size.y-68,230,490))
+	var heading := Kit.make_hbox(stack,10)
+	heading.add_child(Kit.make_label(fonts,"车体信息",21,Kit.COL_TEXT,true))
+	heading.add_child(Kit.make_spacer())
+	heading.add_child(Kit.make_chip_label(fonts,spec.model_name))
+	var compact := host.size.y<480 and host.size.x>=540
+	var bar := Kit.make_hbox(heading if compact else stack,6)
+	var pages := []
+	for title in ["本车","全编组 · %d 辆"%count]:
+		var index := pages.size()
+		var pill := Kit.PillButton.new(fonts)
+		pill.configure(title,index==0)
+		pill.pressed.connect(func(): tabs.current_tab = index)
+		bar.add_child(pill)
+		pages.append(pill)
+	tabs.tabs_visible = false
+	tabs.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	tabs.tab_changed.connect(func(index):
+		for i in pages.size(): pages[i].set_active(i==index)
+		preview.finish()
+	)
+	Kit.make_divider(stack)
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.add_child(tabs)
 	var local := _page("本车")
-	var group := _page("全编组 · %d 辆"%count)
-	_label(local,"%s    ·    %.2f m    ·    %d 位车号"%["机车" if spec.kind=="powered" else "车辆",spec.length_m,int(profile.digits)])
+	var group := _page("全编组")
+	_label(local,"%s    ·    %.2f m    ·    %d 位车号"%[spec.display_name,spec.length_m,int(profile.digits)])
 	var mode := _choice(local,"编号方式","mode",["随机 · 保存后保留","指定车号"],int(draft.body.mode=="fixed"))
 	var number := _entry(local,"车号","number",draft.body.number)
 	number.max_length = int(profile.digits)
-	var redraw := _button(number.get_parent(),"重抽",_draw)
+	var redraw := _button(number.get_parent(),"重抽",_redraw_number)
 	number.editable = mode.selected==1
 	redraw.disabled = number.editable
 	mode.item_selected.connect(func(index):
 		number.editable = index==1
 		redraw.disabled = number.editable
-		if index==0: _draw()
+		if index==0: _redraw_number()
 	)
 	if profile.get("order",false):
 		var order := SpinBox.new()
@@ -141,9 +183,10 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		var equipment := {"ac":"车顶空调 · 固定窗","fans":"客室吊扇","dynamo":"轴带发电机","open":"打开侧门（静态）"}
 		for k in equipment: _toggle(local,equipment[k],k,draft.coach_options[k])
 	if profile.get("board",false):
-		var author := _label(local,"")
+		var summary := Kit.make_vbox(Kit.make_card(local),6)
+		var author := _label(summary,"")
 		author.modulate = Color("8cdddc")
-		var board := _label(local,"")
+		var board := _label(summary,"")
 		board.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		var update := func():
 			author.text = "全编组配属    "+shared.bureau+"    ·    "+shared.train
@@ -154,33 +197,58 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 				_refresh()
 				update.call()
 		)
-		_label(local,"修改配属和水牌请切换到「全编组」。")
+		_button(summary,"编辑编组水牌",func():tabs.current_tab=1)
 	else:
 		_label(local,"配属和水牌随编组保存。未设挂点的模型不贴牌。")
-	_label(group,"以下设置同步至全编组，不允许单车覆盖。").modulate = Color("8cdddc")
-	_choice(group,"所属局 / 段","bureau",Info.BUREAUS,Info.BUREAUS.find(shared.bureau))
-	_choice(group,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(func(_i):debounce.start())
-	_choice(group,"色带","band",["深蓝","红色","湖蓝"],int(shared.band)).item_selected.connect(func(_i):debounce.start())
-	_choice(group,"方向牌","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
-	preview.custom_minimum_size.y = 82
+	var intro := Kit.make_hbox(group)
+	intro.add_child(Kit.make_label(fonts,"直接点击水牌上的文字编辑",14,Kit.COL_ACCENT,true))
+	intro.add_child(Kit.make_spacer())
+	_button(intro,"对调两站",_swap)
+	preview.custom_minimum_size.y = clampf(stack.custom_minimum_size.x*.1875,68,127)
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	group.add_child(preview)
-	_label(group,"多站用英文分号分隔，最多三行。")
+	var colors := HFlowContainer.new()
+	colors.add_theme_constant_override("h_separation",16)
+	group.add_child(colors)
+	_color_picker(Kit.make_hbox(colors,6),"paper_color","底板",Info.Express.PAPER)
+	_color_picker(Kit.make_hbox(colors,6),"band_color","拼音色带",Info.Express.preset(shared))
+	_button(colors,"恢复预设",func():
+		_reset_color("paper_color",Info.Express.PAPER)
+		_reset_color("band_color",Info.Express.preset(shared))
+		_refresh()
+	)
+	var controls := Kit.make_vbox(Kit.make_card(group,10,8),7)
+	_choice(controls,"所属局 / 段","bureau",Info.BUREAUS,Info.BUREAUS.find(shared.bureau))
+	_choice(controls,"安装方式","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
+	_choice(controls,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(_layout_changed)
+	_choice(controls,"色带预设","band",["深蓝","红色","湖蓝"],int(shared.band)).item_selected.connect(func(i):
+		shared.band = i
+		_reset_color("band_color",Info.Express.preset(shared))
+		_refresh()
+	)
+	_toggle(controls,"显示套跑车次","relay",shared.relay).toggled.connect(func(on):_refresh())
+	var details := Kit.make_vbox(group)
+	details.visible = false
+	var expand := _button(group,"展开文字字段",func():details.visible=not details.visible)
+	expand.pressed.connect(func():expand.text = "收起文字字段" if details.visible else "展开文字字段")
+	group.move_child(expand,details.get_index())
+	_label(details,"多站用英文分号分隔，最多三行。")
 	for key in ["origin","dest"]:
-		var station := _entry(group,"始发站" if key=="origin" else "终到站",key,shared[key])
-		var roman := _entry(group,"拼音",key+"_en",shared.get(key+"_en",Info.Express.roman(shared[key])))
+		var station := _entry(details,"始发站" if key=="origin" else "终到站",key,shared[key])
+		var roman := _entry(details,"拼音",key+"_en",shared.get(key+"_en",Info.Express.roman(shared[key])))
 		station.text_changed.connect(func(value): roman.text = Info.Express.roman(value))
 	for key in ["left","right","train","next"]:
-		_entry(group,{"left":"徽标左字","right":"徽标右字","train":"车次","next":"套跑车次"}[key],key,shared[key])
-	_toggle(group,"显示套跑车次","relay",shared.relay).toggled.connect(func(on):debounce.start())
+		_entry(details,{"left":"徽标左字","right":"徽标右字","train":"车次","next":"套跑车次"}[key],key,shared[key])
+	preview.bind(inputs,shared)
 	debounce.one_shot = true
-	debounce.wait_time = .2
+	debounce.wait_time = .08
 	add_child(debounce)
 	debounce.timeout.connect(_refresh)
 	for field in inputs.values():
 		if field is LineEdit and field!=number:
 			field.text_changed.connect(func(_v):debounce.start())
+	Kit.make_divider(stack)
 	var footer := HBoxContainer.new()
 	stack.add_child(footer)
 	message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -191,9 +259,35 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 	_button(footer,"保存 · 编组同步",_save)
 	_refresh()
 
-func _draw() -> void:
+func _redraw_number() -> void:
 	used[inputs.number.text] = true
 	inputs.number.text = Info.draw(profile,used)
+
+func _swap() -> void:
+	preview.finish()
+	for suffix in ["","_en"]:
+		var first: LineEdit = inputs["origin"+suffix]
+		var last: LineEdit = inputs["dest"+suffix]
+		var tmp := first.text
+		first.text = last.text
+		last.text = tmp
+	_refresh()
+
+func _layout_changed(index: int) -> void:
+	preview.finish()
+	_refresh()
+
+func _preview_incomplete(index: int) -> void:
+	if index in [1,2]:
+		# Show the empty target slots immediately instead of requiring a valid
+		# multi-stop string before the user can click the second station.
+		var draft_board := shared.duplicate()
+		for k in ["origin","dest"]:
+			if k=="dest" and index==1: continue
+			if not ";" in draft_board[k]:
+				draft_board[k] += ";站"
+				draft_board[k+"_en"] += ";"
+		_render_board(draft_board)
 
 func _refresh() -> void:
 	for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
@@ -204,22 +298,32 @@ func _refresh() -> void:
 	shared.bureau = Info.BUREAUS[inputs.bureau.selected]
 	shared.mount = "flat" if inputs.mount.selected==1 else "raised"
 	message.text = Info.Express.validate(shared)
-	preview.texture = null
-	if message.text!="": return
+	message.tooltip_text = message.text
+	if message.text!="":
+		_preview_incomplete(shared.layout_id)
+		return
+	_render_board(shared)
+
+func _render_board(value: Dictionary) -> void:
+	var code := Info.Express.svg(value)
+	if code.is_empty(): return
 	var image := Image.new()
-	if image.load_svg_from_string(Info.Express.svg(shared),.75)==OK:
+	if image.load_svg_from_string(code,1.25)==OK:
 		preview.texture = ImageTexture.create_from_image(image)
 	else: message.text = "水牌渲染失败"
 
 func _save() -> void:
+	preview.finish()
 	_refresh()
-	if message.text!="":
+	if message.text!="" or preview.texture==null:
 		tabs.current_tab = 1
 		return
 	var value: String = inputs.number.text.strip_edges()
-	message.text = Info.check_number(value,profile)
-	if message.text!="":
+	var number_error := Info.check_number(value,profile)
+	if number_error!="":
 		tabs.current_tab = 0
+		message.text = number_error
+		message.tooltip_text = message.text
 		return
 	draft.body.number = value
 	draft.body.mode = "fixed" if inputs.mode.selected==1 else "random"

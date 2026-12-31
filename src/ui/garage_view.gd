@@ -126,7 +126,24 @@ func toggle_time() -> void:
 	_last_minute = -1
 	_refresh_clock()
 
+var _cabin_night := false
+var _cabin_clock_ready := false
+
+func _sync_cabins(force_update := false) -> void:
+	# Garage daylight ramps from 05–07 and 17–19. The midpoint is the horizon.
+	var hour := _seconds / 3600.0
+	var dark := hour<6.0 or hour>=18.0
+	if not force_update and _cabin_clock_ready and dark==_cabin_night: return
+	_cabin_night = dark
+	_cabin_clock_ready = true
+	var height := -1.0 if dark else 1.0
+	if display_car: display_car.propagate_call("set_sun_height",[height])
+	for entry in _parked.values():
+		entry.car.propagate_call("set_sun_height",[height])
+	_redraw()
+
 func _refresh_clock() -> void:
+	_sync_cabins()
 	var minute := int(_seconds / 60.0)
 	if minute != _last_minute:
 		_last_minute = minute
@@ -236,6 +253,7 @@ func present(spec: VehicleSpec) -> bool:
 		var entry: Dictionary = _parked[parked_spec]
 		rig.solids.append(entry.car.global_transform * entry.bounds)
 		_cars.append(parked_spec)
+	_sync_cabins(true)
 	_frame()
 	return display_car != null
 

@@ -7,6 +7,13 @@ const SIDE_CENTERS := [44,110,179,274,386,498,610,722,834,946,1058,1170,1282,139
 const DRAPES := [0,0,0,0,0,1,2,0,3,0,2,1,1,3,3,0,0]
 const WINDOWS := [[8,16],[29,43],[53,67],[79,102],[111,134],[143,166],[176,199],[208,231],[240,263],[273,296],[306,329],[339,362],[372,395],[405,428],[438,461],[469,483],[496,504]]
 const BLUE := "193965"
+const RED_G := "b83232"
+const ORANGE_G := "e99031"
+# On 25G the ochre paint continues up the curved roof, but not onto the end wall.
+const CROWN_G := "b18b71"
+const CROWN_RISE_G := .135
+const IVORY_G := "e6e5df"
+var is_g := false
 const WHITE := "f4f4ef"
 const STEEL := "343942"
 const GLASS := "19344985"
@@ -39,6 +46,9 @@ func part(parent: Node3D, title: String, pos: Vector3) -> Node3D:
 	return n
 
 func surface(color: String, group := "") -> SurfaceTool:
+	if is_g:
+		if color==BLUE: color=RED_G
+		elif color in [WHITE,"183867","244574","2b4b75"]: color=IVORY_G
 	var key := color+group
 	if not batches.has(key):
 		var st := SurfaceTool.new()
@@ -46,6 +56,9 @@ func surface(color: String, group := "") -> SurfaceTool:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(color)
 		mat.roughness = .38
+		if not is_g and color in ["a7adb6","858d99"]:
+			mat.roughness = .81
+			mat.metallic_specular = .18
 		if color == RIM:
 			mat.normal_enabled = true
 			mat.normal_texture = PROFILE
@@ -64,7 +77,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if color in [BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if color in [CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -134,11 +147,12 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int) -> vo
 		var b := outer[j].lerp(inside[j],.72)
 		rim_quad(st,side,outer[i],outer[j],a,b,0,.72)
 		rim_quad(st,side,a,b,inside[i],inside[j],.72,1)
-	if split:
+	if split or is_g:
 		var left := z-width*.5+depth
 		var right := z+width*.5-depth
-		rim_quad(st,side,Vector2(left,2.631),Vector2(right,2.631),
-				Vector2(left,2.669),Vector2(right,2.669),0,1)
+		var seam := 2.799 if is_g else 2.631
+		rim_quad(st,side,Vector2(left,seam),Vector2(right,seam),
+				Vector2(left,seam+.038),Vector2(right,seam+.038),0,1)
 
 const AC_ALLOY := "a7a8a5"
 const ALLOY := "a1a8b0"
@@ -534,13 +548,14 @@ func gangway_cheek(end: int, side: int, level: int) -> void:
 			rod("989085",boss,boss+out*.013,.012,6)
 
 func end_details(s: int, level: int) -> void:
+	var wall := IVORY_G if is_g else BLUE
 	var z := s*12.71
 	# Split the original end wall AND its rubber backing around the opening.
 	for side in [-1,1]:
-		box(BLUE,side*.995,2.296,z,1.11,2.628,.081)
+		box(wall,side*.995,2.296,z,1.11,2.628,.081)
 		box(RUBBER,side*.53,2.31,s*12.77,.18,2.18,.04)
-	box(BLUE,0,1.146,z,.88,.328,.081)
-	box(BLUE,0,3.43,z,.88,.36,.081)
+	box(wall,0,1.146,z,.88,.328,.081)
+	box(wall,0,3.43,z,.88,.36,.081)
 	box(RUBBER,0,3.325,s*12.77,.88,.15,.04)
 	box(RUBBER,0,2.28,s*12.785,.014,1.94,.04)
 	for leaf in [-1,1]:
@@ -568,7 +583,7 @@ func end_details(s: int, level: int) -> void:
 		if level<2:
 			end_socket(s,edge,false,level)
 	if level<2:
-		box(BLUE,-s*1.267,2.974,s*12.81,.334,.496,.14)
+		box(wall,-s*1.267,2.974,s*12.81,.334,.496,.14)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
 	# Gangway landing: folded front apron with a central coupler relief.
@@ -732,8 +747,9 @@ func end_fittings(s: int, level: int) -> void:
 	box("183867",-s*1.267,2.974,s*12.884,.342,.503,.015)
 	for h in [2.813,3.142]:
 		rod(PISTON,Vector3(-s*1.428,h-.036,s*12.896),Vector3(-s*1.428,h+.036,s*12.896),.012,8)
-	for h in [1.16,1.83,2.063,3.476]:
-		grab(Vector3(-s*1.38,h,s*12.747),Vector3(-s*1.162,h,s*12.747),out,.106,.013,.041,level)
+	for h in ([1.16,1.83,2.063,3.476,3.77,4.025] if is_g else [1.16,1.83,2.063,3.476]):
+		var rail_x := .89 if h>3.61 else 1.38
+		grab(Vector3(-s*rail_x,h,s*12.747),Vector3(-s*(rail_x-.218),h,s*12.747),out,.106,.013,.041,level)
 
 # Single shared RGBA tile per grille style; opaque border and punched openings.
 static var vent_maps := {}
@@ -864,7 +880,7 @@ func roof_quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: V
 
 func cut_crown(level: int) -> void:
 	var top := surface("a7adb6","crown")
-	var cap := surface(BLUE,"end")
+	var cap := surface(IVORY_G if is_g else BLUE,"end")
 	var edge := surface("717477","cut")
 	var steps: int = [40,20,8][level]
 	var angles: Array[float] = []
@@ -872,6 +888,13 @@ func cut_crown(level: int) -> void:
 	for x in [POCKET_HALF,1.0]:
 		angles.append(acos(x/1.555))
 		angles.append(acos(-x/1.555))
+	# Split the roof itself at a fixed height on both flanks, identical in every LOD.
+	var paint_limit := asin(CROWN_RISE_G/.725)
+	var band := top
+	if is_g:
+		angles.append(paint_limit)
+		angles.append(PI-paint_limit)
+		band = surface(CROWN_G,"crown")
 	angles.sort()
 	var a: float = AC_CENTERS[0]-OUTBOARD
 	var b: float = AC_CENTERS[0]+INBOARD
@@ -882,11 +905,12 @@ func cut_crown(level: int) -> void:
 		var t1 := angles[j+1]
 		var trimmed := absf(1.555*cos((t0+t1)*.5))<POCKET_HALF
 		var ranges := [[-12.75,a],[b,c],[d,12.75]] if trimmed else [[-12.75,12.75]]
+		var skin := band if is_g and (t1<=paint_limit or t0>=PI-paint_limit) else top
 		for span in ranges:
 			for k in [0,2,1,2,3,1]:
 				var t := angles[j+k%2]
-				top.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
-				top.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]))
+				skin.set_normal(Vector3(cos(t)/1.555,sin(t)/.725,0).normalized())
+				skin.add_vertex(Vector3(1.555*cos(t),3.61+.725*sin(t),span[k/2]))
 		for end in [-1,1]:
 			for q in ([-1,j,j+1] if end<0 else [-1,j+1,j]):
 				var t := angles[q] if q>=0 else 0.
@@ -1154,14 +1178,25 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 		box(IRON,side*1.582,.56,z,.019,.026,.878)
 
 # The leaf is independent of the side wall, including its own glass, seal and handles.
+func g_bands(bottom: float) -> Array:
+	return [[RED_G,bottom,1.181],[IVORY_G,1.181,1.919],[ORANGE_G,1.919,1.984],
+		[IVORY_G,1.984,2.015],[RED_G,2.015,2.055]]
+
 func build_leaf(side: int, end: int, level: int) -> void:
 	var z := end*12.15
 	var x := side*1.522
-	for band in [[BLUE,.574,1.155],[WHITE,1.155,1.902],["bd2637",1.902,1.99],
-			[WHITE,1.99,2.055]]:
+	var bands := [[BLUE,.574,1.155],[WHITE,1.155,1.902],["bd2637",1.902,1.99],
+			[WHITE,1.99,2.055]]
+	for band in (g_bands(.574) if is_g else bands):
 		box(band[0],x,(band[1]+band[2])*.5,z,.074,band[2]-band[1],.889)
 	glazed_panel(Vector3(x,2.6745,z),Vector3.RIGHT*side,
-		Vector2(.889,1.239),Vector2(.565,1.112),.073,.074,.001,BLUE,level)
+		Vector2(.889,1.239),Vector2(.514,.986) if is_g else Vector2(.565,1.112),
+		.104 if is_g else .073,.074,-.018 if is_g else .001,BLUE,level)
+	if is_g:
+		for height in [1.29,1.943]:
+			box(ALLOY,side*1.565,height,z,.012,.153,.061)
+			box(STEEL,side*1.573,height,z,.005,.111,.029)
+		return
 	if level<2:
 		for h in [1.279,1.574]:
 			box(RUBBER,side*1.564,h,end*11.876,.01,.123,.047)
@@ -1174,6 +1209,32 @@ var phase := {-1:0.0,1:0.0}
 var cabin_lights: Array[OmniLight3D] = []
 var cabin_glow: Array[StandardMaterial3D] = []
 var night := false
+var _route_clock: WeatherModel
+
+func _ready() -> void:
+	_bind_route_clock()
+
+func _bind_route_clock() -> void:
+	# Garage has its own SubViewport and time source. Parked cars in the route
+	# editor are not children of TrailerVisual, but need the very same sunset.
+	if get_viewport()!=get_tree().root: return
+	var scene := get_tree().current_scene
+	if not scene: return
+	var sky := scene.get_node_or_null("Weather") as WeatherSystem
+	if not sky or not sky.model or _route_clock==sky.model: return
+	_unbind_route_clock()
+	_route_clock = sky.model
+	_route_clock.horizon_crossed.connect(set_sun_height)
+	set_sun_height(_route_clock.sun_direction(_route_clock.time_hours).y)
+
+func _unbind_route_clock() -> void:
+	if _route_clock and _route_clock.horizon_crossed.is_connected(set_sun_height):
+		_route_clock.horizon_crossed.disconnect(set_sun_height)
+	_route_clock = null
+
+func _exit_tree() -> void:
+	_unbind_route_clock()
+	request_ready()
 const CABIN_LAYER := 1<<17
 
 func set_doors(side: int, opened: bool) -> void:
@@ -1195,7 +1256,9 @@ func set_sun_height(height: float) -> void:
 	if night==(height<0.):
 		return
 	night = height<0.
-	for lamp in cabin_lights: lamp.light_energy = 4.65 if night else 0.
+	for lamp in cabin_lights:
+		lamp.visible = night
+		lamp.light_energy = 5.6 if night else 0.
 	for mat in cabin_glow: mat.emission_enabled = night
 
 func cabin(level: int) -> void:
@@ -1240,20 +1303,36 @@ func body(level: int) -> void:
 			tube("858d99",arc,.008)
 	for s in [-1,1]:
 		end_details(s,level)
-		stripes(s)
-		box("adb3bb",s*1.564,3.605,0,.052,.05,25.51)
+		if not is_g: stripes(s)
+		# Painted drip rail beneath the roof skin; the roof hoops are not stripes.
+		box("c38d4e" if is_g else BLUE,s*1.564,3.605,0,.052,.052,25.51)
+		if level<2:
+			box("ba864a" if is_g else "173354",s*1.583,3.585,0,.026,.016,25.51)
 		var x: float = 1.51*s
-		# The end segments are painted on separate bands, not a decal over red.
-		box("bd2637",x,1.858,0,.09,.088,20.56)
-		for e in [-1,1]:
-			box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
-		for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
-			box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
-			if band[1]<3.29:
-				for e in [-1,1]:
-					var lo: float = 1.902 if band[1]==1.814 else band[1]
-					var hi: float = 1.902 if band[2]==1.814 else band[2]
-					box(band[0],x,(lo+hi)/2,e*12.672,.09,hi-lo,.156)
+		if is_g:
+			for band in g_bands(.98):
+				for z_l in [[0.,23.413],[-12.672,.156],[12.672,.156]]:
+					box(band[0],x,(band[1]+band[2])*.5,z_l[0],.09,band[2]-band[1],z_l[1])
+			box(RED_G,x,2.0975,0,.09,.085,23.413)
+			box(RED_G,x,3.21,0,.09,.16,23.413)
+			for e in [-1,1]:
+				box(RED_G,x,2.0975,e*12.672,.09,.085,.156)
+				box(RED_G,x,3.21,e*12.672,.09,.16,.156)
+				box(IRON,s*1.562,1.742,e*11.418,.021,.12,.106)
+				box(ALLOY,s*1.575,1.745,e*11.418,.009,.104,.095)
+			box(IVORY_G,x,3.45,0,.09,.32,25.5)
+		else:
+			# The end segments are painted on separate bands, not a decal over red.
+			box("bd2637",x,1.858,0,.09,.088,20.56)
+			for e in [-1,1]:
+				box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
+			for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
+				box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
+				if band[1]<3.29:
+					for e in [-1,1]:
+						var lo: float = 1.902 if band[1]==1.814 else band[1]
+						var hi: float = 1.902 if band[2]==1.814 else band[2]
+						box(band[0],x,(lo+hi)/2,e*12.672,.09,hi-lo,.156)
 		var last := -11.706
 		for index in range(1,WINDOWS.size()-1):
 			var win: Array = WINDOWS[index]
@@ -1340,8 +1419,10 @@ func gear(kind: int, level: int, original: Array) -> void:
 			st.append_from(m,0,Transform3D(Basis(Vector3.BACK,PI/2),Vector3(.72*s,0,0)))
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
-	if not cache.has(kind):
-		cache[kind] = []
+	# Share precisely the running gear and interior. Body/leaf caches include livery.
+	var key := Vector2i(kind,int(is_g and (kind==0 or kind>=4)))
+	if not cache.has(key):
+		cache[key] = []
 		var original: Array = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/running_gear.json"))
 		for level in 3:
 			batches.clear()
@@ -1360,11 +1441,11 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 			var mesh := ArrayMesh.new()
 			for st in batches.values():
 				st.commit(mesh)
-			cache[kind].append(mesh)
+			cache[key].append(mesh)
 	for level in 3:
 		var mi := MeshInstance3D.new()
 		mi.name = "LOD%d"%level
-		mi.mesh = cache[kind][level]
+		mi.mesh = cache[key][level]
 		if kind==3:
 			mi.layers |= CABIN_LAYER
 			for j in mi.mesh.get_surface_count():
@@ -1399,25 +1480,6 @@ func set_tail_end(end: int) -> void:
 			mi.visibility_range_begin = [0,55,160][level]
 			mi.visibility_range_end = [55,160,0][level]
 			lamp.add_child(mi)
-		# The guard is part of the removable signal kit. Pipe connectivity never
-		# creates it. Its coordinates below are in the normal tail signal frame.
-		var guard := part(lamp,"EndGuard",Vector3(1.614,-2.74,.422))
-		for y in [1.47,2.16]:
-			var bar := MeshInstance3D.new()
-			var mesh := CylinderMesh.new()
-			mesh.height = 1.01
-			mesh.top_radius = .018
-			mesh.bottom_radius = .018
-			mesh.radial_segments = 10
-			mesh.rings = 0
-			var material := StandardMaterial3D.new()
-			material.albedo_color = Color("655f57")
-			material.metallic = .54
-			mesh.material = material
-			bar.mesh = mesh
-			bar.rotation.z = PI/2
-			bar.position.y = y
-			guard.add_child(bar)
 	lamp.rotation.y = PI if end<0 else 0.
 	lamp.position = Vector3(-end*1.614,2.74,end*12.68)
 
@@ -1472,9 +1534,10 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET,is_g)
 
-func _init() -> void:
+func _init(g_variant := false) -> void:
+	is_g = g_variant
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
 	add_lods(part(self,"Interior",Vector3.ZERO),3)
 	for side in [-1,1]:
@@ -1502,6 +1565,7 @@ func _init() -> void:
 			lamp.light_color = Color(LAMP)
 			lamp.light_cull_mask = CABIN_LAYER
 			lamp.light_energy = 0
+			lamp.visible = false
 			cabin_lights.append(lamp)
 			lamp.distance_fade_enabled = true
 			lamp.distance_fade_begin = 86
@@ -1528,6 +1592,7 @@ func link_end(end: int,other: Node3D,half := 12.75) -> void:
 	hoses[end].set_meta("half",half)
 
 func _process(_delta: float) -> void:
+	if is_inside_tree() and not _route_clock and get_viewport()==get_tree().root: _bind_route_clock()
 	advance_doors(_delta)
 	for s in hoses:
 		var hose: Node3D = hoses[s]
