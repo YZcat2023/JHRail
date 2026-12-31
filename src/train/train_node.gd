@@ -83,6 +83,9 @@ func setup(p_sim: TrainSim, p_track: TrackPath) -> void:
 	add_child(detached_root)
 	trailer_visual = TrailerVisual.new()
 	trailer_visual.name = "TrailingVehicles"
+	# 拖车由轨道采样直接写世界变换；不继承机车父节点的中间帧变换，
+	# 避免父节点与拖车层在渲染帧内不同步导致车厢闪烁。
+	trailer_visual.top_level = true
 	add_child(trailer_visual)
 	trailer_visual.setup(track, sim.consist)
 	# 全局参数化凹凸：给没有自定义法线的车体材质叠加 vehicle_gentle；必须在雪层 next_pass 之前。
