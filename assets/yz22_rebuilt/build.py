@@ -481,7 +481,15 @@ def build(L,ac):
    for k in (-1,1):
     tube(7,(s*1.508,foot+.023,z+k*(half-.04)),(s*1.51,foot+.023,z+k*(half-.04)),.006,8)
   group='Body'
- box(6,0,1.11,0,3.04,.18,23.332)
+ if ac:
+  box(6,0,1.11,0,3.04,.18,23.332)
+ else:
+  # Keep the underside datum for hangers and the upper deck for the
+  # vestibule. Inset the deep floor edge behind the lower enamel return.
+  box(6,0,1.155,0,3.04,.09,23.332)
+  box(6,0,1.065,0,2.68,.09,23.332)
+  for side in (-1,1):
+   box(0,side*1.439,1.119,0,.222,.018,21.56)
  box(11,0,1.22,0,2.99,.05,23.42)
  for s in (-1,1):
   centres=[(i-5.5)*1.594-.008-.020*s for i in range(12)]
@@ -495,20 +503,20 @@ def build(L,ac):
   # Form the two narrow longitudinal beads in the painted bands.
   # Leave the green/red panels of the fixed-window variant alone.
   if not ac:
-   for y0 in (2.0105,3.103):
-    # Closed section with the rear sunk into the enamel. The yellow paint
-    # continues all the way to the jamb, the raised edge terminates short.
-    n=(12,8,6)[L]
-    ends=[(10.735,1.),(10.745,.86),(10.752,.48),(10.754,.14)] if not L else [(10.735,1.),(10.754,.2)]
-    profile=[(-z,f) for z,f in ends[::-1]]+ends
-    rings=[]
-    for z,f in profile:
-     cross_ring=[(s*1.548+.016*f*cos(a),y0+.016*f*sin(a),z) for a in np.arange(n)*2*pi/n]
-     if rings:bridge(1,rings[-1],cross_ring)
-     rings.append(cross_ring)
-    for k in range(1,n-1):
-     face(1,rings[0][0],rings[0][k+1],rings[0][k])
-     face(1,rings[-1][0],rings[-1][k],rings[-1][k+1])
+   # Broad pressed crowns. The band stays 110/127 mm wide; vary the
+   # height of the stamping independently of its 15 mm outward relief.
+   for y0,half in ((2.0105,.049),(3.103,.044)):
+    count=(16,12,8)[L]
+    # Roll off into the skin before the jamb without exposing a cut end.
+    ends=[(10.718,1.),(10.738,.89),(10.751,.61),(10.758,.30),(10.76,.08)] if not L else [(10.718,1.),(10.75,.60),(10.76,.08)]
+    sections=[]
+    for z,f in [(-z,f) for z,f in ends[::-1]]+ends:
+     section=[(s*1.548+.017*f*cos(a),y0+half*f*sin(a),z) for a in np.arange(count)*2*pi/count]
+     if sections:bridge(1,sections[-1],section)
+     sections.append(section)
+    for k in range(1,count-1):
+     face(1,sections[0][0],sections[0][k+1],sections[0][k])
+     face(1,sections[-1][0],sections[-1][k],sections[-1][k+1])
   else:
    for y0 in (1.985,3.090):
     bead=33 if ac and y0<2. else 1
@@ -1298,6 +1306,15 @@ def build(L,ac):
     length=np.linalg.norm(normal,axis=1)
     assert length.min()>1e-10
    normals=np.repeat(normal/length[:,None],3,axis=0)
+   if not ac and name=='Body' and m==1:
+    # Shared normals for the curved bead only, never the painted sheet.
+    sel=(np.abs(pos[:,0])>1.55+1e-6) | ((np.abs(pos[:,0])>1.527)&(np.abs(pos[:,0])<1.55-1e-6))
+    coords=pos[sel].round(6)
+    _,ids=np.unique(coords,axis=0,return_inverse=True)
+    ids=ids.ravel()
+    accum=np.zeros((len(_),3))
+    np.add.at(accum,ids,normals[sel])
+    normals[sel]=accum[ids]/np.maximum(np.linalg.norm(accum[ids],axis=1)[:,None],1e-9)
    if not ac and (name in ('Underframe','EquipmentCase','Reservoir') or name.startswith('Bogie')):
     # Average around curved fittings only. Keep lid edges and pipe caps sharp.
     _,ids=np.unique(pos.round(6),axis=0,return_inverse=True)

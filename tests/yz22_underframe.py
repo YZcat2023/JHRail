@@ -63,6 +63,16 @@ def test_underframe():
         nodes = geometry(root / f"Coach{level}.glb")
         parts = np.vstack([nodes[k] for k in ("Underframe", "EquipmentCase", "Reservoir")])
         counts.append(len(parts))
+        body = nodes["Body"].reshape(-1, 3)
+        for side in (-1, 1):
+            for height, width in ((2.0105, .098), (3.103, .088)):
+                bead = body[(body[:, 0]*side > 1.527) & (abs(body[:, 2]) < 10.77)
+                            & (abs(body[:, 1]-height) < width/2+.0001)]
+                assert np.isclose(np.ptp(bead[:, 1]), width, atol=.0001)
+                assert np.isclose((bead[:, 0]*side).max(), 1.565)
+        # The deep edge must not sit flush with the painted side wall.
+        floor = body[np.isclose(body[:, 1], 1.02) & np.isclose(abs(body[:, 2]), 11.666)]
+        assert len(floor) and np.isclose(abs(floor[:, 0]).max(), 1.34)
         # The long rails belong only beside the centre pipe chase.
         frame = nodes["Underframe"]
         longitudinal = frame[np.ptp(frame[:, :, 2], axis=1) > 3]
