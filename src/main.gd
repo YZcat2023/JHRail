@@ -2818,15 +2818,6 @@ func _enter_editor_mode() -> void:
 		hud.set_root_visible(false)
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 
-func delete_initial_locomotive() -> void:
-	if current_route_doc != null:
-		current_route_doc.initial_locomotive_deleted = true
-		current_route_doc.save_to_disk()
-	if train_node != null:
-		train_node.visible = false
-	if hud != null:
-		hud.show_toast("初始 SS1 已永久删除", "success")
-
 func _on_editor_closed() -> void:
 	_editor_camera_locked = false
 	if train_node != null:

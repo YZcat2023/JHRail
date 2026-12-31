@@ -97,7 +97,6 @@ var mast_spacing_m := 45.0
 const Footprint = preload("res://src/core/ground_footprint.gd")
 var ground := {"coverage":Footprint.starter(), "surface_type": "meadow", "relief_strength": 1.0, "relief_scale": 1.0, "leveling_width": 22.0, "tunnel_trigger_m": 7.5}
 var scenery := {"density": 1.0, "tree_density": 1.0, "near_density": 1.0, "house_density": 1.0, "weights": {}, "manual": []}
-var initial_locomotive_deleted := false
 var grass_quality := "medium"
 ## 绿植手工编辑：用户自建树种/草种「组」（组内成员各带丰度）、手植树木实例、
 ## 手绘草区、禁植刷绘制的禁植区，以及画刷的当前状态。全部随线路文档保存。
@@ -431,7 +430,7 @@ func to_dict() -> Dictionary:
 		"rail_paint":rail_paint.duplicate(true),"rail_datum":rail_datum,"rail_heights":rail_heights.duplicate(),"rail_nodes":nodes,"rail_links":rail_links.duplicate(true),"control_points": pts, "speed_limit_kmh": speed_limit_kmh,
 		"bed_style": bed_style, "sleeper_style": sleeper_style,
 		"sleeper_spacing_m": sleeper_spacing_m, "mast_spacing_m": mast_spacing_m,
-		"ground": g, "scenery": scenery.duplicate(true), "initial_locomotive_deleted": initial_locomotive_deleted, "grass_quality": grass_quality,
+		"ground": g, "scenery": scenery.duplicate(true), "grass_quality": grass_quality,
 		"vegetation": _vegetation_doc_dict(),
 		"signal": signal_layout.duplicate(true), "env": env.duplicate(true), "water": water.duplicate(true),
 		"city": _city_doc_dict(), "accessories": accessories.duplicate(true),
@@ -480,7 +479,6 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 		doc.ground[k] = g[k]
 	if not GROUND_TYPE_IDS.has(String(doc.ground.get("surface_type", "meadow"))):
 		doc.ground["surface_type"] = "meadow"
-	doc.initial_locomotive_deleted = bool(d.get("initial_locomotive_deleted", false))
 	var sc: Dictionary = d.get("scenery", {})
 	for k in sc.keys():
 		doc.scenery[k] = sc[k]

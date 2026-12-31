@@ -2009,18 +2009,6 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_vehicle_reverse = not _vehicle_reverse
 		_rebuild_panel()
 	)
-	var loco_btn := JHRailEditorKit.GlassIconButton.new()
-	loco_btn.configure("删除初始 SS1", "close", 132, 32, JHRailEditorKit.LOOK_BTN, fonts, 12, 14)
-	loco_btn.disabled = bool(doc.initial_locomotive_deleted)
-	loco_btn.pressed.connect(func():
-		doc.initial_locomotive_deleted = true
-		if main_ref != null and main_ref.has_method("delete_initial_locomotive"):
-			main_ref.delete_initial_locomotive()
-		doc.save_to_disk()
-		_rebuild_panel()
-		_set_status("初始 SS1 已永久删除")
-	)
-	sec.add_child(loco_btn)
 	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % doc.scenery.get("vehicles",[]).size(),13,JHRailEditorKit.COL_TEXT))
 	var chosen:=_selected_set(doc.scenery.get("vehicles",[]))
 	var sets:=_make_section(parent,"编组库","当前选中 %d 辆 · 保存后可跨线路复用" % chosen.size())
