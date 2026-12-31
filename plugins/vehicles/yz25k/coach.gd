@@ -980,18 +980,41 @@ func roof_fairing(end: int, ac: float, level: int) -> void:
 	box(STEEL,0,4.371,stem.z,.154,.088,.165)
 	box("898986",0,4.415,stem.z,.255,.024,.236)
 	box(COWL,0,4.448,stem.z,.277,.045,.253)
-	var p := Vector3(-end*1.119,DECK,ac-end*.814)
-	var seg: int = [20,12,8][level]
-	rod(SEAL,p,p+Vector3.UP*.028,.112,seg)
-	rod("969189",p+Vector3.UP*.028,p+Vector3.UP*.169,.098,seg)
-	rod("454749",p+Vector3.UP*.169,p+Vector3.UP*.203,.089,seg)
-	rod("9d9b94",p+Vector3.UP*.203,p+Vector3.UP*.222,.077,seg)
-	rod("b1aca2",p+Vector3.UP*.222,p+Vector3.UP*.238,.062,seg)
-	if level<2:
-		var rim := PackedVector3Array()
-		for j in seg+1:
-			rim.append(p+Vector3(.093*cos(TAU*j/seg),.191,.093*sin(TAU*j/seg)))
-		tube("c3beb4",rim,.01)
+	_round_cowl(Vector3(-end*1.119,DECK,ac-end*.814),level)
+
+# The small round vent beside the AC has a narrow dark foot, a thin lip
+# and a shallow convex insert below that lip. Dimensions fitted to the photo.
+const VENT_SHELL := "89847d"
+const VENT_WELL := "383735"
+const VENT_LID := "bcbab4"
+func _round_cowl(p: Vector3, level: int) -> void:
+	var seg: int = [32,16,8][level]
+	# Cross section (radius, height), from the deck up the outside, then
+	# down the inside and inwards across the annular recess to the lid.
+	var profile := PackedVector2Array([
+		Vector2(.074,0),Vector2(.074,.023),Vector2(.108,.023),
+		Vector2(.110,.025),Vector2(.110,.105),Vector2(.108,.107),
+		Vector2(.103,.107),Vector2(.101,.105),Vector2(.101,.077),
+		Vector2(.078,.077),Vector2(.078,.089),Vector2(.071,.095),
+		Vector2(.054,.099),Vector2(.030,.102),Vector2(0,.103)])
+	var rings: Array = [[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14],
+		[0,1,2,4,6,8,9,10,12,14],[0,1,2,4,6,8,9,10,14]][level]
+	for row in rings.size()-1:
+		var k: int = rings[row]
+		var a := profile[k]
+		var b := profile[rings[row+1]]
+		var color := VENT_WELL if k<2 or (k>=6 and k<10) else VENT_SHELL if k<6 else VENT_LID
+		var st := surface(color,"round_cowl")
+		var slope := Vector2(b.y-a.y,a.x-b.x).normalized()
+		for j in seg:
+			for idx in ([0,1,2] if b.x==0. else [0,1,2,2,1,3]):
+				var theta: float = TAU*((j+idx%2)%seg)/seg
+				var radial := Vector3(cos(theta),0,sin(theta))
+				var sample := a if idx<2 else b
+				var normal := radial*slope.x+Vector3.UP*slope.y
+				if k>=11: normal = (Vector3.UP+radial*sample.x*2.9).normalized()
+				st.set_normal(normal)
+				st.add_vertex(p+radial*sample.x+Vector3.UP*sample.y)
 
 func roof_unit(s: int, level: int) -> void:
 	_ac_unit(s,level)

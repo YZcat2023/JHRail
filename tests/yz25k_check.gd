@@ -83,6 +83,7 @@ func _check():
 	assert(outer.get_active_material(0).next_pass==coat)
 	for level in 3:
 		var shell: MeshInstance3D = car.get_node("Exterior/LOD%d"%level)
+		_check_round_cowls(coach,shell.mesh)
 		# Both mirrored gangways need a continuous side return. Ray from the
 		# aisle to the outside: check on either side of the former exposed struts.
 		var faces := shell.mesh.get_faces()
@@ -151,3 +152,34 @@ func _first_wall(faces: PackedVector3Array, origin: Vector3, direction: Vector3)
 		if hit!=null:
 			nearest = minf(nearest,origin.distance_to(hit))
 	return nearest
+
+func _check_round_cowls(car, mesh: Mesh) -> void:
+	var peaks := {}
+	var count := 0
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		if not mat: continue
+		var tint := mat.albedo_color.to_html(false)
+		if tint not in [car.VENT_SHELL,car.VENT_WELL,car.VENT_LID]: continue
+		var arrays := mesh.surface_get_arrays(i)
+		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		for j in range(0,pts.size(),3):
+			var n := (pts[j+2]-pts[j]).cross(pts[j+1]-pts[j])
+			assert(n.dot(normals[j]+normals[j+1]+normals[j+2])>1e-8,"round vent face winding")
+			count+=1
+		for pt in pts:
+			var end := signf(pt.z)
+			var center := Vector3(-end*1.119,car.DECK,car.roof_centers()[0 if end<0 else 1]-end*.814)
+			var delta := pt-center
+			var radius := Vector2(delta.x,delta.z).length()
+			assert(radius<=.1101 and delta.y>=-.0001 and delta.y<=.1071)
+			if tint==car.VENT_SHELL: assert(radius>=.1009 and delta.y>=.0229)
+			if tint==car.VENT_LID: assert(radius<=.0781)
+			var key := [end,tint]
+			peaks[key]=maxf(peaks.get(key,0.),delta.y)
+	for end: float in [-1.,1.]:
+		assert(absf(peaks[[end,car.VENT_SHELL]]-.107)<.0001)
+		assert(absf(peaks[[end,car.VENT_LID]]-.103)<.0001)
+		assert(peaks.has([end,car.VENT_WELL]))
+	print("PASS round vent pair: ",count," triangles")
