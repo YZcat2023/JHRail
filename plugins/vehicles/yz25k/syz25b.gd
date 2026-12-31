@@ -345,16 +345,28 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	var old := get_node_or_null("BodyOptions")
 	if old: old.free()
 	var ribs: bool = body_data.get("side_ribs",false)
-	var boxes: bool = body_data.get("end_boxes",false)
-	if ribs or boxes:
+	var boxes: bool = body_data.get("end_boxes",series==Series.BJ)
+	if ribs or boxes or series==Series.BJ:
 		var fittings := part(self,"BodyOptions",Vector3.ZERO)
 		for level in 3:
 			batches.clear()
 			for side: int in [-1,1]:
+				if series==Series.BJ and level<2:
+					var s := side
+					var out := Vector3.BACK*side
+					for h in [2.27,2.56,2.85,3.14,3.43,3.72]:
+						if boxes and absf(h-3.12)<.25: continue
+						grab(Vector3(s*1.36,h,s*12.747),Vector3(s*1.07,h,s*12.747),out,.095,.012,.036,level)
 				if boxes:
-					box(end_paint(),-side*1.26,3.12,side*12.806,.31,.42,.11)
-					if level<2: box(STEEL,-side*1.26,3.12,side*12.865,.285,.395,.009)
-					if level==0: box(end_paint(),-side*1.26,3.12,side*12.872,.277,.387,.009)
+					box(end_paint(),side*(1.215 if series==Series.BJ else -1.26),3.12,side*12.806,.31,.42,.11)
+					if level<2: box(STEEL,side*(1.215 if series==Series.BJ else -1.26),3.12,side*12.865,.285,.395,.009)
+					if level==0: box(end_paint(),side*(1.215 if series==Series.BJ else -1.26),3.12,side*12.872,.277,.387,.009)
+					if series==Series.BJ:
+						var marks = preload("markings.gd")
+						marks.prepare()
+						var art: String = marks.library.marks["双列警示"].replace("#f0f0e5","#ffffff")
+						# Independent visibility range; one stencil per end, not per LOD.
+						if level==0: marks.end_mark(fittings,"CabinetStencil",art,.128,side,1.215,3.12,12.879)
 				if ribs:
 					var tone := "ba502b" if series==Series.BJ else SAGE
 					for h in [2.35,2.60,2.83]:

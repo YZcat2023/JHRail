@@ -179,7 +179,7 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		if index==0: _redraw_number()
 	)
 	if spec.id in ["syz25b","syz25b_bj"]:
-		_toggle(local,"端面电器盒 · 两端对称","end_boxes",draft.body.get("end_boxes",false))
+		_toggle(local,"端面电器盒 · 两端对称","end_boxes",draft.body.get("end_boxes",spec.id=="syz25b_bj"))
 		_toggle(local,"侧墙加强筋","side_ribs",draft.body.get("side_ribs",false))
 		if spec.id=="syz25b_bj":
 			_choice(local,"双扇门外观","door_finish",["按车号随机","橙红色","贯通腰带","银色金属"],int(draft.body.get("door_finish",0)))

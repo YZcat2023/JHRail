@@ -882,8 +882,7 @@ func end_fittings(s: int, level: int) -> void:
 		rod(ALLOY,anchor+out*.074,anchor+out*.074+Vector3.UP*.026,.032)
 	if series in [Series.S,Series.BJ]:
 		if series==Series.BJ:
-			for h in [2.27,2.56,2.85,3.14,3.43,3.72]:
-				grab(Vector3(s*1.36,h,s*12.747),Vector3(s*1.07,h,s*12.747),out,.095,.012,.036,level)
+			pass # BJ ladder is paired with the per-car cabinet in BodyOptions.
 		return
 	box("183867",-s*1.267,2.974,s*12.884,.342,.503,.015)
 	for h in [2.813,3.142]:
