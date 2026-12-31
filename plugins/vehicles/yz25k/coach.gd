@@ -1451,9 +1451,9 @@ func _bg_suspension(side: int, level: int) -> void:
 		for offset in [-.311,.311]:
 			_coil(x,z+offset,-.149,.163,.114,5,level)
 		_coil(x,e*.211,-.184,.213,.129,6,level)
-		var hook := Vector3(side*1.316,.192,e*.474)
+		var hook := Vector3(side*1.316,.192-.015*side*e,e*.474)
 		var pivot := Vector3(side*1.316,-.243,e*.474)
-		box(BG_EDGE,hook.x,-.024,hook.z,.061,.478,.069)
+		box(BG_EDGE,hook.x,(hook.y+pivot.y)*.5,hook.z,.061,hook.y-pivot.y+.043,.069)
 		for pin in [hook,pivot]:
 			rod(BG_STEEL,pin-out*.142,pin+out*.047,.067,n)
 			if level<2: rod("777269",pin+out*.047,pin+out*.071,.032,6)
@@ -1484,22 +1484,24 @@ func _bg_suspension(side: int, level: int) -> void:
 			index.set_material(quad.material)
 			index.append_from(quad,0,Transform3D(Basis(Vector3.UP,side*PI*.5),face+out*.0015))
 			batches["axle%d_%s"%[side,digit]] = index
-		# Equal dampers at the inboard primary seat on both axles.
-		var damper := Vector3(side*1.309,-.229,e*.9)
-		rod("37342f",damper,damper+Vector3.UP*.534,.051,n)
-		rod("79766f",damper+Vector3.UP*.534,damper+Vector3(0,.613,-e*.072),.03,n)
-		box(BG_STEEL,side*1.26,.384,e*.828,.128,.041,.096)
-		for h in [.044,.181,.459,.524]:
-			rod(BG_STEEL,damper+Vector3.UP*h,damper+Vector3.UP*(h+.017),.056,n)
-		box(BG_STEEL,side*1.253,-.08,e*.962,.15,.065,.21)
-	# Centre the tie rod, including both end sleeves and bushings.
-	var middle := Vector3(side*1.382,.192,0)
-	rod("9b978f",middle-Vector3.BACK*.451,middle+Vector3.BACK*.451,.031,n)
+		# 351049: a single outboard damper beside the leading axle on
+		# this flank. The opposite flank is staggered, not a reflected pair.
+		if e==side:
+			var damper := Vector3(side*1.309,-.229,e*.9)
+			rod("37342f",damper,damper+Vector3.UP*.534,.051,n)
+			rod("79766f",damper+Vector3.UP*.534,damper+Vector3(0,.613,-e*.072),.03,n)
+			box(BG_STEEL,side*1.26,.384,e*.828,.128,.041,.096)
+			for h in [.044,.181,.459,.524]:
+				rod(BG_STEEL,damper+Vector3.UP*h,damper+Vector3.UP*(h+.017),.056,n)
+			box(BG_STEEL,side*1.253,-.08,e*.962,.15,.065,.21)
+	# Exposed piston toward the vertical damper, cylinder toward the other axle.
+	var a_pin := Vector3(side*1.382,.177,side*.451)
+	var b_pin := Vector3(side*1.382,.207,-side*.451)
+	rod("9b978f",a_pin,a_pin.lerp(b_pin,.72),.031,n)
+	rod(BG_SHADOW,a_pin.lerp(b_pin,.665),b_pin,.044,n)
 	if level==2: return
-	for e: int in [-1,1]:
-		var axis := Vector3.BACK*e
-		rod(BG_SHADOW,middle+axis*.314,middle+axis*.446,.043,n)
-		rod("857e73",middle+axis*.385,middle+axis*.401,.052,n)
+	for fraction in [.066,.675,.911]:
+		rod("857e73",a_pin.lerp(b_pin,fraction),a_pin.lerp(b_pin,fraction+.021),.052,n)
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:

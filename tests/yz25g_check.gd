@@ -67,7 +67,10 @@ func _check() -> void:
 			if mat.albedo_color.to_html(false)=="37342f":
 				for pt in frame.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
 					seen[Vector2(signf(pt.x),signf(pt.z))]=true
-		if level<2: assert(seen.size()==4)
+		if level<2:
+			assert(seen.size()==2 and seen.has(Vector2(1,1)) and seen.has(Vector2(-1,-1)))
+		else:
+			assert(seen.is_empty())
 	assert(not bg.has_node("ACRotors"))
 	bg.free()
 	var s := path.length*.45
