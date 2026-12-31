@@ -157,14 +157,21 @@ func surface(color: String, group := "") -> SurfaceTool:
 			# normal so the pressed sheets do not stretch over 25.5 m.
 			var noise := FastNoiseLite.new()
 			noise.seed = 25
-			noise.frequency = .043 if series==Series.BJ else .010
+			noise.frequency = .032
 			noise.fractal_octaves = 3
-			var relief := noise.get_image(1792,280,false,false,true)
+			var relief := noise.get_image(2048,320,false,false,true)
 			relief.convert(Image.FORMAT_RGBA8)
-			relief.bump_map_to_normal_map(2.8 if series==Series.BJ else 1.4)
+			relief.bump_map_to_normal_map(1.8)
 			relief.generate_mipmaps()
 			mat.normal_enabled = true
-			mat.normal_texture = ImageTexture.create_from_image(relief)
+			# Flat UV1 normal: relief comes exclusively from metric UV2.
+			var flat := Image.create(2,2,false,Image.FORMAT_RGBA8)
+			flat.fill(Color(.5,.5,1.))
+			mat.normal_texture = ImageTexture.create_from_image(flat)
+			mat.detail_enabled = true
+			mat.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+			mat.detail_blend_mode = 3
+			mat.detail_normal = ImageTexture.create_from_image(relief)
 			mat.normal_scale = .70
 			mat.albedo_texture = paint_skin()
 			mat.texture_repeat = false

@@ -211,6 +211,7 @@ func end_side_wall(side: int,end: int,level: int) -> void:
 			var normal := _arc(side,end,i+k%2,count)
 			var y := 1.011 if k<2 else SHOULDER
 			wall.set_normal(normal)
+			wall.set_uv2(Shell.metric(Vector3(0,y,end*(END_Z+CORNER*PI*.5*(i+k%2)/count))))
 			wall.set_uv(Vector2(12.75+end*(END_Z+.098*float(i+k%2)/count),y)/Vector2(28,4.375))
 			wall.add_vertex(pivot+normal*CORNER+Vector3.UP*y)
 	for span in [[.44,1.43],[1.43,END_X]]:
@@ -218,6 +219,7 @@ func end_side_wall(side: int,end: int,level: int) -> void:
 			var y := 1.011 if k<2 else SHOULDER
 			var x: float = span[k%2]
 			wall.set_normal(n)
+			wall.set_uv2(Shell.metric(Vector3(0,y,end*(END_Z+CORNER*PI*.5+END_X-x))))
 			wall.set_uv(Vector2(27.01+.95*(x-.44) if span[0]<1.43 or series==Series.BJ else 23.9+x-1.43,y)/Vector2(28,4.375))
 			wall.add_vertex(Vector3(side*x,y,end*12.75))
 	var a := Vector3(side*.44,.982,end*12.669)
@@ -250,6 +252,7 @@ func _well() -> void:
 			for k in ([0,1,2,1,3,2] if sign_axis<0 else [0,2,1,1,2,3]):
 				var v: Vector3 = pts[k]
 				flank.set_normal(n)
+				flank.set_uv2(Shell.metric(v))
 				flank.set_uv(Vector2(v.z+12.75,v.y)/Vector2(28.,4.375))
 				flank.add_vertex(v)
 			n=Vector3(0,a.z-b.z,sign_axis*(b.y-a.y)).normalized()

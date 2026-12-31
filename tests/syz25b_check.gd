@@ -154,6 +154,10 @@ func check() -> void:
 				var arrays := outside.surface_get_arrays(i)
 				assert(arrays[Mesh.ARRAY_INDEX]!=null)
 				assert(mat.albedo_texture!=null and mat.normal_enabled and mat.normal_texture!=null)
+				assert(mat.detail_enabled and mat.detail_normal!=null and mat.detail_uv_layer==BaseMaterial3D.DETAIL_UV_2)
+				assert(is_equal_approx(mat.normal_scale,.70))
+				var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+				assert(uv2.size()==arrays[Mesh.ARRAY_VERTEX].size())
 				var projected := 0.
 				var v: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 				var ids: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]

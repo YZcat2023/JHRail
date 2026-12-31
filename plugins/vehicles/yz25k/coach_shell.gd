@@ -60,12 +60,21 @@ func _init(car, flank: int,door := false) -> void:
 func _uv(p: Vector3) -> Vector2:
 	return Vector2(26.5+p.z-leaf_center if leaf else p.z+HALF,p.y)/Vector2(28.,4.375)
 
+# Unroll the lower return about its horizontal crease, not onto XY.
+static func metric(p: Vector3) -> Vector2:
+	var y := p.y
+	if y<.51:
+		y = .51-Vector2(1.555-absf(p.x),.51-y).length()
+	return Vector2(p.z+16.,y+.25)/Vector2(32.,5.)
+
 func _tri(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3) -> void:
 	var cross := (c-a).cross(b-a)
 	if cross.length_squared()<1e-16: return
 	for p in ([a,b,c] if cross.dot(n)>0. else [a,c,b]):
 		st.set_normal(n)
-		if st==outer: st.set_uv(_uv(p))
+		if st==outer:
+			st.set_uv(_uv(p))
+			st.set_uv2(metric(p))
 		st.add_vertex(p)
 
 func _point(v: Vector2,x: float) -> Vector3:
