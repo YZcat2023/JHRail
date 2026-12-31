@@ -162,7 +162,7 @@ static func double_deck_number(number: String, door_right: bool) -> String:
 	var model := 0 if door_right else 555
 	var title := "双层硬座车"
 	for k in title.length():
-		svg += lettering(title[k],seat+82+k*78,0,56,72,true)
+		svg += lettering(title[k],seat+82+k*78,0,56,72,true).replace('<path ', '<path stroke="#085792" stroke-width="3.6" stroke-linejoin="round" ')
 	svg += lettering("SHUANGCENGYINGZUOCHE",seat,88,504,31)
 	svg += '<g transform="translate(%s 0)" fill="none" stroke="#085792" stroke-linejoin="round">'%model
 	# Thin, upright single-line railway lettering. The model and suffix are
@@ -185,7 +185,7 @@ static func bj_number(number: String,door_right: bool) -> String:
 	var seat := 628 if door_right else 0
 	var model := 0 if door_right else 390
 	for k in 5:
-		svg += lettering(("双层硬座车")[k],seat+55+53*k,4,43,73,true)
+		svg += lettering(("双层硬座车")[k],seat+55+53*k,4,43,73,true).replace('<path ', '<path stroke="#974622" stroke-width="3.6" stroke-linejoin="round" ')
 	svg += lettering("SHUANGCENGYINGZUOCHE",seat,83,369,34)
 	svg += lettering("SYZ",model,2,180,114)
 	svg += lettering("25B",model+179,56,79,48)
@@ -218,7 +218,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	if bj: ink = "#974622"
 	for door_right in [false,true]:
 		if bj:
-			numbers.append(sheet(bj_number(body.number,not door_right),1.79))
+			numbers.append(sheet(bj_number(body.number,door_right),1.79))
 		elif double_deck:
 			numbers.append(sheet(double_deck_number(body.number,door_right),1.79))
 		else:
