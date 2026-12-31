@@ -1,7 +1,9 @@
 extends "res://plugins/vehicles/yz25k/syz25b.gd"
 
 # Low, paired doors inboard of the bogies. Dimensions estimated from BJ photo.
-const DOOR := 6.65
+const BAY_WIDTH := .86
+const PITCH := BAY_WIDTH + .55
+const DOOR := 4.5 * PITCH
 const HALF_LEAF := .615
 var partners := {}
 
@@ -59,13 +61,13 @@ func _door_center() -> float:
 func build_side(side: int,level: int) -> void:
 	var wall = Shell.new(self,side)
 	for j in 10:
-		_window(wall,level,(j-4.5)*(DOOR/4.5),3.62,.96,j in [0,1,8,9])
+		_window(wall,level,(j-4.5)*PITCH,3.62,BAY_WIDTH,j in [0,1,8,9])
 	for j in 8:
-		_window(wall,level,(j-3.5)*(DOOR/4.5),1.497,.96,false)
+		_window(wall,level,(j-3.5)*PITCH,1.497,BAY_WIDTH,false)
 	for e in [-1,1]:
 		for j in 4:
 			if e<0 and j==3: continue
-			_window(wall,level,e*(DOOR+1.55+j*1.55 if e<0 or j<2 else DOOR+4.41+(j-2)*.92),2.455,.57 if e>0 and j>=2 else 1.02,j==1)
+			_window(wall,level,e*(DOOR+1.55+j*1.55 if e<0 or j<2 else DOOR+4.41+(j-2)*.92),2.455,.57 if e>0 and j>=2 else .94,j==1)
 		_side_vent(wall,e,level)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)
 		box("b2aaa0",side*1.59,2.991,e*DOOR,.078,.034,1.35)
