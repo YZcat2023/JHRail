@@ -27,6 +27,7 @@ const LIGHT_TIER_CONFIG := {
 const SS1_DROP_KEYWORDS := ["前面竖撑", "翼端斜撑", "翼前斜撑", "侧翼与实腹梁连接", "雨刮臂", "雨刮片", "弓", "横轴", "平衡连杆", "滑板框", "线母件"]
 const DEFAULT_HORN_AUDIO := "res://assets/audio/ss1_horn.wav"
 const DEFAULT_ENGINE_AUDIO := "res://assets/audio/ss1_engine_loop.wav"
+const DEFAULT_RAIL_JOINT_AUDIO := "res://assets/audio/default_rail_joint.wav"
 
 var sim: TrainSim
 var track: TrackPath
@@ -1234,7 +1235,9 @@ func _setup_audio() -> void:
 	add_child(horn_player)
 	joint_player = AudioStreamPlayer.new()
 	joint_player.name = "RailJointAudio"
-	joint_player.stream = _make_joint_stream()
+	joint_player.stream = _audio_stream_from_path(DEFAULT_RAIL_JOINT_AUDIO, false)
+	if joint_player.stream == null:
+		joint_player.stream = _make_joint_stream()
 	joint_player.volume_db = -28.0
 	add_child(joint_player)
 

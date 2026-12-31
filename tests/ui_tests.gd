@@ -123,9 +123,10 @@ func _test_key_bindings() -> void:
 	print("\n[shortcuts] 统一快捷键模型、持久化、冲突交换与默认恢复")
 	var b := JHRailKeyBindings.new()
 	b.reset_defaults()
-	ok(JHRailKeyBindings.ACTIONS.size() == 14 and b.actions_in_group(JHRailKeyBindings.GROUP_DRIVE).size() == 10 and b.actions_in_group(JHRailKeyBindings.GROUP_UI).size() == 4, "快捷键分为 10 项机车操作 + 4 项驾驶辅助")
+	ok(JHRailKeyBindings.ACTIONS.size() == 15 and b.actions_in_group(JHRailKeyBindings.GROUP_DRIVE).size() == 10 and b.actions_in_group(JHRailKeyBindings.GROUP_UI).size() == 5, "快捷键分为 10 项机车操作 + 5 项驾驶辅助")
 	ok(b.keycode("throttle_up") == KEY_W and b.keycode("brake_down") == KEY_D and b.keycode("emergency") == KEY_SPACE and b.keycode("horn") == KEY_F and b.keycode("control_center") == KEY_TAB, "默认键位保持 W/S 牵引、A/D 制动、空格紧急、F 鸣笛、TAB 控制中心")
 	ok(b.keycode("direction_forward") == KEY_E and b.keycode("direction_neutral") == KEY_X and b.keycode("direction_reverse") == KEY_Q, "新增向前/中立/向后换向键 E/X/Q")
+	ok(b.keycode("pause") == KEY_P and JHRailKeyBindings.is_bindable_key(KEY_P), "P 为暂停/继续默认键位，可改键且不再用来打开插件管理")
 	var changed_events: Array = []
 	b.changed.connect(func() -> void: changed_events.append(true))
 	var res := b.set_key("horn", KEY_J)
@@ -158,6 +159,31 @@ func _find_warning_label(page: Node) -> Label:
 					return lab
 	return null
 
+## 测试夹具：客车 25G / 敞车 C64 / 棚车 P64 已从游戏移除，用例改用内存清单构造同尺寸拖车，
+## 拖车物理、编组、解挂、外观与内饰逻辑仍然照常覆盖。
+func _fixture_trailer(kind_id: String) -> VehicleSpec:
+	var dims := {
+		"boxcar": {"model": "P64", "name": "棚车 P64", "cargo": "棚车", "length": 15.5, "mass": 22.0, "payload": 60.0},
+		"flatcar": {"model": "C64", "name": "敞车 C64", "cargo": "敞车", "length": 13.5, "mass": 21.0, "payload": 61.0},
+		"coach_25g": {"model": "25G", "name": "客车 25G 硬座", "cargo": "客车", "length": 25.5, "mass": 48.0, "payload": 0.0},
+	}
+	var d: Dictionary = dims.get(kind_id, dims["coach_25g"])
+	var manifest := {
+		"schema": "jhrail.vehicle/1", "id": "fixture_" + kind_id, "model_name": String(d["model"]),
+		"units": {"speed": "km/h", "length": "m", "mass": "t", "region": "CN"},
+		"fallback": kind_id,
+		"vehicles": {
+			kind_id: {
+				"role": "base", "kind": "trailer", "display_name": String(d["name"]), "model_name": String(d["model"]),
+				"cargo": String(d["cargo"]), "length_m": float(d["length"]), "mass_t": float(d["mass"]),
+				"payload_t": float(d["payload"]), "max_speed_kmh": 100.0,
+				"brake": {"service_kn": 280.0, "emergency_kn": 320.0},
+				"resistance": {"a": 1300.0, "b": 45.0, "c": 5.0}, "bogey": true,
+			},
+		},
+	}
+	return VehicleRegistry.build_from_manifest(manifest, kind_id)
+
 func _test_hud_and_mods() -> void:
 	print("\n[hud] 设置中心各页、触屏与布局")
 	var win := get_root()
@@ -169,6 +195,18 @@ func _test_hud_and_mods() -> void:
 	await process_frame
 	ok(hud.pages.has("routes") and hud.pages.has("vehicles") and not hud.pages.has("plugins"), "设置中心包含 任务 / 编组，插件页已移出侧栏")
 	ok(hud.nav_buttons.has("routes") and hud.nav_buttons.has("vehicles") and not hud.nav_buttons.has("plugins"), "侧栏不再有插件管理导航入口")
+	ok(hud.pause_button != null and hud.pause_button.label.text == "暂停", "控制中心侧栏带暂停按钮")
+	hud.set_paused(true)
+	ok(hud.pause_button.label.text == "继续运行" and hud._paused, "暂停后侧栏按钮切到继续运行")
+	hud.set_paused(false)
+	ok(hud.pause_button.label.text == "暂停", "继续后侧栏按钮恢复「暂停」")
+	var pause_reqs: Array = []
+	hud.pause_toggle_requested.connect(func() -> void: pause_reqs.append(true))
+	hud._on_menu_item_pressed("pause")
+	ok(pause_reqs.size() == 1, "驾驶菜单「暂停」项发出暂停请求")
+	hud.set_paused(true)
+	ok(hud._menu_buttons["pause"].label.text.begins_with("继续运行"), "暂停后菜单项文字切到继续运行")
+	hud.set_paused(false)
 	var plugin_window_reqs: Array = []
 	hud.plugin_window_requested.connect(func() -> void: plugin_window_reqs.append(true))
 	hud.open_settings_page("plugins")
@@ -185,7 +223,7 @@ func _test_hud_and_mods() -> void:
 	ok(hud.is_menu_open() and hud.menu_panel.visible and hud.menu_catcher.visible, "点击菜单按钮弹出菜单并显示点击遮罩")
 	ok(hud.menu_panel is JHRailHomeWidgets.GlassPanel and menu_shader == load("res://src/ui/home_glass.gdshader"), "菜单弹层引用首页同一液态玻璃面板与着色器")
 	ok(hud.menu_panel.size.x >= 340.0 and hud.menu_panel.size.y >= 260.0, "菜单弹层按内容展开到可用尺寸 (%.0fx%.0f)" % [hud.menu_panel.size.x, hud.menu_panel.size.y])
-	ok(hud._menu_buttons.size() == 4 and hud._menu_buttons["control_center"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons["weather_panel"] is JHRailHomeWidgets.GlassButton and not hud._menu_buttons.has("plugins"), "菜单项复用首页液态玻璃按钮且包含控制中心/环境调节/快捷键/首页（插件管理已替换）")
+	ok(hud._menu_buttons.size() == 5 and hud._menu_buttons["control_center"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons["weather_panel"] is JHRailHomeWidgets.GlassButton and hud._menu_buttons.has("pause") and not hud._menu_buttons.has("plugins"), "菜单项复用首页液态玻璃按钮且包含控制中心/环境调节/暂停/画质/首页（插件管理已替换）")
 	ok(hud.is_overlay_open(), "菜单展开时视为遮罩打开并暂停触屏驾驶")
 	hud._menu_buttons["control_center"].pressed.emit()
 	await process_frame
@@ -213,7 +251,11 @@ func _test_hud_and_mods() -> void:
 	hud._on_menu_catcher_input(outside_click)
 	ok(not hud.is_menu_open(), "点击菜单外部区域收起菜单")
 
-	hud.driver_sim = TrainSim.new(Consist.ss1_freight(2, 1, "559"))
+	var fixture_consist := Consist.single_ss1("559")
+	fixture_consist.add(_fixture_trailer("boxcar"))
+	fixture_consist.add(_fixture_trailer("boxcar"))
+	fixture_consist.add(_fixture_trailer("flatcar"))
+	hud.driver_sim = TrainSim.new(fixture_consist)
 	hud.set_overlay_visible(true, "vehicles")
 	ok(hud.train_title.text.begins_with("559次") and hud.strip.keys.size() == 4 and hud.strip.keys[1] == hud.strip.keys[2], "车次与棚车、敞车按实车顺序拼接，重复车型复用")
 	hud.driver_sim.set_consist(Consist.single_ss1("单5700"))
@@ -761,6 +803,20 @@ func _test_main_integration() -> void:
 	await process_frame
 	ok(main.hud != null and main.gui_mods != null and main.track != null, "主场景完成世界、HUD 与修改器管理器装配")
 	ok(main.signal_system != null and main.signal_system.signal_entries.size() == 6 and main.hud.signal_widget.snapshot.has("next"), "主场景装配 6 架三维信号机并把闭塞快照送入 HUD")
+	# 暂停：列车里程与天气时钟都不再推进；继续后从原状态接着跑
+	main.train_sim.set_state(120.0, 12.0)
+	main.weather_model.auto_weather = false
+	main.weather_model.time_scale = 1.0 / 3600.0
+	main.toggle_pause()
+	var s_before := float(main.train_sim.s)
+	var t_before := float(main.weather_model.time_hours)
+	main._sim_accum = 0.0
+	main._process(1.0 / 60.0)
+	ok(main._paused and approx(float(main.train_sim.s), s_before, 0.0001) and approx(float(main.weather_model.time_hours), t_before, 0.0001), "暂停时列车里程与天气时钟都不推进")
+	main.toggle_pause()
+	main._sim_accum = 0.0
+	main._process(1.0 / 60.0)
+	ok(not main._paused and float(main.train_sim.s) > s_before and float(main.weather_model.time_hours) > t_before, "继续后列车与时间恢复推进")
 	main.train_sim.set_state(0.0, 0.0)
 	main._on_signal_quick_test_requested("red")
 	var red_b: float = float(main.signal_system.signalling.signal_boundary(0))
@@ -810,6 +866,7 @@ func _test_main_integration() -> void:
 	main.signal_system.reset_runtime(0.0, main.train_sim.train_length_m)
 	var tn = main.train_node
 	ok(tn.engine_player != null and tn.engine_player.stream is AudioStreamWAV and tn.engine_player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "主场景装配循环引擎音频播放器")
+	ok(tn.joint_player != null and tn.joint_player.stream != null and ResourceLoader.exists("res://assets/audio/default_rail_joint.wav"), "主场景装配默认钢轨接缝音效")
 	ok(tn.horn_player != null and tn.horn_player.stream != null and tn.blow_horn() and tn.is_horn_playing(), "主场景可触发喇叭一次性播放")
 	main._on_horn_requested()
 	ok(tn.horn_player.playing, "HUD 喇叭请求可路由到列车喇叭")
@@ -817,7 +874,7 @@ func _test_main_integration() -> void:
 	main.home.open_home()
 	main.home.show_page("settings")
 	await process_frame
-	ok(main.home.current_page() == "settings" and main.home._shortcut_buttons.size() == JHRailKeyBindings.ACTIONS.size(), "毛玻璃设置页显示 14 项可改键操作")
+	ok(main.home.current_page() == "settings" and main.home._shortcut_buttons.size() == JHRailKeyBindings.ACTIONS.size(), "毛玻璃设置页显示 %d 项可改键操作" % JHRailKeyBindings.ACTIONS.size())
 	ok(main.home._shortcut_buttons.has("throttle_up") and main.home._shortcut_buttons.has("direction_reverse") and main.home._shortcut_buttons.has("control_center"), "设置页包含牵引、换向与控制中心等常见操作键位按钮")
 	# 画质设置：预设、抗锯齿、渲染缩放、阴影/贴图质量、后处理与全局 LOD 均可实时调整并持久化
 	ok(main.home.find_child("QualitySettingsCard", true, false) != null, "设置页新增画质设置卡片")
@@ -915,6 +972,14 @@ func _test_main_integration() -> void:
 		if main.home._tile_at_tile_area_point(area_pos) != tile_obj:
 			hit_ok = false
 	ok(hit_ok, "整组透视后的四块方块点击命中按反投影正确映射")
+	var net_tile = main.home.tiles["network"]
+	net_tile.play_perspective()
+	await process_frame
+	await process_frame
+	var tilt_fit := float(net_tile.content_mat.get_shader_parameter("fit"))
+	ok(absf(float(net_tile.yaw)) > 0.001 and tilt_fit < 0.999 and absf(float(net_tile.glass.mat.get_shader_parameter("yaw")) - float(net_tile.yaw)) < 0.0001, "整组透视下点击单块仍有自身三维摆动 (yaw=%.3f fit=%.3f)" % [float(net_tile.yaw), tilt_fit])
+	await create_timer(0.7).timeout
+	ok(absf(float(net_tile.yaw)) < 0.001 and approx(float(net_tile.content_mat.get_shader_parameter("fit")), 1.0, 0.01) and absf(float(net_tile.glass.mat.get_shader_parameter("yaw"))) < 0.001, "点击摆动结束回到整组平面")
 	main.home._on_shortcut_button_pressed("horn")
 	var key_j := InputEventKey.new()
 	key_j.pressed = true
