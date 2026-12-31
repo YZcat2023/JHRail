@@ -411,10 +411,15 @@ def build(L,ac):
   z=11.75*e
   a=arc(z)
   # Split the cap vertically: do not run a fan from centre across the rolled edge.
+  # End-cap winding follows the outward end normal. The +Z cap keeps the
+  # existing order; the -Z cap must reverse it, otherwise its whole cap reads
+  # as back-facing and creates the dark broken band at the roof return.
+  def end_face(a0,b0,c0):
+   face(0,a0,b0,c0) if e>0 else face(0,a0,c0,b0)
   for p,q in zip(a,a[1:]):
    b1,b2=(p[0],3.57,z),(q[0],3.57,z)
-   if p[1]>3.57:face(0,b1,p,q)
-   if q[1]>3.57:face(0,b1,q,b2)
+   if p[1]>3.57:end_face(b1,p,q)
+   if q[1]>3.57:end_face(b1,q,b2)
   # Looking at the end, three distinct planes: sloping end sheet,
   # recessed step cheek, then the open stair well between two cheeks.
   group='Apron'+str(e)

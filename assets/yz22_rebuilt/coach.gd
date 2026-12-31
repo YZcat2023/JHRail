@@ -24,6 +24,7 @@ var pulley:Node3D
 var pulleys:Array[Node3D]=[]
 var hoses:Dictionary={}
 var open_amount:=0.0
+var markings_root:Node3D
 
 func link_end(end:int,other:Node3D,offset:=11.82)->void:
     hoses[end].target=other
@@ -108,6 +109,34 @@ func _ready() -> void:
         add_child(pipe)
         hoses[end]=pipe
     update_finish()
+    install_markings()
+
+func install_markings(body_data:Dictionary={}, shared:Dictionary={}) -> void:
+    if markings_root and is_instance_valid(markings_root):
+        remove_child(markings_root)
+        markings_root.queue_free()
+    markings_root=Node3D.new()
+    markings_root.name="Markings"
+    add_child(markings_root)
+    var body:Dictionary={"number":str(body_data.get("number",options.serial)),
+        "order":int(body_data.get("order",options.order)),
+        "technical_proof":true}
+    var bureau:=str(shared.get("bureau","京局京段"))
+    var marks:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://assets/rail_marks_25.json"))
+    if not marks.marks.has(bureau):
+        bureau="京局京段"
+    var shared_marks:Dictionary={
+        "bureau":bureau,"mount":"flush",
+        "origin":str(options.get("origin","北京")),
+        "dest":str(options.get("dest","上海")),
+        "origin_en":str(options.get("origin_en","")),
+        "dest_en":str(options.get("dest_en","")),
+        "left":str(options.order),"right":str(options.serial),
+        "train":str(options.get("train","K22")),
+        "relay":bool(options.get("relay",false)),
+        "next":str(options.get("next","K21"))}
+    preload("res://plugins/vehicles/yz25k/markings.gd").install(
+        markings_root,body,shared_marks,11.82,false)
 
 func update_finish() -> void:
     var controls := Vector4(dust,streaks,rust,fade)
@@ -134,6 +163,7 @@ func set_exterior_enabled(enabled: bool) -> void:
     $Medium.visible=enabled and lod_index==1
     $Far.visible=enabled and lod_index==2
     for hose in hoses.values(): hose.visible=enabled
+    if markings_root: markings_root.visible=enabled and lod_index==0
 
 func update_lod(distance:float)->void:
     var next := 0 if distance < (48.0 if lod_index==0 else 42.0) else (2 if distance >= (142.0 if lod_index==2 else 158.0) else 1)
