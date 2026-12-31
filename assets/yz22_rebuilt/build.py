@@ -490,6 +490,59 @@ def build(L,ac):
   for s in (-1,1):
    box(0,s*1.05,2.385,z-e*.038,1,2.37,.076)
   box(0,0,3.435,z-e*.038,1.1,.27,.076)
+  # Separate exterior end door, inboard of the bellows. The saloon
+  # partition at 10.25 m remains parked and the boarding leaves are independent.
+  group='EndDoor'+('A' if e>0 else 'B')
+  def portal(x,y,d):
+   return (e*x,y,e*(11.708+d))
+  def door_tri(m,a,b,c,n):
+   if np.dot(np.cross(np.subtract(b,a),np.subtract(c,a)),n)<0:b,c=c,b
+   face(m,a,b,c)
+  def door_quad(m,a,b,c,d,n):
+   door_tri(m,a,b,c,n)
+   door_tri(m,a,c,d,n)
+  def surround_end(w,h,r,d):
+   return [portal(x,y,d) for _,y,x in ring(0,2.663,0,w,h,r)]
+  # Inner and outer faces return into a rubber-lined through opening.
+  for sign in (-1,1):
+   zf=sign*.032
+   n=(0,0,e*sign)
+   skin=15 if sign>0 else 22
+   outer=surround_end(.644,.880,.076,zf)
+   lip=surround_end(.602,.838,.055,sign*.036)
+   glass=surround_end(.602,.838,.055, .004)
+   corners=[portal(.523 if a[0]*e>0 else -.523,3.273 if a[1]>2.663 else 1.262,zf) for a in outer]
+   for j,b in enumerate(outer):
+    a=outer[j-1]
+    # Fan across rounded corners, quads across the four straight portions.
+    u,v=corners[j-1],corners[j]
+    if u==v:door_tri(skin,u,a,b,n)
+    else:door_quad(skin,u,a,b,v,n)
+    door_quad(3,a,b,lip[j],lip[j-1],n)
+    mid=(np.array(lip[j])+np.array(lip[j-1]))*.5
+    door_quad(3,lip[j-1],lip[j],glass[j],glass[j-1],(-mid[0],2.663-mid[1],0))
+    if sign>0:
+     door_tri(5,portal(0,2.663,.004),glass[j-1],glass[j],n)
+   # A separate handle on each face, on the same physical latch stile.
+   if L<2:
+    tube(4,portal(.403,2.055,sign*.032),portal(.403,2.055,sign*.089),.032,12 if not L else 8)
+    tube(4,portal(.403,2.055,sign*.088),portal(.252,2.055,sign*.088),.014,12 if not L else 8)
+  for k in (-1,1):
+   box(3,e*k*.536,2.275,e*11.708,.028,2.05,.072)
+   box(3,0,3.286 if k>0 else 1.256,e*11.708,1.046,.028 if k>0 else .012,.072)
+   a=portal(k*.523,1.262,-.032)
+   b=portal(k*.523,3.273,-.032)
+   door_quad(15,a,b,portal(k*.523,3.273,.032),portal(k*.523,1.262,.032),(k*e,0,0))
+   y=3.273 if k>0 else 1.262
+   door_quad(15,portal(-.523,y,-.032),portal(.523,y,-.032),portal(.523,y,.032),portal(-.523,y,.032),(0,k,0))
+   if L<2:
+    # Low twin louvres as on the end-door reference, backed by a solid leaf.
+    box(3,k*.201,1.511,e*11.743,.322,.168,.006)
+    for j in range(5 if not L else 3):
+     box(15,k*.201,1.443+j*(.034 if not L else .068),e*11.75,.33,.014,.016)
+  if L<2:
+   for y in (1.51,2.214,3.054):
+    tube(9,portal(-.522,y-.05,.04),portal(-.522,y+.05,.04),.014,10 if not L else 6)
   group='Vestibule'+str(e)
   # Open vestibule and the sliding partition at the passenger saloon.
   box(9,0,1.221,e*11.978,1.102,.054,.577)
@@ -843,10 +896,12 @@ def build(L,ac):
  palette=materials+[('Guard mesh','57504a',.56,.62)] if ac else materials+[('Fixed light','384642',0,.19)]
  palette.append(('Window aluminium','c5c8c6',.22,.46))
  if ac:palette.extend([('Lower panel','861928',0,.42),('Window stripe','e5d6bd',0,.42)])
+ door_base=len(palette)
+ palette.extend([('End door enamel','204e37',0,.48),('End door lining','869b90',0,.62),('End door seal','242727',0,.82)])
  for name,color,metal,rough in palette:
   if ac:color={'Enamel':'e5d6bd','Door paint':'ded2c1','Ivory':'861928','Glass':'313c72'}.get(name,color)
   base=[(v/255)**2.2 for v in bytes.fromhex(color)]+[.74 if name=='Fixed light' else .47 if name=='Glass' else 1]
-  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
+  g['materials'].append(dict(name=name,doubleSided=name not in ('Window aluminium','Privacy glass','End door enamel','End door lining','End door seal'),alphaMode='BLEND' if name in ('Glass','Fixed light') else 'OPAQUE',pbrMetallicRoughness=dict(baseColorFactor=base,metallicFactor=metal,roughnessFactor=rough)))
   if name=='Opal light':g['materials'][-1]['emissiveFactor']=[.68,.547,.357]
  if lite:
   from relief import bake
@@ -935,6 +990,7 @@ def build(L,ac):
     assert len(uv)==len(pos)
     attributes["TEXCOORD_0"]=attr(uv)
    surface_material=31 if m==4 and (name=='Body' or name.startswith(('Sash','Leaf'))) else m
+   if name.startswith('EndDoor') and m in (15,22,3):surface_material=door_base+{15:0,22:1,3:2}[m]
    prim.append(dict(material=surface_material,attributes=attributes))
  # One revolution at 1 rev/s. Axle pivots are in coach coordinates.
  def keydata(values,kind):

@@ -5,7 +5,7 @@
     "yz22": {
       "role": "base",
       "kind": "trailer",
-      "display_name": "22型客车 YZ22 471025",
+      "display_name": "22型客车 YZ22",
       "model_name": "YZ22",
       "cargo": "硬座客车",
       "model_path": "res://assets/yz22_rebuilt/YZ22.tscn",

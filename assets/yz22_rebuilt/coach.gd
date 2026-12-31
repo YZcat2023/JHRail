@@ -75,6 +75,12 @@ func _ready() -> void:
                 continue
             # Keep the imported single-sided, silver frame and the frosted pane.
             # The car paint shader disables culling and would conceal reversed faces.
+            if String(item.name).begins_with("EndDoor"):
+                if src.resource_name.begins_with("End door enamel"):
+                    var enamel := src.duplicate() as StandardMaterial3D
+                    enamel.albedo_color=Color(["24583e","1f4936","e5d6bd","286657"][int(options.paint)])
+                    item.set_surface_override_material(i,enamel)
+                continue
             if src.resource_name.get_slice(" | ",0) in ["Window aluminium","Privacy glass"]:
                 continue
             var body_part := String(item.name)
