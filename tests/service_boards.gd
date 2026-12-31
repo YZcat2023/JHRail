@@ -94,6 +94,29 @@ func _check():
 		ui.free()
 		if not spec.raw.get("scene_trailer",false): continue
 		var car=load(spec.model_path).instantiate()
+		var sills := {"yz25k":2.14,"yz25g":2.14,"yz25t":2.1665,"yz25b":2.0735,"rz25z":2.1265}
+		for mount in ["flat","raised"]:
+			var cfg := shared.duplicate()
+			cfg.mount = mount
+			car.set_body_info({"number":"310005","order":6},cfg)
+			var marks: Node = car.get_node("Markings")
+			var signs := marks.find_children("DirectionBoard*","MeshInstance3D",false,false)
+			var frames := marks.find_children("BoardFrame*","MeshInstance3D",false,false)
+			assert(signs.size()==2 and frames.size()==(2 if mount=="raised" else 0))
+			for i in signs.size():
+				var sign_node := signs[i] as MeshInstance3D
+				var pos := sign_node.position
+				assert(sign_node.basis.z.x*signf(pos.x)>.99)
+				assert(pos.y+sign_node.mesh.size.y*.5<=float(sills[spec.id])-.0399)
+				if mount=="flat":
+					assert(is_equal_approx(absf(pos.x),1.557))
+					continue
+				var frame := frames[i] as MeshInstance3D
+				var half: float = frame.mesh.size.z*.5
+				assert(half<=.005 and is_equal_approx(absf(frame.position.x)-half,1.555))
+				assert(is_equal_approx(absf(pos.x-frame.position.x)-half,.001))
+				assert(is_equal_approx(frame.position.y,pos.y))
+				assert(pos.y+frame.mesh.size.y*.5<=float(sills[spec.id])-.0359)
 		for choice in [0,1,3]:
 			var data:=shared.duplicate()
 			if choice!=0:

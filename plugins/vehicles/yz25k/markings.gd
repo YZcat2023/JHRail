@@ -166,15 +166,23 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	var policy := "green_only" if b else "red_default" if g else "" if t or z else "red_blue"
 	var board := sheet(Board.svg(Board.service_board(shared,policy)),1.2)
 	var raised: bool = shared.mount=="raised"
-	var frame := BoxMesh.new()
-	frame.size = Vector3(1.211,.236,.040)
-	var alloy := StandardMaterial3D.new()
-	alloy.albedo_color = Color("c4b899")
-	alloy.metallic = .62
-	frame.material = alloy
+	# Use the lower edge of the actual opening, not a common centre height.
+	# Leave clearance above the metal lip even looking up from the platform.
+	var sill := 2.0735 if b else 2.1265 if z else 2.1665 if t else 2.14
+	var board_y := minf(2.011,sill-.040-board.size.y*.5)
+	var frame: BoxMesh
+	if raised:
+		frame = BoxMesh.new()
+		# A thin folded metal return, seated on the 1.555 m side skin.
+		frame.size = Vector3(board.size.x+.008,board.size.y+.008,.009)
+		var alloy := StandardMaterial3D.new()
+		alloy.albedo_color = Color("87857c")
+		alloy.metallic = .42
+		alloy.roughness = .66
+		frame.material = alloy
 	for s in [-1,1]:
-		if raised: mount(root,"BoardFrame",frame,s,0,2.011,1.575)
-		mount(root,"DirectionBoard",board,s,0,2.011,1.596 if raised else 1.561)
+		if raised: mount(root,"BoardFrame",frame,s,0,board_y,1.555+frame.size.z*.5)
+		mount(root,"DirectionBoard",board,s,0,board_y,1.565 if raised else 1.557)
 		# End wall, not the side sheet. Keep the stencil clear of the vertical
 		# cable, ladder rungs and socket housings on both mirrored ends.
 		end_mark(root,"Emblem",marks["路徽"].replace("#f0f0e5",ink),.111,s,-1.022 if b or z else -1.183,2.626)
