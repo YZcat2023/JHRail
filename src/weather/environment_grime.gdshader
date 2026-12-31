@@ -1,7 +1,12 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform float grime_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float grime_strength : hint_range(0.0, 1.0) = 0.28;
+// Optional body-space weathering mask; generic vehicles only use the global coat.
+uniform bool local_weathering = false;
+uniform sampler2D local_mask : hint_default_black, repeat_disable, filter_linear_mipmap;
+uniform vec4 local_extent;
+varying vec3 panel_position;
 uniform bool vehicle_mode = false;
 instance uniform vec4 grime_row0 = vec4(1.,0.,0.,0.);
 instance uniform vec4 grime_row1 = vec4(0.,1.,0.,0.);
@@ -33,6 +38,7 @@ vec3 deposits(vec3 p, vec3 w) {
 		+ texture(grime_mask, p.xy).rgb * w.z;
 }
 void vertex() {
+	panel_position = VERTEX;
 	vec4 v = vec4(VERTEX, 1.0);
 	stable_local = vec3(dot(grime_row0,v), dot(grime_row1,v), dot(grime_row2,v));
 	rest_normal = normalize(inverse(mat3(grime_row0.xyz, grime_row1.xyz, grime_row2.xyz)) * NORMAL);
@@ -88,6 +94,12 @@ void fragment() {
 	float runs = texture(grime_mask, vec2(lane,t)).a;
 	float stain = grime_strength * streak_strength * valid * step(0.0,drop)
 		* cover * (1.0-smoothstep(0.0,1.0,t)) * (1.35*runs + fine*exp(-t*8.0));
+	if (local_weathering && abs(rest_normal.x)>0.8) {
+		vec2 uv = (panel_position.zy-local_extent.xy)/local_extent.zw;
+		uv.y = (uv.y + step(0.0,panel_position.x))*0.5;
+		float marks = texture(local_mask,uv).r;
+		stain += marks*(0.42+0.48*a.g+0.26*b.b);
+	}
 	amount += stain;
 	float deposit = max(mud, stain / max(amount, 0.001));
 	if (vehicle_mode) {

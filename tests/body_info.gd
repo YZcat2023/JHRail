@@ -20,6 +20,8 @@ func run():
 	host.size = Vector2(640,360)
 	var chosen := VehicleRegistry.build("yz25k")
 	var ui := PanelUI.new()
+	ui.board_store = "user://editor/body_info_test_%d.json"%Time.get_ticks_usec()
+	assert(Info.last_board(ui.board_store).origin=="北京")
 	ui.open(host,chosen,cars[1],2,Yard.numbers(cars,1),func(data):
 		cars[1] = data
 		Info.propagate(cars,[0,1],data.formation))
@@ -37,6 +39,26 @@ func run():
 	assert(cars[0].formation.bureau=="上局浦段" and cars[1].formation==cars[0].formation)
 	assert(cars[0].body.number==first and cars[1].body.number=="030211")
 	assert(cars[0].formation.origin_en=="HANGZHOU")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var a := Info.garage_identity(chosen,rng,ui.board_store)
+	var b := Info.garage_identity(chosen,rng,ui.board_store)
+	assert(a.body.number!=b.body.number and b.formation.origin=="杭州" and b.formation.mount=="flat")
+	assert(b.formation.bureau==Info.DEFAULT.bureau)
+	var gallery := preload("res://src/ui/garage_view.gd").new()
+	gallery.board_store = ui.board_store
+	gallery._serial_rng.seed = 42
+	var seen := gallery._preview_spec(chosen)
+	assert(seen.raw.formation.origin=="杭州" and seen==gallery._preview_spec(chosen))
+	assert(not chosen.raw.has("body"))
+	gallery._visit.clear()
+	assert(gallery._preview_spec(chosen).raw.body.number!=seen.raw.body.number)
+	gallery.hall.free()
+	gallery.camera.free()
+	gallery.viewport.free()
+	gallery.rig.free()
+	gallery.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ui.board_store))
 	await process_frame
 	var doc := JHRailRouteDoc.new()
 	doc.scenery.vehicles = cars
@@ -55,6 +77,15 @@ func run():
 	app.track = track
 	app.sync_static_vehicles(saved)
 	assert(app._static_cars.size()==2 and app._yard_sets[0].collectable)
+	var tail: Node3D = app._static_cars.values()[1].get_child(0).get_child(0)
+	assert(tail.has_node("TailSignal"))
+	assert(not app._static_cars.values()[0].get_child(0).get_child(0).has_node("TailSignal"))
+	reloaded[1].reverse = true
+	app.sync_static_vehicles(saved)
+	tail = app._static_cars.values()[1].get_child(0).get_child(0)
+	var signal_node: Node3D = tail.get_node("TailSignal")
+	assert(signal_node.position.z<0 and signal_node.basis.z.z<0)
+	assert((app._static_cars.values()[1].basis * signal_node.basis.z).dot(track.sample_transform(reloaded[1].rail_s).basis.z)>.99)
 	for instance in app._static_cars.values():
 		assert(not instance.get_child(0).get_child(0).has_node("Markings/BoardFrame"))
 	Info.propagate(reloaded,[0,1],Info.DEFAULT)
@@ -84,13 +115,30 @@ func run():
 	car.set_body_info(other.raw.body,Info.DEFAULT)
 	assert(car.has_node("Markings/BoardFrame"))
 	assert(absf(car.get_node("Markings/DirectionBoard").position.x)>absf(flat)+.03)
+	assert(is_equal_approx(car.get_node("Markings/DirectionBoard").position.y,2.011))
+	assert(is_equal_approx(car.get_node("Markings/Speed").position.y,1.065))
+	assert(absf(car.get_node("Markings/Emblem").position.z)>12.75)
 	for bureau in Info.BUREAUS:
 		var cfg := Info.DEFAULT.duplicate()
 		cfg.bureau = bureau
 		other.raw.body.technical_proof = true
 		car.set_body_info(other.raw.body,cfg)
 		assert(car.has_node("Markings/InspectionProof"))
+	for mark in car.get_node("Markings").find_children("Speed*","",false,false):
+		assert(is_equal_approx(absf(mark.position.z),absf(car.get_node("bogey_A").position.z)))
 	stage.free()
+	var tv := TrailerVisual.new()
+	root.add_child(tv)
+	tv.setup(track,runtime,true)
+	assert(not tv.get_vehicle_node(0).has_node("TailSignal"))
+	assert(not tv.get_vehicle_node(1).has_node("TailSignal"))
+	assert(tv.get_vehicle_node(2).has_node("TailSignal"))
+	tv.retain_prefix(Consist.new().add(runtime.vehicles[0]).add(runtime.vehicles[1]))
+	assert(tv.get_vehicle_node(1).has_node("TailSignal"))
+	tv.setup(track,runtime,true)
+	assert(not tv.get_vehicle_node(1).has_node("TailSignal") and tv.get_vehicle_node(2).has_node("TailSignal"))
+	tv.free()
+	print("PASS tail signal, reversed yard, cut, rejoin and speed alignment")
 	var count := 0
 	for spec in VehicleRegistry.catalog():
 		var panel := PanelUI.new()

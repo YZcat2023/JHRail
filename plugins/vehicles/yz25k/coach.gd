@@ -2,6 +2,7 @@ extends Node3D
 
 # Visible (+X) elevation: centers from the 1770 px body span, in screen order.
 # The other flank retains the original atlas until separately documented.
+const BOGIE_OFFSET := 9.0
 const SIDE_CENTERS := [44,110,179,274,386,498,610,722,834,946,1058,1170,1282,1394,1506,1653,1728]
 const DRAPES := [0,0,0,0,0,1,2,0,3,0,2,1,1,3,3,0,0]
 const WINDOWS := [[8,16],[29,43],[53,67],[79,102],[111,134],[143,166],[176,199],[208,231],[240,263],[273,296],[306,329],[339,362],[372,395],[405,428],[438,461],[469,483],[496,504]]
@@ -13,6 +14,17 @@ const RIM := "bec6cd"
 const PROFILE := preload("res://plugins/vehicles/yz25k/window_normal.tres")
 const LAMP := "fff2cf"
 static var cache := {}
+static var side_mask: ImageTexture
+
+static func weathering() -> ImageTexture:
+	if not side_mask:
+		var src: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/weathering.json"))
+		var image := Image.new()
+		image.load_png_from_buffer(Marshalls.base64_to_raw(src.side_mask))
+		image.generate_mipmaps()
+		side_mask = ImageTexture.create_from_image(image)
+	return side_mask
+
 var batches := {}
 var interior_batch := false
 var gear_batch := false
@@ -53,14 +65,23 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.emission = Color(color)
 		if color in [BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
+			var def := {"surface_group":"vehicle"}
+			var style := SurfaceNormalManager.describe_style(def)
+			if not style.is_empty():
+				def.normal_strength = .70 * style.strength
+				SurfaceNormalManager.apply_to_material(mat,def,false,"vehicle")
 		if color!=LAMP and not interior_batch:
 			PropMeshFactory.attach_grime(mat,true)
 			if mat.next_pass is ShaderMaterial:
-				var strength := .62
+				var strength := .31
+				if mat.has_meta("jhrail_vehicle_paint"):
+					mat.next_pass.set_shader_parameter("local_weathering",true)
+					mat.next_pass.set_shader_parameter("local_mask",weathering())
+					mat.next_pass.set_shader_parameter("local_extent",Vector4(-12.75,0,25.5,4.5))
 				if gear_batch:
 					strength = .055 if color in [HUB,PISTON,"635e58"] else .135
 				elif color in [FRAME,IRON,LINK,STEEL,RUBBER,ALLOY]:
-					strength = .21
+					strength = .16
 				mat.next_pass.set_shader_parameter("grime_strength",strength)
 		st.set_material(mat)
 		batches[key] = st
@@ -249,12 +270,19 @@ func suspension(side: int, lod: int) -> void:
 		var foot := Vector3(side*1.207,-.084,z+.258*e)
 		rod(IRON,foot,foot+Vector3.UP*.339,.038)
 		rod(HUB,foot+Vector3.UP*.048,foot+Vector3.UP*.284,.061)
+		# Exposed pairs of primary springs straddle the axle box.
+		for f in [-1,1]:
+			var seat := Vector3(side*1.301,-.085,z+f*.239)
+			rod(LINK,seat,seat+Vector3.UP*.028,.119,12)
+			rod(LINK,seat+Vector3.UP*.26,seat+Vector3.UP*.293,.119,12)
+			box(FRAME,side*1.21,.209,seat.z,.302,.048,.213)
+			if lod==1: rod("262527",seat+Vector3.UP*.03,seat+Vector3.UP*.26,.094,10)
 		if lod==0:
 			for f in [-1,1]:
 				var path := PackedVector3Array()
 				for j in 51:
 					var t := TAU*j/10
-					path.append(Vector3(side*1.04+.095*cos(t),-.072+j*.005,z+f*.218+.095*sin(t)))
+					path.append(Vector3(side*1.301+.088*cos(t),-.068+j*.005,z+f*.239+.088*sin(t)))
 				tube("242221",path,.02)
 			for j in 6:
 				var a := axle+out*.061+Vector3(0,.102*sin(TAU*j/6),.102*cos(TAU*j/6))
@@ -310,9 +338,6 @@ func end_details(s: int, level: int) -> void:
 			end_socket(s,edge,false,level)
 	if level<2:
 		box(BLUE,-s*1.267,2.974,s*12.81,.334,.496,.14)
-		var tail := Vector3(-s*1.56,2.74,s*12.638)
-		rod(ALLOY,tail,tail-Vector3.RIGHT*s*.101,.066)
-		rod("b42b1d",tail-Vector3.RIGHT*s*.101,tail-Vector3.RIGHT*s*.123,.048)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
 	for j in (6 if level==0 else 2):
@@ -489,7 +514,7 @@ func end_fittings(s: int, level: int) -> void:
 	box("183867",-s*1.267,2.974,s*12.884,.342,.503,.015)
 	for h in [2.813,3.142]:
 		rod(PISTON,Vector3(-s*1.428,h-.036,s*12.896),Vector3(-s*1.428,h+.036,s*12.896),.012,8)
-	for h in [1.16,1.83,2.276,3.476]:
+	for h in [1.16,1.83,2.063,3.476]:
 		grab(Vector3(-s*1.38,h,s*12.747),Vector3(-s*1.162,h,s*12.747),out,.106,.013,.041,level)
 	for edge in [-1,1]:
 		var hook := Vector3(edge*.776,3.262,s*12.931)
@@ -717,13 +742,38 @@ func underframe(level: int) -> void:
 			if level<2:
 				box("48453f",side*1.3,.708,e*11.268,.04,.442,.539)
 				rod(IRON,Vector3(side*1.316,.641,e*11.31),Vector3(side*1.342,.641,e*11.31),.043)
+	# Corrugated floor, transverse braces and brake manifold. Keep wheel sweep clear.
+	if level<2:
+		for j in range(-11,12):
+			box(STEEL,j*.112,1.044,0,.043,.044,23.2)
+		for j in range(-11,12):
+			box(FRAME,0,1.0,j*1.025,2.58,.055,.062)
+		for offset in [-.19,.19]:
+			rod(LINK,Vector3(offset,.902,-6.9),Vector3(offset,.902,6.9),.021,8)
+		for entry in [[-.72,-1.25,.97],[.72,-3.12,.95],[.72,-5.37,.91]]:
+			var sx := signf(entry[0])
+			var z: float = entry[1]
+			var stub := Vector3(entry[0],.717,z+entry[2]*.77)
+			var elbow := Vector3(sx*.19,.902,stub.z+.21)
+			tube(LINK,PackedVector3Array([stub,stub+Vector3.BACK*.125,
+				stub+Vector3(-sx*.023,0,.18),stub+Vector3(-sx*.08,.02,.21),
+				elbow+Vector3(sx*.09,-.035,0),elbow]),.021)
+			if level==0:
+				rod(HUB,elbow-Vector3.BACK*.055,elbow+Vector3.BACK*.055,.046,8)
+				rod(IRON,elbow,elbow-Vector3.UP*.095,.026,8)
+				box(LINK,elbow.x-sx*.046,.806,elbow.z,.153,.022,.035)
+		for j in [-1,1]:
+			box(FRAME,j*.90,.811,2.12,.506,.366,.753)
+			box(LINK,j*.90,.622,2.12,.458,.016,.696)
+			for k in [-1,1]:
+				box(STEEL,j*.90,.607,2.12+k*.295,.515,.018,.043)
 	box(FRAME,0,.782,5.0,1.91,.335,1.03)
 	for side in [-1,1]:
 		if level<2:
 			box(LINK,side*.968,.788,5.0,.025,.281,.956)
 			for e in [-1,1]:
 				box(IRON,side*.991,.79,5.0+e*.418,.05,.134,.034)
-			rod(IRON,Vector3(side*.86,.76,-7.21),Vector3(side*.86,.76,7.21),.015)
+			rod(IRON,Vector3(side*1.19,.87,-7.21),Vector3(side*1.19,.87,7.21),.015)
 			rod(STEEL,Vector3(side*.68,.69,-6.38),Vector3(side*.68,.69,6.82),.012)
 		for tank in ([[-1.25,.218,1.14]] if side<0 else [[-3.12,.215,1.18],[-5.37,.19,1.01]]):
 			var z: float = tank[0]
@@ -741,11 +791,11 @@ func underframe(level: int) -> void:
 					rod(LINK,end,end+Vector3.BACK*e*.069,radius*.81,seg)
 					rod(IRON,end,end+Vector3.BACK*e*.224,.04)
 				rod(IRON,base-Vector3.UP*radius,base-Vector3.UP*(radius+.109),.038)
-		box(IRON,side*.77,.754,-.666,.545,.31,1.086)
+		box(IRON,side*.77,.754,.52,.545,.31,1.086)
 		if level<2:
-			rod(STEEL,Vector3(side*1.054,.708,-1.47),Vector3(side*1.054,.708,-.38),.105)
+			rod(STEEL,Vector3(side*1.054,.708,-.02),Vector3(side*1.054,.708,1.06),.105)
 			for j in 4:
-				box(STEEL,side*1.07,.783,-.232-j*.189,.16,.102,.064)
+				box(STEEL,side*1.07,.783,.95-j*.189,.16,.102,.064)
 
 # Closed, flush vestibule: the waist stripe continues across the leaf.
 func vestibule_door(side: int, end: int, level: int) -> void:
@@ -952,6 +1002,19 @@ func gear(kind: int, level: int, original: Array) -> void:
 			suspension(side,level)
 		for e in [-1,1]:
 			box(STEEL,0,.213,e*.57,2.35,.21,.22)
+			# Brake linkage between the wheels and the transverse bearer.
+			box(LINK,0,-.086,e*.55,2.35,.085,.087)
+			for sx in [-1,1]:
+				var end := Vector3(sx*.72,-.086,e*.55)
+				rod(FRAME,end,end+Vector3.BACK*e*.16,.042,8)
+				box(LINK,end.x,end.y,e*.72,.109,.18,.065)
+				rod(IRON,end,Vector3(sx*.87,.19,e*.57),.034,8)
+		for x in [-.34,0.,.34]:
+			rod(LINK,Vector3(x,-.092,-.55),Vector3(x,-.092,.55),.038,8)
+		if level==0:
+			for x in [-.58,.58]:
+				tube(IRON,PackedVector3Array([Vector3(x,.118,-.65),Vector3(x,-.144,-.53),
+					Vector3(x,-.182,-.46),Vector3(x,-.182,.46),Vector3(x,-.144,.53),Vector3(x,.118,.65)]),.024)
 	elif kind==1:
 		for side in [-1,1]:
 			box(FRAME,side*1.04,.09,0,.29,.34,3.52)
@@ -1032,12 +1095,82 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 		mi.visibility_range_end = [55,160,0][level]
 		parent.add_child(mi)
 
+# Removable tail signal. +Z is the rear of a normally oriented coach.
+# Zero means no fixture at all: not even an empty housing between vehicles.
+static var tail_meshes: Array[ArrayMesh] = []
+
+func set_tail_end(end: int) -> void:
+	var lamp := get_node_or_null("TailSignal") as Node3D
+	if end==0:
+		if lamp:
+			remove_child(lamp)
+			lamp.queue_free()
+		return
+	if not lamp:
+		lamp = part(self,"TailSignal",Vector3.ZERO)
+		for level in 3:
+			if tail_meshes.size()<=level: _make_signal(level)
+			var mi := MeshInstance3D.new()
+			mi.mesh = tail_meshes[level]
+			mi.name = "LOD%d"%level
+			mi.visibility_range_begin = [0,55,160][level]
+			mi.visibility_range_end = [55,160,0][level]
+			lamp.add_child(mi)
+	lamp.rotation.y = PI if end<0 else 0.
+	lamp.position = Vector3(-end*1.614,2.74,end*12.68)
+
+func _make_signal(level: int) -> void:
+	batches.clear()
+	var segments: int = [20,12,8][level]
+	box("504b42",.057,.035,-.042,.106,.042,.06)
+	rod("776b53",Vector3(0,0,-.082),Vector3(0,0,.045),.072,segments)
+	if level<2:
+		rod("b39568",Vector3(0,0,.044),Vector3(0,0,.062),.077,segments)
+		rod("382e2a",Vector3(0,0,.062),Vector3(0,0,.066),.061,segments)
+	if level==0:
+		for j in 8:
+			var p := Vector3(.072*cos(j*PI/4),.072*sin(j*PI/4),0)
+			rod("998561",p-Vector3.BACK*.066,p+Vector3.BACK*.044,.006,6)
+		grab(Vector3(-.037,.064,-.033),Vector3(.037,.064,-.033),Vector3.UP,.045,.006,.013,level)
+	var lens := SphereMesh.new()
+	lens.radius = .055
+	lens.height = .070
+	lens.radial_segments = segments
+	lens.rings = [8,4,2][level]
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color("b51308")
+	glass.emission_enabled = true
+	glass.emission = Color("ff2409")
+	glass.emission_energy_multiplier = .85
+	glass.roughness = .22
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(glass)
+	# SphereMesh duplicates its pole vertices. Skip the zero-area triangles at both poles.
+	var arrays := lens.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var axis := Basis(Vector3.RIGHT,PI/2)
+	var center := Vector3(0,0,.064 if level<2 else .044)
+	for k in range(0,indices.size(),3):
+		var p := vertices[indices[k]]
+		if (vertices[indices[k+1]]-p).cross(vertices[indices[k+2]]-p).length()<1e-8: continue
+		for j in range(k,k+3):
+			st.set_normal(axis*normals[indices[j]])
+			st.add_vertex(axis*vertices[indices[j]]+center)
+	var mesh := ArrayMesh.new()
+	for item in batches.values(): item.commit(mesh)
+	st.commit(mesh)
+	tail_meshes.append(mesh)
+	batches.clear()
+
 func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	var old := get_node_or_null("Markings")
 	if old:
 		remove_child(old)
 		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared)
+	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,BOGIE_OFFSET)
 
 func _init() -> void:
 	add_lods(part(self,"Exterior",Vector3.ZERO),0)
@@ -1050,7 +1183,7 @@ func _init() -> void:
 	for s in [-1,1]:
 		for side in [-1,1]:
 			add_lower_socket(s,side)
-		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*9))
+		var bog := part(self,"bogey_A" if s<0 else "bogey_B",Vector3(0,.523,s*BOGIE_OFFSET))
 		add_lods(bog,1)
 		for e in [-1,1]:
 			var pivot := part(bog,"Axle%d"%(e+1),Vector3(0,-.048,e*1.25))

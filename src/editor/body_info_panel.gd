@@ -4,6 +4,8 @@ const Info = preload("res://src/train/body_info.gd")
 const Settings = preload("res://assets/yz22_rebuilt/settings.gd")
 var draft: Dictionary
 var shared: Dictionary
+var initial_board: Dictionary
+var board_store := Info.LAST_BOARD
 var profile: Dictionary
 var used: Dictionary
 var accepted: Callable
@@ -90,6 +92,9 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		draft.coach_options = options
 	Info.ensure(draft,profile,used)
 	shared = Info.formation(draft.get("formation",draft.get("coach_options",{})))
+	initial_board = shared.duplicate()
+	initial_board.origin_en = shared.get("origin_en",Info.Express.roman(shared.origin))
+	initial_board.dest_en = shared.get("dest_en",Info.Express.roman(shared.dest))
 	var center := CenterContainer.new()
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -154,6 +159,8 @@ func open(host: Control, spec: VehicleSpec, row: Dictionary, count: int, occupie
 		_label(local,"配属和水牌随编组保存。未设挂点的模型不贴牌。")
 	_label(group,"以下设置同步至全编组，不允许单车覆盖。").modulate = Color("8cdddc")
 	_choice(group,"所属局 / 段","bureau",Info.BUREAUS,Info.BUREAUS.find(shared.bureau))
+	_choice(group,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(func(_i):debounce.start())
+	_choice(group,"色带","band",["深蓝","红色","湖蓝"],int(shared.band)).item_selected.connect(func(_i):debounce.start())
 	_choice(group,"方向牌","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
 	preview.custom_minimum_size.y = 82
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -191,6 +198,8 @@ func _draw() -> void:
 func _refresh() -> void:
 	for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
 		shared[key] = inputs[key].text.strip_edges()
+	shared.band = inputs.band.selected
+	shared.layout_id = inputs.layout_id.selected
 	shared.relay = inputs.relay.button_pressed
 	shared.bureau = Info.BUREAUS[inputs.bureau.selected]
 	shared.mount = "flat" if inputs.mount.selected==1 else "raised"
@@ -221,5 +230,8 @@ func _save() -> void:
 		for key in ["ac","fans","dynamo","open"]: draft.coach_options[key] = inputs[key].button_pressed
 	Info.ensure(draft,profile)
 	Info.propagate([draft],[0],shared)
+	if (shared!=initial_board or tabs.current_tab==1) and not Info.remember_board(shared,board_store):
+		message.text = "无法写入最近水牌设置"
+		return
 	accepted.call(draft)
 	queue_free()

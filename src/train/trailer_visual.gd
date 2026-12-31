@@ -80,6 +80,13 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null, "bogies": _collect_bogies(node), "wheels": _collect_wheels(node)})
 	sync_to_track(0.0)
 	_link_air_lines()
+	_update_tail_signal()
+
+func _update_tail_signal() -> void:
+	for item in _items:
+		var coach: Node3D = item.node
+		if coach.has_method("set_tail_end"):
+			coach.call("set_tail_end",1 if int(item.index)==consist.vehicles.size()-1 else 0)
 
 # Only neighbours in this consist are coupled; nearby static rolling stock is unrelated.
 func _link_air_lines() -> void:
@@ -121,8 +128,10 @@ func retain_prefix(new_consist: Consist) -> void:
 		else:
 			var node := it.get("node", null) as Node3D
 			if node != null and is_instance_valid(node):
+				node.hide()
 				node.queue_free()
 	_items = kept
+	_update_tail_signal()
 	if not include_first and keep == 1:
 		var pivot := get_node_or_null("LeadPipePivot")
 		if pivot != null:

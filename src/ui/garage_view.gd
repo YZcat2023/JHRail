@@ -77,6 +77,8 @@ class GarageRig extends CameraRig:
 		return index
 
 func setup(catalog: Array[VehicleSpec]) -> void:
+	_visit.clear()
+	_serial_rng.randomize()
 	name = "GarageView"
 	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mouse_default_cursor_shape = Control.CURSOR_DRAG
@@ -160,6 +162,22 @@ func _redraw_if_moved() -> void:
 		_rendered_pose = camera.transform
 		_redraw()
 
+# Per-visit previews only. Do not write a random garage identity into route/catalog data.
+var _visit := {}
+var board_store := preload("res://src/train/body_info.gd").LAST_BOARD
+var _serial_rng := RandomNumberGenerator.new()
+
+func _preview_spec(spec: VehicleSpec, parked := false) -> VehicleSpec:
+	var info := preload("res://src/train/body_info.gd")
+	if not info.rules(spec).get("board",false): return spec
+	var key := spec.id + ("_parked" if parked else "_display")
+	if not _visit.has(key):
+		var copy := VehicleRegistry.build(spec.id)
+		var identity := info.garage_identity(copy,_serial_rng,board_store)
+		if not identity.is_empty(): info.bind_spec(copy,identity)
+		_visit[key] = copy
+	return _visit[key]
+
 func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 	# 每次入库只抽一次，左右各有 40% 空位；局部随机源不影响运行世界。
 	var rng := RandomNumberGenerator.new()
@@ -174,7 +192,7 @@ func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 			continue
 		var spec: VehicleSpec = pool.pop_at(rng.randi_range(0, pool.size() - 1))
 		var car := Node3D.new()
-		var box := Meshes.build_meshes(spec, car, true)
+		var box := Meshes.build_meshes(_preview_spec(spec,true), car, true)
 		if not box.has_surface():
 			car.free()
 			continue
@@ -192,13 +210,13 @@ func present(spec: VehicleSpec) -> bool:
 	if spec != null:
 		var car: Node3D
 		var box: AABB
-		if _parked.has(spec) and spec.id != "yz22":
+		if _parked.has(spec) and spec.id != "yz22" and not spec.raw.get("scene_trailer",false):
 			# 同款车只复制静态节点，共享网格和灯罩材质，不重复导入 GLB。
 			car = _parked[spec].car.duplicate(0)
 			box = _parked[spec].bounds
 		else:
 			car = Node3D.new()
-			box = Meshes.build_meshes(spec, car, true)
+			box = Meshes.build_meshes(_preview_spec(spec), car, true)
 		if box.has_surface():
 			bounds = box
 			display_car = car

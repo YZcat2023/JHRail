@@ -4401,6 +4401,14 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 			for row in group:
 				ids.append(keys[row.i])
 				rows.append(records[row.i])
+				# The order is along the rail, not insertion order. Only a reversed
+				# body changes its local rear axis, not the position of the train tail.
+				var signal_end := 0
+				if group.size()>1 and row.i==group.back().i:
+					signal_end = -1 if records[row.i].reverse else 1
+				var stage: Node = _static_cars[keys[row.i]].get_child(0)
+				for vehicle in stage.get_children():
+					if vehicle.has_method("set_tail_end"): vehicle.call("set_tail_end",signal_end)
 			_yard_sets.append({"front":group[0].s+group[0].length*.5,
 				"rear":group[-1].s-group[-1].length*.5,
 				"collectable":rows.all(func(row):return Yard.couplable(row)),"keys_list":ids,"rows":rows})

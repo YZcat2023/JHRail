@@ -2,7 +2,7 @@ extends RefCounted
 ## 线路文件以单车为行。formation 是同一编组值的序列化快照，不提供单车覆盖。
 const BUREAUS = ["京局京段","哈局三段","上局浦段","广铁广段","乌局乌段","武局武段","昆局昆段","郑局郑段","成局成段","西局西段"]
 const DEFAULT = {"bureau":"京局京段","mount":"raised","origin":"北京","dest":"上海","train":"K22",
-	"left":"直","right":"达","relay":false,"next":"K21"}
+	"left":"直","right":"达","relay":false,"next":"K21","layout_id":0,"band":0,"gold":.55}
 const Express = preload("res://plugins/direction_board/express.gd")
 
 static func formation(source: Dictionary) -> Dictionary:
@@ -73,3 +73,35 @@ static func apply_to(node: Node3D, spec: VehicleSpec) -> void:
 	if node.has_method("set_body_info"):
 		ensure(spec.raw,rules(spec))
 		node.call("set_body_info",spec.raw.body,formation(spec.raw.get("formation",{})))
+
+const LAST_BOARD := "user://editor/last_direction_board.json"
+
+static func remember_board(value: Dictionary, path := LAST_BOARD) -> bool:
+	var data := formation(value)
+	data.erase("bureau")
+	data.erase("gold")
+	if DirAccess.make_dir_recursive_absolute(path.get_base_dir())!=OK: return false
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file==null: return false
+	file.store_string(JSON.stringify(data))
+	file.close()
+	return true
+
+static func last_board(path := LAST_BOARD) -> Dictionary:
+	if not FileAccess.file_exists(path): return DEFAULT.duplicate()
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not saved is Dictionary:
+		push_error("水牌设置损坏："+path)
+		return {}
+	return formation(saved)
+
+static func garage_identity(spec: VehicleSpec, rng: RandomNumberGenerator, path := LAST_BOARD) -> Dictionary:
+	var config := last_board(path)
+	if config.is_empty(): return {}
+	var profile := rules(spec)
+	config.gold = rng.randf()
+	var width := int(profile.digits)
+	var lo := int(profile.get("min",1))
+	var hi := int(profile.get("max",pow(10,width)-1))
+	return {"formation":config,"body":{"mode":"random","order":rng.randi_range(1,18),
+		"number":str(rng.randi_range(lo,hi)).pad_zeros(width)}}

@@ -343,6 +343,7 @@ static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2
 	if not base is BaseMaterial3D or base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
 		return
 	if base.next_pass is ShaderMaterial and base.next_pass.shader == GRIME:
+		if ledges!=null: base.next_pass.set_shader_parameter("ledge_map",ledges)
 		return
 	var coat := ShaderMaterial.new()
 	coat.shader = GRIME
@@ -351,7 +352,7 @@ static func attach_grime(base: Material, vehicle: bool = false, ledges: Texture2
 		coat.set_shader_parameter("ledge_map", ledges)
 	coat.render_priority = -1
 	coat.set_shader_parameter("vehicle_mode", vehicle)
-	coat.set_shader_parameter("grime_strength", 0.62 if vehicle else 0.42)
+	coat.set_shader_parameter("grime_strength", 0.34 if vehicle else 0.28)
 	coat.next_pass = base.next_pass
 	base.next_pass = coat
 	if _runoff_tails.has(base.get_instance_id()):

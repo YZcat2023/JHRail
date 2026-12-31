@@ -10,12 +10,17 @@ static func prepare() -> void:
 static func number_svg(number: String, order := false) -> String:
 	prepare()
 	var layout: Dictionary = library.layout
+	# YZ25K / number / class. Retain the V3 glyphs, change block order for this livery.
 	var code: String = library.prefix
+	code = code.replace('<g id="class">','<g transform="translate(546 37) scale(.65)">')
+	code = code.replace('<g id="pinyin">','<g transform="translate(546 37) scale(.65)">')
+	code = code.replace('<g id="model">','<g transform="translate(-221 0)">')
+	code = code.replace('<g id="suffix">','<g transform="translate(-221 0)">')
 	if order:
 		code = '<svg xmlns="http://www.w3.org/2000/svg" width="142" height="100" viewBox="0 0 142 100"><rect width="142" height="100" fill="#ffffff"/><g fill="#ae2027" transform="translate(71 0) scale(1.4)">'
 	for i in number.length():
 		var digit: Array = library.digits[number[i]]
-		var x: float = (i-(number.length()-1)*.5)*layout.advance if order else layout.firstCenterX+i*layout.advance
+		var x: float = (i-(number.length()-1)*.5)*layout.advance if order else layout.firstCenterX-220+i*layout.advance
 		x += layout.offsetX.get(number[i],0.) - .5*digit[0]
 		code += '<path transform="translate(%s %s)" d="%s"/>' % [x,3 if order else layout.top,digit[1]]
 	return code + ("</g>" if order else "") + "</svg>"
@@ -52,32 +57,40 @@ static func mount(parent: Node3D, title: String, mesh: Mesh, side: int, z: float
 	mi.visibility_range_end = 160 if title in ["DirectionBoard","BoardFrame"] else 85
 	parent.add_child(mi,true)
 
-static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
+static func end_mark(root: Node3D, title: String, svg: String, width: float, end: int, x: float, y: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = title
+	mi.mesh = sheet(svg,width)
+	mi.rotation.y = 0. if end>0 else PI
+	mi.position = Vector3(end*x,y,end*12.754)
+	mi.visibility_range_end = 75
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi,true)
+
+static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float) -> void:
 	prepare()
 	var marks: Dictionary = library.marks
-	var blue := "#13579c"
-	var number := sheet(number_svg(body.number),1.32)
-	var bureau := sheet(marks[shared.bureau].replace("#f0f0e5",blue),.52)
+	var number := sheet(number_svg(body.number),1.34)
 	var order := sheet(number_svg(str(int(body.order)),true),.142)
 	var board := sheet(Board.svg(shared),1.2)
 	var raised: bool = shared.mount=="raised"
 	var frame := BoxMesh.new()
-	frame.size = Vector3(1.23,.255,.034)
+	frame.size = Vector3(1.211,.236,.040)
 	var alloy := StandardMaterial3D.new()
-	alloy.albedo_color = Color("7c8790")
+	alloy.albedo_color = Color("c4b899")
 	alloy.metallic = .62
 	frame.material = alloy
 	for s in [-1,1]:
-		if raised: mount(root,"BoardFrame",frame,s,0,1.49,1.572)
-		mount(root,"DirectionBoard",board,s,0,1.49,1.590 if raised else 1.558)
-		mount(root,"Bureau",bureau,s,s*8.92,1.54)
-		mount(root,"Emblem",sheet(marks["路徽"].replace("#f0f0e5",blue),.174),s,s*8.92,3.445)
-		mount(root,"Speed",sheet(marks["限速140kmh"].replace("#f0f0e5",blue),.405),s,-s*8.96,1.52)
+		if raised: mount(root,"BoardFrame",frame,s,0,2.011,1.575)
+		mount(root,"DirectionBoard",board,s,0,2.011,1.596 if raised else 1.561)
+		end_mark(root,"Emblem",marks["路徽"],.108,s,-1.209,2.632)
+		end_mark(root,"Bureau",marks[shared.bureau],.264,s,-1.209,2.485)
 		if body.get("technical_proof",false):
-			mount(root,"InspectionProof",sheet(library.inspection_proofs[shared.bureau].replace("#f0f0e5",blue),.78),s,s*8.15,1.49)
-			mount(root,"Proof",sheet(marks["技术参数"].replace("#f0f0e5",blue),.36),s,-s*8.38,1.49)
+			end_mark(root,"Proof",marks["技术参数"],.224,s,-1.209,2.285)
+			end_mark(root,"InspectionProof",library.inspection_proofs[shared.bureau],.486,s,1.21,2.06)
 		for e in [-1,1]:
-			mount(root,"CarNumber",number,s,e*10.49,1.543)
+			mount(root,"CarNumber",number,s,e*10.49,1.472)
+			mount(root,"Speed",sheet(marks["限速140kmh"],.444),s,e*bogie_offset,1.065)
 			mount(root,"Order",order,s,e*11.35,3.207)
 			mount(root,"Warning",sheet(marks["双列警示"],.12),s,e*11.40,2.93)
 			mount(root,"Water",sheet(marks["注水口组合"],.244),s,e*10.93,1.065)

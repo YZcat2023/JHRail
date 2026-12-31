@@ -52,10 +52,27 @@ func _check():
 		assert(coach.night==lit and (coach.cabin_lights[0].light_energy>0)==lit)
 		assert(coach.cabin_glow[0].emission_enabled==lit)
 	var outer: MeshInstance3D = car.get_node("Exterior/LOD0")
+	var target := SurfaceNormalManager.describe_style({"surface_group":"vehicle"})
+	var paints := 0
+	for j in outer.mesh.get_surface_count():
+		var mat := outer.get_active_material(j)
+		if not mat.has_meta("jhrail_vehicle_paint"): continue
+		paints += 1
+		assert(mat.next_pass.get_shader_parameter("local_mask")!=null)
+		assert(is_equal_approx(mat.next_pass.get_shader_parameter("grime_strength"),.31))
+		if not target.is_empty():
+			assert(is_equal_approx(mat.get_meta("jhrail_surface_normal").strength,.70*target.strength))
+	assert(paints>0)
 	var coat := outer.get_active_material(0).next_pass as ShaderMaterial
 	assert(coat!=null and coat.shader==PropMeshFactory.GRIME)
 	PropMeshFactory.attach_grime(outer.get_active_material(0),true)
 	assert(outer.get_active_material(0).next_pass==coat)
+	coach.set_tail_end(1)
+	for mi in car.get_node("TailSignal").get_children():
+		var vertices: PackedVector3Array = mi.mesh.get_faces()
+		for j in range(0,vertices.size(),3):
+			assert((vertices[j+1]-vertices[j]).cross(vertices[j+2]-vertices[j]).length()>=1e-8)
+	coach.set_tail_end(0)
 	print("PASS door controls, speed lock, daylight cycle and grime")
 	assert(car.name=="YZ25K")
 	assert(tv._collect_bogies(car).size()==2 and tv._collect_wheels(car).size()==4)
