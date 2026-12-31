@@ -462,6 +462,77 @@ func glazed_panel(origin: Vector3, normal: Vector3, panel: Vector2, opening: Vec
 				glass.set_normal(n)
 				glass.add_vertex(p+n*.004)
 
+# Gangway: rear wall flange, recessed side panel, pressure pad and threshold.
+# Geometry is mirrored about the coach centre, never via a negative node scale.
+const FLANGE := "77726b"
+const BELLOWS := "242223"
+const PAD := "373434"
+
+func gangway_cheek(end: int, side: int, level: int) -> void:
+	var out := Vector3.BACK*end
+	var across := Vector3.RIGHT*side
+	# The rear flange overlaps the end sheet at 12.7505. A rolled return
+	# supports the vertical lip from behind, rather than a floating flat bar.
+	box(FLANGE,side*.623,2.30,end*12.767,.198,2.572,.038)
+	box("66605a",side*.705,2.30,end*12.802,.035,2.572,.058)
+	box(BELLOWS,side*.562,2.35,end*12.961,.118,2.104,.388)
+	box("484446",side*.496,2.346,end*12.977,.018,2.088,.359)
+	# Rounded leading edge: a flat back and a swept D section against the door.
+	var nose := surface(PAD,"gangway_pad")
+	var steps: int = [12,6,3][level]
+	var center := Vector3(.567*side,0,13.164*end)
+	var low := Vector3.UP*1.303
+	var high := Vector3.UP*3.427
+	var r := .101
+	box(PAD,side*.567,2.365,end*13.132,2.*r,2.124,.064)
+	for j in steps:
+		var a := PI*j/steps
+		var b := PI*(j+1)/steps
+		var n0 := across*cos(a)+out*sin(a)
+		var n1 := across*cos(b)+out*sin(b)
+		var p := center+n0*r
+		var q := center+n1*r
+		for k in ([0,1,2,2,1,3] if side==end else [0,2,1,1,2,3]):
+			nose.set_normal(n0 if k%2==0 else n1)
+			nose.add_vertex((p if k%2==0 else q)+(low if k<2 else high))
+		for cap in [-1,1]:
+			var offset := low if cap<0 else high
+			for pt in ([center,p,q] if cap==side*end else [center,q,p]):
+				nose.set_normal(Vector3.UP*cap)
+				nose.add_vertex(pt+offset)
+	# Contoured lower shoe ties the pressure pad to the outer edge of the tread.
+	box("46413e",side*.553,1.282,end*13.103,.149,.105,.307)
+	box(FRAME,side*.54,1.189,end*12.914,.154,.119,.28)
+	if level==2: return
+	# One recessed black channel, with short transverse webs between returns.
+	box("38342f",side*.641,2.353,end*12.887,.046,2.112,.151)
+	box("605952",side*.663,2.35,end*12.976,.052,2.114,.032)
+	box("17171a",side*.625,2.353,end*13.051,.018,2.102,.12)
+	for y in [1.332,1.773,2.216,2.658,3.101,3.39]:
+		box("4d4944",side*.65,y,end*13.046,.037,.026,.133)
+	# The small painted junction box sits on the outer flange. Its downlead
+	# runs into a stepped ferrule, not through the adjacent gangway face.
+	var x := side*.766
+	box(FLANGE,side*.733,2.751,end*12.783,.132,.189,.053)
+	box("244574",x,2.751,end*12.869,.145,.158,.142)
+	if level==0:
+		box("2b4b75",x,2.751,end*12.945,.135,.148,.012)
+	var lower := Vector3(x,1.263,12.847*end)
+	var upper := Vector3(x,2.678,12.847*end)
+	rod("504137",lower,upper,.023,10)
+	rod("50453b",lower-Vector3.UP*.214,lower,.039,10)
+	rod("71665a",lower,lower+Vector3.UP*.076,.047,10)
+	rod("665b51",lower-Vector3.UP*.062,lower,.043,10)
+	box("544d46",side*.741,1.087,end*12.811,.095,.109,.1)
+	box(FLANGE,side*.681,1.115,end*12.89,.048,.225,.237)
+	if level==0:
+		for y in [1.321,1.902,2.487]:
+			box(FLANGE,side*.741,y,end*12.824,.081,.025,.043)
+			rod("8b806e",Vector3(x,y-.011,end*12.847),Vector3(x,y+.011,end*12.847),.03,10)
+		for y in [1.114,1.417,1.986,2.524,3.053,3.511]:
+			var boss := Vector3(side*.685,y,end*12.785)
+			rod("989085",boss,boss+out*.013,.012,6)
+
 func end_details(s: int, level: int) -> void:
 	var z := s*12.71
 	# Split the original end wall AND its rubber backing around the opening.
@@ -486,31 +557,20 @@ func end_details(s: int, level: int) -> void:
 			for j in 5:
 				var q := anchor+Vector3.BACK*s*j*.039
 				rod("373536",q,q+Vector3.BACK*s*.024,.074,12)
-	rod(RUBBER,Vector3(-.744,3.455,s*13.14),Vector3(.744,3.455,s*13.14),.136,16)
+	# Full-depth head lining closes the corners between the two side cheeks.
+	box(BELLOWS,0,3.411,s*12.962,1.306,.15,.402)
+	# Close the reveal below the upper head mounting plate, behind the rubber roll.
+	box("29282a",0,3.536,s*12.891,1.35,.115,.257)
+	box("484446",0,3.329,s*12.976,.993,.014,.358)
+	rod(RUBBER,Vector3(-.709,3.455,s*13.14),Vector3(.709,3.455,s*13.14),.136,[24,14,8][level])
 	for edge in [-1,1]:
-		box("383638",edge*.539,2.352,s*13.179,.143,2.09,.134)
+		gangway_cheek(s,edge,level)
 		if level<2:
-			box(ALLOY,edge*.704,2.443,s*12.966,.032,2.531,.083)
-			rod(IRON,Vector3(edge*.767,1.097,s*12.862),Vector3(edge*.767,2.748,s*12.862),.034)
-			box(BLUE,edge*.765,2.746,s*12.866,.138,.168,.18)
 			end_socket(s,edge,false,level)
 	if level<2:
 		box(BLUE,-s*1.267,2.974,s*12.81,.334,.496,.14)
 	box(STEEL,0,.88,s*13.033,.21,.24,.68)
 	box(IRON,0,.88,s*13.36,.35,.23,.13)
-	for j in (6 if level==0 else 2):
-		var p: float = s*(12.8+j*(.061 if level==0 else .28))
-		var w := .062 if level==0 else .28
-		for sign_x in [-1,1]:
-			box(RUBBER,sign_x*.578,2.35,p,.142,2.1,w)
-		box(RUBBER,0,3.4,p,1.29,.12,w)
-	for sign_x in [-1,1]:
-		box(ALLOY,sign_x*.646,2.34,s*13.09,.037,2.22,.065)
-		if level<2:
-			for y in [1.52,2.82]:
-				rod(IRON,Vector3(sign_x*.77,y,z),Vector3(sign_x*.61,y+.24,s*13.16),.026)
-			grab(Vector3(sign_x*.87,1.42,s*12.747),Vector3(sign_x*.87,2.4,s*12.747),Vector3.BACK*s,.11,.016,.046,level)
-	box(ALLOY,0,3.44,s*13.16,1.24,.084,.065)
 	# Gangway landing: folded front apron with a central coupler relief.
 	box(IRON,0,1.274,s*13.04,1.21,.08,.498)
 	box(IRON,0,1.206,s*13.265,1.21,.061,.048)
@@ -674,19 +734,6 @@ func end_fittings(s: int, level: int) -> void:
 		rod(PISTON,Vector3(-s*1.428,h-.036,s*12.896),Vector3(-s*1.428,h+.036,s*12.896),.012,8)
 	for h in [1.16,1.83,2.063,3.476]:
 		grab(Vector3(-s*1.38,h,s*12.747),Vector3(-s*1.162,h,s*12.747),out,.106,.013,.041,level)
-	for edge in [-1,1]:
-		var hook := Vector3(edge*.776,3.262,s*12.931)
-		box(IRON,hook.x,hook.y,s*12.846,.076,.069,.21)
-		var spring_end := hook+Vector3(0,-.209,s*.052)
-		if level==0:
-			var coil := PackedVector3Array()
-			for j in 65:
-				var t := j/64.0
-				coil.append(hook.lerp(spring_end,t)+Vector3(.022*cos(8*TAU*t),0,.022*sin(8*TAU*t)))
-			tube(PISTON,coil,.005)
-		else:
-			rod(IRON,hook,spring_end,.022,6)
-		rod(IRON,spring_end,Vector3(edge*.64,2.581,s*13.122),.009,6)
 
 # Single shared RGBA tile per grille style; opaque border and punched openings.
 static var vent_maps := {}

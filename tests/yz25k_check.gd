@@ -70,6 +70,15 @@ func _check():
 	assert(outer.get_active_material(0).next_pass==coat)
 	for level in 3:
 		var shell: MeshInstance3D = car.get_node("Exterior/LOD%d"%level)
+		# Both mirrored gangways need a continuous side return. Ray from the
+		# aisle to the outside: check on either side of the former exposed struts.
+		var faces := shell.mesh.get_faces()
+		for end in [-1,1]:
+			for side in [-1,1]:
+				for point in [Vector2(12.84,1.42),Vector2(12.94,2.47),Vector2(13.06,3.14),Vector2(13.19,2.58)]:
+					var origin := Vector3(0,point.y,end*point.x)
+					var hit := _first_wall(faces,origin,Vector3.RIGHT*side)
+					assert(hit>.44 and hit<.53,"gangway side return missing")
 		var checked := 0
 		var contacts := {}
 		for i in shell.mesh.get_surface_count():
@@ -119,3 +128,15 @@ func _check():
 	world.free()
 	print("FINISHED")
 	quit()
+
+func _first_wall(faces: PackedVector3Array, origin: Vector3, direction: Vector3) -> float:
+	var nearest := INF
+	for k in range(0,faces.size(),3):
+		var a := faces[k]
+		var b := faces[k+1]
+		var c := faces[k+2]
+		if origin.z<minf(a.z,minf(b.z,c.z)) or origin.z>maxf(a.z,maxf(b.z,c.z)): continue
+		var hit = Geometry3D.ray_intersects_triangle(origin,direction,a,b,c)
+		if hit!=null:
+			nearest = minf(nearest,origin.distance_to(hit))
+	return nearest
