@@ -35,7 +35,7 @@ void fragment() {
 		vec2 p = SCREEN_UV + shift * u;
 		if (train_pixel(p)) break;
 		vec2 other = -texture(asr_velocity, p).rg * motion_gain / pixel_size;
-		if (dot(other, dir) <= max(min_shift_px, 0.1 * speed)) break;
+		if (dot(other, dir) < min_shift_px) break;
 		float w = 1.0 - u * 0.8;
 		sum += texture(screen_tex, p).rgb * w;
 		weight += w;
