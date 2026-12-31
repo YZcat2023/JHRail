@@ -145,6 +145,8 @@ static func mount(parent: Node3D, title: String, mesh: Mesh, side: int, z: float
 static func end_mark(root: Node3D, title: String, svg: String, width: float, end: int, x: float, y: float, z := 12.754) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = title
+	if svg.contains("#974622"):
+		svg = svg.replace("#974622","#ffffff")
 	mi.mesh = sheet(svg,width)
 	mi.rotation.y = 0. if end>0 else PI
 	mi.position = Vector3(end*x,y,end*z)
