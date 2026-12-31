@@ -119,8 +119,8 @@ func panel_exterior(frame: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 	var along := Vector3.BACK*signf(a.z)
 	if absf(a.z)<10.6:
 		# Clip the ivory slash to the first narrow aperture as well.
-		var high := _split_paint(skin,Plane(Vector3.UP,SLASH_Y))
-		var slope := (along-Vector3.UP*(.041/.079)).normalized()
+		var high := _split_paint(skin,Plane(Vector3.UP,PANEL_BOTTOM))
+		var slope := (along-Vector3.UP*(.225/(SLASH_Y-PANEL_BOTTOM))).normalized()
 		var left := _split_paint(high[0],Plane(slope,along*10.155+Vector3.UP*SLASH_Y))
 		var right := _split_paint(left[0],Plane(slope,along*10.365+Vector3.UP*SLASH_Y))
 		_paint_face(high[1],CYAN,normal)
@@ -212,7 +212,7 @@ func build_side(side: int, level: int) -> void:
 			_saloon_window(side,e*centre,true,level)
 		box(CREAM,x,1.828,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
 		_paint(side,e,CYAN,10.668,10.756,1.753,1.903,0.,.082)
-		_paint(side,e,CYAN,9.93,10.838,1.903,PANEL_BOTTOM,.035,.042)
+		_paint(side,e,CYAN,10.14,10.838,1.903,PANEL_BOTTOM,0.,.042)
 		# Continue the band flush from the outermost pane to the door jamb.
 		for band in [[CREAM,PANEL_BOTTOM,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
 			box(band[0],x,(band[1]+band[2])*.5,e*11.54475,.09,band[2]-band[1],.3235)
