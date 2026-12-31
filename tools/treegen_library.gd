@@ -6,6 +6,11 @@ func _initialize():
 	parser.source_code = 'extends RefCounted\nconst SHADER = preload("res://addons/treegen/foliage.gdshader")\nconst DRIVER = preload("res://addons/treegen/tree.gd")\n'+source.substr(source.find("func _vectors("))
 	assert(parser.reload()==OK)
 	var reader = parser.new()
+	# All route batches share wind. Reserve instance uniforms only for standalone plugin trees.
+	var route_shader := Shader.new()
+	var shader_code := FileAccess.get_file_as_string("res://addons/treegen/foliage.gdshader")
+	assert(shader_code.contains("instance uniform vec2 flow;"))
+	route_shader.code = shader_code.replace("instance uniform vec2 flow;", "const vec2 flow = vec2(.65,.25);")
 	var bank := Resource.new()
 	var models := {}
 	var forms := {}
@@ -31,7 +36,9 @@ func _initialize():
 				var src: ArrayMesh = part.mesh
 				var flags := src.surface_get_format(0) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,src.surface_get_arrays(0),[],{},flags)
-				mesh.surface_set_material(mesh.get_surface_count()-1,src.surface_get_material(0))
+				var material := src.surface_get_material(0) as ShaderMaterial
+				material.shader = route_shader
+				mesh.surface_set_material(mesh.get_surface_count()-1,material)
 				count += src.surface_get_array_index_len(0)/3
 			levels.append(mesh)
 			counts.append(count)

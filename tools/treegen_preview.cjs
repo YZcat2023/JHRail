@@ -11,6 +11,12 @@ const end=source.lastIndexOf('var aI=require')
 const grow='Math.min(J?1.24:2.52,O**-.43)'
 if(end<0||source.split(grow).length!==2)throw Error('Review TreeGen bundle version')
 const {gen,pack,list}=new Function('require',source.slice(0,end).replace(grow,'1')+';return {gen:nO,pack:eI,list:jp}')(require)
+// Recipe scale, not metres. Calibrated on the 10 m near meshes; shrubs use their native scale.
+const nearScale={
+ 'Siberian Elm':.042,'White Poplar':.068,'Black Locust':.095,'Golden Ash':.18,
+ 'Scots Pine':.115,'Ginkgo':.072,'Chinese Pistache':.19,'Japanese Zelkova':.073,
+ 'White Willow':.083,'Dawn Redwood':.11
+}
 const manifest={}
 for(const [kind,names] of Object.entries(groups))for(const species of names.split('|')){
  try{
@@ -23,7 +29,10 @@ for(const [kind,names] of Object.entries(groups))for(const species of names.spli
  if(kind!=='grass'){
    const near={...recipe,branchCards:'off'}
    delete near.cardLeaves
-   delete near.leafSize
+   if(kind==='tree'){
+     near.leafSize=nearScale[species]
+     near.density=1.65
+   }
    const bytes=Buffer.from(pack(gen(near),{profile:'game',count:1,system:'none',collision:'none'},{flutterHz:3}))
    fs.writeFileSync(path.join(dir,species+'-near.treegen'),bytes,{flag:'wx'})
  }

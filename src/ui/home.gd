@@ -788,11 +788,13 @@ func _apply_showcase_camera() -> void:
 	if main_ref.train_sim != null:
 		var cls: Dictionary = main_ref.train_sim.classification()
 		train_len = float(cls.get("train_length_m", 20.0))
-	rig.orbit_yaw = 2.36
+	var xihe := String(main_ref.current_route_id) == "xihe"
+	rig.orbit_yaw = 3.32 if xihe else 2.36
 	rig.orbit_pitch = 0.19
 	rig.orbit_dist = clampf(train_len * 0.42 + 7.0, 27.0, 52.0)
 	# 左侧一半留给 2x2 玻璃方块：把展示主体平移到右半屏。
-	rig.cam.h_offset = -20.0
+	# 溪河站侧树带距轨道约 32 m，限制实际镜头横移，避免进入树冠。
+	rig.cam.h_offset = -12.0 if xihe else -20.0
 	rig.cam.v_offset = 0.0
 	rig._snap()
 	# 直接切到展示机位时不经过主控的 _after_camera_mode_change，避免把“展示环绕”写进用户视角偏好。

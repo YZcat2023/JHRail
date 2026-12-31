@@ -95,9 +95,27 @@ static func tree_range(item: MultiMeshInstance3D, level: int, limit: float) -> v
 	item.visibility_range_begin_margin = 0
 	item.visibility_range_end_margin = 0
 	item.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-	item.set_instance_shader_parameter("flow",Vector2(.65,.25))
 
 static func tree_batch(parent: Node3D, id: String, entry: Dictionary, transforms: Array, limit: float) -> void:
+	# Godot selects one LOD for the entire MultiMesh, measured from its AABB centre.
+	# Keep all three levels in identical spatial cells and preserve layout indices for erasing.
+	if entry.flora_form == "grass":
+		_tree_cell(parent,id,entry,transforms,limit,[],0)
+		return
+	var width := 24.0 if entry.flora_form == "tree" else 16.0
+	var cells := {}
+	for i in transforms.size():
+		var p: Vector3 = transforms[i].origin
+		var key := Vector2i(floori(p.x/width),floori(p.z/width))
+		cells.get_or_add(key,[]).append(i)
+	var serial := 0
+	for indices in cells.values():
+		var subset := []
+		for i in indices: subset.append(transforms[i])
+		_tree_cell(parent,id,entry,subset,limit,indices,serial)
+		serial += 1
+
+static func _tree_cell(parent: Node3D, id: String, entry: Dictionary, transforms: Array, limit: float, indices: Array, serial: int) -> void:
 	var bounds := AABB()
 	var levels := [entry._mesh,entry._mesh_far,entry._distant]
 	for mesh in levels:
@@ -111,7 +129,12 @@ static func tree_batch(parent: Node3D, id: String, entry: Dictionary, transforms
 		batch.instance_count = transforms.size()
 		for i in transforms.size(): batch.set_instance_transform(i,transforms[i])
 		var item := MultiMeshInstance3D.new()
-		item.name = "MM_"+id+["","_LOD1","_LOD2"][level]
+		var suffix := ""
+		if not indices.is_empty():
+			suffix = "_cell%d" % serial
+			item.set_meta("tg_id",id)
+			item.set_meta("tg_indices",PackedInt32Array(indices))
+		item.name = "MM_"+id+suffix+["","_LOD1","_LOD2"][level]
 		item.multimesh = batch
 		item.custom_aabb = bounds.grow(.65)
 		item.set_meta("tg_level",level)
@@ -251,12 +274,21 @@ func _mask_chunk(root: Node3D, manual: Dictionary, grid: Dictionary, layout: Arr
 	for node in root.get_children():
 		if not node is MultiMeshInstance3D or not node.name.begins_with("MM_") or node.name.ends_with("_LOD1") or node.name.ends_with("_LOD2"):
 			continue
-		var id := String(node.name).trim_prefix("MM_")
+		var id := String(node.get_meta("tg_id",String(node.name).trim_prefix("MM_")))
 		var is_prop: bool = id == "rock" or catalog.get(id, {}).get("category", "") not in ["tree","bush","vegetation"]
 		if is_prop != props:
 			continue
 		var transforms: Array = batches.get(id, [])
-		var hidden := clear_indices(transforms, int(manual.get(id, 0)), grid)
+		var skip := int(manual.get(id, 0))
+		if node.has_meta("tg_indices") and not transforms.is_empty():
+			var subset := []
+			var local_skip := 0
+			for index in node.get_meta("tg_indices"):
+				if index < skip: local_skip += 1
+				subset.append(transforms[index])
+			transforms = subset
+			skip = local_skip
+		var hidden := clear_indices(transforms, skip, grid)
 		_mask_batch(node, hidden, transforms, id, ci)
 		var far := root.get_node_or_null(NodePath(String(node.name) + "_LOD1")) as MultiMeshInstance3D
 		if far != null:
@@ -335,6 +367,8 @@ func _litter_end() -> float:
 ## 调整物体加载距离并按比例更新所有分块的可见范围；不重建景物。
 func set_load_distance(m: float) -> void:
 	load_distance = clampf(m, 220.0, 900.0)
+	var west_test := OS.has_feature("editor") and OS.get_cmdline_user_args().has("--xibu-lod0") and track != null and track.seed_value == TrackPath.XIHE
+	var locked := {}
 	for c in chunks:
 		var root := c["root"] as Node3D
 		if root == null:
@@ -345,7 +379,15 @@ func set_load_distance(m: float) -> void:
 				continue
 			var nm := String(mmi.name)
 			if mmi.has_meta("tg_level"):
-				tree_range(mmi,mmi.get_meta("tg_level"),load_distance)
+				var level: int = mmi.get_meta("tg_level")
+				tree_range(mmi,level,load_distance)
+				# 西埠站中心 K0+180，限定站区及两侧各一块。仅调试启动时覆盖，不改成品。
+				if west_test and absf(float(c.start_s)+chunk_len*0.5-180.0) <= chunk_len:
+					mmi.visible = level == 0
+					if level == 0:
+						mmi.visibility_range_end = load_distance
+						var form: String = mmi.get_meta("tg_form")
+						locked[form] = int(locked.get(form,0)) + mmi.multimesh.instance_count
 			elif nm == "LeafLitter":
 				mmi.visibility_range_end = _litter_end()
 				mmi.visibility_range_end_margin = _lod_margin(36.0)
@@ -366,6 +408,7 @@ func set_load_distance(m: float) -> void:
 		var cells := root.get_node_or_null("MobileTreeCells")
 		if cells != null:
 			preload("res://src/core/mobile_rail_draw.gd").tree_ranges(cells,load_distance)
+	if west_test: print("[xibu-lod0] K0+000..360 ",locked)
 	update_streaming(_last_stream_s)
 
 func update_streaming(ref_s: float,eye := Vector3.INF) -> void:
@@ -410,7 +453,8 @@ func get_stats() -> Dictionary:
 				var mmi := child as MultiMeshInstance3D
 				var name := String(mmi.name)
 				if name.begins_with("MM_") and not name.ends_with("_LOD1") and not name.ends_with("_LOD2"):
-					per_type[name.substr(3)] = int(per_type.get(name.substr(3), 0)) + mmi.multimesh.instance_count
+					var key := String(mmi.get_meta("tg_id",name.substr(3)))
+					per_type[key] = int(per_type.get(key, 0)) + mmi.multimesh.instance_count
 	return {
 		"seed": base_seed,
 		"active_region": active_region,

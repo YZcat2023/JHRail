@@ -17,7 +17,13 @@ func run():
 			for node in scene.get_children():
 				if not node.has_meta("tg_level"): continue
 				var level: int = node.get_meta("tg_level")
-				var id := String(node.name).trim_prefix("MM_").trim_suffix("_LOD"+str(level))
+				var id := String(node.get_meta("tg_id",String(node.name).trim_prefix("MM_").trim_suffix("_LOD"+str(level))))
+				if forms[id] != "grass":
+					assert(node.has_meta("tg_indices"),id)
+					var center: Vector3 = node.custom_aabb.get_center()
+					for i in node.multimesh.instance_count:
+						var pos: Vector3 = node.multimesh.get_instance_transform(i).origin
+						assert(center.distance_to(pos) < (24.0 if forms[id]=="tree" else 16.0),id)
 				assert(forms.has(id),id)
 				if not counts.has(id): counts[id]=[0,0,0]
 				var mm: MultiMesh = node.multimesh
