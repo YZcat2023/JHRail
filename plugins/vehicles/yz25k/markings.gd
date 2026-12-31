@@ -231,7 +231,8 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	# Use the lower edge of the actual opening, not a common centre height.
 	# Leave clearance above the metal lip even looking up from the platform.
 	var sill := 1.9975 if b else 2.0415 if z else 2.0785 if t else 2.03
-	var board_y := 2.33 if bj else 2.040 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
+	# BJ: align the lower frame above the lower-deck window trim.
+	var board_y := 1.497+.82*.5+.048+board.size.y*.5 if bj else 2.040 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
 	var frame: BoxMesh
 	if raised:
 		frame = BoxMesh.new()

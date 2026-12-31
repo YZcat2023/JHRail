@@ -119,6 +119,11 @@ func check() -> void:
 				assert(n.x*points[j].x>0.)
 			plaques+=points.size()/6
 		assert(plaques==4)
+	var boards: Array = bj.get_node("Markings").find_children("DirectionBoard*","MeshInstance3D",false,false)
+	assert(boards.size()==2)
+	for board in boards:
+		var lower: float = board.position.y-board.mesh.size.y*.5
+		assert(absf(lower-1.955)<.001 and is_zero_approx(board.position.z))
 	assert(bj.partners.size()==4)
 	bj.set_doors(1,true)
 	bj.advance_doors(2.)
