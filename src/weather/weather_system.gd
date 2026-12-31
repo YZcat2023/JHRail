@@ -17,6 +17,9 @@ var sun: DirectionalLight3D
 ## 第三方体积云：SunshineClouds3（MIT，addons/SunshineClouds3，Godot 4.8 Forward+ 合成器效果）。
 ## 光线步进体积云 + 预计算大气散射；云量/密度/云色/风全部参数化，由 _apply_clouds3() 每帧按天气驱动。
 ## 只画云（skybox_enabled=false），天空仍由 JHRail 自己的 PhysicalSkyMaterial / 晨昏程序化天空负责。
+const USE_SKYDOME := true
+const SkydomeLayer := preload("res://src/weather/skydome_layer.gd")
+var _skydome: SkydomeLayer
 var clouds3: SunshineClouds3
 var clouds_driver: SunshineClouds3Driver
 var _clouds3_layer: CloudLayer
@@ -280,7 +283,7 @@ func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 			_motion_blur = MotionBlur.new()
 			_motion_only = Compositor.new()
 			_motion_only.compositor_effects = [_motion_blur]
-			_clouds3_comp.compositor_effects = [clouds3, _motion_blur, _flare]
+			_clouds3_comp.compositor_effects = [_motion_blur, _flare] if _skydome else [clouds3, _motion_blur, _flare]
 			if world_env.compositor == null:
 				world_env.compositor = _motion_only
 		_motion_blur.shutter_hz = hz
@@ -288,7 +291,7 @@ func set_motion_shutter(hz: int, persistence_ms: int = 0) -> void:
 	elif _motion_blur != null:
 		if world_env.compositor == _motion_only:
 			world_env.compositor = null
-		_clouds3_comp.compositor_effects = [clouds3, _flare]
+		_clouds3_comp.compositor_effects = [_flare] if _skydome else [clouds3, _flare]
 		_motion_only = null
 		_motion_blur = null
 
@@ -298,6 +301,14 @@ func _build_clouds3() -> void:
 		return
 	# 第三方 SunshineClouds3（MIT，https://github.com/Bonkahe/SunshineClouds3，addons/SunshineClouds3）。
 	# 它在 Godot 4.8 Forward+ 里以 CompositorEffect（计算着色器）跑体积云与大气；默认参数取自上游客厅 demo。
+	if USE_SKYDOME:
+		_skydome = SkydomeLayer.new()
+		add_child(_skydome)
+		_flare = SunFlare.new()
+		_clouds3_comp = Compositor.new()
+		_clouds3_comp.compositor_effects = [_flare]
+		world_env.compositor = _clouds3_comp
+		return
 	clouds3 = SunshineClouds3.new()
 	clouds3.spherical_planet = true
 	clouds3.planet_radius = Climate.DOME_RADIUS_M / 1000.0
@@ -911,7 +922,7 @@ func _apply(redraw_clouds := false) -> void:
 		sky_twilight_mat.set_shader_parameter("style", int(climate.dusk) if evening else int(climate.dawn))
 		sky_twilight_mat.set_shader_parameter("afterglow", climate.afterglow)
 		sky_twilight_mat.set_shader_parameter("strength", climate.twilight)
-		sky_twilight_mat.set_shader_parameter("cloud_amount", climate.coverage)
+		sky_twilight_mat.set_shader_parameter("cloud_amount", 0.0 if _skydome else climate.coverage)
 		if not mobile_clouds:
 			var cam_pos := camera.global_position if is_instance_valid(camera) else Vector3.ZERO
 			var centre := (Vector2(cam_pos.x, cam_pos.z) - drift * 3.0) / Climate.TILE_M - climate.origin
@@ -1041,6 +1052,8 @@ func _apply(redraw_clouds := false) -> void:
 			fog_soft_mat.set_shader_parameter("blur_end", fb + (fe - fb) * 0.72)
 			fog_soft_mat.set_shader_parameter("max_radius_px", 18.0 * fog_k)
 
+	if _skydome:
+		_skydome.sync_sky(sun_dir, day, cloud, drift, elapsed)
 	_apply_clouds3(cloud, precip_k, overcast_k, flash, day, wv, wind, fog_k, sin_elev)
 
 	# --- 雨雪粒子 ---
