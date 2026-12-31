@@ -208,12 +208,13 @@ func _build_shell() -> void:
 	root.add_child(history)
 	history.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	history.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	history.offset_left = -158
+	history.offset_left = -262
 	history.offset_right = -14
 	history.offset_top = 14
 	history.offset_bottom = 50
 	history.name = "StrokeHistory"
 	history.add_theme_constant_override("separation", 8)
+	preload("res://src/editor/ai_studio.gd").install(self, history, true)
 	for redo in [false, true]:
 		var btn := JHRailEditorKit.GlassIconButton.new()
 		btn.configure("重做" if redo else "撤销","",68,36,JHRailEditorKit.LOOK_BTN_PRIMARY,fonts,14)
@@ -239,7 +240,6 @@ func _build_shell() -> void:
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
-	preload("res://src/editor/ai_studio.gd").install(self, actions)
 	actions.add_child(save_btn)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
