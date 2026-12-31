@@ -3296,6 +3296,10 @@ func _route_view_contains(pos: Vector2) -> bool:
 	if not _route_camera_active() or not get_viewport().get_visible_rect().has_point(pos):
 		return false
 	if route_editor.root.has_node("CoachOptions"): return false
+	for id in ["AIButton","AIStudio"]:
+		var widget := route_editor.root.get_node_or_null(id) as Control
+		if widget != null and widget.is_visible_in_tree() and widget.get_global_rect().has_point(pos):
+			return false
 	if route_editor.tree_picker != null and route_editor.tree_picker.get_global_rect().has_point(pos):
 		return false
 	var history := route_editor.root.get_node_or_null("StrokeHistory") as Control
@@ -3306,6 +3310,11 @@ func _route_view_contains(pos: Vector2) -> bool:
 ## 每帧只拾取最新光标；左键环顾、点地飞行和滚轮缩放沿用行车处理器。
 func _handle_vegetation_input(event: InputEventMouse) -> bool:
 	if _route_camera_active() and route_editor.active_tab == "vehicles":
+		var placing := route_editor._vehicle_mode == "place"
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and placing:
+			if event.pressed and not event.canceled:
+				route_editor.vehicle_click(event.position,cam_rig.cam)
+			return true
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				_cam_pointer_down = true
@@ -3314,7 +3323,7 @@ func _handle_vegetation_input(event: InputEventMouse) -> bool:
 			else:
 				var click := _cam_pointer_down and not _cam_drag_moved and event.position.distance_to(_cam_press_pos) < 6.0
 				_reset_camera_pointer()
-				if click and not event.canceled: route_editor.vehicle_click(event.position,cam_rig.cam)
+				if not placing and click and not event.canceled: route_editor.vehicle_click(event.position,cam_rig.cam)
 			return true
 		return false
 	if _route_camera_active() and route_editor.active_tab=="railway" and route_editor.rail_tool in ["move","delete","add"] and cam_rig.cam != null:
@@ -4716,7 +4725,9 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 	if doc != null and track != null:
 		var records: Array = []
 		var keys: Array = []
-		for rec in doc.scenery.get("vehicles",[]):
+		var vehicles: Array = doc.scenery.get("vehicles",[])
+		for index in vehicles.size():
+			var rec = vehicles[index]
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
 			if rec.id == "yz22": key.append(JSON.stringify(rec.get("coach_options",{})))
 			if _static_cars.has(key) or _picked_up.has(key): continue
@@ -4734,7 +4745,9 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 				if not bounds.has_surface():
 					car.free()
 					continue
+				car.set_meta("pick_bounds",bounds)
 				add_child(car)
+			car.set_meta("record_index",index)
 			var station := Yard.station(track,rec)
 			car.transform = track.sample_transform(station)
 			car.set_meta("rail_s",station)

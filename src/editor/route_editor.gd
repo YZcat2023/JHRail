@@ -23,7 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "左键单击轨道放车，靠近车端自动吸附；移动模式先点车再点目标；拖动仅调整视角。",
+	"vehicles": "右键点击轨道放车（触屏双击），靠近车端自动吸附。移动模式先点车再点目标。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -238,7 +238,7 @@ func _build_shell() -> void:
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
-	preload("res://src/editor/ai_studio.gd").install(self,actions)
+	preload("res://src/editor/ai_studio.gd").install(self)
 	actions.add_child(save_btn)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
@@ -2032,11 +2032,36 @@ func _save_vehicle_set()->void:
 	_rebuild_panel()
 	_set_status("已保存编组："+title)
 
+static func pick_car(nodes:Array,origin:Vector3,ray:Vector3)->int:
+	var best := INF
+	var hit := -1
+	for car:Node3D in nodes:
+		var inv := car.global_transform.affine_inverse()
+		var distance := CameraRig.ray_aabb(inv * origin,inv.basis * ray,car.get_meta("pick_bounds"))
+		if distance >= 0 and distance < best:
+			best = distance
+			hit = car.get_meta("record_index")
+	return hit
+
 func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 	var rail:TrackPath=main_ref.track
 	if rail==null or cam==null:return
 	var ray:=cam.project_ray_normal(pixel)
 	var origin:=cam.project_ray_origin(pixel)
+	if _vehicle_mode=="erase":
+		var hit:=pick_car(main_ref._static_cars.values(),origin,ray)
+		var cars:Array=doc.scenery.get("vehicles",[])
+		if hit<0 or hit>=cars.size():
+			_set_status("请点击要移除的车体")
+			return
+		cars.remove_at(hit)
+		_picked_car=mini(hit,cars.size()-1)
+		doc.scenery.vehicles=cars
+		main_ref.sync_static_vehicles(doc)
+		_checkpoint()
+		_rebuild_panel()
+		_set_status("已删除 1 辆")
+		return
 	var guess=Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(origin,ray)
 	if guess==null:return
 	for i in 4:
@@ -2050,9 +2075,9 @@ func _vehicle_hint()->String:
 	match _vehicle_mode:
 		"move":return "点击一辆车选中整组，再点击轨道目标位置整组移动。"
 		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
-	return "单击轨道放置；点击车身中心选组，点击车端加挂。"
+	return "右键放置（触屏双击），点车身中心选组，点车端加挂。"
 
-## 删除/移动用的命中：按车长放宽，并且始终取最近的一辆，
+## 移动和加挂按车长取最近的一辆，
 ## 避免车宽、相机俯角或旧存档里 id 大小写不同导致点不中。
 func _vehicle_hit(rail:TrackPath,cars:Array,at:float,scale:=.5,pad:=.6)->int:
 	var hit:=-1
@@ -2079,25 +2104,6 @@ func place_vehicle(point:Vector3)->void:
 		_set_status("请点击轨道" if _vehicle_mode=="place" else "请点击车辆或轨道")
 		return
 	var cars:Array=doc.scenery.get("vehicles",[])
-	if _vehicle_mode=="erase":
-		var hit:=_vehicle_hit(rail,cars,at)
-		if hit<0:
-			var near:=Yard.nearest(rail,cars,at)
-			var index:=int(near[0])
-			if index<0:
-				_set_status("轨道上还没有车")
-			else:
-				var gap:=float(near[1])-Yard.size_of(cars[index])*.5
-				_set_status("这里没有车（距最近车头 %.1f 米）"%maxf(gap,0.))
-			return
-		cars.remove_at(hit)
-		_picked_car=mini(hit,cars.size()-1)
-		doc.scenery.vehicles=cars
-		main_ref.sync_static_vehicles(doc)
-		_checkpoint()
-		_rebuild_panel()
-		_set_status("已删除 1 辆")
-		return
 	if _vehicle_mode=="move":
 		var group:=_vehicle_group(cars)
 		var hit_group:=_vehicle_hit(rail,cars,at)

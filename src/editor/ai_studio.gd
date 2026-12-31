@@ -1,4 +1,4 @@
-extends PanelContainer
+extends JHRailHomeWidgets.GlassPanel
 
 const API = preload("res://src/editor/ai_provider.gd")
 const Program = preload("res://src/editor/ai_program.gd")
@@ -20,11 +20,20 @@ var generation := 0
 var dirty_route
 var dragging := false
 
-static func install(host, actions: Control) -> void:
-	var button := Button.new()
-	button.text = "AI"
+var upload := Button.new()
+var remove_file := Button.new()
+var filename := Label.new()
+var attachment := {}
+
+static func install(host) -> void:
+	var button := JHRailEditorKit.GlassIconButton.new()
+	button.name = "AIButton"
+	button.configure("AI","",64,42,JHRailEditorKit.LOOK_BTN_PRIMARY,host.fonts,18)
 	button.tooltip_text = "打开 / 关闭布景助手"
-	actions.add_child(button)
+	host.root.add_child(button)
+	button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	button.position += Vector2(-14,14)
+	button.z_index = 79
 	button.pressed.connect(func():
 		var panel = host.root.get_node_or_null("AIStudio")
 		if panel == null:
@@ -41,11 +50,9 @@ func setup(host) -> void:
 	editor = host
 	task = editor.doc is JHRailTaskDoc
 	z_index = 80
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#132234")
-	style.set_corner_radius_all(12)
-	style.set_content_margin_all(12)
-	add_theme_stylebox_override("panel",style)
+	apply_look(JHRailEditorKit.LOOK_PANEL)
+	set_margins(14,12)
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
 	add_child(box)
 	var header := HBoxContainer.new()
@@ -63,8 +70,19 @@ func setup(host) -> void:
 	prompt.placeholder_text = "例：在 100–180 米右侧每隔 10 米放一棵树"
 	prompt.max_length = 2000
 	box.add_child(prompt)
-	attach.text = "发送时附上当前 3D 视口（仅本次）"
-	box.add_child(attach)
+	var files := HBoxContainer.new()
+	box.add_child(files)
+	attach.text = "附上截图"
+	attach.tooltip_text = "仅本次发送当前 3D 场景，不含界面"
+	upload.text = "上传文件"
+	upload.pressed.connect(_choose_file)
+	filename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	filename.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	remove_file.text = "移除"
+	remove_file.hide()
+	remove_file.pressed.connect(_clear_file)
+	for item in [attach,upload,filename,remove_file]:
+		files.add_child(item)
 	output.editable = false
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -97,6 +115,48 @@ func setup(host) -> void:
 	size = Vector2(410,300).min(editor.root.size)
 	position = (editor.root.size-size-Vector2(12,12)).max(Vector2.ZERO)
 
+func _choose_file() -> void:
+	var picker := FileDialog.new()
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.use_native_dialog = true
+	picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; 图片","*.txt,*.md,*.json,*.csv ; 文本"])
+	add_child(picker)
+	picker.file_selected.connect(_select_file)
+	picker.file_selected.connect(func(_path): picker.queue_free())
+	picker.canceled.connect(picker.queue_free)
+	picker.popup_centered_ratio(0.8)
+
+func _clear_file() -> void:
+	attachment = {}
+	filename.text = ""
+	filename.tooltip_text = ""
+	remove_file.hide()
+	_discard()
+
+func _select_file(path: String) -> void:
+	if not is_visible_in_tree() or send.disabled: return
+	_clear_file()
+	var file := FileAccess.open(path,FileAccess.READ)
+	var ext := path.get_extension().to_lower()
+	var images := {"png":"png","jpg":"jpeg","jpeg":"jpeg","webp":"webp"}
+	var limit := 8388608 if images.has(ext) else 65536
+	if file == null or file.get_length() == 0 or file.get_length() > limit:
+		output.text = "文件不可读或大小不符。图片限 8 MB，文本限 64 KB。"
+		return
+	if images.has(ext):
+		var data := Marshalls.raw_to_base64(file.get_buffer(file.get_length()))
+		attachment = {"type":"image_url","image_url":{"url":"data:image/%s;base64,%s" % [images[ext],data]}}
+	elif ext in ["txt","md","json","csv"]:
+		attachment = {"type":"text","text":"参考文件 %s\n%s" % [path.get_file(),file.get_as_text()]}
+	else:
+		output.text = "请选择 PNG、JPEG、WebP 或文本文件。"
+		return
+	filename.text = path.get_file()
+	filename.tooltip_text = filename.text
+	remove_file.show()
+	output.text = "文件将在本次生成时发送给所选模型。"
+
 func _drag(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		dragging = event.pressed
@@ -110,6 +170,7 @@ func _discard() -> void:
 func _visibility() -> void:
 	if is_visible_in_tree(): return
 	generation += 1
+	_clear_file()
 	_discard()
 	attach.button_pressed = false
 	if is_instance_valid(http):
@@ -122,6 +183,8 @@ func _finish(message: String) -> void:
 	send.disabled = false
 	prompt.editable = true
 	attach.disabled = false
+	upload.disabled = false
+	remove_file.disabled = false
 	undo.disabled = previous.is_empty()
 	save_route.disabled = dirty_route == null
 
@@ -168,6 +231,8 @@ func _send() -> void:
 	save_route.disabled = true
 	prompt.editable = false
 	attach.disabled = true
+	upload.disabled = true
+	remove_file.disabled = true
 	output.text = "正在生成…"
 	var cam := get_viewport().get_camera_3d()
 	var context := {"length":track.length,"limits":Program.LIMITS,"catalog":Program.catalog(main.scenery.catalog)}
@@ -184,6 +249,9 @@ func _send() -> void:
 			_finish("无法附图，已停止发送。请使用局部透视视角。")
 			return
 		parts.append({"type":"image_url","image_url":{"url":url}})
+	if not attachment.is_empty():
+		parts.append(attachment)
+		_clear_file()
 	var messages := [{"role":"system","content":GUIDE+JSON.stringify(context)},
 		{"role":"user","content":parts if parts.size()>1 else prompt.text}]
 	http = API.request(self,"/chat/completions",{"model":API.model,"messages":messages,"stream":false},func(data,error):

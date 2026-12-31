@@ -47,15 +47,20 @@ func run():
 		e.doc = JHRailTaskDoc.new() if e is JHRailTaskEditor else current_route_doc
 		e.root.show()
 		e.main_ref = self
-		for b in e.root.find_children("*","Button",true,false):
-			if b.text == "AI": b.pressed.emit()
+		var button = e.root.get_node("AIButton")
+		assert(button is JHRailEditorKit.GlassIconButton)
+		button.pressed.emit()
 		var panel = e.root.get_node("AIStudio")
+		assert(panel is JHRailHomeWidgets.GlassPanel)
+		panel._select_file("res://assets/branding/android_main_192x192.png")
+		assert(not panel.attachment.is_empty())
 		panel.prompt.text = "test"
 		panel.attach.button_pressed = DisplayServer.get_name() != "headless"
 		panel._send()
 		var msg := {"content":JSON.stringify({"place":[op],"env":{"weather":4}})}
 		await respond(server,"POST /v1/chat/completions",{"choices":[{"message":msg}]})
 		assert(not panel.apply.disabled)
+		assert(panel.attachment.is_empty())
 		print("CHAT PASS")
 		var old = panel._env().weather
 		panel._apply()
@@ -90,6 +95,7 @@ func respond(server, prefix, data):
 			var n := int(request.to_lower().get_slice("content-length: ",1).get_slice("\r",0)) if prefix.begins_with("POST") else 0
 			if request.get_slice("\r\n\r\n",1).to_utf8_buffer().size()>=n: break
 	assert(request.begins_with(prefix) and request.to_lower().contains("authorization: bearer dummy"))
+	if prefix.begins_with("POST"): assert(request.contains("data:image/png;base64,"))
 	if prefix.begins_with("POST") and DisplayServer.get_name() != "headless":
 		assert(request.contains("data:image/jpeg;base64,"))
 		print("VIEW PASS")

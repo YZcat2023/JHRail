@@ -11,6 +11,22 @@ func car(id:String)->Dictionary:
 func run()->void:
 	# 线路编辑器脚本本身必须能编译（移动/删除按钮就挂在这里）。
 	assert(load("res://src/editor/route_editor.gd") != null)
+	var body := Node3D.new()
+	root.add_child(body)
+	body.set_meta("pick_bounds",AABB(Vector3(-1.6,0,-12),Vector3(3.2,4.5,24)))
+	body.set_meta("record_index",3)
+	body.rotation.y = 0.71
+	var farther := body.duplicate()
+	root.add_child(farther)
+	farther.position = body.basis.x * 8
+	farther.set_meta("record_index",5)
+	for z in [-11.9,0.0,11.9]:
+		assert(JHRailRouteEditor.pick_car([farther,body],body.to_global(Vector3(-10,4.4,z)),body.basis.x)==3)
+		assert(JHRailRouteEditor.pick_car([body],body.to_global(Vector3(0,10,z)),Vector3.DOWN)==3)
+	assert(JHRailRouteEditor.pick_car([body],body.to_global(Vector3(-10,4.6,0)),body.basis.x)==-1)
+	body.free()
+	farther.free()
+	print("PASS rotated body sides, roof, ends, nearest and miss")
 	var track:=TrackPath.new()
 	track.generate(2214)
 	var span:=22.
