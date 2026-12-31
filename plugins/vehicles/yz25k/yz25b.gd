@@ -215,7 +215,53 @@ func _boarding_steps(side: int, z: float, level: int) -> void:
 			for j in 5:
 				box("365942",side*(1.268+.066*j),STEP_FLOOR+.001,z,.009,.002,width-.044)
 
+# The end sheet drops below the side sill on each side of the drawgear.
+# |x| is measured from the car centre, not outwards from the step well.
+# A tangent blend joins the outer diagonal to the short inner upturn.
+func _end_drop(side: int, end: int, level: int) -> void:
+	var st := surface(GREEN,"paint_break")
+	var outline := PackedVector2Array([Vector2(1.55,.976)])
+	var a := Vector2(1.057,.844)
+	var b := Vector2(.872,.7945)
+	var c := Vector2(.695,.855)
+	var steps: int = [10,5,2][level]
+	for j in steps+1:
+		var t := float(j)/steps
+		outline.append(a.lerp(b,t).lerp(b.lerp(c,t),t))
+	outline.append(Vector2(.612,.8834))
+	var back := end*12.593
+	var front := end*12.7505
+	var top := .982
+	for j in outline.size()-1:
+		var u := outline[j]
+		var v := outline[j+1]
+		var p := Vector3(side*u.x,u.y,front)
+		var q := Vector3(side*v.x,v.y,front)
+		var r := Vector3(p.x,top,front)
+		var h := Vector3(q.x,top,front)
+		var dz := Vector3.BACK*(back-front)
+		var normal := Vector3.BACK*end
+		roof_quad(st,p,q,r,h,normal)
+		roof_quad(st,p+dz,q+dz,r+dz,h+dz,-normal)
+		# Smooth only the underside. The folded front edge stays sharp.
+		var nu := _drop_normal(outline,j,side)
+		var nv := _drop_normal(outline,j+1,side)
+		var pts := [p,q,p+dz,q+dz]
+		var flip := dz.cross(q-p).dot(nu+nv)<0.
+		for k in ([0,2,1,1,2,3] if flip else [0,1,2,1,3,2]):
+			st.set_normal(nu if k%2==0 else nv)
+			st.add_vertex(pts[k])
+		if j==0:
+			roof_quad(st,p,r,p+dz,r+dz,Vector3.RIGHT*side)
+		if j==outline.size()-2:
+			roof_quad(st,q,h,q+dz,h+dz,Vector3.LEFT*side)
+
+func _drop_normal(outline: PackedVector2Array, j: int, side: int) -> Vector3:
+	var tangent := outline[mini(j+1,outline.size()-1)]-outline[maxi(j-1,0)]
+	return Vector3(-side*tangent.y,tangent.x,0).normalized()
+
 func end_door(s: int, level: int) -> void:
+	for side in [-1,1]: _end_drop(side,s,level)
 	# One clear light across the centreline, without the K-series centre seal.
 	var out := Vector3.BACK*s
 	glazed_panel(Vector3(0,2.28,s*12.756),out,Vector2(.88,1.94),

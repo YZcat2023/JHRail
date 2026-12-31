@@ -110,6 +110,7 @@ func _check_end(mesh: Mesh) -> void:
 	var flares := {}
 	var brackets := {}
 	var wells := {}
+	var drops := {}
 	for i in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(i)
 		var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -122,6 +123,10 @@ func _check_end(mesh: Mesh) -> void:
 			var v := pts[idx]
 			if absf(v.z)>12.73 and absf(v.z)<12.78 and absf(v.x)<.015 and v.y>2.49 and v.y<2.72 and glass:
 				apertures[signf(v.z)]=true
+			if absf(absf(v.z)-12.7505)<.0001 and v.y<.98 and mat.albedo_color.to_html(false)=="28513c":
+				var key := Vector2(signf(v.x),signf(v.z))
+				if not drops.has(key): drops[key] = []
+				if not drops[key].has(v): drops[key].append(v)
 			var dz := absf(v.z)-12.15
 			if absf(dz)>.445: continue
 			var corner := Vector2(signf(v.x),signf(v.z))
@@ -131,6 +136,14 @@ func _check_end(mesh: Mesh) -> void:
 				flares[corner]=true
 			if absf(absf(v.x)-1.137)<.001 and absf(v.y-1.268)<.001:
 				wells[corner]=true
+	assert(drops.size()==4,"both ends need mirrored lower corners")
+	for points in drops.values():
+		points.sort_custom(func(a: Vector3,b: Vector3):return absf(a.x)>absf(b.x))
+		assert(points.size()>=5)
+		var y_min := 1.
+		for point in points: y_min=minf(y_min,point.y)
+		assert(is_equal_approx(points.front().y,.976))
+		assert(y_min>.81 and y_min<.833 and points.back().y>y_min+.045)
 	assert(brackets.size()==8 and flares.size()==4 and wells.size()==4)
 	assert(apertures.size()==2,"both end doors need centre glazing")
 	# The former flush green panel and projecting second rung hid the well.
