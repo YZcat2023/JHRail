@@ -231,7 +231,7 @@ func _run() -> void:
 		garage_texts.append((label as Label).text)
 	check(not "\n".join(PackedStringArray(garage_texts)).contains("点黄色横梁编辑横幅"), "检修库底部不再常驻操作提示")
 	var overlay = home.garage_transition
-	check(overlay != null and overlay.mode == "garage" and overlay.car_count() > 0, "进入车库先播扁平过场，并按图鉴车辆铺轨")
+	check(overlay != null and overlay.mode == "garage" and overlay.car_count() == 1, "车库开场只展示一辆随机车辆的缩略图")
 	check(overlay == null or overlay.mouse_filter == Control.MOUSE_FILTER_IGNORE, "车库过场不拦截车库交互")
 	check(is_equal_approx(JHRailLoadTransition.edge_alpha(0.0), 0.0) and is_equal_approx(JHRailLoadTransition.edge_alpha(0.5), 1.0) and is_equal_approx(JHRailLoadTransition.edge_alpha(1.0), 0.0), "轨道线两端淡出、中段实线")
 	overlay.simulate(1.2)

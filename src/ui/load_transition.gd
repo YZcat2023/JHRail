@@ -64,7 +64,11 @@ func play(p_mode: String, specs: Array[VehicleSpec], p_title: String, p_subtitle
 	# 车库在过场期间已经建好，放行点击；线路重建时挡住输入。
 	mouse_filter = MOUSE_FILTER_STOP if mode == "route" else MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	_specs.assign(specs)
+	if mode == "garage" and not specs.is_empty():
+		_specs.clear()
+		_specs.append(specs.pick_random())
+	else:
+		_specs.assign(specs)
 	_cars.clear()
 	for i in mini(_specs.size(), MAX_CARS):
 		var spec: VehicleSpec = _specs[i]
