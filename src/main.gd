@@ -2324,6 +2324,9 @@ func _apply_two_finger_motion() -> void:
 		cam_rig.orbit_zoom(log(span / old_span) / 0.2556)
 
 func _reset_camera_pointer() -> void:
+	if _vehicle_dragging:
+		_vehicle_dragging = false
+		route_editor.cancel_vehicle_drag()
 	_cam_pointer_down = false
 	_cam_drag_moved = false
 	_cam_press_on_blank = false
@@ -3330,17 +3333,22 @@ func _handle_vegetation_input(event: InputEventMouse) -> bool:
 			return true
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not placing:
 			if event.pressed and not event.canceled:
-				_vehicle_dragging = route_editor.vehicle_drag_start(event.position, cam_rig.cam)
+				if route_editor._vehicle_mode == "erase":
+					route_editor.vehicle_click(event.position,cam_rig.cam)
+				else:
+					_vehicle_dragging = route_editor.vehicle_drag_start(event.position, cam_rig.cam)
 			else:
 				if _vehicle_dragging and not event.canceled:
 					route_editor.vehicle_drag_end(event.position, cam_rig.cam)
+				elif _vehicle_dragging:
+					route_editor.cancel_vehicle_drag()
 				_vehicle_dragging = false
 			return true
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and placing:
 			if event.pressed and not event.canceled:
 				route_editor.vehicle_click(event.position,cam_rig.cam)
 			return true
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and route_editor._vehicle_mode == "erase":
 			if event.pressed:
 				_cam_pointer_down = true
 				_cam_drag_moved = false
@@ -4756,8 +4764,12 @@ func _resolve_yard_motion(previous:float,events:Array)->void:
 	if hud!=null and absf(previous-contact)>.00001:
 		hud.show_toast("已在车钩处停车，使用列尾倒车联挂","warning")
 
-func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
+func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 	var pending := _static_cars
+	if positions_only:
+		pending = {}
+		for node in _static_cars.values():
+			pending[node.get_meta("record_index")] = node
 	_static_cars = {}
 	_yard_sets.clear()
 	if doc != null and track != null:
@@ -4769,9 +4781,11 @@ func sync_static_vehicles(doc: JHRailRouteDoc) -> void:
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
 			if rec.id == "yz22": key.append(JSON.stringify(rec.get("coach_options",{})))
 			if _static_cars.has(key) or _picked_up.has(key): continue
-			var car: Node3D = pending.get(key)
+			var lookup: Variant = key
+			if positions_only: lookup = index
+			var car: Node3D = pending.get(lookup)
 			if is_instance_valid(car):
-				pending.erase(key)
+				pending.erase(lookup)
 			else:
 				var spec := VehicleRegistry.build(rec.id)
 				if spec == null or spec.used_fallback: continue

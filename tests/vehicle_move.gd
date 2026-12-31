@@ -72,7 +72,14 @@ func run()->void:
 	if not track.curve.closed:
 		assert(Yard.move_set(track,after,indices,-30.).has("error"), "endpoint must be rejected")
 	else:
-		print("note: generated track is a closed loop, endpoint clamp is not exercised here")
+		var across:=Yard.move_set(track,cars,indices,0.)
+		assert(not across.has("error"))
+		assert(absf(Yard.delta(track,Yard.group_center(track,across.cars,indices),0.))<.05)
+		var back:=Yard.move_set(track,across.cars,indices,target)
+		assert(not back.has("error"))
+		for index in indices:
+			assert(absf(Yard.delta(track,back.cars[index].rail_s,after[index].rail_s))<.05)
+		print("PASS closed-loop seam preserves centre and order")
 	print("PASS move_set rejects overlap and endpoints")
 
 	# 删除命中：最近的车就是被点中的那辆，旧 id 大小写也要能命中。

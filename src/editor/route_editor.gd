@@ -120,6 +120,7 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	_rebuild_panel()
 
 func close_editor() -> void:
+	cancel_vehicle_drag()
 	_drag_point = -1
 	_close_tree_picker()
 	if not open_state:
@@ -317,6 +318,7 @@ func _update_tabs() -> void:
 		tb.set_active(String(tid) == active_tab)
 
 func _on_tab_pressed(tab_id: String) -> void:
+	cancel_vehicle_drag()
 	_origin_id = -1
 	_drag_point = -1
 	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
@@ -2072,7 +2074,20 @@ func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 		guess=point
 	place_vehicle(guess)
 
+var _drag_cars := {}
+var _drag_members := []
+var _drag_shift := 0.0
+var _drag_pixel := Vector2.ZERO
+var _drag_level := 0.0
+
+func cancel_vehicle_drag() -> void:
+	for node in _drag_cars:
+		if is_instance_valid(node): node.transform = _drag_cars[node]
+	_drag_cars.clear()
+	_drag_members.clear()
+
 func vehicle_drag_start(pixel: Vector2, cam: Camera3D) -> bool:
+	cancel_vehicle_drag()
 	if _vehicle_mode != "move" or cam == null or main_ref == null or main_ref.track == null:
 		return false
 	var ray := cam.project_ray_normal(pixel)
@@ -2081,39 +2096,61 @@ func vehicle_drag_start(pixel: Vector2, cam: Camera3D) -> bool:
 	if hit < 0:
 		return false
 	_picked_car = hit
-	_rebuild_panel()
+	var rail: TrackPath = main_ref.track
+	var cars: Array = doc.scenery.vehicles
+	_drag_members = _vehicle_group(cars)
+	for node in main_ref._static_cars.values():
+		var index: int = node.get_meta("record_index")
+		if not _drag_members.has(index): continue
+		_drag_cars[node] = node.transform
+		if index == hit:
+			var inv: Transform3D = node.global_transform.affine_inverse()
+			_drag_level = (origin + ray * CameraRig.ray_aabb(inv*origin,inv.basis*ray,node.get_meta("pick_bounds"))).y
+	var point = Plane(Vector3.UP,_drag_level).intersects_ray(origin,ray)
+	if point == null or _drag_cars.size()!=_drag_members.size():
+		cancel_vehicle_drag()
+		return false
+	_drag_shift = Yard.delta(rail,Yard.group_center(rail,cars,_drag_members),Yard.station(rail,{"x":point.x,"z":point.z}))
+	_drag_pixel = pixel
 	_set_status("拖动整组车辆到目标位置，松开右键确认")
 	return true
 
 func vehicle_drag_end(pixel: Vector2, cam: Camera3D) -> void:
-	if cam == null: return
-	var ray := cam.project_ray_normal(pixel)
-	var origin := cam.project_ray_origin(pixel)
-	var point: Variant = Plane(Vector3.UP, TrackPath.BASE_Y).intersects_ray(origin, ray)
-	if point != null:
-		place_vehicle(point)
-
-func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> void:
-	if _vehicle_mode != "move" or cam == null or main_ref == null or main_ref.track == null:
+	var result := vehicle_drag_preview(pixel,cam)
+	if result.is_empty():
+		cancel_vehicle_drag()
 		return
+	_drag_cars.clear()
+	_drag_members.clear()
+	doc.scenery.vehicles = result.cars
+	main_ref.sync_static_vehicles(doc,true)
+	_checkpoint()
+	_rebuild_panel()
+
+func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
+	if _vehicle_mode != "move" or cam == null or _drag_cars.is_empty() or pixel.distance_to(_drag_pixel)<3:
+		return {}
 	var ray := cam.project_ray_normal(pixel)
 	var origin := cam.project_ray_origin(pixel)
-	var point: Variant = Plane(Vector3.UP, TrackPath.BASE_Y).intersects_ray(origin, ray)
-	if point == null: return
+	var point: Variant = Plane(Vector3.UP, _drag_level).intersects_ray(origin, ray)
+	if point == null: return {}
 	var rail: TrackPath = main_ref.track
 	var at := Yard.station(rail, {"x": point.x, "z": point.z})
 	var cars: Array = doc.scenery.get("vehicles", [])
-	var group := _vehicle_group(cars)
-	if group.is_empty(): return
-	var moved := Yard.move_set(rail, cars, group, at)
-	if moved.has("error"): return
-	# 拖拽期间同步静态车体和车钩管线；松开时 place_vehicle 再写入历史记录。
-	doc.scenery.vehicles = moved.cars
-	main_ref.sync_static_vehicles(doc)
+	var moved := Yard.move_set(rail,cars,_drag_members,at+_drag_shift)
+	if moved.has("error"):
+		_set_status(moved.error)
+		return {}
+	for node in _drag_cars:
+		if not is_instance_valid(node): return {}
+		var row: Dictionary = moved.cars[node.get_meta("record_index")]
+		node.transform = rail.sample_transform(row.rail_s)
+		if row.reverse: node.rotate_object_local(Vector3.UP,PI)
+	return moved
 
 func _vehicle_hint()->String:
 	match _vehicle_mode:
-		"move":return "点击一辆车选中整组，再点击轨道目标位置整组移动。"
+		"move":return "右键拖动车体，松开落位。触屏先点一下，再按住拖动。"
 		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
 	return "右键放置（触屏双击），点车身中心选组，点车端加挂。"
 

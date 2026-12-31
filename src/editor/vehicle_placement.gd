@@ -41,18 +41,14 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         var span:=size_of(cars[i])
         if span<=0:return {"error":"车辆未安装："+str(cars[i].get("id",""))}
         rows.append({"i":i,"s":station(rail,cars[i]),"length":span})
-    rows.sort_custom(func(a,b):return a.s>b.s)
-    var front:float=rows[0].s
-    var rear:float=rows[-1].s
-    var length:=rail.at_distance(front-rear)
-    var center:=rail.at_distance(front-length*.5)
-    if length+GAP>rail.length:return {"error":"这组车比轨道还长"}
-    if not rail.curve.closed and (at-length*.5<0. or at+length*.5>rail.length):
-        return {"error":"超出轨道端点"}
+    var center:=group_center(rail,cars,indices)
     var shift:=delta(rail,at,center)
     var moved:={}
     for row in rows:
-        var s:=rail.at_distance(float(row.s)+shift)
+        var target:=float(row.s)+shift
+        if not rail.curve.closed and (target<0. or target>rail.length):
+            return {"error":"超出轨道端点"}
+        var s:=rail.at_distance(target)
         for j in cars.size():
             if indices.has(j):continue
             var other:=size_of(cars[j])
@@ -79,6 +75,22 @@ static func nearest(rail:TrackPath,cars:Array,at:float)->Array:
             best_d=d
             best=i
     return [best,best_d]
+
+## 闭环从最大空隙处展开，避免跨零点时中心跳到线路对面。
+static func group_center(rail:TrackPath,cars:Array,indices:Array)->float:
+    var positions:Array[float]=[]
+    for index in indices:
+        positions.append(station(rail,cars[index]))
+    positions.sort()
+    var center:float=(positions[0]+positions[-1])*.5
+    if rail.curve.closed:
+        var gap:float=rail.length+positions[0]-positions[-1]
+        for i in range(1,positions.size()):
+            var distance:=positions[i]-positions[i-1]
+            if distance>gap:
+                gap=distance
+                center=rail.at_distance(positions[i]+(rail.length-gap)*.5)
+    return center
 
 static func delta(rail:TrackPath,x:float,y:float)->float:
     return wrapf(x-y,-rail.length*.5,rail.length*.5) if rail.curve.closed else x-y
