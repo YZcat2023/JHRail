@@ -42,6 +42,26 @@ def check_end(triangles, end):
 def check_clearance(nodes, parts, end):
     keys = [f"Bogie{end}", f"Axle{end}_-1", f"Axle{end}_1"]
     truck = np.vstack([nodes[key] for key in keys]).reshape(-1, 3)
+    radius = np.hypot(truck[:, 0], truck[:, 2]-8.5*end)
+    pin = truck[truck[:, 1] > .984]
+    assert len(pin) and np.isclose(pin[:, 1].max(), 1.083)
+    pin_r = np.hypot(pin[:, 0], pin[:, 2]-8.5*end).max()
+    assert np.isclose(pin_r, .100, atol=1e-6)
+    body = nodes["Body"].reshape(-1, 3)
+    r = np.hypot(body[:, 0], body[:, 2]-8.5*end)
+    bore = r[np.isclose(body[:, 1], .983) & (r < .15)]
+    assert len(bore) >= 16 and np.isclose(bore.min(), .104, atol=1e-6)
+    # Even the inscribed circle in the coarsest socket clears the pin.
+    assert bore.min()*np.cos(np.pi/16) > pin_r
+    assert pin[:, 1].max() < 1.11 and pin[:, 1].max()-.983 > .099
+    truck = truck[~((radius < .101) & (truck[:, 1] > .977))]
+    route = nodes["Underframe"].reshape(-1, 3)
+    run = route[(end*route[:, 2] > 6.65) & (end*route[:, 2] < 11.50)]
+    assert (run[:, 1] > 1.11).all() and (run[:, 1] < 1.20).all()
+    line = nodes["Underframe"]
+    span = line[(end*line[:, :, 2]).min(axis=1) < 8.5]
+    span = span[(end*span[:, :, 2]).max(axis=1) > 10.8]
+    assert len(span) and span[:, :, 1].min() > 1.11 and span[:, :, 1].max() < 1.20
     x = abs(truck[:, 0])
     z = end * truck[:, 2] - 8.5
 

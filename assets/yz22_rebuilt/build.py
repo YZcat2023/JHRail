@@ -82,7 +82,14 @@ def build_underbody(level, box, tube, bridge, face, select):
  select('Body')
  # Local bolster pads bridge the removed floor thickness above each pivot.
  for end in (-1,1):
-  pipe((0,.983,end*8.5),(0,1.111,end*8.5),.235,steel)
+  # Hollow stationary socket: 4 mm radial clearance, 100 mm engagement.
+  # Axial stop is the annular shoulder, not the tip of the moving pin.
+  station=end*8.5
+  angle=np.arange((32,24,16)[L])*2*pi/(32,24,16)[L]
+  rings=[]
+  for r,y in ((.235,.983),(.235,1.111),(.104,1.111),(.104,.983)):
+   rings.append([(r*cos(a),y,station-r*sin(a)) for a in angle])
+  for k in range(4):bridge(steel,rings[k-1],rings[k])
  select('Underframe')
  # Only the centre sills run lengthwise. Keep the outer floor edge clear
  # above the access doors on both sides; no drop rail or one-sided skirt.
@@ -101,9 +108,10 @@ def build_underbody(level, box, tube, bridge, face, select):
  box(steel,1.05,1.017,6.498,.273,.191,.187)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
  # run it high in the floor chase; only the end cocks descend outside them.
- elbow([(-.47,.938,-11.71),(-.47,1.025,-11.46),(-.47,1.025,-6.46),
-        (-.07,.793,-6.02),(-.07,.793,6.02),(.47,1.025,6.46),
-        (.47,1.025,11.46),(.47,.938,11.71)],.026,iron)
+ elbow([(-.47,.938,-11.71),(-.47,.938,-11.604),(-.47,1.155,-11.604),
+        (-.47,1.155,-6.46),(-.07,.793,-6.02),(-.07,.793,6.02),
+        (.47,1.155,6.46),(.47,1.155,11.604),(.47,.938,11.604),
+        (.47,.938,11.71)],.026,iron)
  if L<2:
   pipe((.09,.806,-6.4),(.09,.806,6.4),.016)
   for z in (-5.95,-4.7,-3.15,-1.32,.23,1.38,3.51,5.26,5.95):
@@ -312,13 +320,15 @@ def build_22_suspension(L,center,box,tube,face,bridge):
     tube(cast,(side*1.187,.266,post),(side*1.282,.266,post),.048,10)
    if not L:
     tube(steel,(side*1.173,.781,center+sign*.55),(side*1.254,.781,center+sign*.55),.056,10)
-  tube(cast,(side*1.335,.618,center-.425),(side*1.335,.618,center+.425),.022,(12,8,6)[L])
+  tube(cast,(side*1.327,.618,center-.454),(side*1.327,.618,center+.454),.022,(12,8,6)[L])
   tube(cast,(side*1.278,.304,center),(side*1.278,.737,center),.034,(12,8,6)[L])
   for y in (.311,.721):
    box(steel,side*1.232,y,center,.188,.043,.121)
    if not L:tube(rod,(side*1.278,y-.019,center),(side*1.278,y+.019,center),.052,10)
  # The transverse bolster bears against the floor at the central pivot.
  tube(steel,(0,.909,center),(0,.983,center),.238,(24,14,8)[L])
+ # Spigot is concentric with the yaw pivot and enters the socket by 100 mm.
+ tube(steel,(0,.978,center),(0,1.083,center),.100,(32,24,16)[L])
 
 def build(L,ac):
  # Keep the source high-detail recipe available; never overwrite shipped LODs with it.
