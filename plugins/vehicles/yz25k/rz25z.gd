@@ -101,11 +101,19 @@ func _paint_face(poly: PackedVector3Array, color: String, n: Vector3) -> void:
 			st.set_normal(n)
 			st.add_vertex(poly[j])
 
-# One pair of cutting planes across the entire pier and both window returns.
+# The ivory rule and both window returns share one straight outer edge.
+const RULE_Y := 1.903
+const RULE_END := 10.17
+const SLASH_END := 10.80
+const EDGE_SLOPE := (SLASH_END-RULE_END)/(STRIPE_TOP-RULE_Y)
+
+func _ivory_edge(along: Vector3) -> Plane:
+	return Plane((along-Vector3.UP*EDGE_SLOPE).normalized(),along*RULE_END+Vector3.UP*RULE_Y)
+
 func _slash(skin: PackedVector3Array,normal: Vector3,along: Vector3) -> void:
 	var slope := (along-Vector3.UP*(.66/Z_PANEL_H)).normalized()
 	var left := _split_paint(skin,Plane(slope,along*9.78+Vector3.UP*PANEL_BOTTOM))
-	var right := _split_paint(left[0],Plane(slope,along*10.14+Vector3.UP*PANEL_BOTTOM))
+	var right := _split_paint(left[0],_ivory_edge(along))
 	_paint_face(left[1],CYAN,normal)
 	_paint_face(right[0],CYAN,normal)
 	_paint_face(right[1],CREAM,normal)
@@ -217,13 +225,13 @@ func build_side(side: int, level: int) -> void:
 			pier.append(Vector3(side*1.5564,corner.y,e*corner.x))
 		var axis := (Vector3.BACK*e-Vector3.UP*(.66/Z_PANEL_H)).normalized()
 		var start := _split_paint(pier,Plane(axis,Vector3(0,PANEL_BOTTOM,e*9.78)))
-		var stop := _split_paint(start[0],Plane(axis,Vector3(0,PANEL_BOTTOM,e*10.14)))
+		var stop := _split_paint(start[0],_ivory_edge(Vector3.BACK*e))
 		_paint_face(stop[1],CREAM,Vector3.RIGHT*side)
 		for centre in [10.04,11.016]:
 			_saloon_window(side,e*centre,true,level)
 		box(CREAM,x,1.828,e*(10.67+11.7065)*.5,.09,.15,11.7065-10.67)
 		_paint(side,e,CYAN,10.668,10.756,1.753,1.903,0.,.082)
-		_paint(side,e,CYAN,9.98,10.838,1.903,PANEL_BOTTOM,.16,.042)
+		_paint(side,e,CYAN,RULE_END,10.838,RULE_Y,PANEL_BOTTOM,EDGE_SLOPE*(PANEL_BOTTOM-RULE_Y),.042)
 		# Continue the band flush from the outermost pane to the door jamb.
 		for band in [[CREAM,PANEL_BOTTOM,STRIPE_BASE],[CYAN,STRIPE_BASE,STRIPE_TOP]]:
 			box(band[0],x,(band[1]+band[2])*.5,e*11.54475,.09,band[2]-band[1],.3235)

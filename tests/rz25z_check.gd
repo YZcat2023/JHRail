@@ -70,7 +70,11 @@ func _check() -> void:
 					corners[[signf(pt.x),signf(pt.z),centre,signf(dz),signf(dy)]]=true
 		for side in [-1,1]:
 			for end in [-1,1]:
-				for sample in [Vector2(10.68,3.044),Vector2(11.349,3.044),Vector2(10.68,2.043)]:
+				assert(_paint_at(shell.mesh,side,end*10.68,3.044,1.555,car.CREAM))
+				assert(_paint_at(shell.mesh,side,end*10.18,2.004,1.555,car.CREAM))
+				assert(_paint_at(shell.mesh,side,end*10.49,2.57,1.5564,car.CREAM))
+				assert(_paint_at(shell.mesh,side,end*10.21,1.94,1.5564,car.CYAN))
+				for sample in [Vector2(10.80,3.085),Vector2(11.349,3.044),Vector2(10.68,2.043)]:
 					assert(_paint_at(shell.mesh,side,end*sample.x,sample.y,1.555,car.CYAN))
 				var leaf: MeshInstance3D = car.leaves[Vector2i(side,end)].get_node("LOD%d"%level)
 				for offset in [-.303,.013,.303]:
