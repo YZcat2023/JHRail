@@ -5,19 +5,40 @@ const Art = preload("yz22_art.gd").SHAPES
 const FontFace = preload("res://src/ui/noto_sc.gd")
 const Info = preload("res://src/train/body_info.gd")
 static var cache: Dictionary = {}
+const YELLOW := "#f7da85"
+const ROW_CENTER := 1.604
+const ROW_HEIGHT := .150
+# Vertical ink extents in the source paths, excluding unequal scan margins.
+# Scale the complete class/pinyin block and model together with their subscript.
+const INK_BOUNDS := {
+	"model": Vector2(17,186),
+	"class": Vector2(19,252),
+	"digit3": Vector2(11,180),
+	"digit7": Vector2(11,180),
+	"digit9": Vector2(11,180),
+	"digit4": Vector2(11,180),
+	"digit5": Vector2(11,180),
+	"base_model": Vector2(17,186),
+}
 
 # Noto Sans SC is a TrueType face. Consecutive conic control points have
 # an implicit on-curve midpoint. Emit paths, not user-provided XML or SVG text.
-static func lettering(value: String, x: float, y: float, w: float, h: float) -> String:
+static func lettering(value: String, x: float, y: float, w: float, h: float, fit_ink := false) -> String:
 	if value.is_empty(): return ""
 	var ts := TextServerManager.get_primary_interface()
 	var rid := FontFace.at_weight(780).get_rids()[0]
 	var cursor := 0.
+	var top := INF
+	var bottom := -INF
 	var code := ""
 	for ch in value:
 		var id := ts.font_get_glyph_index(rid,100,ch.unicode_at(0),0)
 		var outline := ts.font_get_glyph_contours(rid,100,id)
 		var pts: PackedVector3Array = outline.get("points",PackedVector3Array())
+		if fit_ink:
+			for point in pts:
+				top=minf(top,point.y)
+				bottom=maxf(bottom,point.y)
 		var d := ""
 		var first := 0
 		for last: int in outline.get("contours",[]):
@@ -39,6 +60,9 @@ static func lettering(value: String, x: float, y: float, w: float, h: float) -> 
 		cursor += ts.font_get_glyph_advance(rid,100,id).x+6.
 	var width := maxf(1.,cursor-6.)
 	var sx := minf(w/width,h*.011)
+	if fit_ink and bottom>top:
+		var sy := h/(bottom-top)
+		return '<g transform="translate(%s %s) scale(%s %s)">%s</g>'%[x+(w-sx*width)*.5,y-top*sy,sx,sy,code]
 	return '<g transform="translate(%s %s) scale(%s %s)">%s</g>'%[x+(w-sx*width)*.5,y+h*.88,sx,h*.01,code]
 
 
@@ -47,6 +71,11 @@ static func _svg(w: int, h: int, color: String, paths: String) -> String:
 
 static func _shape(key: String, x: float, y: float, w: float, h: float) -> String:
 	var art: Array = Art[key]
+	if INK_BOUNDS.has(key):
+		var bounds: Vector2 = INK_BOUNDS[key]
+		var sy := h*.92/(bounds.y-bounds.x)
+		y+=h*.04-bounds.x*sy
+		h=art[1]*sy
 	return '<path transform="translate(%s %s) scale(%s %s)" d="%s"/>'%[x,y,w/art[0],h/art[1],art[2]]
 
 static func _stamp(key: String, ink: String) -> String:
@@ -61,7 +90,7 @@ static func _number(number: String, ink: String) -> String:
 		if Art.has(key):
 			paths+=_shape(key,i*72.,0.,66.,100.)
 		else:
-			paths+=lettering(number[i],i*72.-3.,-5.,72.,116.)
+			paths+=lettering(number[i],i*72.-3.,4.,72.,92.,true)
 	return _svg(72*number.length(),100,ink,paths)
 
 static func _sheet(svg: String, width: float) -> QuadMesh:
@@ -93,6 +122,8 @@ static func _side(root: Node3D, title: String, svg: String, width: float, side: 
 	var item := MeshInstance3D.new()
 	item.name = title
 	item.mesh = mesh
+	if title in ["Model","CarNumber","Class"]:
+		item.scale.y=ROW_HEIGHT/mesh.size.y
 	item.rotation.y = side * PI / 2.0
 	item.position = Vector3(side * 1.553, y, z)
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -117,11 +148,11 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
 	var number := str(body.number)
 	var order := str(body.order)
 	var dark := int(body.paint)==2
-	var ink := "#fff0cb" if dark and body.ac else "#78241e" if dark else "#f7da85"
+	var ink := "#fff0cb" if dark and body.ac else "#78241e" if dark else YELLOW
 	var cream := "#78241e" if dark else "#f3edd6"
 	var speed_ink := "#fff0cb" if dark and body.ac else cream
 	var model := "model" if body.ac else "base_model"
-	var bureau := _svg(420,108,cream,lettering(str(shared.bureau),0,0,420,108))
+	var bureau := _svg(420,108,YELLOW,lettering(str(shared.bureau),0,0,420,108))
 	var serial := _number(number,ink)
 	var plaque := _svg(144,169,"#9f3a20",'<rect width="144" height="169" rx="8" fill="#faf0cc"/>'+lettering(order,6,9,132,151))
 	for side: int in [-1,1]:
@@ -129,20 +160,20 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary) -> void:
 			# Put class next to the vestibule. Model + serial read left to right
 			# on either flank, without flipping the glyphs or reversing the digits.
 			var z := 9.25*end
-			_side(root,"Model",_stamp(model,ink),.428 if body.ac else .351,side,z+side*.345,1.604)
-			_side(root,"CarNumber",serial,.665,side,z-side*.231,1.604)
-			_side(root,"Class",_stamp("class",ink),.535,side,end*10.132,1.61)
+			_side(root,"Model",_stamp(model,ink),.428 if body.ac else .351,side,z+side*.345,ROW_CENTER)
+			_side(root,"CarNumber",serial,.665,side,z-side*.231,ROW_CENTER)
+			_side(root,"Class",_stamp("class",ink),.535,side,end*10.132,ROW_CENTER)
 			_side(root,"Speed",_stamp("speed",speed_ink),.325,side,z-side*.231,1.283)
 			_side(root,"Order",plaque,.139,side,end*10.572,3.276)
-		_end(root,"Emblem",_stamp("emblem",cream),.113,side,-1.027,2.145)
+		_end(root,"Emblem",_stamp("emblem",YELLOW),.113,side,-1.027,2.145)
 		_end(root,"Bureau",bureau,.266,side,-1.027,2.033)
 		if shared.get("technical_proof",true):
-			_end(root,"Proof",_stamp("proof",cream),.304,side,-1.027,1.792)
+			_end(root,"Proof",_stamp("proof",YELLOW),.304,side,-1.027,1.792)
 			var record: Dictionary=shared.get("inspection",Info.inspection(shared))
 			var lines := '<path d="M0 104H580V110H0Z"/>'
 			for i in 2:
 				lines+=lettering(str(record.dates[2*i]),0,115*i,180,88)
 				lines+=lettering(str(record.dates[2*i+1]),192,115*i,180,88)
 				lines+=lettering(str(record.places[i]),387,115*i,190,88)
-			_end(root,"Inspection",_svg(580,216,cream,lines),.326,side,1.027,1.724)
-		_end(root,"EndIndex",_stamp("1" if side>0 else "2",cream),.031 if side>0 else .045,side,-1.365,1.248,11.753)
+			_end(root,"Inspection",_svg(580,216,YELLOW,lines),.326,side,1.027,1.724)
+		_end(root,"EndIndex",_stamp("1" if side>0 else "2",YELLOW),.031 if side>0 else .045,side,-1.365,1.248,11.753)

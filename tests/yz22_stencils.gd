@@ -4,6 +4,36 @@ const Factory = preload("res://assets/yz22_rebuilt/factory.gd")
 func _initialize() -> void:
 	call_deferred("check")
 
+# Check the rendered ink, not just the centres of the transparent quads.
+func check_ink(marks: Node3D) -> void:
+	for title in ["Model","CarNumber","Class"]:
+		var label: MeshInstance3D = marks.get_node(title)
+		var img: Image = label.mesh.material.albedo_texture.get_image()
+		var cells := 6 if title=="CarNumber" else 1
+		var width := img.get_width()/cells
+		var height: float = label.mesh.size.y*label.scale.y
+		for i in cells:
+			var cell := img.get_region(Rect2(i*width,0,width,img.get_height()))
+			var ink := cell.get_used_rect()
+			var top := label.position.y+height*(.5-float(ink.position.y)/img.get_height())
+			var bottom := label.position.y+height*(.5-float(ink.end.y)/img.get_height())
+			assert(absf(top-1.673)<.002 and absf(bottom-1.535)<.002, "%s %d: %f %f"%[title,i,top,bottom])
+	for title in ["Emblem","Bureau","Proof","Inspection","EndIndex"]:
+		var labels := marks.find_children(title+"*","MeshInstance3D",false,false)
+		assert(labels.size()==2)
+		for label in labels:
+			var img: Image = label.mesh.material.albedo_texture.get_image()
+			var found := false
+			for y in img.get_height():
+				for x in img.get_width():
+					var pixel := img.get_pixel(x,y)
+					if pixel.a<.95: continue
+					assert(pixel.r>.90 and pixel.g>.77 and pixel.b<.60, title)
+					found=true
+					break
+				if found: break
+			assert(found)
+
 func check() -> void:
 	for ac in [false,true]:
 		var car=Factory.create({"ac":ac,"paint":0,"serial":337945,"order":6})
@@ -18,9 +48,10 @@ func check() -> void:
 				silver=true
 			assert(silver,"Reimport the six 22-series GLBs before running the window test")
 		var previous: Texture2D
-		for number in ["337945","303138","426080"]:
+		for number in ["337945","303138","426080","412678"]:
 			car.set_body_info({"number":number,"order":6},{"bureau":"京局京段"})
 			var marks: Node3D=car.markings_root
+			check_ink(marks)
 			var labels := marks.find_children("CarNumber*","MeshInstance3D",false,false)
 			var orders := marks.find_children("Order*","MeshInstance3D",false,false)
 			assert(labels.size()==4 and orders.size()==4)
