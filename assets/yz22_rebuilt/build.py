@@ -91,30 +91,14 @@ def build_underbody(level, box, tube, bridge, face, select):
    rings.append([(r*cos(a),y,station-r*sin(a)) for a in angle])
   for k in range(4):bridge(steel,rings[k-1],rings[k])
  select('Underframe')
- # Only the centre sills run lengthwise. Keep the outer floor edge clear
- # above the access doors on both sides; no drop rail or one-sided skirt.
- for s in (-1,1):
-  # Shallow the two centre webs over the trucks, keeping both sockets free.
-  # The end cap meets the back of the apron at 11.666 m on either end.
-  box(steel,s*.204,1.046,0,.065,.130,12.68)
-  if L<2:box(iron,s*.204,.975,0,.121,.016,12.68)
-  for e in (-1,1):
-   stations=[(6.34,.204,.981),(6.57,.204,1.013),(7.78,.204,1.013),
-             (8.16,.316,1.013),(8.84,.316,1.013),(9.22,.204,1.013),
-             (10.49,.204,1.013),(10.77,.204,.923),(11.666,.204,.923)]
-   for m,b in ((steel,.0325),(iron,.059)) if L<2 else ((steel,.0325),):
-    sections=[]
-    for z,x,y in stations:
-     low,high=(y,1.111) if m==steel else (y-.014,y+.001)
-     ring=[(s*x+dx,h,e*z) for dx,h in [(-b,low),(b,low),(b,high),(-b,high)]]
-     if e<0:ring.reverse()
-     if sections:bridge(m,sections[-1],ring)
-     sections.append(ring)
-    face(m,*sections[0][::-1])
-    face(m,*sections[-1])
+ # Constant-section centre sills from apron to apron. The flange clears
+ # the 235 mm socket without a dogleg, local thickening or a dropped end.
+ for side in (-1,1):
+  box(steel,side*.316,1.061,0,.065,.100,23.332)
+  if L<2:box(iron,side*.316,1.005,0,.121,.012,23.332)
  # Shallow cross ribs, including a paired pressing near the cylinder end.
- for z in (-6.43,-5.42,-1.62,-1.41,.23,1.38,3.51,4.12,6.43):
-  if L==2 and abs(z)<6:continue
+ for z in (-5.42,-1.62,-1.41,.23,1.38,3.51,4.12):
+  if L==2:continue
   for s in (-1,1):
    box(steel,s*.806,1.083,z,1.154,.056,.038)
    if not L:
@@ -128,9 +112,9 @@ def build_underbody(level, box, tube, bridge, face, select):
         (.47,.938,11.71)],.026,iron)
  if L<2:
   pipe((.09,.951,-6.4),(.09,.951,6.4),.016)
-  for z in (-5.95,-4.7,-3.15,-1.32,.23,1.38,3.51,5.26,5.95):
-   box(steel,0,.897,z,.452,.034,.049)
-   for x in (-.204,.204):box(steel,x,.941,z,.028,.081,.049)
+  for z in (-4.7,-3.15,-1.32,.23,1.38,3.51,5.26):
+   box(steel,0,.897,z,.656,.034,.049)
+   for x in (-.316,.316):box(steel,x,.958,z,.028,.116,.049)
    if not L:
     for x,r,y in ((-.07,.036,.938),(.09,.026,.951)):
      pipe((x,y,z-.028),(x,y,z+.028),r,steel,10)
@@ -222,19 +206,17 @@ def build_underbody(level, box, tube, bridge, face, select):
  for e in (-1,1):
   x=e*(.145 if e>0 else .18)
   start=-1.39 if e>0 else -3.2
-  cross=e*5.97
+  # End the straight pull rod in the beam web, without the unsupported
+  # model-style transverse gantry and paired vertical stanchions.
+  stop=e*5.58
   if L==2:
-   pipe((x,rod_y,start),(x,rod_y,cross),.021,iron)
+   pipe((x,rod_y,start),(x,rod_y,stop),.021,iron)
   else:
    pipe((x,rod_y,start),(x,rod_y,start+e*.62),.021,iron)
-   pipe((x,rod_y,start+e*.96),(x,rod_y,cross),.021,iron)
-  adjuster(x,start+e*.79)
-  rocker(-.719,.719 if e>0 else .436,cross)
-  pin(x,cross,.031)
-  for side in (-1,1):
-   sx=.436 if side>0 and e<0 else side*.719
-   pipe((sx,rod_y,cross),(sx,rod_y,e*6.39),.019,iron)
-   box(steel,sx,.961,e*6.39,.068,.303,.079)
+   pipe((x,rod_y,start+e*.96),(x,rod_y,stop),.021,iron)
+   adjuster(x,start+e*.79)
+  elbow([(x,rod_y,stop),(x,rod_y,e*5.64),(x,1.063,e*6.18),
+         (e*.316,1.063,e*6.27)],.021,iron)
   if L<2:
    hanger=e*4.27
    box(steel,0,.776,hanger,.565,.026,.044)
@@ -919,8 +901,8 @@ def build(L,ac):
    door_quad(15,a,b,portal(k*.523,3.273,.032),portal(k*.523,1.262,.032),(k*e,0,0))
    y=3.273 if k>0 else 1.262
    door_quad(15,portal(-.523,y,-.032),portal(.523,y,-.032),portal(.523,y,.032),portal(-.523,y,.032),(0,k,0))
-   if L<2:
-    # Low twin louvres as on the end-door reference, backed by a solid leaf.
+   if ac and L<2:
+    # Only the air-conditioned variant retains these louvres.
     box(3,k*.201,1.511,e*11.743,.322,.168,.006)
     for j in range(5 if not L else 3):
      box(15,k*.201,1.443+j*(.034 if not L else .068),e*11.75,.33,.014,.016)

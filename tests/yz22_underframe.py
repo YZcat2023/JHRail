@@ -64,10 +64,14 @@ def check_clearance(nodes, parts, end):
     truck = truck[~((radius < .101) & (truck[:, 1] > .977))]
     route = nodes["Underframe"].reshape(-1, 3)
     for side in (-1, 1):
-        sill = route[(abs(route[:, 0]*side-.204) < .063) & (route[:, 1] < 1.12)]
-        assert np.isclose((sill[:, 2]*end).max(), 11.666)
-        crossing = sill[(sill[:, 2]*end > 6.55) & (sill[:, 2]*end < 10.49)]
-        assert len(crossing) and crossing[:, 1].min() > .983
+        frame = nodes["Underframe"]
+        # A single uninterrupted, straight side face per web from end to end.
+        long = frame[np.ptp(frame[:, :, 2], axis=1) > 23.30]
+        web = long[(abs(long[:, :, 0]*side-.316)<.033).all(1)]
+        assert len(web) and np.isclose(web[:, :, 1].max(),1.111)
+        assert np.isclose(web[:, :, 1].min(),1.011)
+        assert np.isclose((web[:, :, 2]*end).max(),11.666)
+        assert (long[:, :, 1].min() > .983 and abs(long[:, :, 0]).min() > .235)
     # Check the pipe independently of the longitudinal webs.
     route = route[abs(route[:, 0]) > .415]
     run = route[(end*route[:, 2] > 6.65) & (end*route[:, 2] < 11.50)]
@@ -172,7 +176,7 @@ def test_underframe():
                 at = centre + (bay-1.5)*(length-.172)/4
                 grip = grips[abs(grips[:, 2]-at) < .14]
                 assert len(grip) and np.ptp(grip[:, 2]) > .15, (level, side, bay)
-        # Brake beams span both sides at each end and stop before the trucks.
+        # Only narrow pull rods remain near the trucks.
         gear = nodes["Reservoir"]
         assert gear[:, :, 1].min() > .62
         mounts = nodes["EquipmentCaseMounts"].reshape(-1, 3)
@@ -193,9 +197,11 @@ def test_underframe():
         assert .67 < gear[:, :, 1].min() < .72, gear[:, :, 1].min()
         mid = longitudinal[abs(longitudinal[:, :, 2]).max(axis=1) < 6.5]
         assert len(mid) and mid[:, :, 1].min() > .89
-        for direction in (-1, 1):
-            beam = gear[np.isclose(gear[:, :, 2].mean(axis=1), direction*5.97, atol=.045)]
-            assert np.ptp(beam[:, :, 0]) > (1.4 if direction>0 else 1.15) and beam[:, :, 1].min() > .55
+        for key in ("EndDoorA", "EndDoorB"):
+            leaf = nodes[key].reshape(-1, 3)
+            assert not ((leaf[:, 1] > 1.4) & (leaf[:, 1] < 1.62) & (abs(leaf[:, 0]) < .39)).any()
+        tips = gear[abs(gear[:, :, 2]).min(1)>5.78]
+        assert len(tips) and abs(tips[:, :, 0]).max()<.35
         assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
             assert np.isclose(np.ptp(boxes[boxes[:, 0] * end > 1.40, 2]), 3.24)
