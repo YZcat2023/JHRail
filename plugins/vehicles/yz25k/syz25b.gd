@@ -143,8 +143,9 @@ func paint_skin() -> Texture2D:
 	return Shell.texture(series==Series.BJ)
 
 func _window(wall,level: int,z: float,y: float,width: float,split: bool) -> void:
-	wall.opening(Vector2(z,y),Vector2(width,.611),.074,level)
-	if level<2: window_trim(wall.side,z,width+.048,false,level,.659,.043,y,.098)
+	var height := .82 if series==Series.BJ else .611
+	wall.opening(Vector2(z,y),Vector2(width,height),.074,level)
+	if level<2: window_trim(wall.side,z,width+.048,false,level,height+.048,.043,y,.098)
 	if split: box("7c8587",wall.side*1.535,y+.092,z,.035,.031,width-.039)
 
 func _side_vent(wall: Shell,end: int,level: int) -> void:
@@ -216,19 +217,22 @@ func end_side_wall(side: int,end: int,level: int) -> void:
 			var normal := _arc(side,end,i+k%2,count)
 			var y := 1.011 if k<2 else SHOULDER
 			wall.set_normal(normal)
-			wall.set_uv(Vector2(12.75+end*END_Z,y)/Vector2(28,4.375))
+			wall.set_uv(Vector2(12.75+end*(END_Z+.098*float(i+k%2)/count),y)/Vector2(28,4.375))
 			wall.add_vertex(pivot+normal*CORNER+Vector3.UP*y)
 	for span in [[.44,1.43],[1.43,END_X]]:
 		for k in ([0,1,2,1,3,2] if side!=end else [0,2,1,1,2,3]):
 			var y := 1.011 if k<2 else SHOULDER
 			var x: float = span[k%2]
 			wall.set_normal(n)
-			wall.set_uv(Vector2(27.5 if span[0]<1.43 or series==Series.BJ else 23.9,y)/Vector2(28,4.375))
+			wall.set_uv(Vector2(27.01+.95*(x-.44) if span[0]<1.43 or series==Series.BJ else 23.9+x-1.43,y)/Vector2(28,4.375))
 			wall.add_vertex(Vector3(side*x,y,end*12.75))
 	var a := Vector3(side*.44,.982,end*12.669)
 	var b := Vector3(side*1.465,.982,end*12.669)
 	roof_quad(liner,a,b,a+Vector3.UP*3.077,b+Vector3.UP*3.077,-n)
 	roof_quad(liner,a,a+Vector3.UP*3.077,a+n*.082,a+n*.082+Vector3.UP*3.077,Vector3.LEFT*side)
+
+func _door_center() -> float:
+	return 12.15
 
 func _well() -> void:
 	# The belly narrows in both axes; link the three footprint rings and
@@ -246,8 +250,8 @@ func _well() -> void:
 			var n := Vector3(sign_axis*(b.y-a.y),a.x-b.x,0).normalized()
 			# Continue the flank atlas below the wall datum. Keep the real
 			# lower fold hard, but share the straight wall normal and UVs.
-			var lo := a if series!=Series.BJ else Vector3(a.x,a.y,6.665)
-			var hi := b if series!=Series.BJ else Vector3(b.x,b.y,6.665)
+			var lo := a if series!=Series.BJ else Vector3(a.x,a.y,_door_center()-.615)
+			var hi := b if series!=Series.BJ else Vector3(b.x,b.y,_door_center()-.615)
 			var pts := [lo*s,lo*s*Vector3(1,1,-1),hi*s,hi*s*Vector3(1,1,-1)]
 			for k in ([0,1,2,1,3,2] if sign_axis<0 else [0,2,1,1,2,3]):
 				var v: Vector3 = pts[k]
@@ -259,7 +263,7 @@ func _well() -> void:
 				roof_quad(skin,a*e,a*e*Vector3(-1,1,1),b*e,b*e*Vector3(-1,1,1),n)
 			else:
 				roof_quad(skin,lo*e,lo*e*Vector3(-1,1,1),hi*e,hi*e*Vector3(-1,1,1),Vector3.BACK*sign_axis)
-	box(STEEL,0,.352,0,2.632,.204,14.368)
+	box(STEEL,0,.352,0,2.632,.204,2.*(_door_center()-.615) if series==Series.BJ else 14.368)
 
 func body(level: int) -> void:
 	cut_crown(level)
@@ -271,9 +275,9 @@ func body(level: int) -> void:
 		end_details(end,level)
 		build_side(end,level)
 		if series==Series.BJ:
-			box(STEEL,0,1.10,end*10.41,3.02,.18,4.66)
-			box(STEEL,0,.453,end*7.438,3.03,.114,.95)
-			box(STEEL,0,.747,end*7.933,3.04,.523,.077)
+			box(STEEL,0,1.10,end*(12.75+_door_center()+.80)*.5,3.02,.18,12.75-_door_center()-.80)
+			box(STEEL,0,.453,end*(_door_center()+.158),3.03,.114,.95)
+			box(STEEL,0,.747,end*(_door_center()+.653),3.04,.523,.077)
 			continue
 		box(STEEL,0,1.10,end*9.62,3.02,.18,4.12)
 		box(STEEL,0,1.092,end*12.193,1.65,.215,1.026)
@@ -296,7 +300,7 @@ func _seats(level: int, floor_y: float,z: float) -> void:
 			box("9c9280",side*.395,floor_y+.611,z,.057,.05,.474)
 
 func cabin(level: int) -> void:
-	box("665b52",0,LOW-.034,0,2.94,.068,13.928)
+	box("665b52",0,LOW-.034,0,2.94,.068,2.*(_door_center()-.316) if series==Series.BJ else 13.928)
 	box("dfd5bd",0,2.3415,0,2.94,.301,12.)
 	box("dfd5bd",0,4.362,0,2.49,.048,18.96)
 	for side in [-1,1]:
@@ -309,21 +313,21 @@ func cabin(level: int) -> void:
 		box("dfd5bd",0,4.18,side*9.48,2.49,.33,.034)
 	for end: int in [-1,1]:
 		if series==Series.BJ:
-			box("665b52",0,LANDING-.034,end*10.41,2.94,.068,4.66)
-			box("665b52",0,LOW-.034,end*7.438,2.94,.068,.95)
+			box("665b52",0,LANDING-.034,end*(12.75+_door_center()+.80)*.5,2.94,.068,12.75-_door_center()-.80)
+			box("665b52",0,LOW-.034,end*(_door_center()+.158),2.94,.068,.95)
 		else: box("665b52",0,LANDING-.034,end*9.62,2.94,.068,4.12)
 		if series!=Series.BJ: box("665b52",0,LANDING-.034,end*12.193,1.65,.068,1.026)
 		for j in 7:
 			_seats(level,LOW,end*(j+.5)*.837)
 			_seats(level,HIGH,end*(j+.5)*.837)
-		for j in 4: _seats(level,LANDING,end*((8.77 if series==Series.BJ else 8.04)+j*.958))
+		for j in 4: _seats(level,LANDING,end*((_door_center()+1.52 if series==Series.BJ else 8.04)+j*.958))
 		# Parallel flights to the two decks from each landing.
 		for j in 7:
-			var z := end*(6.+(j+.5)*(2.08 if series==Series.BJ else 1.56)/7.)
+			var z := end*(6.+(j+.5)*(_door_center()-5.2 if series==Series.BJ else 1.56)/7.)
 			var h := lerpf(HIGH,LANDING,(j+1)/7.)
-			box("978b78",-.55 if series==Series.BJ else -.716,h-.093,z,1.1 if series==Series.BJ else 1.432,.186,.298 if series==Series.BJ else .224)
+			box("978b78",-.55 if series==Series.BJ else -.716,h-.093,z,1.1 if series==Series.BJ else 1.432,.186,(_door_center()-5.2)/7. if series==Series.BJ else .224)
 		for j in 2:
-			var z := end*((7.485 if series==Series.BJ else 6.964)+(j+.5)*.2975)
+			var z := end*((_door_center()+.205 if series==Series.BJ else 6.964)+(j+.5)*.2975)
 			var h := .766 if j==0 else 1.01
 			box("978b78",.716,h-.125,z,1.432,.25,.298)
 		if series!=Series.BJ: box("dfd5bd",-.716,1.307,end*6.80,1.432,.098,1.6)
@@ -354,13 +358,14 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 				if ribs:
 					var tone := "ba502b" if series==Series.BJ else SAGE
 					for h in [2.35,2.60,2.83]:
-						var a := Vector3(side*1.553,h,-6.53)
-						rod(tone,a,a+Vector3.BACK*13.06,.018,[12,8,5][level])
+						var reach := _door_center()-.75 if series==Series.BJ else 6.53
+						var a := Vector3(side*1.553,h,-reach)
+						rod(tone,a,a+Vector3.BACK*2.*reach,.018,[12,8,5][level])
 					if series==Series.BJ:
 						for end in [-1,1]:
 							for h in [1.20,1.46,1.72]:
-								var start := Vector3(side*1.553,h,end*8.09)
-								rod(PORCELAIN,start,start+Vector3.BACK*end*4.39,.018,[12,8,5][level])
+								var start := Vector3(side*1.553,h,end*(_door_center()+.81))
+								rod(PORCELAIN,start,start+Vector3.BACK*end*(11.67-_door_center()),.018,[12,8,5][level])
 			var mesh := ArrayMesh.new()
 			for st in batches.values(): st.commit(mesh)
 			var mi := MeshInstance3D.new()

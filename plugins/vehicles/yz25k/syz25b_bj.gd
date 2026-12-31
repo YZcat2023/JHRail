@@ -1,7 +1,7 @@
 extends "res://plugins/vehicles/yz25k/syz25b.gd"
 
 # Low, paired doors inboard of the bogies. Dimensions estimated from BJ photo.
-const DOOR := 7.28
+const DOOR := 6.65
 const HALF_LEAF := .615
 var partners := {}
 
@@ -53,16 +53,19 @@ func surface(color: String,group := "") -> SurfaceTool:
 	if color in ["e28321","f4e9cb"] and group=="": group="coach_paint"
 	return super.surface(color,group)
 
+func _door_center() -> float:
+	return DOOR
+
 func build_side(side: int,level: int) -> void:
 	var wall = Shell.new(self,side)
 	for j in 10:
-		_window(wall,level,(j-4.5)*1.62,3.62,1.065,j in [0,1,8,9])
+		_window(wall,level,(j-4.5)*(DOOR/4.5),3.62,.96,j in [0,1,8,9])
 	for j in 8:
-		_window(wall,level,(j-3.5)*1.695,1.497,1.105,false)
+		_window(wall,level,(j-3.5)*(DOOR/4.5),1.497,.96,false)
 	for e in [-1,1]:
 		for j in 4:
 			if e<0 and j==3: continue
-			_window(wall,level,e*(8.60+j*1.115),2.455,.827,j==1)
+			_window(wall,level,e*(DOOR+1.55+j*1.55 if e<0 or j<2 else DOOR+4.41+(j-2)*.92),2.455,.57 if e>0 and j>=2 else 1.02,j==1)
 		_side_vent(wall,e,level)
 		wall.notch(e*DOOR,2.*HALF_LEAF,1.011,2.93)
 		box("b2aaa0",side*1.59,2.991,e*DOOR,.078,.034,1.35)

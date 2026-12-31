@@ -39,6 +39,7 @@ var glass: SurfaceTool
 var side: int
 var front: float
 var back: float
+var leaf_center := 0.
 var leaf: bool
 var slots: Array[Dictionary] = []
 var heights: Array[float] = []
@@ -56,7 +57,7 @@ func _init(car, flank: int,door := false) -> void:
 	glass = car.surface(GLASS,"pane")
 
 func _uv(p: Vector3) -> Vector2:
-	return Vector2(26.5 if leaf else p.z+HALF,p.y)/Vector2(28.,4.375)
+	return Vector2(26.5+p.z-leaf_center if leaf else p.z+HALF,p.y)/Vector2(28.,4.375)
 
 func _tri(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,n: Vector3) -> void:
 	var cross := (c-a).cross(b-a)
@@ -173,6 +174,7 @@ func _span(lo: float,hi: float,a: float,b: float,c: float,e: float) -> void:
 			_tri(st,_point(top[j],x),_point(top[j+1],x),_point(bottom[-1],x),n)
 
 func build(left: float,right: float,bottom: float,top: float) -> void:
+	leaf_center = (left+right)*.5
 	_row(bottom)
 	if not leaf and not slots.any(func(h): return h.lo<=bottom+.0001 and absf(h.x)<10.):
 		cuts[roundi(bottom*100000.)].append_array([-7.881,7.881])

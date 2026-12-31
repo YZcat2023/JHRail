@@ -179,7 +179,6 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		if index==0: _redraw_number()
 	)
 	if spec.id in ["syz25b","syz25b_bj"]:
-		_choice(local,"席别标识","deck_class",["双层硬座车 · SYZ","双层软座车 · SRZ"],int(draft.body.get("deck_class",0)))
 		_toggle(local,"端面电器盒 · 两端对称","end_boxes",draft.body.get("end_boxes",false))
 		_toggle(local,"侧墙加强筋","side_ribs",draft.body.get("side_ribs",false))
 		if spec.id=="syz25b_bj":
@@ -408,8 +407,8 @@ func _save() -> void:
 		message.text = number_error
 		message.tooltip_text = message.text
 		return
-	for option in ["deck_class","door_finish"]:
-		if inputs.has(option): draft.body[option] = inputs[option].selected
+	draft.body.erase("deck_class")
+	if inputs.has("door_finish"): draft.body.door_finish = inputs.door_finish.selected
 	for option in ["end_boxes","side_ribs"]:
 		if inputs.has(option): draft.body[option] = inputs[option].button_pressed
 	draft.body.number = value
