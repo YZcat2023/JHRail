@@ -97,7 +97,13 @@ func surface(color: String, group := "") -> SurfaceTool:
 			PropMeshFactory.attach_grime(mat,true)
 			if mat.next_pass is ShaderMaterial:
 				var strength := .31
-				if mat.has_meta("jhrail_vehicle_paint"):
+				if mat.has_meta("jhrail_vehicle_paint") or group=="fairing":
+					var roof := group in ["crown","vault"] or color=="b7c1c9"
+					var fitting := color in [AC_ALLOY,COWL,"a2aeb7"] or group=="fairing"
+					var eave := 4.059 if series==Series.S else 3.61
+					var centers := roof_centers()
+					var units := Vector2.ZERO if series==Series.B else Vector2(centers[0],centers[1])
+					mat.next_pass.set_shader_parameter("coach_finish",Vector4(eave,units.x,units.y,2. if fitting else 1. if roof else 0.))
 					mat.next_pass.set_shader_parameter("local_weathering",true)
 					mat.next_pass.set_shader_parameter("local_mask",weathering())
 					mat.next_pass.set_shader_parameter("local_extent",Vector4(-12.75,0,25.5,4.5))
@@ -1737,8 +1743,13 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	_lighting = body_data.get("lighting",true)
 	set_sun_height(_sun_height)
 	var amount := 2.*clampf(body_data.get("weathering",.5),0.,1.)
+	# Instance data only: the three cached meshes and materials are shared by the fleet.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(series)+":"+str(body_data.number))
+	var pattern := rng.randf()
 	for part_mesh: MeshInstance3D in find_children("LOD*","MeshInstance3D",true,false):
 		part_mesh.set_instance_shader_parameter("vehicle_weathering",amount)
+		part_mesh.set_instance_shader_parameter("coach_pattern",pattern)
 	var old := get_node_or_null("Markings")
 	if old:
 		remove_child(old)

@@ -4,6 +4,9 @@ render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular
 uniform float grime_strength : hint_range(0.0, 1.0) = 0.28;
 // Optional body-space weathering mask; generic vehicles only use the global coat.
 uniform bool local_weathering = false;
+// Local eave height, two HVAC centres (zero for uncooled cars), finish class.
+uniform vec4 coach_finish = vec4(0.0);
+instance uniform float coach_pattern = 0.0;
 uniform sampler2D local_mask : hint_default_black, repeat_disable, filter_linear_mipmap;
 uniform vec4 local_extent;
 varying vec3 panel_position;
@@ -38,6 +41,48 @@ vec3 deposits(vec3 p, vec3 w) {
 		+ texture(grime_mask, p.xz).rgb * w.y
 		+ texture(grime_mask, p.xy).rgb * w.z;
 }
+// Ash, mineral trails and oxide are separate deposits. Use the undeformed
+// panel coordinates so articulation, track motion and camera motion cannot swim.
+vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
+	bool roof = coach_finish.w > 0.5;
+	bool housing = coach_finish.w > 1.5;
+	float across = abs(pos.x);
+	float flank = step(0.0,pos.x);
+	vec2 shift = vec2(7.31,13.43)*coach_pattern;
+	vec2 uv = roof ? vec2(pos.z,pos.x+0.44*pos.y) : vec2(pos.z,pos.y)+flank*0.39;
+	vec3 grain = texture(grime_mask,uv*2.17+shift).rgb;
+	vec3 blot = texture(grime_mask,uv*0.41+shift.yx).rgb;
+	float fleck = grain.r*0.53 + grain.g*0.32 + blot.b*0.42;
+	float line = pos.z + 0.005*(grain.r-0.5) + 0.022*(blot.g-0.5);
+	float runs = texture(grime_mask,vec2(line*0.95,uv.y*0.14)+shift).r;
+	float bloom = smoothstep(0.42,0.84,blot.r*0.64+blot.g*0.47+grain.b*0.26);
+	float age_gate = smoothstep(0.06,1.7,age);
+	float rust = smoothstep(0.76-0.19*age_gate,1.08-0.21*age_gate,fleck);
+	if (roof) {
+		// Rib pitch in metres. Break up corrosion at the rib feet and roof gutters;
+		// do not stamp roof joint shapes onto the HVAC cowls.
+		float joint = abs(fract(line/1.208+0.5)-0.5)*1.208;
+		float rib = 1.0-smoothstep(0.012,0.094,joint);
+		float gutter = smoothstep(1.27,1.54,across);
+		float ac = min(abs(pos.z-coach_finish.y),abs(pos.z-coach_finish.z));
+		float foot = (1.0-smoothstep(0.06,0.26,abs(ac-1.23)))*step(0.1,coach_finish.z);
+		float seam = housing ? 0.14 : max(rib,max(gutter,foot));
+		float catchment = smoothstep(0.03,0.74,across);
+		float wash = smoothstep(0.46,0.79,runs)*catchment*(0.27+0.73*blot.r);
+		float soot = (0.05+0.28*bloom+0.12*seam)*(0.58+grain.b);
+		float spots = rust*(0.055+0.69*seam+0.19*bloom)*age_gate;
+		return vec3(soot,0.28*wash,spots)*(housing ? 0.45 : 1.0);
+	}
+	float drop = coach_finish.x-pos.y;
+	float face = smoothstep(0.82,0.99,abs(normal.x))*smoothstep(1.45,1.55,across);
+	float trail = smoothstep(0.45,0.81,runs)*(0.38+0.62*blot.g);
+	float runoff = (1.0-smoothstep(0.06,0.42+1.03*blot.r,drop))*step(0.0,drop);
+	float sill = 1.0-smoothstep(0.015,0.16,abs(pos.y-1.04));
+	float doorway = 1.0-smoothstep(0.014,0.084,abs(abs(pos.z)-11.706));
+	float edge = max(sill,max(doorway,runoff*0.69));
+	return face*vec3(0.026*bloom,trail*(0.085+0.30*runoff),rust*age_gate*(0.034+0.42*edge));
+}
+
 void vertex() {
 	panel_position = VERTEX;
 	vec4 v = vec4(VERTEX, 1.0);
@@ -46,7 +91,8 @@ void vertex() {
 	view_pos = (MODELVIEW_MATRIX * v).xyz;
 }
 void fragment() {
-	float fade = 1.0 - smoothstep(22.0, 40.0, length(view_pos));
+	float fade = local_weathering ? 1.0-smoothstep(36.0,82.0,length(view_pos))
+			: 1.0-smoothstep(22.0,40.0,length(view_pos));
 	if (fade <= 0.0) { discard; }
 	float h = stable_local.y - grime_floor;
 	vec3 w = pow(abs(rest_normal), vec3(5.0));
@@ -95,7 +141,7 @@ void fragment() {
 	float runs = texture(grime_mask, vec2(lane,t)).a;
 	float stain = grime_strength * streak_strength * valid * step(0.0,drop)
 		* cover * (1.0-smoothstep(0.0,1.0,t)) * (1.35*runs + fine*exp(-t*8.0));
-	if (local_weathering && abs(rest_normal.x)>0.8) {
+	if (local_weathering && coach_finish.w<0.5 && abs(rest_normal.x)>0.8) {
 		vec2 uv = (panel_position.zy-local_extent.xy)/local_extent.zw;
 		uv.y = (uv.y + step(0.0,panel_position.x))*0.5;
 		float marks = texture(local_mask,uv).r;
@@ -115,6 +161,18 @@ void fragment() {
 		ROUGHNESS = 0.93 + 0.06*thickness;
 		SPECULAR = 0.10;
 		ALPHA = min(amount * vehicle_weathering * (1.08 - 0.22*veil + 0.10*dense), 0.80) * fade;
+
+		if (local_weathering && coach_finish.x>0.0) {
+			vec3 film = coach_deposits(panel_position,rest_normal,vehicle_weathering);
+			float total = film.r+film.g+film.b;
+			vec3 oxide = mix(vec3(0.124,0.039,0.009),vec3(0.34,0.115,0.033),a.r);
+			vec3 tint = film.r*vec3(0.096,0.085,0.067)+film.g*vec3(0.069,0.062,0.047)+film.b*oxide;
+			float base = ALPHA;
+			float cover_age = min(0.90,total*vehicle_weathering)*fade;
+			ALPHA = base+(1.0-base)*cover_age;
+			ALBEDO = (ALBEDO*base*(1.0-cover_age)+tint*cover_age/max(total,0.0001))/max(ALPHA,0.0001);
+			thickness += film.b*0.84 + film.r*0.23;
+		}
 
 		// Screen derivatives of the same deposit give sub-mm relief without UVs.
 		float height = relief_mm * 0.001 * thickness * vehicle_weathering;
