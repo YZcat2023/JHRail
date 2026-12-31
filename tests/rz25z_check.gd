@@ -49,7 +49,7 @@ func _check() -> void:
 			palette.append(tint)
 			var pts: PackedVector3Array = shell.mesh.surface_get_arrays(j)[Mesh.ARRAY_VERTEX]
 			for pt in pts:
-				if tint==car.AC_ALLOY and pt.y>4.4: vents[signf(pt.z)]=true
+				if mat.resource_name=="RoofEquipment" and pt.y>4.4: vents[signf(pt.z)]=true
 				if absf(pt.y-.552)<.001 and absf(absf(pt.x)-1.566)<.001:
 					treads[Vector2(signf(pt.x),signf(pt.z))]=true
 				if absf(pt.z)<10.1: assert(pt.y<4.36,"unexpected fairing or cowl")

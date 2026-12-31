@@ -57,6 +57,8 @@ func check() -> void:
 			assert(other.get_instance_shader_parameter("coach_pattern")!=seed)
 			if id in ["yz25t","rz25z"]:
 				check_open_ends(first.mesh,a.roof_centers()[1]+1.24)
+			var enamel := Color("c8c6c0" if id=="yz25t" else "a7adb6")
+			var covers := 0
 			var types := {}
 			for i in first.mesh.get_surface_count():
 				var paint := first.get_active_material(i) as StandardMaterial3D
@@ -66,6 +68,10 @@ func check() -> void:
 				if not coat.get_shader_parameter("local_weathering"): continue
 				assert(paint.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED)
 				var profile: Vector4=coat.get_shader_parameter("coach_finish")
+				if paint.resource_name=="RoofEquipment":
+					assert(profile.w==2. and paint.albedo_color.is_equal_approx(enamel))
+					assert(paint.metallic<.1 and paint.roughness>.7)
+					covers+=1
 				if profile.w==1.:
 					check_recess(first.mesh,i,paint)
 					var flag = coat.get_shader_parameter("bj_roof")
@@ -74,6 +80,7 @@ func check() -> void:
 				types[int(profile.w)]=true
 				assert(is_equal_approx(profile.x,4.059 if id.begins_with("syz25b") else 3.61))
 			assert(types.has(0) and types.has(1))
+			if id!="yz25b": assert(covers>=2)
 		a.set_body_info({"number":number,"order":9},shared)
 		for level in 3:
 			var part: MeshInstance3D = a.get_node("Exterior/LOD%d"%level)

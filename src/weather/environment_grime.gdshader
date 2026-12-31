@@ -76,14 +76,18 @@ vec3 coach_deposits(vec3 pos, vec3 normal, float age) {
 		float trail = smoothstep(.27,.83,rain.r*.74+rain.g*.39+.17*grain.g);
 		float wash = (.16+.84*bank)*(.29+.71*patch)*trail;
 		float pits = smoothstep(.54,.89,grain.r*.36+blot.g*.49+rain.r*.39);
-		if (housing) {
-			// Thin soot on equipment, never project panel joints onto a lid.
-			return vec3(.055+.105*patch+.044*grain.g,.09*wash,.065*pits*age_gate);
-		}
 		float film = .073+.13*patch+.064*grain.g+.049*bloom+.055*gutter;
 		float flow = .28*wash+.075*bank*drip+.058*foot+.054*joint*(.25+patch);
 		float oxide = age_gate*(.08+.92*bank)*(.13*pits+.29*joint*trail+.19*foot*pits);
 		if (bj_roof) oxide += .11*age_gate*bank*patch*(.25+trail);
+		if (housing) {
+			// Use the same deposits and enamel age as the adjacent skin, without
+			// projecting barrel seams or the mounting footprint onto the covers.
+			float wall = 1.-smoothstep(.28,.87,abs(normal.y));
+			flow = .25*wash+.065*bank*drip+.09*wall*trail;
+			oxide = age_gate*pits*(.065+.09*bank+.06*wall);
+			if (bj_roof) oxide += .095*age_gate*bank*patch*(.25+trail);
+		}
 		return vec3(film,flow,oxide);
 	}
 	float drop = coach_finish.x-pos.y;

@@ -101,7 +101,7 @@ func _check():
 		var contacts := {}
 		for i in shell.mesh.get_surface_count():
 			var alloy := shell.get_active_material(i) as StandardMaterial3D
-			if not alloy or alloy.albedo_color.to_html(false)!=coach.AC_ALLOY: continue
+			if not alloy or alloy.resource_name!="RoofEquipment": continue
 			for p in shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
 				if absf(absf(p.x)-1.)>.0011 or absf(p.y-coach.DECK)>.00001: continue
 				for end in [-1,1]:
@@ -110,7 +110,7 @@ func _check():
 		assert(contacts.size()==4,"both sides of both AC casings must meet the bare deck")
 		for i in shell.mesh.get_surface_count():
 			var mat := shell.get_active_material(i) as StandardMaterial3D
-			if mat==null or mat.albedo_color.to_html(false)!="a7adb6": continue
+			if mat==null or mat.resource_name!="RecessedRoof" or mat.albedo_color.to_html(false)!="a7adb6": continue
 			var vertices: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
 			for j in range(0,vertices.size(),3):
 				var center := (vertices[j]+vertices[j+1]+vertices[j+2])/3.

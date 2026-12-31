@@ -50,7 +50,7 @@ func _check() -> void:
 		for i in other.mesh.get_surface_count():
 			var mat := other.get_active_material(i) as StandardMaterial3D
 			assert(mat.albedo_color.to_html(false)!=a.CROWN_G)
-			if mat.albedo_color.to_html(false)=="a7adb6":
+			if mat.resource_name=="RecessedRoof" and mat.albedo_color.to_html(false)=="a7adb6":
 				roof = true
 				assert(mat.roughness>.75 and mat.metallic_specular<.2)
 		assert(roof)

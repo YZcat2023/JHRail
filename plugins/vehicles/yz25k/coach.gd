@@ -49,6 +49,10 @@ func part(parent: Node3D, title: String, pos: Vector3) -> Node3D:
 	parent.add_child(n)
 	return n
 
+# Painted weatherproof covers follow the host roof, not bare aluminium.
+func roof_enamel() -> Color:
+	return Color("c8c6c0" if series==Series.T else "a7adb6")
+
 func surface(color: String, group := "") -> SurfaceTool:
 	if is_g:
 		if color==BLUE: color=RED_G
@@ -75,7 +79,14 @@ func surface(color: String, group := "") -> SurfaceTool:
 			mat.vertex_color_use_as_albedo = true
 			mat.metallic = .32
 			mat.roughness = .31
-		if color in [ALLOY,IRON,PISTON,AC_ALLOY]:
+		var equipment := color in [AC_ALLOY,COWL,"979792"] or group in ["fairing","lid"] or (series in [Series.S,Series.BJ] and color=="a7adb6" and group=="")
+		if equipment:
+			mat.resource_name = "RoofEquipment"
+			mat.albedo_color = roof_enamel()
+			mat.metallic = .035
+			mat.roughness = .79
+			mat.metallic_specular = .19
+		elif color in [ALLOY,IRON,PISTON]:
 			mat.metallic = .58
 			mat.roughness = .27 if color==PISTON else .55
 		if color in [RUBBER,STEEL]:
@@ -86,7 +97,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 		if color == LAMP:
 			mat.emission_enabled = false
 			mat.emission = Color(color)
-		if group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
+		if equipment or group in ["coach_paint","paint_break","skin","crown","vault"] or (series in [Series.T,Series.B,Series.Z,Series.S,Series.BJ] and group=="door_panel") or color in ["c8c6c0",CROWN_G,"c38d4e","ba864a","173354",RED_G,ORANGE_G,IVORY_G,BLUE,WHITE,"bd2637","a7adb6",AC_ALLOY]:
 			mat.set_meta("jhrail_vehicle_paint",true)
 			var def := {"surface_group":"vehicle"}
 			var style := SurfaceNormalManager.describe_style(def)
@@ -99,7 +110,7 @@ func surface(color: String, group := "") -> SurfaceTool:
 				var strength := .31
 				if mat.has_meta("jhrail_vehicle_paint") or group=="fairing":
 					var roof := group in ["crown","vault"]
-					var fitting := color in [AC_ALLOY,COWL,"a2aeb7","b7c1c9"] or group=="fairing"
+					var fitting := equipment or color in ["a2aeb7","b7c1c9"]
 					var eave := 4.059 if series in [Series.S,Series.BJ] else 3.61
 					var centers := roof_centers()
 					var units := Vector2.ZERO if series==Series.B else Vector2(centers[0],centers[1])
@@ -853,13 +864,13 @@ func vent_surface(style: String) -> SurfaceTool:
 		vent_maps[style] = ImageTexture.create_from_image(img)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = vent_maps[style]
-	mat.albedo_color = Color("868683" if style=="perforated" else AC_ALLOY)
+	mat.albedo_color = roof_enamel().darkened(.16 if style=="perforated" else .055)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	## Preserve area coverage when subpixel holes merge in the mip chain.
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if style=="perforated" else BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = .5
-	mat.metallic = .38
-	mat.roughness = .48
+	mat.metallic = .10
+	mat.roughness = .73
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(mat)
