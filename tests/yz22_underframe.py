@@ -75,7 +75,12 @@ def test_underframe():
                 at = centre + (bay-1.5)*(length-.386)/4
                 grip = grips[abs(grips[:, 2]-at) < .14]
                 assert len(grip) and np.ptp(grip[:, 2]) > .15, (level, side, bay)
-        assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < .1
+        # Brake beams span both sides at each end and stop before the trucks.
+        gear = nodes["Reservoir"]
+        for direction in (-1, 1):
+            beam = gear[np.isclose(gear[:, :, 2].mean(axis=1), direction*5.97, atol=.045)]
+            assert np.ptp(beam[:, :, 0]) > 1.4 and beam[:, :, 1].min() > .55
+        assert boxes[:, 2].min() > 0 and nodes["Reservoir"][:, :, 2].max() < 6.5
         for end in (-1, 1):
             assert np.ptp(boxes[boxes[:, 0] * end > .8, 2]) > 3.4
             check_end(nodes[f"Apron{end}"], end)

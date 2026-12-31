@@ -85,13 +85,14 @@ def build_underbody(level, box, tube, bridge, face, select):
  for s in (-1,1):
   box(steel,s*.204,.931,0,.065,.18,13.0)
   if L<2:box(iron,s*.204,.834,0,.121,.016,13.02)
- for z in (-6.43,-5.26,-3.15,-1.32,.23,1.38,3.51,4.12,6.43):
+ # Shallow cross ribs, including a paired pressing near the cylinder end.
+ for z in (-6.43,-5.42,-2.12,-1.91,.23,1.38,3.51,4.12,6.43):
   if L==2 and abs(z)<6:continue
   for s in (-1,1):
-   box(steel,s*.779,.976,z,1.10,.091,.055)
+   box(steel,s*.852,.991,z,1.246,.06,.038)
    if not L:
-    box(iron,s*.779,.925,z,1.10,.012,.087)
-    box(iron,s*.284,.904,z,.084,.088,.063)
+    box(iron,s*.852,.957,z,1.246,.011,.052)
+    box(iron,s*.284,.927,z,.084,.076,.055)
  # The fixed generator hanger ends below the floor; tie it to the last crossmember.
  box(steel,1.05,.973,6.498,.273,.103,.187)
  # Brake pipe joins the two existing hose ferrules. Over the moving trucks
@@ -149,28 +150,74 @@ def build_underbody(level, box, tube, bridge, face, select):
  select('Reservoir')
  tank(-.835,.706,-2.36,.994,.205,steel)
  tank(.905,.71,-2.008,.615,.173,iron)
- # Rod, clevis and lever from the smaller cylinder towards the truck.
- pipe((.905,.71,-2.32),(.905,.71,-3.102),.038,iron)
- box(steel,.905,.829,-3.102,.074,.39,.105)
- pipe((.44,.646,-3.29),(1.195,.646,-2.984),.042,steel)
- for x,z in ((.47,-3.278),(1.154,-3.0)):
-  pipe((x,.646,z),(x,.646,-6.11),.021,iron)
-  box(steel,x,.821,-6.11,.087,.404,.083)
+ # Plan view, dynamo to the right: two offset rocker arms connect the
+ # piston to the longitudinal rigging. Keep the train pipe above the rods.
+ rod_y=.631
+ def pin(x,z,rad=.039):
+  pipe((x,rod_y-.046,z),(x,rod_y+.049,z),rad,iron)
+  if not L:pipe((x,rod_y-.059,z),(x,rod_y-.045,z),rad+.01,steel,8)
+ def rocker(x0,x1,z):
+  box(iron,(x0+x1)*.5,rod_y,z,x1-x0+.073,.052,.076)
+  for x in (x0,x1):pin(x,z)
+ def adjuster(x,z):
+  if L==2:return
+  for e in (-1,1):
+   pipe((x,rod_y,z+e*.165),(x,rod_y,z+e*.238),.033,steel)
+   box(iron,x,rod_y,z+e*.168,.097,.036,.028)
+   box(iron,x+e*.043,rod_y,z,.016,.031,.336)
+ # Large reservoir and small cylinder stay on opposite sides. The piston
+ # clevis drops to the lever plane, not into the longitudinal air line.
+ pipe((.905,.71,-2.32),(.905,.71,-3.20),.033,iron)
+ box(steel,.905,.674,-3.2,.076,.135,.086)
+ rocker(-.18,.905,-3.2)
+ rocker(.145,.905,-1.39)
+ pipe((.905,rod_y,-1.39),(.905,rod_y,-1.69),.03,iron)
+ box(steel,.905,.676,-1.69,.062,.122,.08)
+ pipe((.59,rod_y,-3.2),(.59,rod_y,-1.39),.018,iron)
+ for z in (-3.2,-1.39):pin(.59,z,.027)
+ for e in (-1,1):
+  x=e*(.145 if e>0 else .18)
+  start=-1.39 if e>0 else -3.2
+  cross=e*5.97
+  if L==2:
+   pipe((x,rod_y,start),(x,rod_y,cross),.021,iron)
+  else:
+   pipe((x,rod_y,start),(x,rod_y,start+e*.62),.021,iron)
+   pipe((x,rod_y,start+e*.96),(x,rod_y,cross),.021,iron)
+  adjuster(x,start+e*.79)
+  rocker(-.719,.719,cross)
+  pin(x,cross,.031)
+  for side in (-1,1):
+   sx=side*.719
+   pipe((sx,rod_y,cross),(sx,rod_y,e*6.39),.019,iron)
+   box(steel,sx,.81,e*6.39,.068,.401,.079)
+  if L<2:
+   hanger=e*4.27
+   box(steel,0,.575,hanger,.565,.026,.044)
+   for side in (-1,1):
+    box(iron,side*.267,.716,hanger,.026,.294,.044)
+ # Small suspended case beside the end bearer, clear of the bogie sweep.
+ box(steel,-1.08,.822,-5.02,.348,.206,.56)
+ box(iron,-1.08,.97,-5.02,.173,.114,.279)
+ if not L:
+  box(iron,-1.08,.721,-5.02,.366,.024,.578)
+  for z in (-5.21,-4.83):
+   box(steel,-1.08,.96,z,.37,.126,.036)
  if L==2:return
  box(iron,.65,.768,-.362,.294,.27,.418)
  box(steel,.65,.953,-.362,.19,.142,.138)
  pipe((.65,.715,-.565),(.65,.715,-.91),.111,steel)
  elbow([(-.835,.706,-1.791),(-.835,.706,-1.09),(.65,.706,-1.09),(.65,.706,-.91)],.021)
- elbow([(.905,.71,-1.645),(.905,.71,-.36),(.795,.71,-.36)],.023)
+ elbow([(.975,.71,-1.79),(.975,.71,-.36),(.795,.71,-.36)],.023)
  elbow([(.65,.764,-.16),(.65,.764,.033),(-.07,.764,.033),(-.07,.793,.033)],.015)
  elbow([(-.835,.706,-2.929),(-.835,.706,-3.152),(-.07,.706,-3.152),(-.07,.793,-3.152)],.018)
- for z in (-5.77,-4.13,-3.23):
-  box(steel,.81,.596,z,.923,.035,.047)
-  for x in (.363,1.258):box(iron,x,.808,z,.036,.436,.047)
+ # Include the pivot bracket where the lateral link turns into the line.
+ box(steel,-.55,.846,-1.09,.102,.355,.082)
+ pipe((-.55,.706,-1.09),(-.55,.706,-1.58),.022,iron)
+ box(iron,-.55,.85,-1.58,.12,.348,.092)
  if L:return
- for x,z in ((.47,-3.278),(1.154,-3.),(.905,-3.102)):
-  pipe((x,.591,z),(x,.704,z),.044,iron,10)
-  pipe((x,.575,z),(x,.591,z),.056,steel,6)
+ for z in (-1.09,-1.58):
+  pipe((-.55,.674,z),(-.55,.745,z),.045,iron,10)
  for x in (.574,.719):
   pipe((x,.593,-.285),(x,.65,-.285),.034,steel,6)
  for z in (-1.09,-3.152):
