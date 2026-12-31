@@ -310,11 +310,12 @@ func set_cab_view_active(vehicle_index: int) -> void:
 			cab = VehicleInterior.build_coach_cab(consist.vehicles[idx])
 			node.add_child(cab)
 			it["cab_interior"] = cab
-		for child in node.get_children():
-			if child == cab:
-				continue
-			if child is Node3D:
-				(child as Node3D).visible = not active
+		if node.has_method("set_exterior_enabled"):
+			node.set_exterior_enabled(not active)
+		else:
+			for child in node.get_children():
+				if child is Node3D and child != cab and child != it.interior:
+					child.visible = not active
 		if cab != null:
 			cab.visible = active
 		var plain: VehicleInterior = it.get("interior", null)

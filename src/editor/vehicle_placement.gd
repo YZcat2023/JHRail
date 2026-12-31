@@ -158,6 +158,12 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
         if car.has("coach_options"):used[int(car.coach_options.serial)]=true
     for i in request.size():
         var rec:Dictionary=request[i].duplicate(true)
+        if normalized_id(rec)=="yz22":
+            var settings:=preload("res://assets/yz22_rebuilt/settings.gd")
+            var opts:Dictionary=rec.get("coach_options",settings.saved()).duplicate(true)
+            opts.serial=randi_range(300000,499999)
+            opts.paint=randi_range(0,settings.PAINTS.size()-1)
+            rec.coach_options=opts
         var s:=rail.at_distance(middle+length*.5-float(offsets[i]))
         var center:=rail.sample_transform(s).origin
         rec.merge({"rail_s":s,"x":center.x,"z":center.z},true)

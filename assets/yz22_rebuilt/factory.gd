@@ -8,6 +8,15 @@ static func create(data:Dictionary) -> Node3D:
     options.merge(data,true)
     var coach:=DRIVER.new()
     coach.options=options
+    # Car identity survives rebuilds, coupling and save/load.
+    var variation:=RandomNumberGenerator.new()
+    variation.seed=int(options.serial)
+    coach.pattern_seed=variation.randi_range(1,9999)
+    var age:=variation.randf_range(.12,.85)
+    coach.dust=age
+    coach.streaks=age*variation.randf_range(.4,1.)
+    coach.rust=age*variation.randf_range(.2,.8)
+    coach.fade=age*variation.randf_range(.25,.85)
     coach.name="YZ22_"+str(options.serial)
     for level in 3:
         var key:=("AC" if options.ac else "Coach")+str(level)

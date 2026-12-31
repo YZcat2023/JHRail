@@ -125,6 +125,22 @@ func roll(distance_m: float) -> void:
         wheel.rotation.x = phase
     for wheel in pulleys:wheel.rotation.x=phase
 
+var exterior_enabled := true
+var lod_index := 0
+
+func set_exterior_enabled(enabled: bool) -> void:
+    exterior_enabled=enabled
+    $Near.visible=enabled and lod_index==0
+    $Medium.visible=enabled and lod_index==1
+    $Far.visible=enabled and lod_index==2
+    for hose in hoses.values(): hose.visible=enabled
+
+func update_lod(distance:float)->void:
+    var next := 0 if distance < (48.0 if lod_index==0 else 42.0) else (2 if distance >= (142.0 if lod_index==2 else 158.0) else 1)
+    if next!=lod_index:
+        lod_index=next
+        set_exterior_enabled(exterior_enabled)
+
 func _process(_delta: float) -> void:
     open_amount=move_toward(open_amount,1. if options.open else 0.,_delta*1.15)
     for leaf in leaves:
@@ -142,7 +158,4 @@ func _process(_delta: float) -> void:
     var camera := get_viewport().get_camera_3d()
     if camera == null:
         return
-    var distance := global_position.distance_to(camera.global_position)
-    $Near.visible = distance < 45.0
-    $Medium.visible = distance >= 45.0 and distance < 150.0
-    $Far.visible = distance >= 150.0
+    update_lod(global_position.distance_to(camera.global_position))

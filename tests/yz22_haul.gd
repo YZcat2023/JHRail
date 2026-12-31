@@ -49,6 +49,17 @@ func run()->void:
 			print(part.name," height=",h," max rigid error=",error, " scale=",part.scale)
 			assert(error<.002 and absf(h-6)<.002)
 	sim.pantograph_up=false
+	train._sync_collectors(.8)
+	for item in train._collectors:
+		if item.end==sim.travel_sign:
+			assert(is_equal_approx(item.lift,.5))
+			assert(item.mesh.mesh.get_aabb().end.y > item.rest.get_aabb().end.y)
+			assert(item.mesh.mesh.get_aabb().end.y < item.raised.get_aabb().end.y)
+	sim.pantograph_up=true
+	train._sync_collectors(.6)
+	for item in train._collectors:
+		if item.end==sim.travel_sign: assert(is_equal_approx(item.lift,.75))
+	sim.pantograph_up=false
 	train._sync_collectors()
 	for item in train._collectors:assert(item.mesh.mesh==item.rest)
 	train.detached_root=Node3D.new()
@@ -92,6 +103,18 @@ func run()->void:
 	print("PASS swept nose stop, reverse pickup")
 	assert(host._static_cars.is_empty())
 	assert(sim.consist.trailer_count()==2 and train.trailer_visual.trailer_count()==2)
+	var coach = train.trailer_visual.get_vehicle_node(1)
+	for pair in [[44,0],[46,0],[49,1],[44,1],[159,2],[145,2],[141,1],[41,0]]:
+		coach.update_lod(pair[0])
+		assert(coach.lod_index==pair[1])
+		train.trailer_visual.set_cab_view_active(-1)
+		assert(int(coach.get_node("Near").visible)+int(coach.get_node("Medium").visible)+int(coach.get_node("Far").visible)==1)
+	coach.set_exterior_enabled(false)
+	coach.update_lod(200)
+	assert(not coach.get_node("Far").visible)
+	coach.set_exterior_enabled(true)
+	assert(coach.get_node("Far").visible)
+	print("PASS coach LOD hysteresis and cab visibility")
 	print("coupled: ",sim.consist.summary())
 	assert(train.uncouple_at(0).ok)
 	assert(train.detached_cuts.size()==1)

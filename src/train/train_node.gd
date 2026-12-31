@@ -981,22 +981,29 @@ func _setup_plugin_parts() -> void:
 			var top := (SS1_WIRE_Y-tr.origin.y)/tr.basis.y.y
 			var mirror := 1.0 if part.name == "pantograph_A" else -1.0
 			var raised := preload("res://src/train/ss1_collector.gd").raised(part.mesh,mirror,top)
-			_collectors.append({"mesh":part,"rest":part.mesh,"raised":raised,"end":signi(roundi(tr.origin.z))})
+			_collectors.append({"mesh":part,"rest":part.mesh,"raised":raised,"end":signi(roundi(tr.origin.z)),
+				"mirror":mirror,"top":top,"lift":0.0})
 		_sync_collectors()
 	if spec != null:
 		for cfg in spec.animations:
 			if cfg is Dictionary:
 				_register_animation(cfg as Dictionary)
 
-func _sync_collectors() -> void:
+func _sync_collectors(delta: float = INF) -> void:
 	if _collectors.is_empty() or sim == null:
 		return
 	var rear := sim.travel_sign if sim.pantograph_up else 0
-	if rear == _raised_end:
-		return
 	_raised_end = rear
 	for item in _collectors:
-		item.mesh.mesh = item.raised if rear == item.end else item.rest
+		var target := 1.0 if rear == item.end else 0.0
+		var lift := move_toward(item.lift,target,delta / (2.4 if target > 0 else 1.6))
+		if lift == item.lift: continue
+		item.lift = lift
+		if lift == target:
+			item.mesh.mesh = item.raised if target > 0 else item.rest
+		else:
+			var top := lerpf(item.rest.get_aabb().end.y,item.top,smoothstep(0.0,1.0,lift))
+			item.mesh.mesh = preload("res://src/train/ss1_collector.gd").raised(item.rest,item.mirror,top)
 
 func _register_animation(cfg: Dictionary) -> void:
 	var typ := String(cfg.get("type", "simple")).to_lower()
@@ -1326,6 +1333,7 @@ func is_horn_playing() -> bool:
 	return horn_player != null and horn_player.playing
 
 func _process(delta: float) -> void:
+	_sync_collectors(delta)
 	if _ss1_far != null:
 		_update_mobile_ss1()
 	_update_engine_audio(delta)
@@ -1445,7 +1453,6 @@ func _sync_bogie_yaw(s: float) -> void:
 ## 不传时退回物理里程，供切换线路、恢复存档这类一次性摆车使用。
 ## 渲染里程只影响外观，sim.s 仍是物理与信号系统的唯一依据。
 func sync_to_track(s_override: float = NAN) -> void:
-	_sync_collectors()
 	if not _white_lenses.is_empty() and sim.travel_sign != _lamp_sign:
 		_aim_ss1_lights()
 	if track == null or sim == null:
