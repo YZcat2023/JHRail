@@ -64,6 +64,14 @@ func _check() -> void:
 			var mat := frame.surface_get_material(i) as StandardMaterial3D
 			if mat.albedo_color.to_html(false)==a.BG_STEEL:
 				assert(mat.roughness>.8 and mat.albedo_color.r>=mat.albedo_color.b)
+			if mat.albedo_color.to_html(false) in ["9b978f","857e73"]:
+				for pt in frame.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+					# Only the slim end neck overlaps the eye in elevation.
+					# Collars have a larger radius but must end before the eye.
+					if mat.albedo_color.to_html(false)=="857e73":
+						assert(absf(pt.z)<.39,"collar overlaps the eye")
+					else:
+						assert(absf(pt.x)<1.409 and absf(pt.z)<.422,"damper crosses the pin cap")
 			if mat.albedo_color.to_html(false)=="37342f":
 				for pt in frame.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
 					seen[Vector2(signf(pt.x),signf(pt.z))]=true

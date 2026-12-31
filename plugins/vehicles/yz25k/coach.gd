@@ -274,23 +274,31 @@ const HUB := "78716a"
 # a narrow neck and a broad lower roll instead of a stack of cylinders.
 func air_spring(x: float, lod: int) -> void:
 	var axis := Vector3(x,0,0)
-	var n := 24 if lod==0 else 12
-	var shape := [Vector2(.265,-.184),Vector2(.356,-.15),Vector2(.421,-.108),
+	var n: int = [32,16,8][lod]
+	var shape := PackedVector2Array([Vector2(.265,-.184),Vector2(.356,-.15),Vector2(.421,-.108),
 		Vector2(.452,-.053),Vector2(.458,.006),Vector2(.443,.05),Vector2(.384,.099),
-		Vector2(.362,.131),Vector2(.368,.192)]
-	if lod==1: shape = [shape[0],shape[2],shape[4],shape[6],shape[8]]
-	for i in shape.size()-1:
-		var p: Vector2 = shape[i]
-		var q: Vector2 = shape[i+1]
-		var band := CylinderMesh.new()
-		band.height = q.y-p.y
-		band.bottom_radius = p.x
-		band.top_radius = q.x
-		band.radial_segments = n
-		band.rings = 0
-		band.cap_top = false
-		band.cap_bottom = false
-		surface("332e2b").append_from(band,0,Transform3D(Basis.IDENTITY,axis+Vector3.UP*(p.y+q.y)*.5))
+		Vector2(.362,.131),Vector2(.368,.192)])
+	if lod==0:
+		var dense := PackedVector2Array()
+		for i in shape.size()-1:
+			dense.append(shape[i])
+			dense.append(shape[i].cubic_interpolate(shape[i+1],shape[maxi(0,i-1)],shape[mini(i+2,shape.size()-1)],.5))
+		dense.append(shape[-1])
+		shape = dense
+	elif lod==2:
+		shape = PackedVector2Array([shape[0],shape[2],shape[4],shape[6],shape[8]])
+	var skin := surface("332e2b","spring_roll_%s"%x)
+	for i in shape.size():
+		var tangent := (shape[mini(i+1,shape.size()-1)]-shape[maxi(i-1,0)]).normalized()
+		for j in n:
+			var angle := TAU*j/n
+			var radial := Vector3(cos(angle),0,sin(angle))
+			skin.set_normal(radial*tangent.y-Vector3.UP*tangent.x)
+			skin.add_vertex(axis+radial*shape[i].x+Vector3.UP*shape[i].y)
+			if i>0:
+				var a := (i-1)*n+j
+				var b := (i-1)*n+(j+1)%n
+				for k in [a,b,a+n,b,b+n,a+n]: skin.add_index(k)
 	rod("453c34",axis+Vector3.UP*.188,axis+Vector3.UP*.319,.454,n)
 	rod("332f2b",axis-Vector3.UP*.242,axis-Vector3.UP*.179,.343,n)
 	rod(FRAME,axis+Vector3.UP*.314,axis+Vector3.UP*.374,.257,n)
@@ -516,9 +524,9 @@ func gangway_cheek(end: int, side: int, level: int) -> void:
 	var steps: int = [12,6,3][level]
 	var center := Vector3(.567*side,0,13.164*end)
 	var low := Vector3.UP*1.303
-	var high := Vector3.UP*3.427
+	var high := Vector3.UP*3.333
 	var r := .101
-	box(PAD,side*.567,2.365,end*13.132,2.*r,2.124,.064)
+	box(PAD,side*.567,2.318,end*13.132,2.*r,2.030,.064)
 	for j in steps:
 		var a := PI*j/steps
 		var b := PI*(j+1)/steps
@@ -590,7 +598,7 @@ func end_details(s: int, level: int) -> void:
 	box(RUBBER,0,3.325,s*12.77,.88,.15,.04)
 	end_door(s,level)
 	box(RUBBER,0,3.717,s*12.842,1.52,.255,.202)
-	box(FRAME,0,3.608,s*13.132,.818,.129,.127)
+	box(FRAME,0,3.608,s*13.113,.818,.129,.127)
 	for k in [-1,1]:
 		var anchor := Vector3(.196*k,3.661,s*12.931)
 		rod(FRAME,anchor,anchor+Vector3.BACK*s*.215,.041,10)
@@ -599,11 +607,13 @@ func end_details(s: int, level: int) -> void:
 				var q := anchor+Vector3.BACK*s*j*.039
 				rod("373536",q,q+Vector3.BACK*s*.024,.074,12)
 	# Full-depth head lining closes the corners between the two side cheeks.
-	box(BELLOWS,0,3.411,s*12.962,1.306,.15,.402)
+	box(BELLOWS,0,3.411,s*12.975,1.306,.15,.428)
 	# Close the reveal below the upper head mounting plate, behind the rubber roll.
 	box("29282a",0,3.536,s*12.891,1.35,.115,.257)
 	box("484446",0,3.329,s*12.976,.993,.014,.358)
-	rod(RUBBER,Vector3(-.709,3.455,s*13.14),Vector3(.709,3.455,s*13.14),.136,[24,14,8][level])
+	# The head roll is a separate deformable mesh, seated on the lining.
+	box(PAD,0,3.486,s*13.161,1.36,.212,.057)
+	box(BELLOWS,0,3.328,s*13.216,1.306,.036,.15)
 	for edge in [-1,1]:
 		gangway_cheek(s,edge,level)
 		if level<2 and series not in [Series.B,Series.Z]:
@@ -1186,15 +1196,32 @@ func vestibule_door(side: int, end: int, level: int) -> void:
 		if level<2:
 			grab(Vector3(side*1.232,1.46,end*edge),Vector3(side*1.232,2.49,end*edge),
 					Vector3.BACK*end*signf(12.15-edge),.098,.015,.043,level)
-	box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
-	box("343b44",side*1.573,3.325,z,.068,.055,1.024)
+	if series==Series.K:
+		# Short folded rain hood above the moving white door crown, separate
+		# from the long eaves. The underside is recessed behind the outer lip.
+		box("bdb7ab",side*1.174,3.405,z,.755,.052,.895)
+		box("575851",side*1.563,3.381,z,.019,.014,.925)
+		box(WHITE,side*1.593,3.454,z,.082,.025,.988)
+		if level<2:
+			box(WHITE,side*1.629,3.441,z,.017,.037,.988)
+			box("686965",side*1.581,3.427,z,.048,.015,.956)
+	else:
+		box("bdb7ab",side*1.174,3.263,z,.755,.056,.895)
+		if series==Series.G:
+			box(IVORY_G,side*1.593,3.36,z,.082,.025,.988)
+			if level<2:
+				box(IVORY_G,side*1.629,3.347,z,.017,.037,.988)
+				box("686965",side*1.581,3.333,z,.048,.015,.956)
+		else:
+			box("343b44",side*1.573,3.325,z,.068,.055,1.024)
 	box(apron,side*1.48,.778,end*12.667,.15,.406,.166)
 	box(apron,side*1.483,.778,end*11.638,.144,.406,.137)
 	box(RUBBER,side*1.504,.561,z,.145,.067,.963)
 	box(STEEL,side*1.507,.522,z,.134,.023,.892)
 	for edge in [11.698,12.602]:
-		box(RUBBER,side*1.562,1.943,end*edge,.019,2.738,.023)
-	box(STEEL,side*1.563,3.306,z,.018,.022,.925)
+		var top := 3.388 if series==Series.K else 3.312
+		box(RUBBER,side*1.562,(top+.574)*.5,end*edge,.019,top-.574,.023)
+	if series!=Series.K: box(STEEL,side*1.563,3.306,z,.018,.022,.925)
 	# Diagonal fairing and inner return below the main side rail.
 	var skin := surface(apron,"skirt")
 	var tri := [Vector3(side*1.555,.981,end*11.354),Vector3(side*1.555,.981,end*11.57),
@@ -1231,8 +1258,10 @@ func build_leaf(side: int, end: int, level: int) -> void:
 			[WHITE,1.99,2.055]]
 	for band in (g_bands(.574) if is_g else bands):
 		box(band[0],x,(band[1]+band[2])*.5,z,.074,band[2]-band[1],.889)
-	glazed_panel(Vector3(x,2.6745,z),Vector3.RIGHT*side,
-		Vector2(.889,1.239),Vector2(.514,.986) if is_g else Vector2(.565,1.112),
+	if series==Series.K:
+		box(WHITE,x,3.331,z,.074,.082,.889)
+	glazed_panel(Vector3(x,2.6725 if series==Series.K else 2.6745,z),Vector3.RIGHT*side,
+		Vector2(.889,1.235 if series==Series.K else 1.239),Vector2(.514,.986) if is_g else Vector2(.565,1.112),
 		.104 if is_g else .073,.074,-.018 if is_g else .001,BLUE,level)
 	if is_g:
 		for height in [1.29,1.943]:
@@ -1362,9 +1391,9 @@ func body(level: int) -> void:
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
 	# Painted drip rail beneath the roof skin; the roof hoops are not stripes.
-	box("c38d4e" if is_g else BLUE,s*1.564,3.605,0,.052,.052,25.51)
+	box("c38d4e" if is_g else "9da3a3",s*1.564,3.605,0,.052,.052,25.51)
 	if level<2:
-		box("ba864a" if is_g else "173354",s*1.583,3.585,0,.026,.016,25.51)
+		box("ba864a" if is_g else "606a6e",s*1.583,3.585,0,.026,.016,25.51)
 	var x: float = 1.51*s
 	if is_g:
 		for band in g_bands(.98):
@@ -1384,6 +1413,12 @@ func build_side(s: int, level: int) -> void:
 		for e in [-1,1]:
 			box(WHITE,x,1.858,e*10.993,.09,.088,1.426)
 		for band in [[BLUE,.98,1.155],[WHITE,1.155,1.814],["bd2637",1.902,1.99],[WHITE,1.99,2.055],[BLUE,2.055,2.14],[BLUE,3.13,3.29],[WHITE,3.29,3.61]]:
+			if series==Series.K and band[1]==3.29:
+				box(WHITE,x,3.499,0,.09,.222,25.5)
+				box(WHITE,x,3.339,0,.09,.098,23.413)
+				for end in [-1,1]:
+					box(WHITE,x,3.339,end*12.672,.09,.098,.156)
+				continue
 			box(band[0],x,(band[1]+band[2])/2,0,.09,band[2]-band[1],25.5 if band[1]>=3.29 else 23.413)
 			if band[1]<3.29:
 				for e in [-1,1]:
@@ -1487,11 +1522,13 @@ func _bg_suspension(side: int, level: int) -> void:
 		for pin in [hook,pivot]:
 			rod(BG_STEEL,pin-out*.142,pin+out*.047,.067,n)
 			if level<2: rod("777269",pin+out*.047,pin+out*.071,.032,6)
-		if level==2: continue
+		if level==2:
+			rod(BG_EDGE,hook+out*.045,hook+out*.096,.084,n)
+			continue
 		box(BG_STEEL,x,.161,z,.31,.031,.919)
 		box(BG_EDGE,side*1.247,.177,z,.021,.017,.912)
 		box(BG_STEEL,side*1.279,.293,hook.z,.205,.11,.142)
-		rod(BG_EDGE,hook+out*.058,hook+out*.093,.084,n)
+		rod(BG_EDGE,hook+out*.045,hook+out*.093,.084,n)
 		rod("918c81",hook+out*.093,hook+out*.106,.052,n)
 		for a in [-1,1]:
 			for b in [-1,1]:
@@ -1525,13 +1562,18 @@ func _bg_suspension(side: int, level: int) -> void:
 				rod(BG_STEEL,damper+Vector3.UP*h,damper+Vector3.UP*(h+.017),.056,n)
 			box(BG_STEEL,side*1.253,-.08,e*.962,.15,.065,.21)
 	# Exposed piston toward the vertical damper, cylinder toward the other axle.
-	var a_pin := Vector3(side*1.382,.177,side*.451)
-	var b_pin := Vector3(side*1.382,.207,-side*.451)
-	rod("9b978f",a_pin,a_pin.lerp(b_pin,.72),.031,n)
-	rod(BG_SHADOW,a_pin.lerp(b_pin,.665),b_pin,.044,n)
+	# The eyes are coaxial with the hanger pins. Keep the necks inside the
+	# eye thickness, and the larger sleeve and collars clear of both faces.
+	var a_pin := Vector3(side*1.379,.177,side*.474)
+	var b_pin := Vector3(side*1.379,.207,-side*.474)
+	var axis := (b_pin-a_pin).normalized()
+	var stop := b_pin-axis*.112
+	rod("9b978f",a_pin+axis*.062,a_pin+axis*.645,.027,n)
+	rod(BG_SHADOW,a_pin+axis*.626,stop,.044,n)
+	rod(BG_STEEL,stop-axis*.004,b_pin-axis*.062,.027,n)
 	if level==2: return
-	for fraction in [.066,.675,.911]:
-		rod("857e73",a_pin.lerp(b_pin,fraction),a_pin.lerp(b_pin,fraction+.021),.052,n)
+	for at in [a_pin+axis*.113,a_pin+axis*.626,stop-axis*.019]:
+		rod("857e73",at,at+axis*.019,.052,n)
 	rod(BG_SHADOW,Vector3(x,-.2,0),Vector3(x,.208,0),.04,n)
 
 func gear(kind: int, level: int, original: Array) -> void:
@@ -1550,7 +1592,7 @@ func gear(kind: int, level: int, original: Array) -> void:
 	elif kind==1:
 		for side in [-1,1]:
 			box(FRAME,side*.981,.239,0,.247,.131,3.12)
-			rod("332e2b",Vector3(side*.979,-.24,0),Vector3(side*.979,.319,0),.441,8)
+			air_spring(side*.979,level)
 			for end in [-1,1]:
 				rod(LINK,Vector3(side*.86,-.048,end*1.25),Vector3(side*1.32,-.048,end*1.25),.19,8)
 	elif level==0:
@@ -1596,7 +1638,7 @@ func gear(kind: int, level: int, original: Array) -> void:
 
 func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	# The wheelsets are common. B/G alone share the coil-sprung frame.
-	var family := series if kind==0 or kind>=4 else Series.K
+	var family := series if kind==0 or (kind>=4 and kind<=8) else Series.K
 	if kind==1 and series in [Series.B,Series.G]: family = Series.G
 	var key := Vector2i(kind,family)
 	if not cache.has(key):
@@ -1610,6 +1652,10 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				interior_batch = true
 				cabin(level)
 				interior_batch = false
+			elif kind>=10:
+				_pipe_part(level,kind==11)
+			elif kind==9:
+				_head_roll(level)
 			elif kind>=4:
 				build_leaf(side,end,level)
 			else:
@@ -1760,42 +1806,122 @@ func _init(variant: Series = Series.K) -> void:
 			lamp.distance_fade_enabled = true
 			lamp.distance_fade_begin = 86
 			add_child(lamp)
+		rolls[s] = part(self,"HeadRoll%d"%(s+1),Vector3.ZERO)
+		add_lods(rolls[s],9)
+		_update_roll(s)
 		var hose := part(self,"Hose%d"%(s+1),Vector3(.47*s,.938,12.75*s))
 		hoses[s] = hose
 		for j in 8:
-			var rod := MeshInstance3D.new()
-			var cylinder := CylinderMesh.new()
-			cylinder.top_radius = .028 if j<7 else .05
-			cylinder.bottom_radius = cylinder.top_radius
-			cylinder.height = 1
-			cylinder.radial_segments = 8
-			cylinder.rings = 0
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color("232122" if j<7 else "887763")
-			cylinder.material = mat
-			rod.mesh = cylinder
-			hose.add_child(rod)
+			add_lods(part(hose,"Flex%d"%j,Vector3.ZERO),10)
+		add_lods(part(hose,"Ferrule",Vector3.ZERO),11)
 	_process(0)
+
+# Each section shares the same circled rib profile. Only the rubber stretches;
+# the short black ferrule is built in metres, independently of the bend.
+const FERRULE_LENGTH := .032
+func _pipe_part(level: int, ferrule: bool) -> void:
+	var n: int = [12,8,6][level]
+	if ferrule:
+		rod("322f2c",Vector3.DOWN*FERRULE_LENGTH,Vector3.ZERO,.029,n)
+		if level<2:
+			rod("41403e",Vector3.DOWN*.032,Vector3.DOWN*.025,.031,n)
+			rod("211f1e",Vector3.DOWN*.004,Vector3.UP*.001,.026,n)
+		return
+	var st := surface(RUBBER,"flex")
+	var steps := 24 if level==0 else 1
+	for j in steps+1:
+		var t := float(j)/steps
+		var radius := .0255-.0014*cos(TAU*t*6.) if level==0 else .026
+		for k in n:
+			var theta := TAU*k/n
+			var radial := Vector3(cos(theta),0,sin(theta))
+			var slope := .63*sin(TAU*t*6.) if level==0 else 0.
+			st.set_normal((radial-Vector3.UP*slope).normalized())
+			st.add_vertex(radial*radius+Vector3.UP*(t-.5))
+			if j==0: continue
+			var a := (j-1)*n+k
+			var b := (j-1)*n+(k+1)%n
+			for idx in [a,b,a+n,b,b+n,a+n]: st.add_index(idx)
+
+const ROLL_BACK := 13.18
+const ROLL_DEPTH := .30
+const ROLL_HEIGHT := .136
+const ROLL_Y := 3.485
+var rolls := {}
+var roll_peers := {}
+
+func _head_roll(level: int) -> void:
+	var n: int = [32,16,8][level]
+	var st := surface(RUBBER,"hollow_roll")
+	# Separate end annuli: a sharp cut across the soft, smooth inner/outer skins.
+	for j in n:
+		var a := TAU*j/n
+		var b := TAU*((j+1)%n)/n
+		var directions := [Vector3(0,cos(a),sin(a)),Vector3(0,cos(b),sin(b))]
+		for inner in [false,true]:
+			for k in ([0,2,1,1,2,3] if not inner else [0,1,2,1,3,2]):
+				var normal: Vector3 = directions[k%2]
+				st.set_normal(-normal if inner else normal)
+				st.add_vertex(Vector3(.709 if k>=2 else -.709,0,0)+normal*(.118 if inner else ROLL_HEIGHT))
+		for side in [-1,1]:
+			for k in ([0,2,1,1,2,3] if side>0 else [0,1,2,1,3,2]):
+				st.set_normal(Vector3.RIGHT*side)
+				st.add_vertex(Vector3(side*.709,0,0)+directions[k%2]*(.118 if k>=2 else ROLL_HEIGHT))
+
+func link_gangway(end: int, other: Node3D, other_end: int) -> void:
+	if other and other.has_method("link_gangway"):
+		roll_peers[end] = [weakref(other),other_end]
+	else:
+		roll_peers.erase(end)
+	_update_roll(end)
+
+func _update_roll(end: int) -> void:
+	var depth := ROLL_DEPTH
+	var outward := Vector3.BACK*end
+	var back := Vector3(0,ROLL_Y,end*ROLL_BACK)
+	var normal := outward
+	if roll_peers.has(end) and is_inside_tree():
+		var pair: Array = roll_peers[end]
+		var peer: Node3D = pair[0].get_ref()
+		if peer and peer.is_inside_tree():
+			var rel := global_transform.affine_inverse()*peer.global_transform
+			var other_back := rel*Vector3(0,ROLL_Y,pair[1]*ROLL_BACK)
+			var bisector := (outward-rel.basis.z*int(pair[1])).normalized()
+			var gap := (other_back-back).dot(bisector)
+			if gap>0. and gap<2.*ROLL_DEPTH:
+				depth = maxf(.145,gap*.5)
+				normal = bisector
+	var rot := Basis(Quaternion(outward,normal))
+	var bulge := 1.+.55*(1.-depth/ROLL_DEPTH)
+	rolls[end].transform = Transform3D(rot.scaled_local(Vector3(1,bulge,depth/(2.*ROLL_HEIGHT))),back+normal*depth*.5)
 
 func link_end(end: int,other: Node3D,half := 12.75) -> void:
 	hoses[end].set_meta("peer",weakref(other) if other else null)
 	hoses[end].set_meta("half",half)
+	link_gangway(end,other,-end)
 
 func _process(_delta: float) -> void:
 	if is_inside_tree() and not _route_clock and get_viewport()==get_tree().root: _bind_route_clock()
 	advance_doors(_delta)
 	for s in hoses:
+		if roll_peers.has(s): _update_roll(s)
 		var hose: Node3D = hoses[s]
 		var peer: WeakRef = hose.get_meta("peer",null) if hose.has_meta("peer") else null
 		var target: Node3D = peer.get_ref() if peer else null
 		var tip := Vector3(-.14*s,-.65,.27*s)
 		if target and target.is_inside_tree():
 			tip = hose.to_local(target.to_global(Vector3(-.47*s,.938,-s*hose.get_meta("half"))))*.5-Vector3.UP*.419
+		if hose.has_meta("last_tip") and tip.is_equal_approx(hose.get_meta("last_tip")): continue
+		hose.set_meta("last_tip",tip)
 		var a := Vector3.ZERO
+		var curve := Vector3.DOWN*.09 if target and target.is_inside_tree() else Vector3(.023*s,0,-.032*s)
+		var tip_axis := (tip-curve*PI).normalized()
+		var last := tip-tip_axis*(FERRULE_LENGTH-.003)
+		hose.get_node("Ferrule").transform = Transform3D(Basis(Quaternion(Vector3.UP,tip_axis)),tip)
 		for j in 8:
 			var t := (j+1)/8.0
-			var b := tip*t-Vector3.UP*.09*sin(PI*t)
+			var b := last*t+curve*sin(PI*t)
 			var y := (b-a).normalized()
 			var x := y.cross(Vector3.RIGHT).normalized()
-			hose.get_child(j).transform = Transform3D(Basis(x,b-a,x.cross(y)),(a+b)*.5)
+			hose.get_child(j).transform = Transform3D(Basis(x,b-a+y*.004,x.cross(y)),(a+b)*.5)
 			a = b

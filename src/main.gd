@@ -4409,7 +4409,20 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 		for group in Yard.groups(track,records):
 			var ids: Array=[]
 			var rows: Array=[]
+			var gangways: Array = []
 			for row in group:
+				var model: Node3D
+				for child in _static_cars[keys[row.i]].get_child(0).get_children():
+					if child.has_method("link_gangway"): model = child
+				gangways.append(model)
+			for pos in group.size():
+				var row: Dictionary = group[pos]
+				if gangways[pos]:
+					for step: int in [-1,1]:
+						var next: int = pos+step
+						var peer: Node3D = gangways[next] if next>=0 and next<group.size() else null
+						var peer_end := step if peer and records[group[next].i].reverse else -step
+						gangways[pos].link_gangway(-step if records[row.i].reverse else step,peer,peer_end)
 				ids.append(keys[row.i])
 				rows.append(records[row.i])
 				# The order is along the rail, not insertion order. Only a reversed
