@@ -1186,17 +1186,28 @@ func _sample_frame(now_us: int) -> void:
 	var n := _stats_times.size()
 	var avg := float(_stats_sum_us) / n
 	var p95 := _stats_times[ceili(n * 0.95) - 1]
-	_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
-	if OS.has_feature("jh_auto_pacing"):
-		var cap_text := "OFF" if Engine.max_fps == 0 else str(Engine.max_fps)
-		_stats_label.text += "   CAP %s · SW %d" % [cap_text, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
-	if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
-		var fg := str(OS.call("jh_zerofg",-1))
-		if fg != "0|关":
-			_stats_label.text += "\nAI 插帧 " + (fg.get_slice("|",1) if "|" in fg else fg)
-		var sr := str(OS.call("jh_zerofg",-4))
-		if not sr.is_empty():
-			_stats_label.text += "\n" + sr.replace("SGSR: bypass","SGSR 未放大")
+	# _stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
+	# if OS.has_feature("jh_auto_pacing"):
+	# 	var cap_text := "OFF" if Engine.max_fps == 0 else str(Engine.max_fps)
+	# 	_stats_label.text += "   CAP %s · SW %d" % [cap_text, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
+	# if OS.has_feature("android") and OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
+	# 	var fg := str(OS.call("jh_zerofg",-1))
+	# 	if fg != "0|关":
+	# 		_stats_label.text += "\nAI 插帧 " + (fg.get_slice("|",1) if "|" in fg else fg)
+	# 	var sr := str(OS.call("jh_zerofg",-4))
+	# 	if not sr.is_empty():
+	# 		_stats_label.text += "\n" + sr.replace("SGSR: bypass","SGSR 未放大")
+	if OS.has_feature("android") and OS.has_feature("jh_zero_test"):
+		_stats_label.text = "%.1f FPS" % (1000000.0 / avg)
+		if OS.has_method("jh_zerofg"):
+			var sizes := str(OS.call("jh_zerofg",-4)).trim_prefix("SGSR 3D ").split(" → ")
+			if sizes.size()==2:
+				_stats_label.text += "   %s ← %s" % [sizes[1],sizes[0]]
+	else:
+		_stats_label.text = "%.1f FPS   %.1f ms   P95 %.1f ms" % [1000000.0 / avg, avg / 1000.0, p95 / 1000.0]
+		if OS.has_feature("jh_auto_pacing"):
+			var cap_text := "OFF" if Engine.max_fps == 0 else str(Engine.max_fps)
+			_stats_label.text += "   CAP %s · SW %d" % [cap_text, int(ProjectSettings.get_setting_with_override("display/window/frame_pacing/android/swappy_mode"))]
 	_stats_sum_us = 0
 	_stats_times.clear()
 

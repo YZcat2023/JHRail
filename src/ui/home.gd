@@ -2127,25 +2127,37 @@ func _zero_panel(v: VBoxContainer) -> void:
 	sr_button.name = "ZeroSGSR"
 	sr_button.disabled = scale_guard > 0
 	sr.add_child(sr_button)
-	var describe := func(value: String) -> String:
-		var status := value.get_slice("|",1) if "|" in value else value
-		var sizes := str(OS.call("jh_zerofg",-4))
-		if sizes == "SGSR: bypass":
-			sizes = "SGSR 未放大（检查渲染比例和当前 3D 视口）"
-		return "AI 插帧 " + status + ("" if sizes.is_empty() else "\n" + sizes)
-	var result := _make_label(describe.call(state),14,COL_TEXT,true,false,true)
-	v.add_child(result)
-	var poll := Timer.new()
-	poll.wait_time = 0.5
-	result.add_child(poll)
-	poll.timeout.connect(func():
+	# var describe := func(value: String) -> String:
+	# 	var status := value.get_slice("|",1) if "|" in value else value
+	# 	var sizes := str(OS.call("jh_zerofg",-4))
+	# 	if sizes == "SGSR: bypass":
+	# 		sizes = "SGSR 未放大（检查渲染比例和当前 3D 视口）"
+	# 	return "AI 插帧 " + status + ("" if sizes.is_empty() else "\n" + sizes)
+	# var result := _make_label(describe.call(state),14,COL_TEXT,true,false,true)
+	# v.add_child(result)
+	# var poll := Timer.new()
+	# poll.wait_time = 0.5
+	# result.add_child(poll)
+	# poll.timeout.connect(func():
+	# 	var live := str(OS.call("jh_zerofg",-1))
+	# 	result.text = describe.call(live)
+	# 	if live.get_slice("|", 0).to_int() != current or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
+	# 		poll.stop()
+	# 		_quality_after_change(result.text)
+	# )
+	# poll.start()
+
+	# Keep switch state in sync even when the diagnostic label is hidden.
+	var sync := Timer.new()
+	sync.wait_time = 0.5
+	sr.add_child(sync)
+	sync.timeout.connect(func():
 		var live := str(OS.call("jh_zerofg",-1))
-		result.text = describe.call(live)
-		if live.get_slice("|", 0).to_int() != current or (sr_on and str(OS.call("jh_zerofg",-2)) == "0"):
-			poll.stop()
-			_quality_after_change(result.text)
+		if live.get_slice("|",0).to_int()!=current or (sr_on and str(OS.call("jh_zerofg",-2))=="0"):
+			sync.stop()
+			_quality_after_change("")
 	)
-	poll.start()
+	sync.start()
 
 func _neural_panel(v: VBoxContainer) -> void:
 	var ml_test := OS.has_feature("jh_ml_test") and OS.has_method("jh_ml_test")
