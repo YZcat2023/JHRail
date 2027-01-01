@@ -16,6 +16,7 @@ const Kit = preload("res://src/editor/editor_kit.gd")
 var fonts := JHRailHomeWidgets.Fonts.new()
 var preview := preload("res://plugins/direction_board/editable_board.gd").new()
 var debounce := Timer.new()
+var rendered_board := {}
 var tabs := TabContainer.new()
 
 func _button(parent: Control, title: String, action: Callable) -> Button:
@@ -290,11 +291,12 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		_entry(details,{"left":"徽标左字","right":"徽标右字","train":"车次","next":"套跑车次"}[key],key,shared[key])
 	preview.bind(inputs,shared)
 	debounce.one_shot = true
-	debounce.wait_time = .08
+	debounce.wait_time = .22
 	add_child(debounce)
 	debounce.timeout.connect(_refresh)
-	for field in inputs.values():
-		if field is LineEdit and field!=number:
+	for key in ["origin","dest","origin_en","dest_en","left","right","train","next","bureau"]:
+		var field: LineEdit = inputs[key]
+		if field != null:
 			field.text_changed.connect(func(_v):debounce.start())
 	Kit.make_divider(stack)
 	var footer := HBoxContainer.new()
@@ -347,6 +349,7 @@ func _preview_incomplete(index: int) -> void:
 		_render_board(draft_board)
 
 func _refresh() -> void:
+	debounce.stop()
 	for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
 		shared[key] = inputs[key].text.strip_edges()
 	shared.layout_id = inputs.layout_id.selected
@@ -366,11 +369,14 @@ func _refresh() -> void:
 	_render_board(shared)
 
 func _render_board(value: Dictionary) -> void:
-	var code := Info.Express.svg(Info.Express.service_board(value,service_policy))
+	var board := Info.Express.service_board(value,service_policy)
+	if board == rendered_board and preview.texture != null: return
+	var code := Info.Express.svg(board)
 	if code.is_empty(): return
 	var image := Image.new()
 	if image.load_svg_from_string(code,1.25)==OK:
 		preview.texture = ImageTexture.create_from_image(image)
+		rendered_board = board.duplicate(true)
 	else: message.text = "水牌渲染失败"
 
 func _save_inspection() -> String:

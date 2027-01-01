@@ -4428,6 +4428,11 @@ func _resolve_yard_motion(previous:float,events:Array)->void:
 
 func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 	var pending := _static_cars
+	var editable := {}
+	if not positions_only and doc != null:
+		for old_key in pending:
+			if pending[old_key].has_meta("editable_options"):
+				editable[old_key.slice(0,4)] = old_key
 	if positions_only:
 		pending = {}
 		for node in _static_cars.values():
@@ -4448,6 +4453,17 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 			var lookup: Variant = key
 			if positions_only and pending.has(index) and pending[index].get_meta("identity","")==identity: lookup = index
 			var car: Node3D = pending.get(lookup)
+			var options := JSON.stringify(rec.get("coach_options",{}))
+			if car == null and editable.has(key.slice(0,4)):
+				var previous: Array = editable[key.slice(0,4)]
+				var existing: Node3D = pending.get(previous)
+				if is_instance_valid(existing) and existing.get_meta("editable_options")==options:
+					var updated := VehicleRegistry.build(rec.id)
+					if updated != null and not updated.used_fallback:
+						Yard.Info.bind_spec(updated,rec)
+						Yard.Info.apply_to(existing.get_child(0).get_child(0),updated)
+						car = existing
+						lookup = previous
 			if is_instance_valid(car):
 				pending.erase(lookup)
 			else:
@@ -4462,6 +4478,8 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 					car.free()
 					continue
 				car.set_meta("pick_bounds",bounds)
+				if spec.raw.get("scene_trailer",false) and stage.get_child_count()==1 and stage.get_child(0).has_method("set_body_info"):
+					car.set_meta("editable_options",options)
 				add_child(car)
 			car.set_meta("identity",identity)
 			car.set_meta("vehicle_id",String(rec.id))

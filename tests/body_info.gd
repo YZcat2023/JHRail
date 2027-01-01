@@ -26,6 +26,9 @@ func run():
 		cars[1] = data
 		Info.propagate(cars,[0,1],data.formation))
 	assert(ui.preview.texture!=null)
+	var original_texture := ui.preview.texture
+	ui._refresh()
+	assert(ui.preview.texture==original_texture)
 	ui.inputs.mode.selected = 1
 	assert(ui.inputs.bureau is LineEdit)
 	ui.inputs.bureau.text = " 呼局包段 "
@@ -138,6 +141,7 @@ func run():
 		assert(not instance.get_child(0).get_child(0).has_node("Markings/BoardFrame"))
 	Info.propagate(reloaded,[0,1],Info.DEFAULT)
 	app.sync_static_vehicles(saved)
+	assert(is_instance_valid(tail) and tail==app._static_cars.values()[1].get_child(0).get_child(0))
 	for instance in app._static_cars.values():
 		assert(instance.get_child(0).get_child(0).has_node("Markings/BoardFrame"))
 	Info.propagate(reloaded,[0,1],cars[0].formation)
