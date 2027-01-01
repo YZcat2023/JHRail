@@ -129,11 +129,11 @@ static func create_for_route(p_route_id: String, track_length: float) -> JHRailT
 	var doc := JHRailTaskDoc.new()
 	doc.route_id = p_route_id
 	doc.reset_template(track_length)
-	if p_route_id == "xihe":
-		doc.task_id = "xihe_run"
-		doc.name = "溪河线 · 单线试车"
-		if OS.has_feature("jh_shared_xihe"):
-			doc.briefing = "沿溪河线自由试车。"
+	if p_route_id == "default":
+		doc.task_id = "default_run"
+		doc.name = "DEFAULT · 单线试车"
+		if OS.has_feature("jh_shared_default"):
+			doc.briefing = "沿 DEFAULT 线路自由试车。"
 			doc.prestart_hint = "注意线路尽头。"
 			doc.checkpoints.clear()
 			doc.timetable.clear()
@@ -713,3 +713,5 @@ static func list_saved_ids() -> PackedStringArray:
 			out.append(fn.get_basename())
 	out.sort()
 	return out
+
+

@@ -333,7 +333,7 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 	# 给三条内置线路不同的初始地表类型，便于一打开就能看到具体类型的效果
 	if track != null: doc.ground.coverage = Footprint.for_track(track)
 	match doc.route_id:
-		"xihe":
+		"default":
 			doc.set_accessory_enabled("catenary",true)
 			doc.signal_layout = {"block_count":8,"offset_ratio":0.36}
 		"blank":

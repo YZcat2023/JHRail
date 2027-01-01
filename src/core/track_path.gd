@@ -25,11 +25,12 @@ var _cant: PackedFloat32Array = PackedFloat32Array()
 var _samples: PackedVector3Array = PackedVector3Array()
 
 const XIHE := 20010416
+const DEFAULT := 20010102
 const BLANK := 20010417
 
 func generate(p_seed: int) -> void:
 	seed_value = p_seed
-	if p_seed == XIHE or p_seed == BLANK:
+	if p_seed == XIHE or p_seed == DEFAULT or p_seed == BLANK:
 		var points := []
 		if p_seed == BLANK:
 			for x in range(-35,36,10): points.append(Vector2(x,0))

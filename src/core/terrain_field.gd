@@ -383,7 +383,7 @@ func _bilinear(arr: PackedFloat32Array, x: float, z: float) -> float:
 ## 纯自然起伏（不含轨道走廊与建筑地基约束）。
 func natural_height_at(x: float, z: float) -> float:
 	if footprint.flat_start.has_area() and footprint.flat_start.grow(0.01).has_point(Vector2(x,z)): return 0.0
-	if track != null and track.seed_value == TrackPath.XIHE:
+	if track != null and track.seed_value in [TrackPath.XIHE, TrackPath.DEFAULT]:
 		# 道床外的低路堤、浅沟和东段山侧切坡；站区留平地。
 		var lateral := absf(z)
 		var station := minf(absf(x),absf(absf(x)-1320))
@@ -1118,3 +1118,4 @@ func surface_samples() -> Dictionary:
 	_surface_cache = {"data":data,"collision":holes,"size":size,"step":step,"bounds":rect,"tex":Rect2(rect.position-step*0.5,rect.size+step)}
 	_surface_revision = version
 	return _surface_cache
+

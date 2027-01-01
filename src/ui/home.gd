@@ -17,7 +17,7 @@ const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "ms
 const MOTION_SHUTTERS := {0: "关", 240: "1/240 秒", 120: "1/120 秒", 60: "1/60 秒"}
 const MOTION_PERSISTENCE := {0: "关", 12: "自然", 22: "明显"}
 const ROUTE_NOTES := {
-	"xihe": "3 公里单线，西埠站经柳塘站至石岙站。",
+	"default": "3 公里单线，西埠站经柳塘站至石岙站。",
 	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
 	"guangnan_2001": "舒缓的南方晨光线，适合晴天、阵雨与黄昏长时间巡航。",
 }
@@ -83,7 +83,7 @@ var _fallback_bindings: JHRailKeyBindings
 var _recent_short := "SS1"
 var _recent_code := JHCatalog.vehicle_code()
 var _recent_number := "559次"
-var _recent_route_name := "溪河线"
+var _recent_route_name := "DEFAULT"
 
 func setup(p_main = null) -> void:
 	main_ref = p_main
@@ -314,7 +314,7 @@ func _build_ui() -> void:
 		tile_grid.add_child(tile)
 		tiles[String(d["id"])] = tile
 
-	var foot := _make_label("溪河线 · 本地运行", 11, COL_FAINT)
+	var foot := _make_label("DEFAULT · 本地运行", 11, COL_FAINT)
 	foot.name = "HomeFoot"
 	left.add_child(foot)
 
@@ -410,7 +410,7 @@ func _build_ui() -> void:
 	code_row.add_child(dock_enter)
 	dock_meta = _make_label("559次 · " + JHCatalog.vehicle_name(), 13, COL_MUTED)
 	dock_v.add_child(dock_meta)
-	dock_route = _make_label("溪河线", 13, COL_TEXT)
+	dock_route = _make_label("DEFAULT", 13, COL_TEXT)
 	dock_v.add_child(dock_route)
 
 func _on_viewport_size_changed() -> void:
@@ -756,7 +756,7 @@ func _collect_recent_consist() -> void:
 	var actual_short := "SS1"
 	var actual_code := JHCatalog.vehicle_code()
 	var actual_number := "559次"
-	var route_name := "溪河线"
+	var route_name := "DEFAULT"
 	if main_ref != null:
 		if main_ref.train_node != null:
 			var mi: Dictionary = main_ref.train_node.model_info
@@ -804,7 +804,7 @@ func _apply_showcase_camera() -> void:
 	if main_ref.train_sim != null:
 		var cls: Dictionary = main_ref.train_sim.classification()
 		train_len = float(cls.get("train_length_m", 20.0))
-	var xihe := String(main_ref.current_route_id) == "xihe"
+	var xihe := String(main_ref.current_route_id) == "default"
 	rig.orbit_yaw = 3.32 if xihe else 2.36
 	rig.orbit_pitch = 0.19
 	rig.orbit_dist = clampf(train_len * 0.42 + 7.0, 27.0, 52.0)
@@ -961,7 +961,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		switch.pressed.connect(_select_saved_line.bind(key))
 		flow.add_child(switch)
 	for route in JHCatalog.ROUTES:
-		if route.id != "xihe": continue
+		if route.id != "default": continue
 		var r: Dictionary = JHCatalog.route_by_id(route.id)
 		var rid := String(r["id"])
 		var seed_value := int(r["seed"])
@@ -987,7 +987,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		btn.pressed.connect(_on_route_selected.bind(rid, seed_value))
 		row.add_child(btn)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
-		cv.add_child(_make_label(String(r.description if rid == "xihe" and OS.has_feature("jh_shared_xihe") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
 
 func _select_saved_line(key: String) -> void:
 	if not main_ref.select_saved_line(key):
@@ -2250,3 +2250,5 @@ func _neural_panel(v: VBoxContainer) -> void:
 	)
 	run.name = "ArmMLRun"
 	row.add_child(run)
+
+

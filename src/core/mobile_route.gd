@@ -7,13 +7,13 @@ var _catalog_meshes := {}
 var _lit_plugins := {}
 
 static func applies(host, id: String, seed_value: int) -> bool:
-	return id in ["xihe","blank"] and JHCatalog.route_for_seed(seed_value)==id and not host.args.has("terrain-seed")
+	return id in ["default","blank"] and JHCatalog.route_for_seed(seed_value)==id and not host.args.has("terrain-seed")
 
 static func bind_flora(route: Dictionary, bank: Resource) -> bool:
 	if bank == null or not bank.has_meta("models"): return false
 	var models: Dictionary = bank.get_meta("models")
 	var links: Array = route.get("flora_links", [])
-	if route.get("flora_format") != 2 or links.size() != 6177: return false
+	if route.get("flora_format") != 2 or links.is_empty(): return false
 	for row in links:
 		if not row is Array or row.size()!=6 or not row[0] is MultiMesh: return false
 		if not models.has(row[1]) or row[2] not in [0,1,2] or models[row[1]].size()!=3: return false
@@ -37,11 +37,11 @@ static func bind_flora(route: Dictionary, bank: Resource) -> bool:
 
 func read_route(seed_value: int, desktop: bool = false) -> bool:
 	var id := JHCatalog.route_for_seed(seed_value)
-	if id not in ["xihe","blank"]: return false
+	if id not in ["default","blank"]: return false
 	var start := Time.get_ticks_msec()
 	var path := "res://assets/mobile_routes/%s%s.res" % [id,"_pc" if desktop else ""]
-	var shared := OS.has_feature("jh_shared_xihe") and id=="xihe" and not desktop
-	if shared: path = "res://assets/mobile_routes/xihe_shared.res"
+	var shared := OS.has_feature("jh_shared_default") and id=="default" and not desktop
+	if shared: path = "res://assets/mobile_routes/default_shared.res"
 	if not ResourceLoader.exists(path): return false
 	var res := ResourceLoader.load(path,"Resource",ResourceLoader.CACHE_MODE_IGNORE)
 	if res == null or not res.has_meta("route"): return false
@@ -50,14 +50,14 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 	if not data.has_all(["track","field","footprint","rail","ground","grass","chunks","terrain","stations","weather","scenery","network","roads","utilities","stats","finish","slope","catalog","protection","tunnels","road_mesh","underpass","utility_mesh"]): return false
 	if not data.field.has("baked_weather") or not data.field.baked_weather.has_all(["rain","water","snow","colliders"]): return false
 	if not data.rail is PackedScene or data.track.seed_value!=seed_value or data.field.version!=data.field._baked_version or data.field._grid_h.size()!=TerrainField.COLS*TerrainField.ROWS: return false
-	var custom_default: bool = id == "xihe" and data.track.control_points.size() <= 8
-	if data.footprint.bounds.size != (Vector2(100,100) if custom_default else (Vector2(3000,160) if id=="xihe" else Vector2(100,100))) or data.ground.is_empty() or data.chunks.is_empty(): return false
+	var custom_default: bool = false
+	if data.footprint.bounds.size != (Vector2(80,160) if id=="default" else Vector2(100,100)) or data.ground.is_empty() or data.chunks.is_empty(): return false
 	if data.field.seed_value!=seed_value+17 or not data.grass.has_all(["_height_tex","_mask_tex","_slope_tex","_mask_rect","_height_rect"]): return false
 	for key in ["_height_tex","_mask_tex","_slope_tex"]:
 		if not data.grass[key] is Texture2D: return false
-	if data.ground.size() != (1 if custom_default else (40 if id=="xihe" else 4)) or data.chunks.size() != (1 if custom_default else (25 if id=="xihe" else 1)): return false
+	if data.ground.size() != (4 if id=="default" else 4) or data.chunks.size() != (1 if id=="default" else 1): return false
 	if data.footprint.tiles.size()!=data.ground.size(): return false
-	if id=="xihe" and not custom_default and (not is_equal_approx(data.track.length,3000.0) or data.stations.size() != (0 if shared else 3)): return false
+	if id=="default" and (not is_equal_approx(data.track.length,70.0) or data.stations.size() != 3): return false
 	for key in data.footprint.tiles:
 		if not data.ground.has(key) or data.ground[key].meshes.size()!=3: return false
 		for mesh in data.ground[key].meshes:
@@ -69,7 +69,7 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 		var bank := load("res://assets/treegen_library.res")
 		var bind_start := Time.get_ticks_msec()
 		if not bind_flora(data,bank):
-			push_error("Invalid Xihe vegetation bindings")
+			push_error("Invalid DEFAULT vegetation bindings")
 			return false
 		print("[route] read_ms=",read_end-start," bank_ms=",bind_start-read_end," bind_ms=",Time.get_ticks_msec()-bind_start)
 	print("[route] ",id," loaded ",Time.get_ticks_msec()-start," ms, tiles=",data.ground.size())
@@ -256,3 +256,7 @@ func release(gen: SceneryGenerator) -> void:
 	for m in table.wet: Factory._surface_wet_mats.erase(m)
 	for pair in table.dry: Factory._wet_surfaces.erase(pair[0])
 	for pair in table.runoff: Factory._runoff_tails.erase(pair[0].get_instance_id())
+
+
+
+

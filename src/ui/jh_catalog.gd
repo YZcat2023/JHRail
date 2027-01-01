@@ -1,14 +1,14 @@
 class_name JHCatalog
 extends RefCounted
 ## 线路与车辆资料。线路种子同时用作存档重建的线形标识。
-const DEFAULT_ROUTE := "xihe"
+const DEFAULT_ROUTE := "default"
 static func is_open_line(id: String) -> bool:
-	return id in ["xihe","qingling","blank"]
+	return id in ["default","qingling","blank"]
 
 const ROUTES := [
 	{
-		"id":"xihe", "climate_region":"central_china", "code":"DEFAULT", "year":"2001.04",
-		"name":"DEFAULT", "seed":TrackPath.XIHE, "accent":"jade",
+		"id":"default", "climate_region":"central_china", "code":"DEFAULT", "year":"2001.04",
+		"name":"DEFAULT", "seed":TrackPath.DEFAULT, "accent":"jade",
 		"tagline":"西埠站 · 柳塘站 · 石岙站",
 		"description":"3 公里单线试车。西埠站发车，沿白蜡树列、柳塘浅沟和东段杉林到石岙站停车。",
 	},
@@ -108,7 +108,7 @@ const CAMERA_MODES := [
 
 const STATION_PROGRESS := [0.005, 0.255, 0.505, 0.755]
 const STATION_SETS := {
-	"xihe":["西埠站","柳塘站","石岙站"],
+	"default":["西埠站","柳塘站","石岙站"],
 	"blank":["起点","终点"],
 	"qingling": ["禾川站", "青岭站"],
 	"chengyu_1999": ["渝州站", "山城站", "嘉陵站", "朝天站"],
@@ -116,7 +116,7 @@ const STATION_SETS := {
 }
 
 static func station_names(route_id: String) -> Array:
-	if route_id == "xihe" and OS.has_feature("jh_shared_xihe"): return []
+	if route_id == "default" and OS.has_feature("jh_shared_default"): return []
 	if STATION_SETS.has(route_id):
 		return (STATION_SETS[route_id] as Array).duplicate()
 	return ["起点站", "东环站", "南环站", "西环站"]
@@ -144,7 +144,7 @@ static func route_by_id(route_id: String) -> Dictionary:
 	for route in ROUTES:
 		if String(route["id"]) == route_id:
 			var info := (route as Dictionary).duplicate(true)
-			if route_id == "xihe" and OS.has_feature("jh_shared_xihe"):
+			if route_id == "default" and OS.has_feature("jh_shared_default"):
 				info.tagline = "3 公里单线试车"
 				info.description = "沿白蜡树列、浅沟和东段杉林自由驾驶。"
 			return info
@@ -169,6 +169,7 @@ static func route_stats(seed_value: int) -> Dictionary:
 	}
 
 static func station_progress(route_id: String) -> Array:
-	if route_id == "xihe": return [] if OS.has_feature("jh_shared_xihe") else [0.06,0.5,0.94]
+	if route_id == "default": return [] if OS.has_feature("jh_shared_default") else [0.06,0.5,0.94]
 	if route_id == "blank": return [0.0,1.0]
 	return [0.03, 0.97] if route_id == "qingling" else STATION_PROGRESS
+

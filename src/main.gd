@@ -31,7 +31,7 @@ const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 var args: Dictionary = {}
 var capture_mode := false
 var capture_dir := CAPTURE_DEFAULT_DIR
-var track_seed := TrackPath.XIHE
+var track_seed := TrackPath.DEFAULT
 var terrain_seed := 8801
 var scenery_seed_cli := 0
 var config_seed := 0
@@ -329,7 +329,7 @@ func _parse_args() -> void:
 		current_route_id = JHCatalog.DEFAULT_ROUTE
 		saved_route = JHCatalog.route_by_id(current_route_id)
 	var has_cli_seed := args.has("track-seed")
-	track_seed = int(args.get("track-seed", str(saved_route.get("seed", TrackPath.XIHE))))
+	track_seed = int(args.get("track-seed", str(saved_route.get("seed", TrackPath.DEFAULT))))
 	if has_cli_seed:
 		current_route_id = JHCatalog.route_for_seed(track_seed)
 	terrain_seed = int(args.get("terrain-seed", str(track_seed + 17)))
@@ -532,7 +532,7 @@ func prepare_driving() -> bool:
 
 func _start_m() -> float:
 	if current_route_id == "blank": return track.length*0.5
-	return track.length*(0.06 if current_route_id=="xihe" else 0.03)
+	return track.length*(0.06 if current_route_id=="default" else 0.03)
 
 func _build_world() -> void:
 	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
@@ -751,7 +751,7 @@ func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 func _road_mask_only(x: float, z: float) -> float:
 	if not field.in_bounds(x,z): return 0.0
 	if current_route_id == "blank": return 1.0
-	if current_route_id=="xihe" and preload("res://src/core/xihe.gd").reserved(x,z): return 0.0
+	if current_route_id=="default" and preload("res://src/core/default_route.gd").reserved(x,z): return 0.0
 	if current_route_id == "qingling" and _reserved_line(x,z,0):
 		return 0.0
 	var m := 1.0
@@ -3314,7 +3314,7 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 		if track != null and field != null and terrain != null and _route_camera_active() and track.curve.closed == (not JHCatalog.is_open_line(doc.route_id)):
 			_edit_line(doc)
 			return
-		if doc.route_id in ["xihe","blank"]:
+		if doc.route_id in ["default","blank"]:
 			_apply_route_choice(doc.route_id,int(JHCatalog.route_by_id(doc.route_id).seed))
 	else:
 		_apply_editor_ground_and_spacing(doc)
@@ -4294,7 +4294,7 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 	var patch := field.edit_corridor(bounds)
 	terrain.edit_patch(patch)
 	_refresh_slope_protection()
-	if track.seed_value == TrackPath.XIHE:
+	if track.seed_value == TrackPath.DEFAULT:
 		_rebuild_track_node(doc)
 	elif not track_nodes.has("stream"):
 		var old_root: Node3D = track_nodes.root
@@ -4775,4 +4775,5 @@ func _rail_only() -> void:
 	for n in 65: await get_tree().process_frame
 	var vp := get_viewport()
 	print("[rail-only] drive=",not home.is_open()," rail=",track_nodes.root.visible," train=",train_node.visible," ground=",terrain.visible," scenery=",scenery.visible," primitives=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
+
 

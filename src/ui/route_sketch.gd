@@ -3,7 +3,7 @@ extends Control
 ## 写实制图台风格的环线平面图：暗蓝晒板底、细网格、双钢轨、轨枕刻线、里程站标与尺寸注记。
 ## 根据固定线路种子实时生成，不依赖外部图片资源。
 
-var seed_value: int = TrackPath.XIHE
+var seed_value: int = TrackPath.DEFAULT
 var theme_ref: JHRailMillenniumTheme
 var active: bool = false
 var line_color: Color = Color("c9a15f")
@@ -165,3 +165,4 @@ func _draw() -> void:
 func _draw_reg_mark(p: Vector2, dx: float, dy: float) -> void:
 	draw_line(p, p + Vector2(6.0 * dx, 0.0), Color(muted_color, 0.45), 1.0, true)
 	draw_line(p, p + Vector2(0.0, 6.0 * dy), Color(muted_color, 0.45), 1.0, true)
+
