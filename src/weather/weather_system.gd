@@ -968,18 +968,24 @@ func _apply(redraw_clouds := false) -> void:
 	sun.global_transform = Transform3D(Basis.looking_at(-active_dir, up), Vector3.ZERO)
 
 	# --- 环境光 / 曝光 ---
-	# 11–13 时环境光为黑色，前后各一小时渐变；天空背景和太阳直射不变。
-	var noon_black := 1.0 - smoothstep(1.0, 2.0, absf(hour - 12.0))
+	# 去蓝不压暗（2027-01-01 用户要求）：只把偏蓝的环境光换成同亮度的中性色，
+	# 天空辐射占比适度降低；早晚用同一条较弱曲线，背光面保持亮灰而不是压成纯黑。
+	# 白天几乎全程生效，只在日出前/日落后随 day 收敛，夜里保持原来的冷调。
+	var blue_k := (1.0 - smoothstep(5.0, 7.0, absf(hour - 12.0))) * smoothstep(0.02, 0.18, day)
 	var fill_col := Color(0.10, 0.14, 0.26).lerp(Color(0.52, 0.64, 0.86), day)
 	fill_col = fill_col.lerp(Color(0.52, 0.55, 0.60), ov_k * 0.5 * day)
 	# 天光先于地面；霞光不写入无方向补光，避免背光面和地面被天空辐射图染亮。
 	var ground_day := smoothstep(0.018, 0.36, sin_elev)
 	var shade := Color(0.09, 0.115, 0.17).lerp(fill_col, ground_day)
-	env.ambient_light_color = shade.lerp(Color.BLACK, noon_black).lerp(Color(0.80, 0.86, 1.0), flash)
+	# 亮度取当前 shade 的亮度不变，色相收掉蓝色、略留暖调，避免背光面发黑或发蓝。
+	var shade_lum := shade.get_luminance()
+	var shade_neutral := Color(shade_lum * 1.02, shade_lum * 0.99, shade_lum * 0.94)
+	shade = shade.lerp(shade_neutral, blue_k * 0.90)
+	env.ambient_light_color = shade.lerp(Color(0.80, 0.86, 1.0), flash)
 	var fill := lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
 	fill += day * (overcast_k * 0.22 + precip_k * 0.12 + snow * 0.06)
 	env.ambient_light_energy = lerpf(0.095, fill, ground_day) + flash * 2.2
-	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day) * (1.0 - noon_black)
+	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day) * (1.0 - blue_k * 0.55)
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
 	env.glow_enabled = quality_glow
