@@ -3303,7 +3303,8 @@ func _build_import_dialogs() -> void:
 	import_dialog = FileDialog.new()
 	import_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	import_dialog.file_mode = FileDialog.FILE_MODE_OPEN_ANY
-	import_dialog.use_native_dialog = false
+	# 移动端走系统选择器（Android SAF），桌面端保留引擎自绘对话框。
+	import_dialog.use_native_dialog = OS.has_feature("mobile")
 	import_dialog.title = "选择插件目录或 .JHR 插件包"
 	import_dialog.filters = PackedStringArray([
 		"*.jhr ; JHRail 插件包",
@@ -3316,7 +3317,7 @@ func _build_import_dialogs() -> void:
 	export_dialog = FileDialog.new()
 	export_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	export_dialog.use_native_dialog = false
+	export_dialog.use_native_dialog = OS.has_feature("mobile")
 	export_dialog.title = "导出为 .JHR 插件包"
 	export_dialog.filters = PackedStringArray(["*.jhr ; JHRail 插件包"])
 	export_dialog.file_selected.connect(_on_export_selected)

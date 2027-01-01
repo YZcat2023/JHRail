@@ -409,6 +409,27 @@ func _test_route_editor_ui() -> void:
 	ok(ed.is_open() and ed.active_tab == "railway" and ed.panel_content.get_child_count() > 0, "线路编辑器打开并构建铁路书签面板")
 	ok(ed.tab_buttons.size() == 8, "线路编辑器顶部有 8 个分类书签（铁路/地表/景物/绿植/信号/水系/城市/环境）")
 	ok(not ed.get("doc").to_dict().has("seed"), "线路编辑器文档不包含 seed")
+	# 线路信息：名称 / 代号 / 标语可在编辑器里直接改
+	var name_edit := ed.panel_content.find_child("RouteNameEdit", true, false) as LineEdit
+	ok(name_edit != null, "铁路书签顶部提供线路名称输入框")
+	if name_edit != null:
+		name_edit.text = " 测试改名线路 "
+		name_edit.focus_exited.emit()
+		ok(ed.doc.name == "测试改名线路", "线路名称去首尾空格写回文档")
+		name_edit.text = "   "
+		name_edit.focus_exited.emit()
+		ok(ed.doc.name == "测试改名线路", "名称留空时保留原名，不写空")
+	var code_edit := ed.panel_content.find_child("RouteCodeEdit", true, false) as LineEdit
+	if code_edit != null:
+		code_edit.text = "jh-9988"
+		code_edit.focus_exited.emit()
+		ok(ed.doc.code == "JH-9988", "线路代号自动转大写写回")
+	var tag_edit := ed.panel_content.find_child("RouteTaglineEdit", true, false) as LineEdit
+	if tag_edit != null:
+		tag_edit.text = "一句话新标语"
+		tag_edit.focus_exited.emit()
+		ok(ed.doc.tagline == "一句话新标语", "标语写回文档")
+	ok(ed.doc.to_dict() != ed._saved_state, "线路信息改动被判定为未保存")
 	# 线路附属：点击应用到整段 + 控制点圈出排除区间
 	ok(ed.doc.accessory_enabled("catenary") and not ed.doc.accessory_enabled("fence"), "铁路书签默认接触网整段铺设、围栏未铺设")
 	ed._on_accessory_toggle("fence")

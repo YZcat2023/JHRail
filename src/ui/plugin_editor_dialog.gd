@@ -229,7 +229,8 @@ func _build_ui() -> void:
 	glb_picker = FileDialog.new()
 	glb_picker.access = FileDialog.ACCESS_FILESYSTEM
 	glb_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	glb_picker.use_native_dialog = false
+	# 移动端走系统选择器（Android SAF），桌面端保留引擎自绘对话框。
+	glb_picker.use_native_dialog = OS.has_feature("mobile")
 	glb_picker.title = "选择 GLB 模型"
 	glb_picker.filters = PackedStringArray(["*.glb ; GLB 模型", "*.gltf ; glTF 模型"])
 	glb_picker.file_selected.connect(_on_glb_selected)
@@ -237,7 +238,7 @@ func _build_ui() -> void:
 	cover_picker = FileDialog.new()
 	cover_picker.access = FileDialog.ACCESS_FILESYSTEM
 	cover_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	cover_picker.use_native_dialog = false
+	cover_picker.use_native_dialog = OS.has_feature("mobile")
 	cover_picker.title = "选择封面图片"
 	cover_picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; 图片"])
 	cover_picker.file_selected.connect(_on_cover_selected)

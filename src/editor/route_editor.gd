@@ -437,6 +437,13 @@ func _queue_ground_preview() -> void:
 	_ground_dirty = true
 	_ground_change_ms = Time.get_ticks_msec()
 
+## 线路信息改完立刻回写主场景（HUD 与首页读同一份线路信息），存档仍由保存按钮决定。
+func _apply_route_identity(reason: String) -> void:
+	if main_ref != null and main_ref.has_method("set_current_route_doc"):
+		main_ref.set_current_route_doc(doc)
+	_set_status("%s：%s（记得保存）" % [reason, doc.name])
+
+
 func _queue_scenery_preview() -> void:
 	_scenery_dirty = true
 	_scenery_change_ms = Time.get_ticks_msec()
@@ -651,7 +658,69 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点，再双击空地自动连接一次；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
+	var info := _make_section(stack, "线路信息", "名称、代号、标语和强调色写进线路存档，改完点右上角保存；驾驶界面与首页读同一份。")
+	var id_row := HFlowContainer.new()
+	id_row.add_theme_constant_override("h_separation", 6)
+	id_row.add_theme_constant_override("v_separation", 6)
+	info.add_child(id_row)
+	id_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
+	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 208, 13)
+	name_edit.name = "RouteNameEdit"
+	name_edit.max_length = 40
+	name_edit.placeholder_text = "线路名称"
+	id_row.add_child(name_edit)
+	id_row.add_child(JHRailEditorKit.make_label(fonts, "代号", 12, JHRailEditorKit.COL_MUTED))
+	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 118, 13)
+	code_edit.name = "RouteCodeEdit"
+	code_edit.max_length = 16
+	code_edit.placeholder_text = "JH-0000"
+	id_row.add_child(code_edit)
+	var tag_row := JHRailEditorKit.make_hbox(info, 6)
+	tag_row.add_child(JHRailEditorKit.make_label(fonts, "标语", 12, JHRailEditorKit.COL_MUTED))
+	var tag_edit := JHRailEditorKit.make_line_edit(fonts, doc.tagline, 300, 13)
+	tag_edit.name = "RouteTaglineEdit"
+	tag_edit.max_length = 60
+	tag_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tag_row.add_child(tag_edit)
+	var accent_row := JHRailEditorKit.make_hbox(info, 6)
+	accent_row.add_child(JHRailEditorKit.make_label(fonts, "强调色", 12, JHRailEditorKit.COL_MUTED))
+	for spec in JHRailRouteDoc.ACCENTS:
+		var aid := String(spec["id"])
+		var aname := String(spec["name"])
+		_make_pill(accent_row, aname, doc.accent == aid, func():
+			if doc.accent == aid:
+				return
+			doc.set_accent(aid)
+			_apply_route_identity("强调色改为「%s」" % aname)
+			_rebuild_panel()
+		)
+	for field in [name_edit, code_edit, tag_edit]:
+		var edit: LineEdit = field
+		edit.text_submitted.connect(func(_t): edit.release_focus())
+	name_edit.focus_exited.connect(func():
+		var v := name_edit.text.strip_edges().substr(0, 40)
+		if v == "":
+			name_edit.text = doc.name
+			return
+		if v != doc.name:
+			doc.name = v
+			_apply_route_identity("线路名称已更新")
+	)
+	code_edit.focus_exited.connect(func():
+		var before := doc.code
+		doc.set_code(code_edit.text)
+		code_edit.text = doc.code
+		if doc.code != before:
+			_apply_route_identity("线路代号已更新")
+	)
+	tag_edit.focus_exited.connect(func():
+		var v := tag_edit.text.strip_edges().substr(0, 60)
+		if v == doc.tagline:
+			return
+		doc.tagline = v
+		_apply_route_identity("标语已更新")
+	)
+	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点，再双击空地自动连接一次；触屏单击即等同这次确认，不用点两下。先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
