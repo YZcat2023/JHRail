@@ -10,7 +10,7 @@ const DATES := ["07.11","05.11","06.11","98.11"]
 static func inspection(value: Dictionary) -> Dictionary:
 	var places: Array = BUREAUS.get(value.bureau,["",""])
 	return {"dates":DATES.duplicate(),"places":places.duplicate()}
-const DEFAULT = {"bureau":"京局京段","mount":"raised","origin":"北京","dest":"上海","train":"K22",
+const DEFAULT = {"bureau":"京局京段","mount":"raised","origin":"北京","service_level":"普客","dest":"上海","train":"K22",
 	"left":"直","right":"达","relay":false,"next":"K21","layout_id":0,"band":0,"gold":.55}
 const Express = preload("res://plugins/direction_board/express.gd")
 
@@ -18,9 +18,10 @@ static func formation(source: Dictionary) -> Dictionary:
 	var value := DEFAULT.duplicate()
 	for k in DEFAULT:
 		if source.has(k): value[k] = source[k]
-	for k in ["first_order","inspection","technical_proof","origin_en","dest_en","band_color","paper_color","band_explicit"]:
+	for k in ["service_level","first_order","inspection","technical_proof","origin_en","dest_en","band_color","paper_color","band_explicit"]:
 		if source.has(k): value[k] = source[k]
 	if value.has("inspection"): value.inspection = value.inspection.duplicate(true)
+	value.service_level = Express.service_level(value)
 	return value
 
 static func rules(spec: VehicleSpec) -> Dictionary:
@@ -77,8 +78,20 @@ static func assign_shared(rec: Dictionary, value: Dictionary) -> void:
 		for key in ["origin","dest","train","next","relay","bureau"]:
 			rec.coach_options[key] = value[key]
 
+static func fixed_bureau(cars: Array, members: Array) -> String:
+	for index in members:
+		var key := str(cars[index].get("id","")).strip_edges().to_lower()
+		if key.is_empty(): continue
+		var spec := VehicleRegistry.build(key)
+		if not spec: continue
+		var fixed := str(rules(spec).get("fixed_bureau",""))
+		if not fixed.is_empty(): return fixed
+	return ""
+
 static func propagate(cars: Array, members: Array, shared: Dictionary) -> void:
 	var value := formation(shared)
+	var fixed := fixed_bureau(cars,members)
+	if not fixed.is_empty(): value.bureau = fixed
 	for index in members:
 		assign_shared(cars[index],value)
 
@@ -89,13 +102,16 @@ static func bind_spec(spec: VehicleSpec, row: Dictionary) -> void:
 static func apply_to(node: Node3D, spec: VehicleSpec) -> void:
 	if node.has_method("set_body_info"):
 		ensure(spec.raw,rules(spec))
-		node.call("set_body_info",spec.raw.body,formation(spec.raw.get("formation",{})))
+		var shared := formation(spec.raw.get("formation",{}))
+		var fixed := str(rules(spec).get("fixed_bureau",""))
+		if not fixed.is_empty(): shared.bureau = fixed
+		node.call("set_body_info",spec.raw.body,shared)
 
 const LAST_BOARD := "user://editor/last_direction_board.json"
 
 static func board_data(value: Dictionary) -> Dictionary:
 	var data := formation(value)
-	for key in ["bureau","first_order","inspection","technical_proof"]: data.erase(key)
+	for key in ["service_level","bureau","first_order","inspection","technical_proof"]: data.erase(key)
 	data.erase("gold")
 	return data
 

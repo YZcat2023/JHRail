@@ -23,12 +23,20 @@ static func fields(b: Dictionary) -> Array:
 # Service is a constraint on the rendered sign, never a mutation of a shared
 # consist record. A saved explicit colour remains available to other vehicles.
 const GREEN := 3
-const GRADES := ["蓝色 · 特快","红色 · 快速","湖蓝","绿色 · 普快"]
+const GRADES := ["蓝色 · 特快","红色 · 快速","湖蓝 · 临客","绿色 · 普快","绿色 · 普客","蓝色 · 直达特快","绿色 · 通勤"]
+const SERVICE_LEVELS := ["特快","快速","临时旅客列车","普快","普客","直达特快","通勤列车"]
+const SERVICE_TO_BAND := {"特快":0,"快速":1,"临时旅客列车":2,"普快":3,"普客":3,"直达特快":0,"通勤列车":3}
+const SERVICE_TO_MARK := {"特快":"特","快速":"快","临时旅客列车":"临客","普快":"普快","普客":"普客","直达特快":"直达","通勤列车":"通勤"}
 
 static func service_board(source: Dictionary, policy: String) -> Dictionary:
 	var board := source.duplicate()
 	var band := clampi(int(board.get("band",0)),0,COLORS.size()-1)
+	var service := str(board.get("service_level","")).strip_edges()
 	var explicit := bool(board.get("band_explicit",false)) or band!=0 or board.has("band_color")
+	if not explicit and SERVICE_TO_BAND.has(service):
+		band = int(SERVICE_TO_BAND[service])
+	if SERVICE_TO_MARK.has(service) and not bool(board.get("mark_explicit",false)):
+		board.right = SERVICE_TO_MARK[service]
 	match policy:
 		"green_only":
 			band = GREEN
@@ -46,6 +54,16 @@ static func service_board(source: Dictionary, policy: String) -> Dictionary:
 			if not explicit: band = GREEN
 	board.band = band
 	return board
+
+static func service_level(source: Dictionary) -> String:
+	var value := str(source.get("service_level","")).strip_edges()
+	if SERVICE_LEVELS.has(value): return value
+	var train := str(source.get("train","")).strip_edges().to_upper()
+	if train.begins_with("Z"): return "直达特快"
+	if train.begins_with("T"): return "特快"
+	if train.begins_with("K"): return "快速"
+	if train.begins_with("D") or train.begins_with("G"): return "特快"
+	return "普客"
 
 static func preset(b: Dictionary) -> String:
 	return COLORS[clampi(int(b.get("band",0)),0,COLORS.size()-1)]

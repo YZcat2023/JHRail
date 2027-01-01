@@ -240,7 +240,18 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 		_label(row,"按客车顺序自动递增")
 	_choice(controls,"安装方式","mount",["凸起 · 金属牌框","平贴 · 无框"],int(shared.mount=="flat"))
 	_choice(controls,"版式","layout_id",Info.Express.LAYOUTS,int(shared.layout_id)).item_selected.connect(_layout_changed)
-	var grades := _choice(controls,"服务等级","band",Info.Express.GRADES,int(shown.band))
+	var service_options := Info.Express.SERVICE_LEVELS
+	var service_current := Info.Express.service_level(shared)
+	var service := _choice(controls,"服务等级","service_level",service_options,service_options.find(service_current))
+	service.item_selected.connect(func(i):
+		shared.service_level = service_options[i]
+		shared.right = Info.Express.SERVICE_TO_MARK[service_options[i]]
+		shared.band = Info.Express.SERVICE_TO_BAND[service_options[i]]
+		shared.erase("band_color")
+		shared.band_explicit = false
+		shared.mark_explicit = false
+		_refresh.call())
+	var grades := _choice(controls,"色带","band",Info.Express.GRADES,int(shown.band))
 	grades.disabled = service_policy=="green_only"
 	if service_policy=="red_blue":
 		for i in range(2,grades.item_count): grades.set_item_disabled(i,true)
