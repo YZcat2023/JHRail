@@ -154,7 +154,7 @@ static func build(track: TrackPath, options: Dictionary = {}) -> Dictionary:
 		fence_posts = fence.build(root,track,fence_spans,fence_mat,fence_rail_mat)
 
 	var stations := []
-	if track.seed_value in [TrackPath.XIHE, TrackPath.DEFAULT]:
+	if track.seed_value in [TrackPath.DEFAULT, TrackPath.DEFAULT]:
 		stations = preload("res://src/core/default_route.gd").stations(root,track)
 	return {
 		"stations": stations,
@@ -517,4 +517,5 @@ static func _modules(parent: Node3D,line: TrackPath,spans: Array,mesh: Mesh,fenc
 	node.multimesh = batch
 	parent.add_child(node)
 	return frames.size()
+
 

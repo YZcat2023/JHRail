@@ -390,7 +390,7 @@ func _litter_end() -> float:
 ## 调整物体加载距离并按比例更新所有分块的可见范围；不重建景物。
 func set_load_distance(m: float) -> void:
 	load_distance = clampf(m, 220.0, 900.0)
-	var west_test := OS.has_feature("editor") and OS.get_cmdline_user_args().has("--xibu-lod0") and track != null and track.seed_value in [TrackPath.XIHE, TrackPath.DEFAULT]
+	var west_test := OS.has_feature("editor") and OS.get_cmdline_user_args().has("--xibu-lod0") and track != null and track.seed_value in [TrackPath.DEFAULT, TrackPath.DEFAULT]
 	var locked := {}
 	for c in chunks:
 		var root := c["root"] as Node3D
@@ -491,4 +491,5 @@ func get_stats() -> Dictionary:
 		"leaf_litter": leaf_litter_count,
 		"track_length": track.length if track != null else 0.0,
 	}
+
 

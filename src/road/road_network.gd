@@ -79,7 +79,7 @@ func build_demo(track: TrackPath = null) -> void:
 	## JHRail 1 km 地形上的默认公路网：内环（位于铁路环线内侧）+ 外环 + 4 条与铁路正交的穿心干道
 	## + 12 条断头支路。穿心干道沿铁路法线方向笔直穿过铁路，交叉角严格为 90°。
 	clear()
-	if track != null and track.seed_value in [TrackPath.XIHE, TrackPath.DEFAULT, TrackPath.BLANK]: return
+	if track != null and track.seed_value in [TrackPath.DEFAULT, TrackPath.DEFAULT, TrackPath.BLANK]: return
 	if track != null and not track.curve.closed:
 		for side in [-1,1]:
 			var id := "station_%d_" % side
@@ -616,4 +616,5 @@ func connectivity_report() -> Dictionary:
 					stk.append(nxt)
 		lanes_ok = lane_seen.size() == lanes.size()
 	return {"connected": seen.size() == nodes.size(), "visited": seen.size(), "total": nodes.size(), "directed_lanes_reachable": lane_seen.size(), "lanes_total": lanes.size(), "lanes_connected": lanes_ok}
+
 

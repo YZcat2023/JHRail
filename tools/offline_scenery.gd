@@ -169,8 +169,8 @@ func _rand_scale(rng: RandomNumberGenerator, id: String) -> float:
 func _add_item(item_map: Dictionary, type_id: String, xf: Transform3D, ignore_road: bool = false) -> void:
 	if field != null and not field.in_bounds(xf.origin.x,xf.origin.z): return
 	if track.seed_value == TrackPath.BLANK and not ignore_road: return
-	if track.seed_value == TrackPath.XIHE and not ignore_road:
-		if preload("res://src/core/xihe.gd").reserved(xf.origin.x,xf.origin.z): return
+	if track.seed_value == TrackPath.DEFAULT and not ignore_road:
+		if preload("res://src/core/default_route.gd").reserved(xf.origin.x,xf.origin.z): return
 		if field.distance_to_track(xf.origin.x,xf.origin.z)<6.0: return
 	if track.seed_value == 20001021 and not ignore_road:
 		var p := xf.origin
@@ -411,7 +411,7 @@ func _generate_chunk(ci: int, manual_list: Array) -> Dictionary:
 				_add_item(item_map, shrub_id, shrub_xf)
 				if _is_deciduous(shrub_id):
 					_add_litter_around(litter_xf, litter_custom, scrub_rng, shrub_xf, field, shrub_id)
-	if track.seed_value == TrackPath.XIHE:
+	if track.seed_value == TrackPath.DEFAULT:
 		landscape(self,ci,item_map)
 	if track.seed_value == 20001021 and ci == 19:
 		_ridge_grove(item_map)
@@ -779,3 +779,5 @@ static func landscape(gen,ci: int,items: Dictionary) -> void:
 			pos.y = gen.field.height_at(pos.x,pos.z)-0.09
 			var basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*rng.randf_range(0.79,1.16))
 			gen._add_item(items,pool[rng.randi()%pool.size()],Transform3D(basis,pos))
+
+

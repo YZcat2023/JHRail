@@ -70,9 +70,10 @@ static func for_track(track: TrackPath) -> Array:
 		path.append([p.x,p.z])
 	if track.curve.closed: path.append(path[0])
 	var radius := 280.0 if track.curve.closed else 188.0
-	if track.seed_value in [TrackPath.XIHE, TrackPath.DEFAULT]:
+	if track.seed_value in [TrackPath.DEFAULT, TrackPath.DEFAULT]:
 		var a := track.control_points[0]
 		var b := track.control_points[-1]
 		return [{"box":true,"path":[[a.x,a.z-80.0],[b.x,b.z+80.0]]}]
 	return [{"path":path,"radius":radius}]
+
 

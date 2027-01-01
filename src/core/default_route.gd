@@ -1,5 +1,5 @@
 extends RefCounted
-## 溪河单线，东行。西埠街区与石岙站在南侧，柳塘站背靠北岸村落。
+## DEFAULT 内置单线，东行。默认内置线路场景。
 const Regional = preload("res://plugins/old_station/regional.gd")
 const Kit = preload("res://plugins/old_station/kit.gd")
 
@@ -53,4 +53,6 @@ static func stations(root: Node3D,track: TrackPath) -> Array:
 			board.visibility_range_end = 110
 			st.add_child(board)
 	return out
+
+
 
