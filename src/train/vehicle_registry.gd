@@ -476,4 +476,5 @@ static func _spec_from_data(requested_id: String, data: Dictionary) -> VehicleSp
 	if data.has("animations") and data["animations"] is Array:
 		spec.animations = (data["animations"] as Array).duplicate(true)
 	spec.raw = data.duplicate(true)
+	preload("vehicle_edits.gd").apply(spec)
 	return spec

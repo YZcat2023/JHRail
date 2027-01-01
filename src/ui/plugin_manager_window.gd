@@ -137,7 +137,8 @@ class InlineMenu extends Control:
 		highlight.content_margin_right = 12
 		for state in ["hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, highlight)
-			b.add_theme_color_override("font_" + state + "_color", Color("102032"))
+		for state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(state, Color("102032"))
 		b.pressed.connect(func():
 			hide()
 			id_pressed.emit(id)
@@ -179,7 +180,7 @@ var filter_toggle: Button
 var view_grid_button: Button
 var view_list_button: Button
 var thumbnail_check: CheckBox
-var grid_box: HFlowContainer
+var grid_box: Acrylic.CardGrid
 var list_rows: VBoxContainer
 var content_host: Control
 var detail_drawer: JHRailFrostPanel
@@ -206,7 +207,7 @@ var _thumb_mesh_instance: MeshInstance3D
 var _detail_preview_rect: TextureRect
 var _prop_view: Dictionary = {}
 var _prop_textures: Dictionary = {}
-## 车型小卡缩略图缓存（res://plugins/vehicles/<包>/jhr_item_<id>.png）。
+## 车型缩略图缓存（res://plugins/vehicles/<包>/jhr_item_<id>.png）。
 var _vehicle_textures: Dictionary = {}
 var _prop_metrics: Dictionary = {}
 var _prop_rendering: Dictionary = {}
@@ -485,6 +486,12 @@ func _box_blur_rgb(src: PackedFloat32Array, w: int, h: int, r: int) -> PackedFlo
 	return pass_c
 
 func close_window() -> void:
+	if editor_dialog != null:
+		editor_dialog.hide()
+	if root != null:
+		for modal in root.get_children():
+			if modal is JHRailAppModal:
+				modal.close()
 	if context_menu != null:
 		context_menu.hide()
 	_save_window_state()
@@ -516,6 +523,20 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if root != null and root.has_node("AppModal"):
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			var modal := root.get_node("AppModal") as JHRailAppModal
+			while modal.has_node("AppModal"):
+				modal = modal.get_node("AppModal")
+			modal.close()
+			get_viewport().set_input_as_handled()
+		return
+	if editor_dialog != null and editor_dialog.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if get_tree().get_first_node_in_group("choice_overlay") == null:
+				editor_dialog._on_cancel()
+				root.get_viewport().set_input_as_handled()
+		return
 	if context_menu != null and context_menu.is_visible_in_tree():
 		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 			context_menu.hide()
@@ -779,7 +800,7 @@ func _build_ui() -> void:
 	rescan.pressed.connect(_rescan_all)
 	header_buttons.add_child(rescan)
 	var create_plugin := _button("新建插件", 92, 32)
-	create_plugin.tooltip_text = "用自己的 GLB 模型新建插件"
+	create_plugin.tooltip_text = "创建插件，模型可选"
 	create_plugin.pressed.connect(_open_create_dialog)
 	header_buttons.add_child(create_plugin)
 	var import_content := _button("导入插件包", 108, 32)
@@ -881,6 +902,8 @@ func _build_ui() -> void:
 	list_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# 展开后才出现滚动条时也不改变母卡宽度。
+	list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	list_wrap.add_child(list_scroll)
 	# 底部渐隐：遮罩自身复现窗口背景色，淡出后与背景一致。
 	scroll_fade = ColorRect.new()
@@ -899,14 +922,18 @@ func _build_ui() -> void:
 	list_box.name = "PluginEntryList"
 	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_box.add_theme_constant_override("separation", 8)
-	list_scroll.add_child(list_box)
-	grid_box = HFlowContainer.new()
+	# 卡片阴影向上延伸 6px、向下 12px。留白随列表一起滚动。
+	var inset := MarginContainer.new()
+	inset.name = "CardShadowInsets"
+	inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inset.add_theme_constant_override("margin_top", 12)
+	inset.add_theme_constant_override("margin_bottom", 16)
+	list_scroll.add_child(inset)
+	inset.add_child(list_box)
+	grid_box = Acrylic.CardGrid.new()
 	grid_box.name = "PluginGrid"
 	grid_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid_box.add_theme_constant_override("h_separation", 10)
-	grid_box.add_theme_constant_override("v_separation", 10)
 	list_box.add_child(grid_box)
-	grid_box.resized.connect(Acrylic.fit_cards.bind(grid_box))
 	list_rows = VBoxContainer.new()
 	list_rows.name = "PluginRows"
 	list_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -940,6 +967,7 @@ func _build_ui() -> void:
 
 	detail_drawer = _glass_panel(false, 16.0, 14.0, 22.0)
 	detail_drawer.name = "PluginDetailDrawer"
+	detail_drawer.set_glass(Color("#f1f7fa"), 0.97, 1.0, 22.0, 14.0)
 	detail_drawer.anchor_left = 1.0
 	detail_drawer.anchor_top = 0.0
 	detail_drawer.anchor_right = 1.0
@@ -960,6 +988,7 @@ func _build_ui() -> void:
 	drawer_v.add_child(drawer_head)
 	detail_title = _label("插件详情", 18, Color(0.08, 0.18, 0.22))
 	detail_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	drawer_head.add_child(detail_title)
 	detail_close_button = _button("×", 32, 30)
 	detail_close_button.tooltip_text = "关闭详情"
@@ -1373,6 +1402,13 @@ func _set_status(text: String, auto_clear: float = 5.0) -> void:
 # ---------------- 缩略图与静态 3D 快照 ----------------
 
 func _resolve_declared_thumbnail(e: Dictionary) -> void:
+	var vehicles := _vehicle_items_of(e)
+	if vehicles.size() == 1:
+		var thumb := _vehicle_thumb(e, vehicles[0])
+		if thumb != null:
+			e["thumb_texture"] = thumb
+			e["thumb_source"] = "file"
+			return
 	var dir := String(e.get("dir", ""))
 	var declared := String(e.get("thumbnail", "")).strip_edges()
 	var candidates: Array = []
@@ -1559,6 +1595,7 @@ func _dir_bytes(path: String) -> int:
 
 
 func refresh_all(keep_selection: bool = true) -> void:
+	_vehicle_textures.clear()
 	entries = _collect_entries()
 	for entry in entries:
 		_resolve_declared_thumbnail(entry)
@@ -1633,19 +1670,25 @@ func _append_vehicle_packs(out: Array) -> void:
 	for folder in packs:
 		var items := _vehicle_pack_items(packs[folder])
 		var built_in: bool = String(folder).begins_with("res://")
-		var pack_id := _vehicle_pack_id(String(folder))
+		var manifest = JSON.parse_string(FileAccess.get_file_as_string(String(folder).path_join(manifests[folder])))
+		var pack_id := String(manifest.get("id", String(folder).get_file()))
+		var intro := String(manifest.get("description", manifest.get("summary", "")))
+		if built_in:
+			intro = String(PACK_INTROS.get(pack_id, intro))
 		if entries_by_dir.has(folder):
 			# 目录里已经有真正的插件清单：只挂上车型名册，不改它的名字。
 			var entry: Dictionary = entries_by_dir[folder]
 			entry["vehicle_group"] = true
 			entry["vehicle_id"] = pack_id
 			entry["vehicle_items"] = items
+			if items.size() == 1:
+				entry.name = items[0].model_name
 			continue
 		out.append(_normalize({
 			"id": pack_id, "dir": folder,
-			"name": _vehicle_pack_name(String(folder), items),
+			"name": items[0].model_name if items.size() == 1 else manifest.get("name", _vehicle_pack_name(String(folder), items)),
 			"category": "车辆与编组",
-			"description": "由车辆注册表加载，不单独启停；展开可查看包内 %d 型。" % items.size(),
+			"description": intro,
 			"entry": manifests[folder], "version": "",
 			"source": "项目内置" if built_in else "用户安装",
 			"enabled": true, "registry_only": true,
@@ -1662,7 +1705,9 @@ func _vehicle_pack_items(specs: Array) -> Array:
 			"display_name": String(spec.display_name), "kind": String(spec.kind),
 			"cargo": String(spec.cargo), "length_m": float(spec.length_m),
 			"max_speed_kmh": float(spec.max_speed_mps) * 3.6,
-			"model_path": String(spec.model_path),
+			"model_path": String(spec.model_path), "spec": spec,
+			"summary": String(spec.summary) if spec.raw.has("summary") else "",
+			"custom": preload("res://src/train/vehicle_edits.gd").replaced(spec),
 		})
 	out.sort_custom(func(a, b) -> bool:
 		return String((a as Dictionary)["model_name"]).naturalnocasecmp_to(String((b as Dictionary)["model_name"])) < 0
@@ -1679,15 +1724,13 @@ func _vehicle_pack_tags(items: Array) -> Array:
 	return tags
 
 
-func _vehicle_pack_id(folder: String) -> String:
-	for file in ["manifest.json", "vehicle.json"]:
-		var path := folder.path_join(file)
-		if not FileAccess.file_exists(path):
-			continue
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if parsed is Dictionary and String((parsed as Dictionary).get("id", "")) != "":
-			return String((parsed as Dictionary)["id"])
-	return folder.get_file()
+const PACK_INTROS := {
+	"crh1": "和谐号 CRH1 动车组，适合在既有提速线路上开行最高时速 200 公里的城际列车。",
+	"crh2a": "和谐号 CRH2A 动车组，采用流线型车头和动力分散布局，适合高速客运。",
+	"ss1": "韶山一型电力机车，适合在电气化干线上牵引客货列车。",
+	"yz22": "22 型硬座客车，以经典绿皮涂装和硬座客室重现普速旅客列车的风貌。",
+	"yz25k": "以 25 型铁路客车为主题，可按线路速度和客运需求搭配座席与卧铺，编成昼间快车或夜行列车。",
+}
 
 
 func _vehicle_series_code(model_name: String) -> String:
@@ -2196,9 +2239,11 @@ func refresh_list() -> void:
 		_empty_state = empty_box
 		return
 	if view_mode == VIEW_GRID:
-		for e in filtered_entries:
-			grid_box.add_child(_make_grid_card(e as Dictionary))
-		Acrylic.fit_cards(grid_box)
+		for i in range(filtered_entries.size() - 1, -1, -1):
+			var entry: Dictionary = filtered_entries[i]
+			if _pack_expanded(entry):
+				_add_vehicle_cards(grid_box, entry)
+			grid_box.add_child(_make_grid_card(entry))
 	else:
 		for e in filtered_entries:
 			list_rows.add_child(_make_list_row(e as Dictionary))
@@ -2253,6 +2298,9 @@ func _make_card_shell(selected: bool) -> PanelContainer:
 	border.border_color = Color(0.42, 0.91, 0.89, 0.95) if selected else Color(0.66, 0.82, 0.85, 0.30)
 	border.set_border_width_all(2 if selected else 1)
 	border.set_corner_radius_all(22)
+	border.shadow_color = Color(0.015, 0.05, 0.10, 0.35)
+	border.shadow_size = 9
+	border.shadow_offset = Vector2(4, 3)
 	border.content_margin_left = 0.0
 	border.content_margin_right = 0.0
 	border.content_margin_top = 0.0
@@ -2501,11 +2549,9 @@ class EnableSwitch extends Control:
 		var r := h * 0.5
 		var cy := size.y * 0.5
 		var track := Color(0.11, 0.66, 0.47, 0.96) if on else Color(0.60, 0.64, 0.68, 0.60)
-		if not interactive:
-			# 车辆包这类「始终加载、不单独启停」的条目本来就生效，
-			# 只能压低不透明度表示不可点，不能画成灰色的「关」。
-			track.a *= 0.72
-		elif hover:
+		if on:
+			track.a = 1.0
+		if interactive and hover:
 			track = track.lightened(0.10)
 		draw_circle(Vector2(r, cy), r, track)
 		draw_circle(Vector2(size.x - r, cy), r, track)
@@ -2540,9 +2586,15 @@ func _vehicle_items_of(e: Dictionary) -> Array:
 	return items if items is Array else []
 
 
-func _pack_expanded(key: String) -> bool:
+func _pack_can_expand(e: Dictionary) -> bool:
+	return _vehicle_items_of(e).size() > 1
+
+
+func _pack_expanded(e: Dictionary) -> bool:
+	if not _pack_can_expand(e):
+		return false
 	var m: Dictionary = ui_state.get("expanded", {})
-	return bool(m.get(key, false))
+	return bool(m.get(e.key, false))
 
 
 func _toggle_pack(key: String) -> void:
@@ -2553,13 +2605,12 @@ func _toggle_pack(key: String) -> void:
 	refresh_list()
 
 
-func _make_pack_toggle(e: Dictionary, count: int) -> Button:
-	var key := String(e.get("key", ""))
-	var open := _pack_expanded(key)
-	var b := _button(("▾ " if open else "▸ ") + "%d 型" % count, 74, 26)
-	b.add_theme_font_size_override("font_size", 12)
-	b.tooltip_text = "收起包内车型" if open else "展开包内 %d 型车型" % count
-	b.pressed.connect(_toggle_pack.bind(key))
+func _make_pack_toggle(e: Dictionary) -> Button:
+	var b := Button.new()
+	b.flat = true
+	b.text = "▾" if _pack_expanded(e) else "▸"
+	b.tooltip_text = "收起车型" if _pack_expanded(e) else "展开车型"
+	b.pressed.connect(_toggle_pack.bind(String(e.key)))
 	return b
 
 
@@ -2586,96 +2637,80 @@ func _vehicle_thumb(e: Dictionary, item: Dictionary) -> Texture2D:
 	if _vehicle_textures.has(ck):
 		return _vehicle_textures[ck]
 	var path := String(e.get("dir", "")).path_join("jhr_item_%s.png" % vid)
+	if item.get("custom", false):
+		path = String(item.model_path).get_basename() + ".png"
 	var tex := _load_texture_path(path)
-	if tex == null:
-		tex = _load_texture_path(String(e.get("dir", "")).path_join("jhr_preview.png"))
-	_vehicle_textures[ck] = tex
+	if tex != null:
+		_vehicle_textures[ck] = tex
 	return tex
 
 
-## 一张车型小卡：缩略图 + 型号，白卡带投影，叠在别的卡上也能看清边。
-func _make_vehicle_mini_card(e: Dictionary, item: Dictionary) -> Control:
-	var card := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.985, 0.990, 0.995, 0.96)
-	sb.border_color = Color(1, 1, 1, 0.85)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 4.0
-	sb.content_margin_right = 4.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
-	sb.shadow_color = Color(0.04, 0.10, 0.14, 0.42)
-	sb.shadow_size = 7
-	sb.shadow_offset = Vector2(0, 3)
-	card.add_theme_stylebox_override("panel", sb)
-	card.custom_minimum_size = Vector2(112, 0)
-	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 3)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(v)
-	var frame := Panel.new()
-	frame.custom_minimum_size = Vector2(104, 66)
-	var fsb := StyleBoxFlat.new()
-	fsb.bg_color = Color(0.09, 0.14, 0.18)
-	fsb.set_corner_radius_all(7)
-	frame.add_theme_stylebox_override("panel", fsb)
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	frame.clip_contents = true
-	v.add_child(frame)
-	var thumb := TextureRect.new()
-	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	thumb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+# A standalone triangle, not a second badge or a popup.
+class PackArrow extends Button:
+	func _init() -> void:
+		flat = true
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+		focus_entered.connect(queue_redraw)
+		focus_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var p := size * 0.5
+		var line := PackedVector2Array([p + Vector2(7, -21), p + Vector2(-10, 0),
+				p + Vector2(7, 21), p + Vector2(7, -21)])
+		draw_polyline(line, Color(0, 0, 0, 0.48), 4.5, true)
+		draw_polyline(line, Color.WHITE if is_hovered() or has_focus() else Color(1, 1, 1, 0.85), 2.0, true)
+
+
+func _add_vehicle_cards(grid: Acrylic.CardGrid, e: Dictionary) -> void:
+	var items := _vehicle_items_of(e)
+	for i in range(items.size() - 1, -1, -1):
+		grid.add_child(_make_vehicle_card(e, items[i]))
+
+
+func _make_vehicle_card(e: Dictionary, item: Dictionary) -> PanelContainer:
+	var card := _make_card_shell(false)
+	card.set_meta("vehicle_item", item.id)
+	card.custom_minimum_size.y = 280 if show_thumbnails else 132
+	var glass: Control = card.get_meta("glass")
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	glass.add_child(body)
 	var tex := _vehicle_thumb(e, item)
-	if tex != null:
-		thumb.texture = tex
-	frame.add_child(thumb)
-	var name_l := _label(String(item.get("model_name", "")), 11, Color(0.10, 0.21, 0.26))
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.clip_text = true
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(name_l)
-	card.tooltip_text = "%s · %s" % [String(item.get("display_name", item.get("model_name", ""))), _vehicle_item_meta(item)]
+	if show_thumbnails:
+		if tex != null:
+			body.add_child(_make_preview({"thumb_texture": tex}, 206))
+		else:
+			var missing := _label("暂无车型预览", 14)
+			missing.custom_minimum_size.y = 206
+			missing.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			body.add_child(missing)
+	# Keep the entire caption in the exposed part of the card.
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", int(Acrylic.CardGrid.OVERLAP))
+	margin.add_theme_constant_override("margin_right", 8)
+	body.add_child(margin)
+	var captions := VBoxContainer.new()
+	captions.add_theme_constant_override("separation", 3)
+	margin.add_child(captions)
+	var model := _label(item.model_name, 16, Color("#102c37"))
+	model.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	captions.add_child(model)
+	var cargo := _label(_vehicle_item_meta(item, true), 13, Color("#415f6e"))
+	cargo.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	captions.add_child(cargo)
+	var hit := Button.new()
+	hit.flat = true
+	hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	hit.tooltip_text = "%s · %s" % [item.display_name, _vehicle_item_meta(item)]
+	for state in ["normal", "hover", "pressed"]:
+		hit.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	hit.pressed.connect(_open_detail.bind(String(e.key), String(item.id)))
+	card.add_child(hit)
 	return card
-
-
-## 一排层叠车型卡：卡片横向重叠成叠，超出宽度自动换行。
-func _make_vehicle_deck(e: Dictionary, items: Array) -> Control:
-	var deck := HFlowContainer.new()
-	deck.add_theme_constant_override("h_separation", -18)
-	deck.add_theme_constant_override("v_separation", 8)
-	for it in items:
-		deck.add_child(_make_vehicle_mini_card(e, it as Dictionary))
-	return deck
-
-
-## 展开后逐行列车型：型号、种类、车长、限速，全部来自清单，不再拼成一串。
-func _make_vehicle_item_list(items: Array, compact_meta: bool = false) -> Control:
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 2)
-	for it in items:
-		var d: Dictionary = it
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 7)
-		var model := _label(String(d.get("model_name", "")), 14, Color(0.07, 0.19, 0.23))
-		model.custom_minimum_size.x = 96
-		model.clip_text = true
-		model.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		model.tooltip_text = String(d.get("display_name", ""))
-		row.add_child(model)
-		var meta_text := _vehicle_item_meta(d, compact_meta)
-		var meta := _label(meta_text, 13, Color(0.36, 0.47, 0.52))
-		meta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		meta.clip_text = true
-		meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		meta.tooltip_text = _vehicle_item_meta(d)
-		row.add_child(meta)
-		box.add_child(row)
-	return box
 
 
 func _make_status_button(e: Dictionary) -> Button:
@@ -2688,11 +2723,64 @@ func _make_status_button(e: Dictionary) -> Button:
 	return b
 
 
+# Only the text moves. Padding keeps the first/last character out of the
+# transparent edges while pausing; no opaque overlay on the glass.
+class ScrollingTitle extends Control:
+	const FADE := preload("res://src/ui/plugin_title_fade.gdshader")
+	const SPEED := 32.0
+	var label: Label
+	var motion: Tween
+
+	func _init(text_label: Label) -> void:
+		name = "ScrollingTitle"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip_contents = true
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label = text_label
+		label.max_lines_visible = 1
+		add_child(label)
+		resized.connect(_fit)
+		visibility_changed.connect(_fit)
+		label.minimum_size_changed.connect(_fit)
+		_fit()
+
+	func _fit() -> void:
+		if motion:
+			motion.kill()
+			motion = null
+		var natural := label.get_combined_minimum_size()
+		custom_minimum_size.y = natural.y
+		label.size = natural
+		label.position = Vector2.ZERO
+		label.material = null
+		if not is_visible_in_tree() or size.x < 1.0 or natural.x <= size.x:
+			return
+		var edge := minf(16.0, size.x * 0.15)
+		var fade := ShaderMaterial.new()
+		fade.shader = FADE
+		fade.set_shader_parameter("width_px", size.x)
+		fade.set_shader_parameter("fade_px", edge)
+		label.material = fade
+		var finish := natural.x - size.x + edge
+		var duration := (finish + edge) / SPEED
+		_scroll(-edge)
+		motion = create_tween().set_loops()
+		motion.tween_interval(1.3)
+		motion.tween_method(_scroll, -edge, finish, duration)
+		motion.tween_interval(1.3)
+		motion.tween_method(_scroll, finish, -edge, duration)
+
+	func _scroll(offset: float) -> void:
+		label.position.x = -roundf(offset)
+		label.material.set_shader_parameter("start_px", -label.position.x)
+
+
 func _make_grid_card(e: Dictionary) -> Control:
 	var key := String(e.get("key", ""))
 	var selected := selected_keys.has(key)
 	var outer := _make_card_shell(selected or active_key == key)
-	outer.custom_minimum_size = Vector2(240, 280 if show_thumbnails else 132)
+	outer.custom_minimum_size.y = 280 if show_thumbnails else 132
+	outer.set_meta("plugin_key", key)
 	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var glass = outer.get_meta("glass")
 	if bool(e.get("favorite", false)):
@@ -2703,6 +2791,7 @@ func _make_grid_card(e: Dictionary) -> Control:
 	v.add_theme_constant_override("separation", 0)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	glass.add_child(v)
+	var pack_items := _vehicle_items_of(e)
 	var preview_wrap := Control.new()
 	preview_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	preview_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2722,6 +2811,17 @@ func _make_grid_card(e: Dictionary) -> Control:
 		sw.offset_top = 10.0
 		sw.offset_bottom = 36.0
 		preview_wrap.add_child(sw)
+		if _pack_can_expand(e):
+			var arrow := PackArrow.new()
+			arrow.name = "ExpandVehicles"
+			arrow.tooltip_text = "收起车型" if _pack_expanded(e) else "展开 %d 型" % pack_items.size()
+			arrow.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+			arrow.offset_left = -44
+			arrow.offset_right = 0
+			arrow.offset_top = -91
+			arrow.offset_bottom = -31
+			arrow.pressed.connect(_toggle_pack.bind(key))
+			preview_wrap.add_child(arrow)
 	var body_panel := PanelContainer.new()
 	var body_style := StyleBoxFlat.new()
 	body_style.bg_color = Color(0.925, 0.965, 0.975, 0.12)
@@ -2748,11 +2848,7 @@ func _make_grid_card(e: Dictionary) -> Control:
 	title_row.add_theme_constant_override("separation", 5)
 	bv.add_child(title_row)
 	var name_l := _label(String(e.get("name", "未命名")), 16, Color(0.06, 0.15, 0.18))
-	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_l.max_lines_visible = 2
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_row.add_child(name_l)
+	title_row.add_child(ScrollingTitle.new(name_l))
 	var card_version := String(e.get("version", "")).strip_edges()
 	if card_version != "":
 		var ver_l := _label("v%s" % card_version, 15, Color(0.45, 0.53, 0.59))
@@ -2768,9 +2864,8 @@ func _make_grid_card(e: Dictionary) -> Control:
 	if String(e.get("source", "")) == "项目内置":
 		chips.add_child(_flow_chip("内置", Color(0.44, 0.50, 0.62)))
 	chips.add_child(_flow_chip(String(e.get("category", "")), _category_accent(String(e.get("category", "")))))
-	var pack_items := _vehicle_items_of(e)
-	if not pack_items.is_empty():
-		chips.add_child(_make_pack_toggle(e, pack_items.size()))
+	if not show_thumbnails and _pack_can_expand(e):
+		title_row.add_child(_make_pack_toggle(e))
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bv.add_child(spacer)
@@ -2785,8 +2880,6 @@ func _make_grid_card(e: Dictionary) -> Control:
 		state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		bottom.add_child(state)
 		bottom.add_child(_make_status_button(e))
-	if not pack_items.is_empty() and _pack_expanded(key):
-		bv.add_child(_make_vehicle_deck(e, pack_items))
 	return outer
 
 
@@ -2821,9 +2914,8 @@ func _make_list_row(e: Dictionary) -> Control:
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(name_l)
 	title_row.add_child(_flow_chip(String(e.get("type_label", "")), Color(0.30, 0.67, 0.71)))
-	var row_pack_items := _vehicle_items_of(e)
-	if not row_pack_items.is_empty():
-		title_row.add_child(_make_pack_toggle(e, row_pack_items.size()))
+	if _pack_can_expand(e):
+		title_row.add_child(_make_pack_toggle(e))
 	var row_version := String(e.get("version", "")).strip_edges()
 	var row_meta_parts: Array = []
 	if row_version != "":
@@ -2843,8 +2935,10 @@ func _make_list_row(e: Dictionary) -> Control:
 	state2.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(state2)
 	right.add_child(_make_status_button(e))
-	if not row_pack_items.is_empty() and _pack_expanded(key):
-		v.add_child(_make_vehicle_deck(e, row_pack_items))
+	if _pack_expanded(e):
+		var deck := Acrylic.CardGrid.new()
+		v.add_child(deck)
+		_add_vehicle_cards(deck, e)
 	return outer
 
 
@@ -2935,6 +3029,7 @@ func _open_context_menu(key: String) -> void:
 	context_menu.add_item("取消收藏" if bool(e.get("favorite", false)) else "收藏", 3)
 	context_menu.add_item("打开插件目录", 4)
 	if e.get("registry_only",false):
+		context_menu.add_item("编辑车辆", 7)
 		context_menu.open_at(root.get_local_mouse_position())
 		return
 	context_menu.add_separator()
@@ -2971,7 +3066,11 @@ func _on_context_menu_id(id: int) -> void:
 
 # ---------------- 详情抽屉 ----------------
 
-func _open_detail(key: String) -> void:
+var _detail_vehicle := ""
+
+func _open_detail(key: String, vehicle_id := "") -> void:
+	_detail_vehicle = vehicle_id
+	(detail_box.get_parent() as ScrollContainer).scroll_vertical = 0
 	active_key = key
 	_detail_open = true
 	_show_detail_drawer()
@@ -3015,77 +3114,50 @@ func refresh_detail() -> void:
 
 func _build_detail_content(e: Dictionary) -> void:
 	var key := String(e.get("key", ""))
-	var preview := _make_detail_preview(e, 196)
-	detail_box.add_child(preview)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	detail_box.add_child(head)
-	var hv := VBoxContainer.new()
-	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hv.add_theme_constant_override("separation", 1)
-	head.add_child(hv)
-	var head_title := String(e.get("name", "未命名"))
-	var head_version := String(e.get("version", "")).strip_edges()
-	if head_version != "":
-		head_title += "  v" + head_version
-	hv.add_child(_label(head_title, 17, Color(0.06, 0.15, 0.18)))
-	hv.add_child(_label("%s · %s · %s" % [String(e.get("type_label", "")), String(e.get("source", "")), String(e.get("category", ""))], 14, Color(0.42, 0.55, 0.60)))
-	var state_text := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
-	var state_color := Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19))
-	var state := _label(state_text, 13, state_color)
-	state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(state)
-
+	var vehicle: Dictionary = {}
+	for item in _vehicle_items_of(e):
+		if item.id == _detail_vehicle or _vehicle_items_of(e).size() == 1:
+			vehicle = item
+			break
+	if vehicle.is_empty():
+		detail_box.add_child(_make_detail_preview(e, 196))
+	else:
+		detail_title.text = vehicle.model_name
+		var tex := _vehicle_thumb(e, vehicle)
+		if tex != null:
+			detail_box.add_child(_make_preview({"thumb_texture": tex}, 196))
+		detail_box.add_child(_label(vehicle.display_name, 17, Color("#102c37"), true))
+		detail_box.add_child(_label(_vehicle_item_meta(vehicle), 14, Color("#415f6e"), true))
 	var actions := HFlowContainer.new()
 	actions.add_theme_constant_override("h_separation", 6)
 	actions.add_theme_constant_override("v_separation", 6)
 	detail_box.add_child(actions)
-	var toggle := _button("停用" if bool(e.get("enabled", false)) else "启用", 82, 30)
-	toggle.disabled = not bool(e.get("valid", true)) or e.get("registry_only",false)
-	if e.get("registry_only",false): toggle.text = "已加载"
-	toggle.pressed.connect(_toggle_entry.bind(key))
-	actions.add_child(toggle)
 	var fav := _button("取消收藏" if bool(e.get("favorite", false)) else "收藏", 92, 30)
 	fav.pressed.connect(_toggle_favorite.bind(key))
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		fav.add_theme_color_override(state, Color("#173640"))
 	actions.add_child(fav)
-	var folder := _button("打开目录", 92, 30)
-	folder.pressed.connect(_open_entry_dir.bind(key))
-	actions.add_child(folder)
-	if String(e.get("source", "")) == "用户安装" and not e.get("registry_only",false):
-		var remove := _button("移除", 72, 30)
-		remove.pressed.connect(_confirm_remove.bind(key))
-		actions.add_child(remove)
+	if e.get("vehicle_group", false) or e.source == "用户安装":
+		var edit := _button("编辑", 92, 30)
+		edit.name = "EditPlugin"
+		edit.pressed.connect(_open_edit_dialog.bind(key, String(vehicle.get("id", ""))))
+		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			edit.add_theme_color_override(state, Color("#173640"))
+		actions.add_child(edit)
 
-	var info := PanelContainer.new()
-	info.add_theme_stylebox_override("panel", _info_style())
-	var iv := VBoxContainer.new()
-	iv.add_theme_constant_override("separation", 4)
-	info.add_child(iv)
-	detail_box.add_child(info)
-	_info_row(iv, "ID", String(e.get("id", "")))
-	_info_row(iv, "分类", String(e.get("category", "")))
-	_info_row(iv, "作者", String(e.get("author", "")))
-	_info_row(iv, "入口", String(e.get("entry", "")))
-	_info_row(iv, "目录", String(e.get("dir", "")))
-	if String(e.get("version", "")).strip_edges() != "":
-		_info_row(iv, "版本", String(e.get("version", "")))
-	if bool(e.get("vehicle_group", false)):
-		_info_row(iv, "清单格式", VehicleRegistry.SCHEMA)
-	if e.has("vehicle_id") and String(e.get("id", "")) != String(e.get("vehicle_id", "")):
-		_info_row(iv, "注册表 ID", String(e.get("vehicle_id", "")))
+	var ink := Color("#183642")
+	detail_box.add_child(_label("ID：" + String(vehicle.get("id", e.id)), 15, ink, true))
+	detail_box.add_child(_label("分类：" + String(e.get("category", "")), 15, ink, true))
+	var desc := String(vehicle.get("summary", "")).strip_edges()
+	if desc.is_empty() or (e.get("registry_only", false) and e.source == "项目内置" and not vehicle.is_empty() and not vehicle.spec.raw.get("_edited_summary", false)):
+		desc = String(e.get("description", "")).strip_edges()
+	if not desc.is_empty():
+		detail_box.add_child(_label("简介", 16, ink))
+		detail_box.add_child(_label(desc, 15, ink, true))
 
-	var desc := String(e.get("description", ""))
-	if desc != "":
-		detail_box.add_child(_label("简介", 15, Color(0.35, 0.51, 0.56)))
-		detail_box.add_child(_label(desc, 15, Color(0.12, 0.24, 0.28), true))
-	var detail_pack_items := _vehicle_items_of(e)
-	if not detail_pack_items.is_empty():
-		detail_box.add_child(_label("包内车型 · %d 型" % detail_pack_items.size(), 15, Color(0.35, 0.51, 0.56)))
-		detail_box.add_child(_make_vehicle_item_list(detail_pack_items))
-
-	var props := _entry_props(e)
+	var props := [] if e.get("vehicle_group", false) else _entry_props(e)
 	if not props.is_empty():
-		detail_box.add_child(_label("包内内容 · %d 项（点任一项切换单件 3D）" % props.size(), 15, Color(0.35, 0.51, 0.56)))
+		detail_box.add_child(_label("包内内容 · %d 项（点任一项切换单件 3D）" % props.size(), 16, ink))
 		var current_prop := String(_prop_view.get(key, ""))
 		var shown := 0
 		for p in props:
@@ -3105,14 +3177,12 @@ func _build_detail_content(e: Dictionary) -> void:
 			detail_box.add_child(item_btn)
 			shown += 1
 		if props.size() > shown:
-			detail_box.add_child(_label("…另有 %d 项" % (props.size() - shown), 13, Color(0.48, 0.61, 0.66)))
+			detail_box.add_child(_label("…另有 %d 项" % (props.size() - shown), 14, ink))
 
 	var deps: Array = e.get("dependencies", [])
 	var dependents: Array = e.get("dependents", [])
-	detail_box.add_child(_label("依赖", 15, Color(0.35, 0.51, 0.56)))
-	if deps.is_empty():
-		detail_box.add_child(_label("无依赖。", 14, Color(0.47, 0.60, 0.65)))
-	else:
+	detail_box.add_child(_label("依赖：无" if deps.is_empty() else "依赖", 15, ink))
+	if not deps.is_empty():
 		for dep in deps:
 			var dep_key := String(e.get("type", "")) + ":" + String(dep)
 			var dep_entry := _entry_by_key(dep_key)
@@ -3123,10 +3193,8 @@ func _build_detail_content(e: Dictionary) -> void:
 			dep_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			dep_btn.pressed.connect(_open_detail.bind(dep_key))
 			detail_box.add_child(dep_btn)
-	detail_box.add_child(_label("被依赖", 15, Color(0.35, 0.51, 0.56)))
-	if dependents.is_empty():
-		detail_box.add_child(_label("没有其它插件依赖它。", 14, Color(0.47, 0.60, 0.65)))
-	else:
+	detail_box.add_child(_label("被依赖：无" if dependents.is_empty() else "被依赖", 15, ink))
+	if not dependents.is_empty():
 		for dk in dependents:
 			var dkey := String(dk)
 			var dent := _entry_by_key(dkey)
@@ -3144,20 +3212,22 @@ func _build_detail_content(e: Dictionary) -> void:
 			err_l.add_theme_stylebox_override("normal", _error_style())
 			detail_box.add_child(err_l)
 
-	detail_box.add_child(_label("自定义分组", 15, Color(0.35, 0.51, 0.56)))
+	detail_box.add_child(_label("自定义分组", 16, ink))
 	var groups: Array = e.get("groups", [])
 	if _custom_groups().is_empty():
-		detail_box.add_child(_label("还没有自定义分组，可在左侧新建。", 14, Color(0.47, 0.60, 0.65)))
+		detail_box.add_child(_label("还没有自定义分组，可在左侧新建。", 15, ink))
 	else:
 		for g in _custom_groups():
 			var gd: Dictionary = g
 			var gid := String(gd.get("id", ""))
 			var cb := CheckBox.new()
+			cb.add_theme_color_override("font_color", ink)
+			cb.add_theme_font_size_override("font_size", 15)
 			cb.text = String(gd.get("name", "未命名"))
 			cb.button_pressed = groups.has(gid)
 			cb.toggled.connect(_set_membership.bind(key, gid))
 			detail_box.add_child(cb)
-	detail_box.add_child(_label("分组只改变管理视图，不会移动或改写插件文件。", 13, Color(0.50, 0.63, 0.68), true))
+	detail_box.add_child(_label("分组只改变管理视图，不会移动或改写插件文件。", 14, ink, true))
 
 
 func _info_style() -> StyleBoxFlat:
@@ -3184,18 +3254,6 @@ func _error_style() -> StyleBoxFlat:
 	s.content_margin_top = 4.0
 	s.content_margin_bottom = 4.0
 	return s
-
-
-func _info_row(parent: VBoxContainer, key: String, value: String) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	parent.add_child(row)
-	var k := _label(key, 13, Color(0.48, 0.61, 0.66))
-	k.custom_minimum_size.x = 40
-	row.add_child(k)
-	var v := _label(value if value != "" else "—", 14, Color(0.12, 0.24, 0.28), true)
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(v)
 
 
 func _select_entry(key: String) -> void:
@@ -3365,6 +3423,7 @@ func _build_import_dialogs() -> void:
 	# 导入/导出/移除确认全部走应用内自绘弹窗（JHRailAppModal），不再用 FileDialog / ConfirmationDialog。
 	context_menu = InlineMenu.new(ui_theme)
 	context_menu.name = "PluginContextMenu"
+	context_menu.mouse_filter = Control.MOUSE_FILTER_STOP
 	context_menu.id_pressed.connect(_on_context_menu_id)
 	root.add_child(context_menu)
 	context_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -3626,7 +3685,8 @@ func _ensure_editor_dialog() -> void:
 		return
 	editor_dialog = JHRailPluginEditorDialog.new()
 	editor_dialog.name = "PluginEditorDialog"
-	_dialog_host().add_child(editor_dialog)
+	editor_dialog.hide()
+	root.add_child(editor_dialog)
 	editor_dialog.submitted.connect(_on_editor_submitted)
 	editor_dialog.canceled.connect(func() -> void: _set_status("已取消，插件文件没有改动。", 2.0))
 
@@ -3634,13 +3694,23 @@ func _ensure_editor_dialog() -> void:
 func _open_create_dialog() -> void:
 	_ensure_editor_dialog()
 	editor_dialog.setup_create()
-	editor_dialog.popup_centered()
-	_set_status("新建插件：填表并选一个 GLB 模型。", 0.0)
+	editor_dialog.open_inline()
+	_set_status("填写插件名称即可创建，模型和封面可以稍后添加。", 0.0)
 
 
-func _open_edit_dialog(key: String) -> void:
+func _open_edit_dialog(key: String, vehicle_id := "") -> void:
 	var e := _entry_by_key(key)
 	if e.is_empty():
+		return
+	var vehicles := _vehicle_items_of(e)
+	if not vehicles.is_empty():
+		if vehicle_id.is_empty() and vehicles.size() > 1:
+			_open_vehicle_picker(e)
+			return
+		for item in vehicles:
+			if vehicle_id.is_empty() or item.id == vehicle_id:
+				_edit_vehicle(e, item)
+				return
 		return
 	if String(e.get("source", "")) != "用户安装":
 		_set_status("内置插件只读：只能启停，不能改参数或贴图。", 3.0)
@@ -3653,15 +3723,62 @@ func _open_edit_dialog(key: String) -> void:
 		if parsed is Dictionary:
 			rec["manifest"] = parsed
 	editor_dialog.setup_edit(rec)
-	editor_dialog.popup_centered()
+	editor_dialog.open_inline()
 	_set_status("编辑插件：保存只写 user:// 目录，内置插件不受影响。", 0.0)
+
+
+func _open_vehicle_picker(e: Dictionary) -> void:
+	var modal := JHRailAppModal.open(root, "选择要编辑的车型", minf(640, root.size.x - 20))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = minf(420, root.size.y - 120)
+	modal.body.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 6)
+	scroll.add_child(rows)
+	for item in _vehicle_items_of(e):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		rows.add_child(row)
+		var tex := _vehicle_thumb(e, item)
+		if tex != null:
+			var thumb := TextureRect.new()
+			thumb.texture = tex
+			thumb.custom_minimum_size = Vector2(96, 60)
+			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			row.add_child(thumb)
+		var pick := JHRailAppModal.button("%s · %s" % [item.model_name, item.display_name], "", 0, 60)
+		pick.name = "PickVehicle"
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		pick.pressed.connect(_edit_vehicle.bind(e, item))
+		row.add_child(pick)
+
+
+func _edit_vehicle(e: Dictionary, item: Dictionary) -> void:
+	preload("vehicle_editor.gd").open(root, item.spec, _vehicle_thumb(e, item), _vehicle_saved.bind(e.key, item.id))
+
+
+func _vehicle_saved(key: String, id: String) -> void:
+	if active_key == key:
+		_detail_vehicle = id
+	refresh_all(true)
+	_set_status("已保存车辆信息，重新装载该车时生效。", 3.0)
 
 
 func _on_editor_submitted(data: Dictionary) -> void:
 	if String(data.get("mode", "")) == "create":
-		_create_plugin_from_glb(data)
-	else:
-		_save_plugin_edit(data)
+		if _create_plugin_from_glb(data).is_empty():
+			editor_dialog.hint_label.show()
+			editor_dialog.hint_label.text = status_label.text
+			return
+	elif not _save_plugin_edit(data):
+		editor_dialog.hint_label.show()
+		editor_dialog.hint_label.text = status_label.text
+		return
+	editor_dialog.hide()
 
 
 func _sanitize_id(raw: String) -> String:
@@ -3689,7 +3806,8 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		_set_status("创建失败：%s 里已经有 %s 了。" % [root_user, pid], 4.0)
 		return ""
 	DirAccess.make_dir_recursive_absolute(dir_abs)
-	if not _copy_file(String(data.get("glb_path", "")), dir_abs.path_join("model.glb")):
+	var has_model := not String(data.get("glb_path", "")).is_empty()
+	if has_model and not _copy_file(String(data.get("glb_path", "")), dir_abs.path_join("model.glb")):
 		_set_status("创建失败：复制 GLB 时出错。", 4.0)
 		return ""
 	var thumbnail := ""
@@ -3712,20 +3830,21 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		"entry": "plugin.gd",
 		"category": String(data.get("category", "工具")),
 		"tags": data.get("tags", []),
-		"preview_prop": prop_id,
-		"model": "model.glb",
+		"managed": "jhr_plugin_manager",
+		"default_enabled": true,
 		"scale": scale,
 		"scenery_category": scenery_cat,
 		"model_attributes": PluginAPI.model_attributes(data),
-		"managed": "jhr_plugin_manager",
-		"default_enabled": true,
 	}
+	if has_model:
+		manifest["preview_prop"] = prop_id
+		manifest["model"] = "model.glb"
 	if thumbnail != "":
 		manifest["thumbnail"] = thumbnail
 	if not _write_manifest(dir_abs, manifest):
 		_set_status("创建失败：写 plugin.json 出错。", 4.0)
 		return ""
-	if not _write_managed_scripts(dir_abs, pid, String(data.get("name", pid)), prop_id, scenery_cat, scale):
+	if not _write_managed_scripts(dir_abs, pid, String(data.get("name", pid)), prop_id, scenery_cat, scale, has_model):
 		_set_status("创建失败：写 plugin.gd 出错。", 4.0)
 		return ""
 	if root_user == "user://plugins":
@@ -3736,26 +3855,27 @@ func _create_plugin_from_glb(data: Dictionary, root_user: String = "user://plugi
 		if manager != null:
 			manager.reload()
 		refresh_all(false)
-		_set_status("已创建插件「%s」（%s）；在详情里可逐项看 3D。" % [String(data.get("name", pid)), pid], 6.0)
+		_set_status("已创建插件「%s」（%s）。" % [String(data.get("name", pid)), pid], 6.0)
 		_open_detail(TYPE_CONTENT + ":" + pid)
-		_save_previews(root_user.path_join(pid), manifest)
+		if has_model:
+			_save_previews(root_user.path_join(pid), manifest)
 	return dir_abs
 
 
-func _save_plugin_edit(data: Dictionary) -> void:
+func _save_plugin_edit(data: Dictionary) -> bool:
 	var dir := String(data.get("dir", ""))
 	if not dir.begins_with("user://"):
 		_set_status("拒绝保存：只能编辑 user:// 下的插件。", 3.0)
-		return
+		return false
 	var dir_abs := ProjectSettings.globalize_path(dir)
 	var manifest_path := dir_abs.path_join("plugin.json")
 	if not FileAccess.file_exists(manifest_path):
 		_set_status("保存失败：找不到 plugin.json。", 3.0)
-		return
+		return false
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
 	if not (parsed is Dictionary):
 		_set_status("保存失败：plugin.json 不是合法 JSON 对象。", 3.0)
-		return
+		return false
 	var manifest: Dictionary = parsed
 	var changed := not is_equal_approx(float(manifest.get("scale", 1.0)), float(data.get("scale", 1.0)))
 	changed = changed or String(manifest.get("scenery_category", "building")) != String(data.get("scenery_category", "building"))
@@ -3764,7 +3884,8 @@ func _save_plugin_edit(data: Dictionary) -> void:
 	manifest["author"] = String(data.get("author", ""))
 	manifest["description"] = String(data.get("description", ""))
 	manifest["category"] = String(data.get("category", ""))
-	manifest["tags"] = data.get("tags", [])
+	if data.has("tags"):
+		manifest["tags"] = data.get("tags", [])
 	manifest["scale"] = float(data.get("scale", 1.0))
 	manifest["scenery_category"] = String(data.get("scenery_category", "building"))
 	if data.has("model_attributes"):
@@ -3775,14 +3896,16 @@ func _save_plugin_edit(data: Dictionary) -> void:
 	if new_glb != "":
 		if not FileAccess.file_exists(new_glb):
 			_set_status("保存失败：GLB 文件不存在：" + new_glb, 4.0)
-			return
+			return false
 		var target := dir_abs.path_join("model.glb")
 		var replace_model := not FileAccess.file_exists(target) or FileAccess.get_sha256(new_glb) != FileAccess.get_sha256(target)
 		changed = changed or replace_model or String(manifest.get("model", "")) != "model.glb"
 		if replace_model and not _copy_file(new_glb, target):
 			_set_status("保存失败：替换 GLB 时出错。", 4.0)
-			return
+			return false
 		manifest["model"] = "model.glb"
+		if manifest.get("managed") == "jhr_plugin_manager":
+			manifest["preview_prop"] = String(manifest.id) + "_model"
 	var cover := String(data.get("cover_path", ""))
 	if cover != "" and FileAccess.file_exists(cover):
 		var name_c := "cover." + _image_ext(cover)
@@ -3792,14 +3915,14 @@ func _save_plugin_edit(data: Dictionary) -> void:
 			manifest["thumbnail"] = name_c
 	if not _write_manifest(dir_abs, manifest):
 		_set_status("保存失败：写 plugin.json 出错。", 4.0)
-		return
+		return false
 	if String(manifest.get("managed", "")) == "jhr_plugin_manager":
 		var pid := String(manifest.get("id", ""))
 		var prop_id := String(manifest.get("preview_prop", pid + "_model"))
 		var name_txt := String(data.get("name", pid))
-		if not _write_managed_scripts(dir_abs, pid, name_txt, prop_id, String(manifest.get("scenery_category", "building")), float(manifest.get("scale", 1.0))):
+		if not _write_managed_scripts(dir_abs, pid, name_txt, prop_id, String(manifest.get("scenery_category", "building")), float(manifest.get("scale", 1.0)), manifest.has("model")):
 			_set_status("保存失败：写 plugin.gd 出错。", 4.0)
-			return
+			return false
 	_prepare_vehicle_views("user://plugins".path_join(dir_abs.get_file()))
 	_prop_textures.clear()
 	_prop_metrics.clear()
@@ -3807,8 +3930,9 @@ func _save_plugin_edit(data: Dictionary) -> void:
 		manager.reload()
 	refresh_all(true)
 	_set_status("已保存插件「%s」；下次启动会按新参数生效。" % String(data.get("name", "")), 6.0)
-	if changed:
+	if changed and manifest.has("model"):
 		_save_previews(dir, manifest)
+	return true
 
 
 func _image_ext(path: String) -> String:
@@ -3829,8 +3953,8 @@ func _write_manifest(dir_abs: String, manifest: Dictionary) -> bool:
 	return true
 
 
-func _write_managed_scripts(dir_abs: String, pid: String, display_name: String, prop_id: String, scenery_cat: String, scale: float) -> bool:
-	var script := _managed_script_text(pid, display_name, prop_id, scenery_cat, scale)
+func _write_managed_scripts(dir_abs: String, pid: String, display_name: String, prop_id: String, scenery_cat: String, scale: float, has_model := true) -> bool:
+	var script := _managed_script_text(pid, display_name, prop_id, scenery_cat, scale, has_model)
 	var f := FileAccess.open(dir_abs.path_join("plugin.gd"), FileAccess.WRITE)
 	if f == null:
 		return false
@@ -3839,7 +3963,9 @@ func _write_managed_scripts(dir_abs: String, pid: String, display_name: String, 
 	return true
 
 
-func _managed_script_text(pid: String, display_name: String, prop_id: String, scenery_cat: String, scale: float) -> String:
+func _managed_script_text(pid: String, display_name: String, prop_id: String, scenery_cat: String, scale: float, has_model := true) -> String:
+	if not has_model:
+		return "extends JHPlugin\n\nfunc on_enable() -> void:\n\tpass\n"
 	var safe_name := display_name.replace("\\", " ").replace("\"", "'")
 	var safe_cat := scenery_cat if scenery_cat in ["building", "tree", "near"] else "building"
 	var lines: Array = [
@@ -3898,9 +4024,8 @@ func _on_import_file_selected(path: String) -> void:
 		editor_dialog.setup_create()
 		editor_dialog.name_edit.text = base
 		editor_dialog.call("_refresh_auto_id")
-		editor_dialog.glb_path = path
-		editor_dialog.glb_value.text = path
-		editor_dialog.popup_centered()
+		editor_dialog.open_inline()
+		editor_dialog._on_glb_selected(path)
 		_set_status("已把 GLB 放进新建向导，填好名称即可创建。", 5.0)
 		return
 	_set_status("无法识别这个文件：请选 .jhr、plugin.json 或 .glb。", 3.0)
@@ -3918,10 +4043,8 @@ func _plugin_root_abs() -> String:
 
 ## 手机端窗口本身不画，只有 root 被搬进主视口的 CanvasLayer；
 ## 弹窗必须挂在当前真正可见的那层下面，否则 Android 上永远看不见。
-func _dialog_host() -> Node:
-	if _scene_layer != null and root != null:
-		return root
-	return self
+func _dialog_host() -> Control:
+	return root
 
 
 ## 登记一条待安装项。dest 由 plugin.json 的 id 决定；目录已存在即视为同名冲突。

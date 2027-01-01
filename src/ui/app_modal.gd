@@ -1,16 +1,16 @@
 extends Control
 class_name JHRailAppModal
-## 应用内模态：全屏暗幕 + 居中玻璃卡片 + 玻璃按钮。
+## 应用内模态：透明点击拦截层 + 深色玻璃卡片，保持外围画面原亮度。
 ## 本项目的弹窗一律用它绘制，不弹引擎/系统原生窗口（AcceptDialog / ConfirmationDialog / FileDialog）。
 
 const COL_TEXT := Color(0.975, 0.985, 1.0, 0.96)
 const COL_MUTED := Color(0.92, 0.95, 0.98, 0.86)
 const COL_FAINT := Color(0.87, 0.91, 0.95, 0.72)
-const LOOK_CARD := {"tint": Color(0.03, 0.04, 0.06, 0.30), "alpha": 1.0, "radius": 22.0, "blur": 10.0, "border": 0.66, "sheen": 0.30, "desat": 0.0, "bright": 1.0, "refraction": 16.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
-const LOOK_BTN := {"tint": Color(0.03, 0.04, 0.06, 0.20), "alpha": 1.0, "radius": 16.0, "blur": 6.0, "border": 0.58, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 9.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
-const LOOK_BTN_PRIMARY := {"tint": Color(0.05, 0.07, 0.10, 0.34), "alpha": 1.0, "radius": 17.0, "blur": 7.0, "border": 0.78, "sheen": 0.34, "desat": 0.0, "bright": 1.0, "refraction": 10.0, "dispersion": 0.0, "zoom": 0.022, "clarity": 1.0}
+const LOOK_CARD := {"tint": Color(0.055, 0.085, 0.12, 0.98), "alpha": 1.0, "radius": 22.0, "blur": 10.0, "border": 0.66, "sheen": 0.30, "desat": 0.0, "bright": 1.0, "refraction": 16.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
+const LOOK_BTN := {"tint": Color(0.11, 0.17, 0.23, 0.96), "alpha": 1.0, "radius": 16.0, "blur": 6.0, "border": 0.58, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 9.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
+const LOOK_BTN_PRIMARY := {"tint": Color(0.08, 0.33, 0.43, 0.97), "alpha": 1.0, "radius": 17.0, "blur": 7.0, "border": 0.78, "sheen": 0.34, "desat": 0.0, "bright": 1.0, "refraction": 10.0, "dispersion": 0.0, "zoom": 0.022, "clarity": 1.0}
 const LOOK_BTN_DANGER := {"tint": Color(0.16, 0.04, 0.04, 0.30), "alpha": 1.0, "radius": 16.0, "blur": 5.0, "border": 0.62, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
-const LOOK_ROW := {"tint": Color(0.03, 0.04, 0.06, 0.16), "alpha": 1.0, "radius": 13.0, "blur": 5.0, "border": 0.45, "sheen": 0.20, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
+const LOOK_ROW := {"tint": Color(0.10, 0.15, 0.21, 0.96), "alpha": 1.0, "radius": 13.0, "blur": 5.0, "border": 0.45, "sheen": 0.20, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
 const IMAGE_EXT := ["png", "jpg", "jpeg", "webp", "bmp"]
 
 signal closed
@@ -115,23 +115,22 @@ static func open(host: Control, title_text: String, width: float = 560.0) -> JHR
 	host.add_child(modal)
 	# 先入树再铺满：入树前设 anchors 会按 0 尺寸算偏移，弹窗会跑到宿主外面点不到。
 	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	modal.set_deferred("size", host.size)
 	modal._build(title_text, width)
 	return modal
 
 func _build(title_text: String, width: float) -> void:
-	var dim := ColorRect.new()
-	dim.color = Color(0.02, 0.03, 0.04, 0.55)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
+	# The modal Control intercepts input. Only the card changes the picture.
+	mouse_force_pass_scroll_events = false
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	card = card_panel(LOOK_CARD, 24.0, 20.0)
 	if width > 0.0:
-		card.custom_minimum_size = Vector2(width, 0.0)
+		var fit := func():
+			card.custom_minimum_size.x = clampf(size.x - 20, 0, width)
+		resized.connect(fit)
+		fit.call()
 	center.add_child(card)
 	body = VBoxContainer.new()
 	body.add_theme_constant_override("separation", 12)
@@ -172,6 +171,9 @@ func close() -> void:
 	if _closed:
 		return
 	_closed = true
+	for child in get_children():
+		if child is JHRailAppModal:
+			child.close()
 	if JHRailAppModal._open_count > 0:
 		JHRailAppModal._open_count -= 1
 	if host_ref != null and is_instance_valid(host_ref) and get_parent() == host_ref:
@@ -269,7 +271,10 @@ func _build_picker() -> void:
 	bar.add_child(_path_label)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(0.0, 320.0)
+	var fit := func():
+		scroll.custom_minimum_size.y = clampf(size.y - (278 if _mode == "save" else 220), 70, 320)
+	resized.connect(fit)
+	fit.call()
 	body.add_child(scroll)
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -340,11 +345,11 @@ func _populate(dir_path: String) -> void:
 	folders.sort()
 	files.sort()
 	for d in folders:
-		var row := button(d, "book", 620.0, 34.0, LOOK_ROW, 12, 15)
+		var row := button(d, "book", 0.0, 34.0, LOOK_ROW, 12, 15)
 		row.pressed.connect(_populate.bind(key.path_join(d)))
 		_list.add_child(row)
 	for f in files:
-		var row := button(f, "", 620.0, 34.0, LOOK_ROW, 12, 15)
+		var row := button(f, "", 0.0, 34.0, LOOK_ROW, 12, 15)
 		row.pressed.connect(_select_file.bind(row, key.path_join(f)))
 		_list.add_child(row)
 		_rows.append(row)

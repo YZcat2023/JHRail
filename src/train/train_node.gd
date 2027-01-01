@@ -263,6 +263,8 @@ func _is_plugin_part_node(node: Node) -> bool:
 		p = p.get_parent()
 	return false
 
+const VehicleEdits := preload("vehicle_edits.gd")
+
 func _load_model(bake_source := false) -> void:
 	var primary := _primary_vehicle()
 	var scene_path := LOCO_SCENE_PATH
@@ -274,12 +276,16 @@ func _load_model(bake_source := false) -> void:
 			target_length = primary.length_m
 	var baked := not bake_source and scene_path == LOCO_SCENE_PATH and preload("res://src/core/render_profile.gd").mobile_geometry()
 	var resource_path := MOBILE_LOD0_PATH if baked else scene_path
-	if resource_path == "" or not ResourceLoader.exists(resource_path):
-		return
-	var packed = load(resource_path)
-	if packed == null or not (packed is PackedScene):
-		return
-	loco_model = (packed as PackedScene).instantiate() as Node3D
+	var replaced := primary != null and VehicleEdits.replaced(primary)
+	if replaced:
+		loco_model = VehicleEdits.instantiate_model(primary)
+	else:
+		if resource_path == "" or not ResourceLoader.exists(resource_path):
+			return
+		var packed := load(resource_path) as PackedScene
+		if packed == null:
+			return
+		loco_model = packed.instantiate() as Node3D
 	if loco_model == null:
 		return
 	model_root = Node3D.new()
@@ -325,7 +331,7 @@ func _load_model(bake_source := false) -> void:
 		var lo := b.position
 		var hi := b.position + b.size
 		var ok := true
-		if not baked and not _is_plugin_part_node(mi):
+		if not baked and not replaced and not _is_plugin_part_node(mi):
 			for kw in SS1_DROP_KEYWORDS:
 				if nm.find(String(kw)) >= 0:
 					ok = false

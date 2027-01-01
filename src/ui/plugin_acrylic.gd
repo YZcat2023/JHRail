@@ -49,13 +49,40 @@ static func mask() -> Panel:
 	preview.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
 	return preview
 
-static func fit_cards(grid: HFlowContainer) -> void:
-	var gap := grid.get_theme_constant("h_separation")
-	var cols := maxi(1, floori((grid.size.x + gap) / (222.0 + gap)))
-	var width := floorf((grid.size.x + gap) / cols) - gap
-	for card in grid.get_children():
-		if card is PanelContainer:
-			card.custom_minimum_size.x = maxf(210.0, width)
+# Parent and model cards share a single flow. Siblings are inserted back to
+# front so drawing and hit testing agree in the overlap, without raising z_index
+# above the scroll mask, menus or details drawer.
+class CardGrid extends Container:
+	const GAP := 10.0
+	const OVERLAP := 34.0
+	const MIN_WIDTH := 222.0
+
+	func _notification(what: int) -> void:
+		if what != NOTIFICATION_SORT_CHILDREN:
+			return
+		var columns := maxi(1, floori((size.x + GAP) / (MIN_WIDTH + GAP)))
+		var width := floorf((size.x + GAP) / columns) - GAP
+		var x := 0.0
+		var y := 0.0
+		var row_height := 0.0
+		var parent_height := 0.0
+		for i in range(get_child_count() - 1, -1, -1):
+			var card := get_child(i) as Control
+			var child := card.has_meta("vehicle_item")
+			if not child or parent_height == 0.0:
+				parent_height = card.get_combined_minimum_size().y
+			var left := x
+			if x > 0.0:
+				left += -OVERLAP if child else GAP
+			if left + width > size.x:
+				left = 0.0
+				y += row_height + GAP
+				row_height = 0.0
+			fit_child_in_rect(card, Rect2(left, y, width, parent_height))
+			x = left + card.size.x
+			row_height = maxf(row_height, card.size.y)
+		custom_minimum_size.y = y + row_height
+
 
 static func landscape(canvas: Control, seed_value: int, accent: Color) -> void:
 	var size := canvas.size

@@ -76,6 +76,8 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 			continue
 		var v: VehicleSpec = consist.vehicles[i]
 		var node := _build_car(v) if v.kind == "trailer" else _build_powered_visual(v)
+		if node == null:
+			return
 		add_child(node)
 		_items.append({"node": node, "behind": float(offsets[i]), "index": i, "interior": null, "bogies": _collect_bogies(node), "wheels": _collect_wheels(node)})
 	sync_to_track(0.0)
@@ -252,6 +254,8 @@ func _box(root: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: fl
 	return mi
 
 func _build_car(v: VehicleSpec) -> Node3D:
+	if preload("vehicle_edits.gd").replaced(v):
+		return preload("vehicle_edits.gd").fitted_model(v)
 	if v.raw.get("scene_trailer", false) and v.model_path.begins_with("res://plugins/vehicles/"):
 		var scene := load(v.model_path) as PackedScene
 		var car := scene.instantiate() as Node3D
