@@ -159,6 +159,7 @@ func checkpoint() -> void:
 		_redo.clear()
 
 func _begin_stroke() -> void:
+	_stroke_grass = ""
 	checkpoint()
 	_cells.clear()
 	_path.clear()
@@ -591,9 +592,16 @@ func _paint_grass(at: Vector3) -> void:
 		return
 	var t := tool()
 	var gid := String(t.get("grass_group", ""))
-	if gid == "":
-		status.emit("草刷：还没有选择草种或草组")
-		return
+	if gid.is_empty():
+		# 一次拖动包含多个采样点，只在第一个可种植点抽取草种。
+		if _stroke_grass.is_empty():
+			var keys := OpenGrassPresets.GRASSES.keys()
+			var pick := String(keys[_rng.randi_range(0, keys.size() - 1)])
+			_stroke_grass = "grass_single_" + pick
+			if doc.vegetation_group(_stroke_grass).is_empty():
+				doc.upsert_vegetation_group({"id": _stroke_grass, "name": "单种草：" + pick,
+					"kind": "grass", "members": [{"id": pick, "abundance": 1.0}]})
+		gid = _stroke_grass
 	var r := radius()
 	var dens := clampf(float(t.get("density", 0.3)), 0.02, 1.0)
 	var zones: Array = doc.vegetation["grass"]
