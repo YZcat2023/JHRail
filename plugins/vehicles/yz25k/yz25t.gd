@@ -108,6 +108,7 @@ func add_lods(parent: Node3D, kind: int, side := 0, end := 0) -> void:
 
 func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	super.set_body_info(body_data,shared)
+	if not has_node("Markings/Order"): return
 	for leaf in leaves.values():
 		var old = leaf.get_node_or_null("Order")
 		if old: old.free()

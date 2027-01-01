@@ -1995,7 +1995,12 @@ func _make_signal(level: int) -> void:
 	tail_meshes.append(mesh)
 	batches.clear()
 
-func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+var _finish_state := []
+
+func _apply_finish(body_data: Dictionary) -> void:
+	var state := [body_data.number,body_data.get("lighting",true),body_data.get("weathering",.5)]
+	if _finish_state == state: return
+	_finish_state = state
 	_lighting = body_data.get("lighting",true)
 	set_sun_height(_sun_height)
 	var amount := 2.*clampf(body_data.get("weathering",.5),0.,1.)
@@ -2006,11 +2011,12 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 	for part_mesh: MeshInstance3D in find_children("LOD*","MeshInstance3D",true,false):
 		part_mesh.set_instance_shader_parameter("vehicle_weathering",amount)
 		part_mesh.set_instance_shader_parameter("coach_pattern",pattern)
-	var old := get_node_or_null("Markings")
-	if old:
-		remove_child(old)
-		old.queue_free()
-	preload("markings.gd").install(part(self,"Markings",Vector3.ZERO),body_data,shared,
+
+func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
+	_apply_finish(body_data)
+	var signs := get_node_or_null("Markings") as Node3D
+	if signs == null: signs = part(self,"Markings",Vector3.ZERO)
+	preload("markings.gd").install(signs,body_data,shared,
 			bogie_spacing(),is_g,series==Series.T,series==Series.B,series==Series.Z,series in [Series.S,Series.BJ],series==Series.BJ)
 
 func bogie_spacing() -> float:

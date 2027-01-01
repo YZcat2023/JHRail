@@ -169,6 +169,18 @@ func run():
 	assert(pixels.get_pixel(4,pixels.get_height()-4).to_html(false)=="cd2430")
 	assert(not car.has_node("Markings/BoardFrame"))
 	var flat: float = car.get_node("Markings/DirectionBoard").position.x
+	var original_number := car.get_node("Markings/CarNumber")
+	var changed := other.raw.formation.duplicate(true) as Dictionary
+	changed.mount = "raised"
+	car.set_body_info(other.raw.body,changed)
+	assert(car.get_node("Markings/CarNumber")==original_number)
+	var original_board := car.get_node("Markings/DirectionBoard")
+	var renumbered: Dictionary = other.raw.body.duplicate(true)
+	renumbered.number = "030212" if renumbered.number!="030212" else "030213"
+	car.set_body_info(renumbered,changed)
+	assert(car.get_node("Markings/DirectionBoard")==original_board)
+	assert(not is_instance_valid(original_number))
+	print("PASS independent direction board and number updates")
 	car.set_body_info(other.raw.body,Info.DEFAULT)
 	assert(car.has_node("Markings/BoardFrame"))
 	assert(is_equal_approx(absf(car.get_node("Markings/DirectionBoard").position.x)-absf(flat),.008))

@@ -140,6 +140,7 @@ static func mount(parent: Node3D, title: String, mesh: Mesh, side: int, z: float
 	mi.position = Vector3(side*x,y,z)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 160 if title in ["DirectionBoard","BoardFrame"] else 85
+	if title in ["DirectionBoard","BoardFrame"]: mi.set_meta("direction_board",true)
 	parent.add_child(mi,true)
 
 static func end_mark(root: Node3D, title: String, svg: String, width: float, end: int, x: float, y: float, z := 12.754) -> void:
@@ -201,6 +202,20 @@ static func cd_speed() -> String:
 	return '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="114" fill="#085792">'+lettering("140",0,0,180,112)+lettering("km/h",181,40,176,66)+"</svg>"
 
 static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g := false, t := false, b := false, z := false, double_deck := false, bj := false) -> void:
+	var board_data := shared.duplicate()
+	for key in ["bureau","inspection","technical_proof","first_order"]:
+		board_data.erase(key)
+	if root.get_meta("board_data",{}) != board_data:
+		_install_board(root,board_data,g,t,b,z,double_deck,bj)
+		root.set_meta("board_data",board_data.duplicate(true))
+	var signs := [body.number,body.order,shared.bureau,shared.get("inspection"),shared.get("technical_proof",true)]
+	if root.get_meta("sign_data",[]) == signs: return
+	for child in root.get_children():
+		if not child.has_meta("direction_board"): child.free()
+	root.set_meta("sign_data",signs.duplicate(true))
+	_install_signs(root,body,shared,bogie_offset,g,t,b,z,double_deck,bj)
+
+static func _install_signs(root: Node3D, body: Dictionary, shared: Dictionary, bogie_offset: float, g: bool, t: bool, b: bool, z: bool, double_deck: bool, bj: bool) -> void:
 	prepare()
 	if g and g_art.is_empty():
 		g_art = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/yz25g_marks.json"))
@@ -227,27 +242,7 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 	var bureau := bureau_svg(shared.bureau,double_deck).replace("#f0f0e5",ink)
 	var proof := proof_svg(shared).replace("#f0f0e5",ink) if shared.get("technical_proof",true) else ""
 	var order := sheet(number_svg(str(int(body.order)),true,false,t),.202 if t else .142)
-	var policy := "green_only" if b else "red_default" if g else "" if t or z else "red_blue"
-	var board := sheet(Board.svg(Board.service_board(shared,policy)),1.2)
-	var raised: bool = shared.mount=="raised"
-	# Use the lower edge of the actual opening, not a common centre height.
-	# Leave clearance above the metal lip even looking up from the platform.
-	var sill := 1.9975 if b else 2.0415 if z else 2.0785 if t else 2.03
-	# BJ: align the lower frame above the lower-deck window trim.
-	var board_y := 1.497+.82*.5+.048+board.size.y*.5 if bj else 2.040 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
-	var frame: BoxMesh
-	if raised:
-		frame = BoxMesh.new()
-		# A thin folded metal return, seated on the 1.555 m side skin.
-		frame.size = Vector3(board.size.x+.008,board.size.y+.008,.009)
-		var alloy := StandardMaterial3D.new()
-		alloy.albedo_color = Color("87857c")
-		alloy.metallic = .42
-		alloy.roughness = .66
-		frame.material = alloy
 	for s in [-1,1]:
-		if raised: mount(root,"BoardFrame",frame,s,0,board_y,1.555+frame.size.z*.5)
-		mount(root,"DirectionBoard",board,s,0,board_y,1.565 if raised else 1.557)
 		# End wall, not the side sheet. Keep the stencil clear of the vertical
 		# cable, ladder rungs and socket housings on both mirrored ends.
 		end_mark(root,"Emblem",marks["路徽"].replace("#f0f0e5",ink),.111,s,-1.022 if b or z else -1.183,2.626)
@@ -292,3 +287,28 @@ static func install(root: Node3D, body: Dictionary, shared: Dictionary, bogie_of
 			mount(root,"Speed",sheet(speed,.444),s,e*bogie_offset,1.065)
 			mount(root,"Order",order,s,e*(11.22 if g else 11.35),3.33 if g else 3.122)
 			mount(root,"Water",sheet(marks["注水口组合"],.244),s,e*10.93,1.065)
+
+static func _install_board(root: Node3D, shared: Dictionary, g: bool, t: bool, b: bool, z: bool, double_deck: bool, bj: bool) -> void:
+	for child in root.get_children():
+		if child.has_meta("direction_board"): child.free()
+	var policy := "green_only" if b else "red_default" if g else "" if t or z else "red_blue"
+	var board := sheet(Board.svg(Board.service_board(shared,policy)),1.2)
+	var raised: bool = shared.mount=="raised"
+	# Use the lower edge of the actual opening, not a common centre height.
+	# Leave clearance above the metal lip even looking up from the platform.
+	var sill := 1.9975 if b else 2.0415 if z else 2.0785 if t else 2.03
+	# BJ: align the lower frame above the lower-deck window trim.
+	var board_y := 1.497+.82*.5+.048+board.size.y*.5 if bj else 2.040 if double_deck else minf(2.011,sill-.040-board.size.y*.5)
+	var frame: BoxMesh
+	if raised:
+		frame = BoxMesh.new()
+		# A thin folded metal return, seated on the 1.555 m side skin.
+		frame.size = Vector3(board.size.x+.008,board.size.y+.008,.009)
+		var alloy := StandardMaterial3D.new()
+		alloy.albedo_color = Color("87857c")
+		alloy.metallic = .42
+		alloy.roughness = .66
+		frame.material = alloy
+	for s in [-1,1]:
+		if raised: mount(root,"BoardFrame",frame,s,0,board_y,1.555+frame.size.z*.5)
+		mount(root,"DirectionBoard",board,s,0,board_y,1.565 if raised else 1.557)
