@@ -1411,6 +1411,12 @@ func _load_texture_path(path: String) -> Texture2D:
 			var res = load(path)
 			if res is Texture2D:
 				return res
+		# 未经编辑器导入的 PNG（例如刚烘焙出来的车辆封面）直接读文件。
+		if path.get_extension().to_lower() == "png" and FileAccess.file_exists(path):
+			var raw := FileAccess.get_file_as_bytes(path)
+			var direct := Image.new()
+			if direct.load_png_from_buffer(raw) == OK and not direct.is_empty():
+				return ImageTexture.create_from_image(direct)
 		return null
 	var abs := path
 	if path.begins_with("user://"):
@@ -1622,7 +1628,8 @@ func _collect_entries() -> Array:
 
 
 # Vehicle manifests are read by the registry, not enabled by the scenery plugin loader.
-# Merge installed plugin metadata by directory; standalone manifests have no toggle.
+# One manifest is one expandable group: the card names the series, the rows inside
+# list every vehicle the pack declares, nothing is repeated in the title.
 func _append_vehicle_packs(out: Array) -> void:
 	var entries_by_dir := {}
 	for entry in out:
@@ -1632,25 +1639,99 @@ func _append_vehicle_packs(out: Array) -> void:
 	var manifests := {}
 	for spec in VehicleRegistry.catalog():
 		var folder := spec.manifest_path.get_base_dir()
-		if not packs.has(folder): packs[folder] = PackedStringArray()
-		packs[folder].append(spec.model_name)
+		if not packs.has(folder):
+			packs[folder] = []
+		(packs[folder] as Array).append(spec)
 		manifests[folder] = spec.manifest_path.get_file()
 	for folder in packs:
-		var models := " / ".join(packs[folder])
+		var items := _vehicle_pack_items(packs[folder])
+		var built_in: bool = String(folder).begins_with("res://")
+		var pack_id := _vehicle_pack_id(String(folder))
 		if entries_by_dir.has(folder):
+			# 目录里已经有真正的插件清单：只挂上车型名册，不改它的名字。
 			var entry: Dictionary = entries_by_dir[folder]
-			entry.description += "\n车型：" + models
-			entry.tags.append_array(Array(packs[folder]))
+			entry["vehicle_group"] = true
+			entry["vehicle_id"] = pack_id
+			entry["vehicle_items"] = items
 			continue
-		var built_in: bool = folder.begins_with("res://")
 		out.append(_normalize({
-			"id": "vehicle." + ("builtin." if built_in else "installed.") + folder.get_file(),
-			"dir": folder, "name": models, "category": "车辆与编组",
-			"description": "车型：" + models + "\n由车辆注册表加载，不单独启停。",
-			"entry": manifests[folder], "version": VehicleRegistry.SCHEMA,
+			"id": pack_id, "dir": folder,
+			"name": _vehicle_pack_name(String(folder), items),
+			"category": "车辆与编组",
+			"description": "由车辆注册表加载，不单独启停；展开可查看包内 %d 型。" % items.size(),
+			"entry": manifests[folder], "version": "",
 			"source": "项目内置" if built_in else "用户安装",
-			"enabled": true, "registry_only": true, "tags": Array(packs[folder])
+			"enabled": true, "registry_only": true,
+			"vehicle_group": true, "vehicle_id": pack_id, "vehicle_items": items,
+			"tags": _vehicle_pack_tags(items)
 		}, TYPE_CONTENT))
+
+
+func _vehicle_pack_items(specs: Array) -> Array:
+	var out: Array = []
+	for spec in specs:
+		out.append({
+			"id": String(spec.id), "model_name": String(spec.model_name),
+			"display_name": String(spec.display_name), "kind": String(spec.kind),
+			"cargo": String(spec.cargo), "length_m": float(spec.length_m),
+			"max_speed_kmh": float(spec.max_speed_mps) * 3.6,
+			"model_path": String(spec.model_path),
+		})
+	out.sort_custom(func(a, b) -> bool:
+		return String((a as Dictionary)["model_name"]).naturalnocasecmp_to(String((b as Dictionary)["model_name"])) < 0
+	)
+	return out
+
+
+func _vehicle_pack_tags(items: Array) -> Array:
+	var tags: Array = []
+	for it in items:
+		var model := String((it as Dictionary).get("model_name", ""))
+		if model != "" and not tags.has(model):
+			tags.append(model)
+	return tags
+
+
+func _vehicle_pack_id(folder: String) -> String:
+	for file in ["manifest.json", "vehicle.json"]:
+		var path := folder.path_join(file)
+		if not FileAccess.file_exists(path):
+			continue
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Dictionary and String((parsed as Dictionary).get("id", "")) != "":
+			return String((parsed as Dictionary)["id"])
+	return folder.get_file()
+
+
+func _vehicle_series_code(model_name: String) -> String:
+	var rx := RegEx.new()
+	if rx.compile("^[A-Z]+([0-9]+[A-Z]?)") != OK:
+		return ""
+	var found := rx.search(model_name.to_upper())
+	if found == null:
+		return ""
+	return found.get_string(1)
+
+
+## 组名只写系号，不写全部车型：25B / 25G / 25K / 25T / 25Z 客车包。
+func _vehicle_pack_name(folder: String, items: Array) -> String:
+	var codes: Array = []
+	var all_coach := not items.is_empty()
+	for it in items:
+		var d: Dictionary = it
+		var code := _vehicle_series_code(String(d.get("model_name", "")))
+		if code != "" and not codes.has(code):
+			codes.append(code)
+		var hay := String(d.get("cargo", "")) + String(d.get("display_name", ""))
+		if String(d.get("kind", "")) == "powered" or hay.contains("机车") or hay.contains("货车"):
+			all_coach = false
+	var suffix := "客车包" if all_coach else "车辆包"
+	if codes.size() >= 2:
+		codes.sort()
+		return "%s %s" % [" / ".join(PackedStringArray(codes)), suffix]
+	return "%s %s" % [folder.get_file().to_upper(), suffix]
+
+
 
 func _normalize(rec: Dictionary, kind: String) -> Dictionary:
 	var e := rec.duplicate(true)
@@ -2462,6 +2543,79 @@ func _make_enable_switch(e: Dictionary) -> Control:
 	return sw
 
 
+## 车辆包的车型名册：有就是可展开组，没有就是普通插件。
+func _vehicle_items_of(e: Dictionary) -> Array:
+	if not bool(e.get("vehicle_group", false)):
+		return []
+	var items = e.get("vehicle_items", [])
+	return items if items is Array else []
+
+
+func _pack_expanded(key: String) -> bool:
+	var m: Dictionary = ui_state.get("expanded", {})
+	return bool(m.get(key, false))
+
+
+func _toggle_pack(key: String) -> void:
+	var m: Dictionary = ui_state.get("expanded", {})
+	m[key] = not bool(m.get(key, false))
+	ui_state["expanded"] = m
+	_save_ui_state()
+	refresh_list()
+
+
+func _make_pack_toggle(e: Dictionary, count: int) -> Button:
+	var key := String(e.get("key", ""))
+	var open := _pack_expanded(key)
+	var b := _button(("▾ " if open else "▸ ") + "%d 型" % count, 74, 26)
+	b.add_theme_font_size_override("font_size", 12)
+	b.tooltip_text = "收起包内车型" if open else "展开包内 %d 型车型" % count
+	b.pressed.connect(_toggle_pack.bind(key))
+	return b
+
+
+func _vehicle_item_meta(d: Dictionary, compact: bool = false) -> String:
+	var parts: Array = []
+	var cargo := String(d.get("cargo", ""))
+	if cargo == "":
+		cargo = "动车/机车" if String(d.get("kind", "")) == "powered" else "拖车"
+	parts.append(cargo)
+	if compact:
+		return cargo
+	var length := float(d.get("length_m", 0.0))
+	if length > 0.1:
+		parts.append("%.1f m" % length)
+	var speed := float(d.get("max_speed_kmh", 0.0))
+	if speed > 1.0:
+		parts.append("%d km/h" % int(round(speed)))
+	return " · ".join(PackedStringArray(parts))
+
+
+## 展开后逐行列车型：型号、种类、车长、限速，全部来自清单，不再拼成一串。
+func _make_vehicle_item_list(items: Array, compact_meta: bool = false) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	for it in items:
+		var d: Dictionary = it
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 7)
+		var model := _label(String(d.get("model_name", "")), 14, Color(0.07, 0.19, 0.23))
+		model.custom_minimum_size.x = 96
+		model.clip_text = true
+		model.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		model.tooltip_text = String(d.get("display_name", ""))
+		row.add_child(model)
+		var meta_text := _vehicle_item_meta(d, compact_meta)
+		var meta := _label(meta_text, 13, Color(0.36, 0.47, 0.52))
+		meta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		meta.clip_text = true
+		meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		meta.tooltip_text = _vehicle_item_meta(d)
+		row.add_child(meta)
+		box.add_child(row)
+	return box
+
+
 func _make_status_button(e: Dictionary) -> Button:
 	var enabled := bool(e.get("enabled", false))
 	var b := _button("停用" if enabled else "启用", 68, 28)
@@ -2532,12 +2686,16 @@ func _make_grid_card(e: Dictionary) -> Control:
 	title_row.add_theme_constant_override("separation", 5)
 	bv.add_child(title_row)
 	var name_l := _label(String(e.get("name", "未命名")), 16, Color(0.06, 0.15, 0.18))
+	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_l.max_lines_visible = 2
 	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(name_l)
-	var ver_l := _label("v%s" % String(e.get("version", "0")), 15, Color(0.45, 0.53, 0.59))
-	ver_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title_row.add_child(ver_l)
+	var card_version := String(e.get("version", "")).strip_edges()
+	if card_version != "":
+		var ver_l := _label("v%s" % card_version, 15, Color(0.45, 0.53, 0.59))
+		ver_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		title_row.add_child(ver_l)
 	var chips := HFlowContainer.new()
 	chips.add_theme_constant_override("h_separation", 4)
 	chips.add_theme_constant_override("v_separation", 2)
@@ -2548,6 +2706,9 @@ func _make_grid_card(e: Dictionary) -> Control:
 	if String(e.get("source", "")) == "项目内置":
 		chips.add_child(_flow_chip("内置", Color(0.44, 0.50, 0.62)))
 	chips.add_child(_flow_chip(String(e.get("category", "")), _category_accent(String(e.get("category", "")))))
+	var pack_items := _vehicle_items_of(e)
+	if not pack_items.is_empty():
+		chips.add_child(_make_pack_toggle(e, pack_items.size()))
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bv.add_child(spacer)
@@ -2562,6 +2723,8 @@ func _make_grid_card(e: Dictionary) -> Control:
 		state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		bottom.add_child(state)
 		bottom.add_child(_make_status_button(e))
+	if not pack_items.is_empty() and _pack_expanded(key):
+		bv.add_child(_make_vehicle_item_list(pack_items, true))
 	return outer
 
 
@@ -2596,7 +2759,18 @@ func _make_list_row(e: Dictionary) -> Control:
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(name_l)
 	title_row.add_child(_flow_chip(String(e.get("type_label", "")), Color(0.30, 0.67, 0.71)))
-	var meta := "v%s · %s · %s · %s" % [String(e.get("version", "0")), String(e.get("author", "—")), String(e.get("source", "")), String(e.get("category", ""))]
+	var row_pack_items := _vehicle_items_of(e)
+	if not row_pack_items.is_empty():
+		title_row.add_child(_make_pack_toggle(e, row_pack_items.size()))
+	var row_version := String(e.get("version", "")).strip_edges()
+	var row_meta_parts: Array = []
+	if row_version != "":
+		row_meta_parts.append("v" + row_version)
+	if String(e.get("author", "")).strip_edges() != "":
+		row_meta_parts.append(String(e.get("author", "")))
+	row_meta_parts.append(String(e.get("source", "")))
+	row_meta_parts.append(String(e.get("category", "")))
+	var meta := " · ".join(PackedStringArray(row_meta_parts))
 	v.add_child(_label(meta, 15, Color(0.43, 0.56, 0.61)))
 	var right := VBoxContainer.new()
 	right.custom_minimum_size.x = 86
@@ -2607,6 +2781,8 @@ func _make_list_row(e: Dictionary) -> Control:
 	state2.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(state2)
 	right.add_child(_make_status_button(e))
+	if not row_pack_items.is_empty() and _pack_expanded(key):
+		v.add_child(_make_vehicle_item_list(row_pack_items, true))
 	return outer
 
 
@@ -2786,7 +2962,11 @@ func _build_detail_content(e: Dictionary) -> void:
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 1)
 	head.add_child(hv)
-	hv.add_child(_label("%s  v%s" % [String(e.get("name", "未命名")), String(e.get("version", "0"))], 17, Color(0.06, 0.15, 0.18)))
+	var head_title := String(e.get("name", "未命名"))
+	var head_version := String(e.get("version", "")).strip_edges()
+	if head_version != "":
+		head_title += "  v" + head_version
+	hv.add_child(_label(head_title, 17, Color(0.06, 0.15, 0.18)))
 	hv.add_child(_label("%s · %s · %s" % [String(e.get("type_label", "")), String(e.get("source", "")), String(e.get("category", ""))], 14, Color(0.42, 0.55, 0.60)))
 	var state_text := "已启用" if bool(e.get("enabled", false)) else ("未启用" if bool(e.get("valid", true)) else "不可用")
 	var state_color := Color(0.07, 0.52, 0.38) if bool(e.get("enabled", false)) else (Color(0.20, 0.33, 0.38) if bool(e.get("valid", true)) else Color(0.72, 0.22, 0.19))
@@ -2825,12 +3005,21 @@ func _build_detail_content(e: Dictionary) -> void:
 	_info_row(iv, "作者", String(e.get("author", "")))
 	_info_row(iv, "入口", String(e.get("entry", "")))
 	_info_row(iv, "目录", String(e.get("dir", "")))
-	_info_row(iv, "版本", String(e.get("version", "")))
+	if String(e.get("version", "")).strip_edges() != "":
+		_info_row(iv, "版本", String(e.get("version", "")))
+	if bool(e.get("vehicle_group", false)):
+		_info_row(iv, "清单格式", VehicleRegistry.SCHEMA)
+	if e.has("vehicle_id") and String(e.get("id", "")) != String(e.get("vehicle_id", "")):
+		_info_row(iv, "注册表 ID", String(e.get("vehicle_id", "")))
 
 	var desc := String(e.get("description", ""))
 	if desc != "":
 		detail_box.add_child(_label("简介", 15, Color(0.35, 0.51, 0.56)))
 		detail_box.add_child(_label(desc, 15, Color(0.12, 0.24, 0.28), true))
+	var detail_pack_items := _vehicle_items_of(e)
+	if not detail_pack_items.is_empty():
+		detail_box.add_child(_label("包内车型 · %d 型" % detail_pack_items.size(), 15, Color(0.35, 0.51, 0.56)))
+		detail_box.add_child(_make_vehicle_item_list(detail_pack_items))
 
 	var props := _entry_props(e)
 	if not props.is_empty():
@@ -3250,14 +3439,14 @@ func _on_remove_confirmed() -> void:
 # ---------------- 状态持久化与窗口位置 ----------------
 
 func _load_ui_state() -> void:
-	ui_state = {"favorites": {}, "groups": [], "membership": {}, "filters": {}, "window": {}}
+	ui_state = {"favorites": {}, "groups": [], "membership": {}, "filters": {}, "window": {}, "expanded": {}}
 	if not FileAccess.file_exists(ui_state_path):
 		return
 	var text := FileAccess.get_file_as_string(ui_state_path)
 	var parsed = JSON.parse_string(text)
 	if parsed is Dictionary:
 		var d: Dictionary = parsed
-		for key in ["favorites", "groups", "membership", "filters", "window"]:
+		for key in ["favorites", "groups", "membership", "filters", "window", "expanded"]:
 			if d.has(key):
 				ui_state[key] = d[key]
 
