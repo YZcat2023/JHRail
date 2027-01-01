@@ -2174,6 +2174,13 @@ func _route_touch(event: InputEvent) -> bool:
 func _input(event: InputEvent) -> void:
 	if hud != null and hud.quality_open:
 		return
+	# 应用内弹窗是最高优先：它一在场，鼠标和触屏都先归弹窗，画布不再吃输入
+	# （否则点「继续编辑」这类按钮时左键还绑在相机/画刷上，按钮点不动）。
+	if JHRailAppModal.any_open():
+		if vegetation_brush != null and vegetation_brush.stroke_active:
+			_finish_brush_stroke()
+		_reset_camera_pointer()
+		return
 	if OS.has_feature("mobile") and (_route_finger >= 0 or (route_editor != null and route_editor.is_open())) and _route_touch(event):
 		get_viewport().set_input_as_handled()
 		return

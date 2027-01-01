@@ -915,24 +915,6 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	tv.add_child(_make_label(String(info.get("tagline", "")), 13, COL_MUTED, false, false, true))
 	var code_text := String(info.get("code", "")).strip_edges()
 	top.add_child(_make_chip("%s · %s" % [code_text if code_text != "" else "自建", String(info.get("year", "--"))], true))
-	var edit_card := _make_card(LOOK_CARD, 18.0, 12.0)
-	body.add_child(edit_card)
-	var erow2 := HBoxContainer.new()
-	erow2.add_theme_constant_override("separation", 12)
-	edit_card.add_child(erow2)
-	var etv2 := VBoxContainer.new()
-	etv2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	erow2.add_child(etv2)
-	etv2.add_child(_make_label("线路与任务编辑", 17, COL_TEXT, true))
-	etv2.add_child(_make_label("顶部重磨砂书签 + 分类面板：铁路线形、地表类型、景物搜索、绿植、信号、水系、环境基线；任务侧含多列车、AI 列车、时刻表、独立环境、目标与评分。", 12, COL_MUTED, false, false, true))
-	var edit_btn := _make_glass_button("打开线路编辑", "route", 150.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
-	edit_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	edit_btn.pressed.connect(_on_open_route_editor)
-	erow2.add_child(edit_btn)
-	var task_btn := _make_glass_button("打开任务编辑", "mission", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-	task_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	task_btn.pressed.connect(_on_open_task_editor)
-	erow2.add_child(task_btn)
 	var stats := _make_flow(10.0, 8.0)
 	sv.add_child(stats)
 	stats.add_child(_make_info_block("线路长度", "%.2f" % (float(info.get("length", 0.0)) / 1000.0), "km"))
@@ -973,6 +955,9 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		switch.set_active(current)
 		switch.pressed.connect(_select_saved_line.bind(key))
 		flow.add_child(switch)
+		var stask := _make_glass_button("任务编辑","mission",126,42,LOOK_BTN,13,17,10)
+		stask.pressed.connect(_open_editor_for_line.bind(key, "task"))
+		flow.add_child(stask)
 		var thumb := _make_glass_button("缩略图","book",110,42,LOOK_BTN,13,17,10)
 		thumb.pressed.connect(_open_thumb_dialog.bind(key, String(saved.name)))
 		flow.add_child(thumb)
@@ -1022,6 +1007,14 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		info_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		info_btn.pressed.connect(_open_route_info.bind(rid, String(r["name"])))
 		acts.add_child(info_btn)
+		var redit := _make_glass_button("线路编辑", "route", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		redit.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		redit.pressed.connect(_open_editor_for_route.bind(rid, seed_value, "route"))
+		acts.add_child(redit)
+		var rtask := _make_glass_button("任务编辑", "mission", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		rtask.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		rtask.pressed.connect(_open_editor_for_route.bind(rid, seed_value, "task"))
+		acts.add_child(rtask)
 		row.add_child(acts)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
@@ -2302,12 +2295,34 @@ func _on_reset_shortcuts_pressed() -> void:
 	_build_page(true)
 
 
-func _on_open_route_editor() -> void:
-	if main_ref != null and main_ref.has_method("open_route_editor"):
-		main_ref.open_route_editor("railway")
+## 编辑入口跟着线路走：先确保这条线装进世界，再开对应编辑器。
+func _open_editor_for_line(key: String, which: String) -> void:
+	if main_ref == null:
+		return
+	if which == "route":
+		main_ref.open_blank_line(key)
+		return
+	if not main_ref.is_line_loaded(key) and not main_ref.select_saved_line(key):
+		notice = "无法载入自建线路"
+		_build_page()
+		return
+	main_ref.open_task_editor("mission")
 
-func _on_open_task_editor() -> void:
-	if main_ref != null and main_ref.has_method("open_task_editor"):
+func _open_editor_for_route(route_id: String, seed_value: int, which: String) -> void:
+	if main_ref == null:
+		return
+	if String(main_ref.current_route_id) != route_id:
+		main_ref.request_route_switch(route_id, seed_value)
+		var guard := 0
+		while String(main_ref.current_route_id) != route_id and guard < 600:
+			await get_tree().process_frame
+			guard += 1
+		if String(main_ref.current_route_id) != route_id:
+			notice = "线路切换未完成，请稍后再试"
+			return
+	if which == "route":
+		main_ref.open_route_editor("railway")
+	else:
 		main_ref.open_task_editor("mission")
 
 

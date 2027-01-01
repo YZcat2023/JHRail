@@ -16,6 +16,11 @@ const IMAGE_EXT := ["png", "jpg", "jpeg", "webp", "bmp"]
 signal closed
 
 static var _fonts: JHRailHomeWidgets.Fonts
+## 当前打开的应用内模态数量：主节点据此放行鼠标，避免画布把弹窗点击吞掉。
+static var _open_count := 0
+
+static func any_open() -> bool:
+	return _open_count > 0
 
 static func fonts() -> JHRailHomeWidgets.Fonts:
 	if _fonts == null:
@@ -26,6 +31,7 @@ var card: JHRailHomeWidgets.GlassPanel
 var body: VBoxContainer
 var title_label: Label
 var host_ref: Control
+var _closed := false
 var _list: VBoxContainer
 var _path_label: Label
 var _dir := ""
@@ -102,6 +108,7 @@ static func open(host: Control, title_text: String, width: float = 560.0) -> JHR
 		if c is JHRailAppModal:
 			(c as JHRailAppModal).close()
 	var modal := JHRailAppModal.new()
+	_open_count += 1
 	modal.host_ref = host
 	modal.name = "AppModal"
 	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -160,13 +167,18 @@ func add_buttons(items: Array) -> HBoxContainer:
 	return row
 
 func close() -> void:
+	if _closed:
+		return
+	_closed = true
+	if JHRailAppModal._open_count > 0:
+		JHRailAppModal._open_count -= 1
 	if host_ref != null and is_instance_valid(host_ref) and get_parent() == host_ref:
 		host_ref.remove_child(self)
 	closed.emit()
 	queue_free()
 
 func is_open() -> bool:
-	return is_inside_tree() and visible
+	return not _closed and is_inside_tree() and visible
 
 static func confirm(host: Control, title_text: String, message: String, ok_text: String,
 		on_ok: Callable, danger: bool = false, cancel_text: String = "取消") -> JHRailAppModal:

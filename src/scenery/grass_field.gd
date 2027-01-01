@@ -548,9 +548,9 @@ static func _rail_distance(fld: TerrainField, x: float, z: float) -> float:
 	return fld.distance_to_track(x,z)
 
 func _clearance_start(_sx: float, _sz: float) -> float:
-	# 路基外沿 + 道砟边噪声（±0.44 m）+ 遮罩线性过滤的半像素。
-	# 不要再加更大的余量：草边离开路基越远，路基外就露出一圈秃地。
-	return _roadbed_edge + 0.5
+	# 2027-01-01 用户要求：草要贴到路基上，草边从道砟坡脚（轨心 2.95 m）起算，
+	# 长满道砟外坡那圈原来秃着的边坡；只留道砟边噪声与线性过滤余量。
+	return ROADBED_TOE_M + 0.15
 
 func _painted_mask_image(group_id: String) -> Image:
 	var n := PAINTED_MASK_SIZE
