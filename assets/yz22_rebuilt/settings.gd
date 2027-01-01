@@ -1,9 +1,11 @@
 extends RefCounted
 
-const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false,"service_level":"普快","service_color":"#2d7d46"}
+const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false,"service_level":"普客","service_color":"#2d7d46"}
 const STATIONS := ["北京","天津","济南","南京","上海"]
 const PAINTS := ["松绿黄带","深绿米带","米红直达（仅自定义）","青绿黄带"]
 const RANDOM_PAINTS := [0, 1, 3]
+const SERVICE_LEVELS := ["普客", "普快", "快速", "特快", "直达特快", "临时旅客列车", "通勤列车"]
+const SERVICE_COLORS := {"普客":"#2d7d46","普快":"#2d7d46","快速":"#cd2430","特快":"#083cae","直达特快":"#083cae","临时旅客列车":"#1d71bb","通勤列车":"#2d7d46"}
 static func randomize_record(data:Dictionary) -> Dictionary:
     var r:=RandomNumberGenerator.new()
     r.randomize()
@@ -11,6 +13,8 @@ static func randomize_record(data:Dictionary) -> Dictionary:
     next.serial=r.randi_range(300000,499999)
     next.order=r.randi_range(1,10)
     next.paint=RANDOM_PAINTS[r.randi_range(0,RANDOM_PAINTS.size()-1)]
+    next.service_level=SERVICE_LEVELS[r.randi_range(0,SERVICE_LEVELS.size()-1)]
+    next.service_color=SERVICE_COLORS[next.service_level]
     next.ac=r.randf()<.34
     next.dynamo=not next.ac and r.randf()<.65
     next.fans=r.randf()<.53
@@ -36,7 +40,8 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     var values:=DEFAULT.duplicate()
     values.merge(source,true)
     var stations:=STATIONS.duplicate()
-    for k in ["origin","dest"]:
+    data.service_color = SERVICE_COLORS.get(String(data.service_level), "#2d7d46")
+        for k in ["origin","dest"]:
         if not values[k] in stations:stations.append(values[k])
     var shade:=ColorRect.new()
     shade.name="CoachOptions"
@@ -72,15 +77,15 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     grid.add_theme_constant_override("h_separation",16)
     stack.add_child(grid)
     var fields:={}
-    var names:={"serial":"车号  300000 – 499999","order":"车厢号  1 – 10","paint":"车身涂装","ac":"车顶双机组 · 固定窗","dynamo":"轴带皮带发电机","fans":"客室吊扇","open":"打开侧门（静态）","origin":"始发站","dest":"终到站","train":"车次","relay":"套跑","next":"套跑车次"}
+    var names:={"serial":"车号  300000 – 499999","order":"车厢号  1 – 10","paint":"车身涂装","ac":"车顶双机组 · 固定窗","dynamo":"轴带皮带发电机","fans":"客室吊扇","open":"打开侧门（静态）","origin":"始发站","dest":"终到站","train":"车次","service_level":"服务等级","relay":"套跑","next":"套跑车次"}
     for key in names:
         var label:=Label.new()
         label.text=names[key]
         grid.add_child(label)
         var input:Control
-        if key in ["origin","dest","paint"]:
+        if key in ["origin","dest","paint","service_level"]:
             var choice:=OptionButton.new()
-            for option in (PAINTS if key=="paint" else stations):choice.add_item(option)
+            for option in (PAINTS if key=="paint" else SERVICE_LEVELS if key=="service_level" else stations):choice.add_item(option)
             input=choice
         elif values[key] is bool:
             input=CheckBox.new()
@@ -98,7 +103,7 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     var fill:=func(data:Dictionary):
         for key in fields:
             var f:Control=fields[key]
-            if f is OptionButton:f.select(int(data[key]) if key=="paint" else stations.find(data[key]))
+            if f is OptionButton:f.select(int(data[key]) if key=="paint" else SERVICE_LEVELS.find(data[key]) if key=="service_level" else stations.find(data[key]))
             elif f is CheckBox:f.button_pressed=data[key]
             else:f.text=str(data[key])
         update.call()
@@ -106,9 +111,10 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
         var data:=values.duplicate(true)
         for key in fields:
             var f:Control=fields[key]
-            if f is OptionButton:data[key]=f.selected if key=="paint" else stations[f.selected]
+            if f is OptionButton:data[key]=f.selected if key=="paint" else SERVICE_LEVELS[f.selected] if key=="service_level" else stations[f.selected]
             elif f is CheckBox:data[key]=f.button_pressed
             else:data[key]=f.text.strip_edges().to_upper()
+        data.service_color = SERVICE_COLORS.get(String(data.service_level), "#2d7d46")
         for k in ["origin","dest"]:
             if data[k]!=values[k]:data.erase(k+"_en")
         return data
