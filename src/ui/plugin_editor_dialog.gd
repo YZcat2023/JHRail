@@ -35,8 +35,6 @@ var hint_label: Label
 var ok_button: Button
 var glb_path := ""
 var cover_path := ""
-var glb_picker: FileDialog
-var cover_picker: FileDialog
 var _pick_target := ""
 
 
@@ -226,23 +224,7 @@ func _build_ui() -> void:
 	ok_button.pressed.connect(_on_ok)
 	buttons.add_child(ok_button)
 
-	glb_picker = FileDialog.new()
-	glb_picker.access = FileDialog.ACCESS_FILESYSTEM
-	glb_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	# 移动端走系统选择器（Android SAF），桌面端保留引擎自绘对话框。
-	glb_picker.use_native_dialog = OS.has_feature("mobile")
-	glb_picker.title = "选择 GLB 模型"
-	glb_picker.filters = PackedStringArray(["*.glb ; GLB 模型", "*.gltf ; glTF 模型"])
-	glb_picker.file_selected.connect(_on_glb_selected)
-	add_child(glb_picker)
-	cover_picker = FileDialog.new()
-	cover_picker.access = FileDialog.ACCESS_FILESYSTEM
-	cover_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	cover_picker.use_native_dialog = OS.has_feature("mobile")
-	cover_picker.title = "选择封面图片"
-	cover_picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; 图片"])
-	cover_picker.file_selected.connect(_on_cover_selected)
-	add_child(cover_picker)
+	# 选择器走应用内自绘（JHRailAppModal），不弹系统/引擎文件对话框。
 
 
 func _label(text: String, size: int, color: Color, wrap: bool = false) -> Label:
@@ -410,11 +392,11 @@ func setup_edit(record: Dictionary) -> void:
 
 
 func _pick_glb() -> void:
-	glb_picker.popup_centered_ratio(0.7)
+	JHRailAppModal.pick_path(root, "选择 GLB 模型", "file", ["glb", "gltf"], _on_glb_selected)
 
 
 func _pick_cover() -> void:
-	cover_picker.popup_centered_ratio(0.7)
+	JHRailAppModal.pick_path(root, "选择封面图片", "file", ["png", "jpg", "jpeg", "webp"], _on_cover_selected)
 
 
 func _on_glb_selected(path: String) -> void:

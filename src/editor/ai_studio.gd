@@ -189,16 +189,9 @@ func setup(host) -> void:
 	_fit_panel()
 
 func _choose_file() -> void:
-	var picker := FileDialog.new()
-	picker.access = FileDialog.ACCESS_FILESYSTEM
-	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	picker.use_native_dialog = true
-	picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; 图片","*.txt,*.md,*.json,*.csv ; 文本"])
-	add_child(picker)
-	picker.file_selected.connect(_select_file)
-	picker.file_selected.connect(func(_path): picker.queue_free())
-	picker.canceled.connect(picker.queue_free)
-	picker.popup_centered_ratio(0.8)
+	# 应用内选图/选文本，不弹系统文件对话框。
+	JHRailAppModal.pick_path(editor.root, "选择附件", "file",
+		["png", "jpg", "jpeg", "webp", "txt", "md", "json", "csv"], _select_file)
 
 func _clear_file() -> void:
 	attachment = {}

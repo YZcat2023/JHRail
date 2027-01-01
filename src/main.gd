@@ -926,14 +926,15 @@ func _route_info() -> Dictionary:
 	var preset := JHCatalog.route_by_id(current_route_id)
 	var doc := current_route_doc if current_route_doc != null and String(current_route_doc.route_id) == current_route_id else null
 	var stats: Dictionary = track_nodes.get("stats", {}) if track_nodes != null else {}
+	var ident: Dictionary = route_identity(current_route_id)
 	return {
 		"route_id": current_route_id,
 		"diagram_track": track,
 		"stations": track_nodes.get("stations", []),
-		"code": String(doc.code) if doc != null else String(preset.get("code", "USER")),
-		"name": String(doc.name) if doc != null else String(preset.get("name", "自定义线路")),
-		"year": String(doc.year) if doc != null else String(preset.get("year", "——")),
-		"tagline": String(doc.tagline) if doc != null else String(preset.get("tagline", "自定义线路")),
+		"code": String(ident.get("code", "")),
+		"name": String(ident.get("name", "自建线路")),
+		"year": String(ident.get("year", "——")),
+		"tagline": String(ident.get("tagline", "")),
 		"accent": String(doc.accent) if doc != null else String(preset.get("accent", "vermilion")),
 		"surface_type": String(doc.ground.get("surface_type", "meadow")) if doc != null else (String(field.surface_type) if field != null else "meadow"),
 		"seed": track_seed,
@@ -949,6 +950,63 @@ func _route_info() -> Dictionary:
 
 func _on_route_requested(route_id: String, seed_value: int) -> void:
 	request_route_switch(route_id, seed_value)
+
+## 线路身份（名称 / 代号 / 年份 / 标语）：自建线路存在线路存档里，内置线路存在 prefs 的覆盖表里。
+## 首页线路卡片上的「信息」按钮改的就是这一份。
+func route_identity(route_id: String) -> Dictionary:
+	var preset := JHCatalog.route_by_id(route_id)
+	var out := {
+		"name": String(preset.get("name", "自建线路")),
+		"code": String(preset.get("code", "")),
+		"year": String(preset.get("year", "——")),
+		"tagline": String(preset.get("tagline", "")),
+	}
+	var saved := JHRailRouteDoc.load_saved(route_id)
+	if saved != null:
+		out = {"name": saved.name, "code": saved.code, "year": saved.year, "tagline": saved.tagline}
+	elif route_id == "blank":
+		# 自建线路没有代号就是没有，不要显示目录里的占位 "EDIT"。
+		out["code"] = ""
+	var overrides = JHRailPrefs.load_data().get("route_identity", {})
+	if overrides is Dictionary and (overrides as Dictionary).has(route_id) and overrides[route_id] is Dictionary:
+		var ov: Dictionary = overrides[route_id]
+		for key in ["name", "code", "year", "tagline"]:
+			if ov.has(key):
+				out[key] = String(ov[key])
+	return out
+
+func set_route_identity(route_id: String, data: Dictionary) -> bool:
+	if route_id.is_empty():
+		return false
+	var saved := JHRailRouteDoc.load_saved(route_id)
+	if saved != null:
+		if data.has("name"):
+			var nm := String(data["name"]).strip_edges()
+			if nm != "":
+				saved.name = nm
+		if data.has("code"):
+			saved.set_code(String(data["code"]))
+		if data.has("year"):
+			saved.year = String(data["year"])
+		if data.has("tagline"):
+			saved.tagline = String(data["tagline"])
+		if saved.save_to_disk().is_empty():
+			return false
+		if current_route_doc != null and String(current_route_doc.storage_id) == route_id:
+			current_route_doc = saved
+		return true
+	var overrides: Dictionary = {}
+	var raw = JHRailPrefs.load_data().get("route_identity", {})
+	if raw is Dictionary:
+		overrides = (raw as Dictionary).duplicate(true)
+	overrides[route_id] = {
+		"name": String(data.get("name", "")),
+		"code": String(data.get("code", "")),
+		"year": String(data.get("year", "")),
+		"tagline": String(data.get("tagline", "")),
+	}
+	JHRailPrefs.save_patch({"route_identity": overrides})
+	return true
 
 func select_saved_line(key: String) -> bool:
 	var saved := JHRailRouteDoc.load_saved(key)
@@ -2026,13 +2084,15 @@ func _update_emergency_latch(dt: float) -> void:
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
-# 移动端线路画布：没有右键，单击抬手就按右键动作执行（不再需要点两下），
-# 手指移动超过阈值则按左键拖动交给相机与画刷。
+# 移动端线路画布没有右键，按“单击=左键单击、双击=右键单击、拖动=左键拖动、
+# 单击后拖动=右键拖动”把触屏手势翻译成鼠标事件。
 var _route_finger := -1
 var _route_right := false
 var _vehicle_dragging := false
 var _route_origin := Vector2.ZERO
 var _route_started := false
+var _route_tap_ms := -10000
+var _route_tap_pos := Vector2.ZERO
 
 func _route_touch_button(pos: Vector2, down: bool) -> void:
 	var button := InputEventMouseButton.new()
@@ -2064,7 +2124,11 @@ func _route_touch(event: InputEvent) -> bool:
 			if not _touch_points.is_empty():
 				_cancel_route_touch()
 			elif _route_view_contains(event.position):
-				_route_right = false
+				var tap_ms := Time.get_ticks_msec()
+				var dbl := tap_ms - _route_tap_ms <= 420 and _route_tap_pos.distance_to(event.position) <= 28.0
+				_route_right = dbl
+				if dbl:
+					_route_tap_ms = -10000
 				_route_origin = event.position
 				_route_finger = event.index
 				var focus := get_viewport().gui_get_focus_owner()
@@ -2076,11 +2140,13 @@ func _route_touch(event: InputEvent) -> bool:
 			if not event.canceled and _route_view_contains(event.position):
 				_mouse_screen_pos = event.position
 				if not _route_started:
-					# 单击（没有拖动）：直接按右键动作执行一次，移动端不需要点第二下。
-					_route_right = true
+					# 单击/双击（没有拖动）：按本次手势的键位执行一次按下+抬起。
 					_route_touch_button(_route_origin, true)
 					_route_touch_button(event.position, false)
-					_route_right = false
+					if not _route_right:
+						# 记下这次单击，紧接着的下一击才判成双击（＝右键）。
+						_route_tap_ms = Time.get_ticks_msec()
+						_route_tap_pos = event.position
 				else:
 					_route_touch_button(event.position, false)
 				_route_started = false

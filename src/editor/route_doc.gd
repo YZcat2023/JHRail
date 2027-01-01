@@ -344,6 +344,8 @@ static func from_catalog(route: Dictionary, track: TrackPath) -> JHRailRouteDoc:
 			doc.signal_layout = {"block_count":8,"offset_ratio":0.36}
 		"blank":
 			doc.ground.relief_strength = 0.0
+			# 自建线路不写目录里的占位代号（"EDIT" 之类），代号留空，由用户在首页「信息」里自己填。
+			doc.code = ""
 		"qingling":
 			doc.set_accessory_enabled("catenary", true)
 			doc.set_accessory_enabled("fence", true)

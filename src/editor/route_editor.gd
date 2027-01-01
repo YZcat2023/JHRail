@@ -17,13 +17,13 @@ const TABS := [
 	{"id": "environment", "name": "环境", "icon": "environment"},
 ]
 const TAB_SUBTITLES := {
-	"railway": "绿色三角为线路端点。右键操作，左键移动或环顾。",
+	"railway": "绿色三角为线路端点。右键单击空地新建端头（触屏双击等同右键单击），左键移动或环顾。",
 	"ground": "选择具体地表类型，并调整地形起伏与轨道整平带。",
 	"scenery": "按名称、别名或标签检索景物，设置每类景物的布置权重。",
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "右键点击轨道放车（触屏单击），靠近车端自动吸附。移动模式先点车再点目标。",
+	"vehicles": "右键点击轨道放车（触屏双击），靠近车端自动吸附。移动模式先点车再点目标。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -133,41 +133,39 @@ func close_editor() -> void:
 	_finish_close()
 
 var _saved_state: Dictionary
-var _exit_dialog: ConfirmationDialog
+var _exit_modal: JHRailAppModal
 
 func _confirm_exit() -> void:
-	if is_instance_valid(_exit_dialog) and _exit_dialog.visible: return
-	var dialog := ConfirmationDialog.new()
-	_exit_dialog = dialog
-	dialog.title = "返回线路列表"
-	dialog.dialog_text = "是否保存「%s」？" % doc.name
-	dialog.ok_button_text = "保存"
-	dialog.cancel_button_text = "继续编辑"
-	dialog.add_button("不保存", true, "discard")
-	root.add_child(dialog)
-	dialog.custom_action.connect(func(action: StringName):
-		if action != &"discard": return
-		dialog.hide()
-		var restored := JHRailRouteDoc.from_dict(_saved_state.duplicate(true))
-		restored.storage_id = doc.storage_id
-		if main_ref != null and main_ref.has_method("restore_editor_state"):
-			if not main_ref.restore_editor_state(restored):
-				_set_status("未能恢复线路，已保留当前编辑。")
-				return
-		doc = restored
-		_finish_close())
-	dialog.confirmed.connect(func():
-		if _coordinate_error:
-			_set_status("请修正经纬度后再保存。")
-		elif doc.route_id == "blank" and doc.storage_id.is_empty():
-			_prompt_save_as.call_deferred(true)
-		elif doc.save_to_disk().is_empty():
-			_set_status("保存失败，未退出编辑。")
-		else:
-			_finish_close())
-	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
-	dialog.popup_centered()
+	if _exit_modal != null and is_instance_valid(_exit_modal) and _exit_modal.is_open():
+		return
+	var modal := JHRailAppModal.open(root, "返回线路列表", 560.0)
+	_exit_modal = modal
+	if modal == null:
+		return
+	modal.add_text("是否保存「%s」？" % doc.name)
+	modal.add_buttons([
+		{"text": "继续编辑", "callback": modal.close},
+		{"text": "不保存", "callback": func():
+			modal.close()
+			var restored := JHRailRouteDoc.from_dict(_saved_state.duplicate(true))
+			restored.storage_id = doc.storage_id
+			if main_ref != null and main_ref.has_method("restore_editor_state"):
+				if not main_ref.restore_editor_state(restored):
+					_set_status("未能恢复线路，已保留当前编辑。")
+					return
+			doc = restored
+			_finish_close()},
+		{"text": "保存", "primary": true, "callback": func():
+			modal.close()
+			if _coordinate_error:
+				_set_status("请修正经纬度后再保存。")
+			elif doc.route_id == "blank" and doc.storage_id.is_empty():
+				_prompt_save_as.call_deferred(true)
+			elif doc.save_to_disk().is_empty():
+				_set_status("保存失败，未退出编辑。")
+			else:
+				_finish_close()},
+	])
 
 func _finish_close() -> void:
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
@@ -379,34 +377,43 @@ func _prompt_save_as(exit_after: bool) -> void:
 	if _coordinate_error:
 		_set_status("请先修正经纬度。")
 		return
-	var dialog := ConfirmationDialog.new()
-	dialog.title = "线路另存为"
-	dialog.ok_button_text = "保存"
-	dialog.cancel_button_text = "继续编辑"
-	var title := LineEdit.new()
-	title.placeholder_text = "请输入线路名称"
-	title.max_length = 48
-	title.custom_minimum_size.x = 300
-	if not doc.storage_id.is_empty(): title.text = doc.name + " 副本"
-	dialog.add_child(title)
-	root.add_child(dialog)
-	dialog.get_ok_button().disabled = title.text.strip_edges().is_empty()
-	title.text_changed.connect(func(value: String):
-		dialog.get_ok_button().disabled = value.strip_edges().is_empty())
-	dialog.register_text_enter(title)
-	dialog.confirmed.connect(func():
+	var modal := JHRailAppModal.open(root, "线路另存为", 560.0)
+	if modal == null:
+		return
+	modal.add_text("给这条线路起个名字，保存后可从首页线路列表继续编辑。")
+	var title := JHRailAppModal.line_edit("请输入线路名称", doc.name + " 副本" if not doc.storage_id.is_empty() else "", 400.0, 48)
+	modal.body.add_child(title)
+	modal.add_buttons([
+		{"text": "继续编辑", "callback": modal.close},
+		{"text": "保存", "primary": true, "callback": func():
+			var name := title.text.strip_edges()
+			if name == "":
+				_set_status("线路名称不能为空。")
+				return
+			modal.close()
+			if main_ref != null: main_ref._finish_brush_stroke()
+			if doc.save_blank_as(name).is_empty():
+				_set_status("另存失败，请检查名称和存储空间。")
+				return
+			if exit_after:
+				_finish_close()
+			else:
+				_saved()},
+	])
+	title.text_submitted.connect(func(value: String):
+		var name := value.strip_edges()
+		if name == "":
+			return
+		modal.close()
 		if main_ref != null: main_ref._finish_brush_stroke()
-		if doc.save_blank_as(title.text).is_empty():
+		if doc.save_blank_as(name).is_empty():
 			_set_status("另存失败，请检查名称和存储空间。")
 			return
 		if exit_after:
 			_finish_close()
 		else:
 			_saved())
-	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
-	dialog.popup_centered()
-	title.grab_focus()
+	title.grab_focus.call_deferred()
 
 func _on_save_pressed() -> void:
 	if doc.route_id == "blank" and doc.storage_id.is_empty():
@@ -658,7 +665,7 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var info := _make_section(stack, "线路信息", "名称、代号、标语和强调色写进线路存档，改完点右上角保存；驾驶界面与首页读同一份。")
+	var info := _make_section(stack, "线路信息", "名称、代号和标语写进线路存档，改完点右上角保存；驾驶界面与首页读同一份。")
 	var name_row := JHRailEditorKit.make_hbox(info, 6)
 	name_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
 	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 260, 13)
@@ -672,7 +679,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 120, 13)
 	code_edit.name = "RouteCodeEdit"
 	code_edit.max_length = 16
-	code_edit.placeholder_text = "JH-0000"
+	code_edit.placeholder_text = "留空即自建线路"
 	code_row.add_child(code_edit)
 	code_row.add_child(JHRailEditorKit.make_label(fonts, "年份", 12, JHRailEditorKit.COL_MUTED))
 	var year_input := JHRailEditorKit.make_line_edit(fonts, doc.year, 96, 13)
@@ -687,18 +694,6 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	tag_edit.max_length = 60
 	tag_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tag_row.add_child(tag_edit)
-	var accent_row := JHRailEditorKit.make_hbox(info, 6)
-	accent_row.add_child(JHRailEditorKit.make_label(fonts, "强调色", 12, JHRailEditorKit.COL_MUTED))
-	for spec in JHRailRouteDoc.ACCENTS:
-		var aid := String(spec["id"])
-		var aname := String(spec["name"])
-		_make_pill(accent_row, aname, doc.accent == aid, func():
-			if doc.accent == aid:
-				return
-			doc.set_accent(aid)
-			_apply_route_identity("强调色改为「%s」" % aname)
-			_rebuild_panel()
-		)
 	for field in [name_edit, code_edit, tag_edit, year_input]:
 		var edit: LineEdit = field
 		edit.text_submitted.connect(func(_t): edit.release_focus())
@@ -732,7 +727,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 		doc.year = v
 		_apply_route_identity("年份已更新")
 	)
-	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点，再双击空地自动连接一次；触屏单击即等同这次确认，不用点两下。先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
+	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键单击空地创建独立端点，再单击空地自动连接一次；触屏双击等同右键单击。先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
@@ -2257,9 +2252,9 @@ func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
 
 func _vehicle_hint()->String:
 	match _vehicle_mode:
-		"move":return "右键拖动车体，松开落位。触屏按住拖动。"
+		"move":return "右键拖动车体，松开落位。触屏双击后拖动。"
 		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
-	return "右键放置（触屏单击），点车身中心选组，点车端加挂。"
+	return "右键放置（触屏双击），点车身中心选组，点车端加挂。"
 
 ## 移动和加挂按车长取最近的一辆，
 ## 避免车宽、相机俯角或旧存档里 id 大小写不同导致点不中。
@@ -2754,8 +2749,6 @@ func _draw_endpoints() -> void:
 
 var _origin_id := -1
 var _pending_isolated := -1
-var _last_empty := -1000
-var _last_pixel := Vector2.ZERO
 var _marker_root: Node3D
 var _handles := {}
 
@@ -2822,7 +2815,6 @@ func _sync_rail_markers() -> void:
 func _reset_rail_selection() -> void:
 	_origin_id = -1
 	_pending_isolated = -1
-	_last_empty = -1000
 
 func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	if event is InputEventMouseMotion and _drag_point==-1:
@@ -2855,7 +2847,6 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			return false
 		if rail_tool=="add":
 			if nearest!=-1:
-				_last_empty = -1000
 				_pending_isolated = -1
 				if _origin_id==-1:
 					_origin_id = nearest
@@ -2873,17 +2864,9 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			if hit==null: return true
 			var target := Vector2(hit.x,hit.z)
 
-			var now := Time.get_ticks_msec()
-			# 触屏没有双击：移动端一次点击就是确认，不再要求第二下。
-			var confirmed: bool = bool(event.double_click) or OS.has_feature("mobile")
-			if _origin_id==-1 and not confirmed and (now-_last_empty>400 or pos.distance_to(_last_pixel)>12):
-				_last_empty = now
-				_last_pixel = pos
-				return true
-			_last_empty = -1000
 			for id in doc.rail_ids():
 				if target.distance_to(doc.rail_pos(id))<1.0: return true
-			# Only a completed ground double-click can consume a fresh isolated endpoint.
+			# 只有真正落地的右键单击才能消费掉刚建好的孤立端头。
 			var source := _origin_id
 			if source == -1 and doc.rail_nodes.has(_pending_isolated) and doc.rail_neighbors(_pending_isolated).is_empty():
 				source = _pending_isolated
@@ -2899,7 +2882,7 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			var created := doc.add_rail_node(target,source)
 			_pending_isolated = created if source == -1 else -1
 			_origin_id = -1
-			var again := "再点空地可连接" if OS.has_feature("mobile") else "再双击空地可连接"
+			var again := "再双击空地可连接" if OS.has_feature("mobile") else "再点空地可连接"
 			_set_status("已创建独立端点，" + again if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
 			_refresh_branches()
 		elif nearest!=-1:

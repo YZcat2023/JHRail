@@ -61,6 +61,7 @@ var nav_group: ButtonGroup
 var _custom_group_rows: Array = []
 var _import_kind := TYPE_CONTENT
 var _pending_remove_key := ""
+var _pending_export_name := ""
 var _status_clear_timer := 0.0
 var _window_ready := false
 var _dbg_header: Control
@@ -90,8 +91,6 @@ var detail_box: VBoxContainer
 var detail_title: Label
 var status_label: Label
 var new_group_edit: LineEdit
-var import_dialog: FileDialog
-var confirm_dialog: ConfirmationDialog
 var context_menu: InlineMenu
 
 class InlineMenu extends Control:
@@ -207,10 +206,11 @@ var _thumb_mesh_instance: MeshInstance3D
 var _detail_preview_rect: TextureRect
 var _prop_view: Dictionary = {}
 var _prop_textures: Dictionary = {}
+## 车型小卡缩略图缓存（res://plugins/vehicles/<包>/jhr_item_<id>.png）。
+var _vehicle_textures: Dictionary = {}
 var _prop_metrics: Dictionary = {}
 var _prop_rendering: Dictionary = {}
 var editor_dialog: JHRailPluginEditorDialog
-var export_dialog: FileDialog
 var _export_key := ""
 
 
@@ -636,20 +636,7 @@ func _build_theme() -> void:
 	ui_theme.set_constant("outline_size", "PopupMenu", 0)
 
 	# 引擎内文件对话框（非原生）统一成浅色圆角面板，避免冒出深灰系统外观。
-	var dlg_panel := StyleBoxFlat.new()
-	dlg_panel.bg_color = Color(0.975, 0.978, 0.99, 1.0)
-	dlg_panel.set_corner_radius_all(16)
-	dlg_panel.set_border_width_all(0)
-	dlg_panel.shadow_color = Color(0.10, 0.14, 0.22, 0.22)
-	dlg_panel.shadow_size = 14
-	dlg_panel.content_margin_left = 16.0
-	dlg_panel.content_margin_right = 16.0
-	dlg_panel.content_margin_top = 12.0
-	dlg_panel.content_margin_bottom = 12.0
-	for cls_d in ["AcceptDialog", "ConfirmationDialog", "FileDialog"]:
-		ui_theme.set_stylebox("panel", cls_d, dlg_panel)
-		ui_theme.set_color("title_color", cls_d, Color(0.10, 0.16, 0.22))
-		ui_theme.set_font_size("title_font_size", cls_d, 17)
+	# 弹窗已全部改成应用内自绘（JHRailAppModal），这里不再需要给原生对话框刷样式。
 	var list_panel := StyleBoxFlat.new()
 	list_panel.bg_color = Color(1.0, 1.0, 1.0, 0.92)
 	list_panel.set_corner_radius_all(12)
@@ -2515,7 +2502,9 @@ class EnableSwitch extends Control:
 		var cy := size.y * 0.5
 		var track := Color(0.11, 0.66, 0.47, 0.96) if on else Color(0.60, 0.64, 0.68, 0.60)
 		if not interactive:
-			track = Color(0.62, 0.62, 0.62, 0.32)
+			# 车辆包这类「始终加载、不单独启停」的条目本来就生效，
+			# 只能压低不透明度表示不可点，不能画成灰色的「关」。
+			track.a *= 0.72
 		elif hover:
 			track = track.lightened(0.10)
 		draw_circle(Vector2(r, cy), r, track)
@@ -2589,6 +2578,79 @@ func _vehicle_item_meta(d: Dictionary, compact: bool = false) -> String:
 	if speed > 1.0:
 		parts.append("%d km/h" % int(round(speed)))
 	return " · ".join(PackedStringArray(parts))
+
+
+func _vehicle_thumb(e: Dictionary, item: Dictionary) -> Texture2D:
+	var vid := String(item.get("id", ""))
+	var ck := String(e.get("dir", "")) + "|" + vid
+	if _vehicle_textures.has(ck):
+		return _vehicle_textures[ck]
+	var path := String(e.get("dir", "")).path_join("jhr_item_%s.png" % vid)
+	var tex := _load_texture_path(path)
+	if tex == null:
+		tex = _load_texture_path(String(e.get("dir", "")).path_join("jhr_preview.png"))
+	_vehicle_textures[ck] = tex
+	return tex
+
+
+## 一张车型小卡：缩略图 + 型号，白卡带投影，叠在别的卡上也能看清边。
+func _make_vehicle_mini_card(e: Dictionary, item: Dictionary) -> Control:
+	var card := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.985, 0.990, 0.995, 0.96)
+	sb.border_color = Color(1, 1, 1, 0.85)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 4.0
+	sb.content_margin_right = 4.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	sb.shadow_color = Color(0.04, 0.10, 0.14, 0.42)
+	sb.shadow_size = 7
+	sb.shadow_offset = Vector2(0, 3)
+	card.add_theme_stylebox_override("panel", sb)
+	card.custom_minimum_size = Vector2(112, 0)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(v)
+	var frame := Panel.new()
+	frame.custom_minimum_size = Vector2(104, 66)
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.09, 0.14, 0.18)
+	fsb.set_corner_radius_all(7)
+	frame.add_theme_stylebox_override("panel", fsb)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.clip_contents = true
+	v.add_child(frame)
+	var thumb := TextureRect.new()
+	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thumb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var tex := _vehicle_thumb(e, item)
+	if tex != null:
+		thumb.texture = tex
+	frame.add_child(thumb)
+	var name_l := _label(String(item.get("model_name", "")), 11, Color(0.10, 0.21, 0.26))
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_l.clip_text = true
+	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(name_l)
+	card.tooltip_text = "%s · %s" % [String(item.get("display_name", item.get("model_name", ""))), _vehicle_item_meta(item)]
+	return card
+
+
+## 一排层叠车型卡：卡片横向重叠成叠，超出宽度自动换行。
+func _make_vehicle_deck(e: Dictionary, items: Array) -> Control:
+	var deck := HFlowContainer.new()
+	deck.add_theme_constant_override("h_separation", -18)
+	deck.add_theme_constant_override("v_separation", 8)
+	for it in items:
+		deck.add_child(_make_vehicle_mini_card(e, it as Dictionary))
+	return deck
 
 
 ## 展开后逐行列车型：型号、种类、车长、限速，全部来自清单，不再拼成一串。
@@ -2724,7 +2786,7 @@ func _make_grid_card(e: Dictionary) -> Control:
 		bottom.add_child(state)
 		bottom.add_child(_make_status_button(e))
 	if not pack_items.is_empty() and _pack_expanded(key):
-		bv.add_child(_make_vehicle_item_list(pack_items, true))
+		bv.add_child(_make_vehicle_deck(e, pack_items))
 	return outer
 
 
@@ -2782,7 +2844,7 @@ func _make_list_row(e: Dictionary) -> Control:
 	right.add_child(state2)
 	right.add_child(_make_status_button(e))
 	if not row_pack_items.is_empty() and _pack_expanded(key):
-		v.add_child(_make_vehicle_item_list(row_pack_items, true))
+		v.add_child(_make_vehicle_deck(e, row_pack_items))
 	return outer
 
 
@@ -3300,36 +3362,7 @@ func _open_entry_dir(key: String) -> void:
 # ---------------- 导入 ----------------
 
 func _build_import_dialogs() -> void:
-	import_dialog = FileDialog.new()
-	import_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	import_dialog.file_mode = FileDialog.FILE_MODE_OPEN_ANY
-	# 移动端走系统选择器（Android SAF），桌面端保留引擎自绘对话框。
-	import_dialog.use_native_dialog = OS.has_feature("mobile")
-	import_dialog.title = "选择插件目录或 .JHR 插件包"
-	import_dialog.filters = PackedStringArray([
-		"*.jhr ; JHRail 插件包",
-		"*.glb ; GLB 模型（走新建向导）",
-		"plugin.json ; 插件清单（导入所在目录）",
-	])
-	import_dialog.file_selected.connect(_on_import_file_selected)
-	import_dialog.dir_selected.connect(_on_import_dir_selected)
-	add_child(import_dialog)
-	export_dialog = FileDialog.new()
-	export_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	export_dialog.use_native_dialog = OS.has_feature("mobile")
-	export_dialog.title = "导出为 .JHR 插件包"
-	export_dialog.filters = PackedStringArray(["*.jhr ; JHRail 插件包"])
-	export_dialog.file_selected.connect(_on_export_selected)
-	add_child(export_dialog)
-	confirm_dialog = ConfirmationDialog.new()
-	confirm_dialog.title = "移除插件"
-	confirm_dialog.ok_button_text = "移入暂存"
-	confirm_dialog.cancel_button_text = "取消"
-	confirm_dialog.confirmed.connect(_on_remove_confirmed)
-	add_child(confirm_dialog)
-	for dlg in [import_dialog, export_dialog, confirm_dialog]:
-		(dlg as Window).theme = ui_theme
+	# 导入/导出/移除确认全部走应用内自绘弹窗（JHRailAppModal），不再用 FileDialog / ConfirmationDialog。
 	context_menu = InlineMenu.new(ui_theme)
 	context_menu.name = "PluginContextMenu"
 	context_menu.id_pressed.connect(_on_context_menu_id)
@@ -3339,8 +3372,16 @@ func _build_import_dialogs() -> void:
 
 func _open_import(kind: String) -> void:
 	_import_kind = kind
-	import_dialog.title = "选择%s：目录、.JHR 包或 GLB 模型" % ("内容插件" if kind == TYPE_CONTENT else "自定义界面")
-	import_dialog.popup_centered_ratio(0.65)
+	var title := "选择%s：目录、.JHR 包或 GLB 模型" % ("内容插件" if kind == TYPE_CONTENT else "自定义界面")
+	JHRailAppModal.pick_path(_dialog_host(), title, "any", ["jhr", "glb", "json"], _on_import_pick)
+
+
+## 应用内选路回调：选到目录就按目录导入，选到文件再按扩展名分流。
+func _on_import_pick(path: String) -> void:
+	if DirAccess.dir_exists_absolute(path):
+		_on_import_dir_selected(path)
+		return
+	_on_import_file_selected(path)
 
 
 func _on_import_dir_selected(path: String) -> void:
@@ -3401,8 +3442,9 @@ func _confirm_remove(key: String) -> void:
 		_set_status("只有用户安装的插件可以移除；内置插件只能启停。", 3.0)
 		return
 	_pending_remove_key = key
-	confirm_dialog.dialog_text = "确定永久删除「%s」吗？会直接删掉 user:// 下的插件目录，不可恢复；项目内置插件不受影响。" % String(e.get("name", key))
-	confirm_dialog.popup_centered(Vector2i(430, 180))
+	JHRailAppModal.confirm(_dialog_host(), "移除插件",
+		"确定永久删除「%s」吗？会直接删掉 user:// 下的插件目录，不可恢复；项目内置插件不受影响。" % String(e.get("name", key)),
+		"移入暂存", _on_remove_confirmed, true)
 
 
 func _on_remove_confirmed() -> void:
@@ -3932,38 +3974,22 @@ func _review_import_plan() -> void:
 		_run_import(true, false)
 		return
 	var host := _dialog_host()
-	var stale := host.get_node_or_null("ImportConflictDialog")
-	if stale != null:
-		host.remove_child(stale)
-		stale.queue_free()
-	var dlg := ConfirmationDialog.new()
-	dlg.name = "ImportConflictDialog"
-	dlg.title = "插件已存在"
-	dlg.dialog_text = "已经装过同名插件：\n\n%s\n\n覆盖安装 = 删掉旧目录重新解包；跳过冲突项 = 保留现在这一份。" % "\n".join(conflicts)
-	dlg.ok_button_text = "覆盖安装"
-	dlg.cancel_button_text = "取消"
-	dlg.add_button("跳过冲突项", true, "skip")
-	dlg.confirmed.connect(func() -> void:
-		dlg.hide()
-		_run_import(true, false)
-	)
-	dlg.canceled.connect(func() -> void:
-		_import_plan.clear()
-		_set_status("已取消导入，插件没有改动。", 3.0)
-	)
-	dlg.custom_action.connect(func(action: StringName) -> void:
-		if action == &"skip":
-			dlg.hide()
-			_run_import(false, true)
-		else:
+	var modal := JHRailAppModal.open(host, "插件已存在", 620.0)
+	if modal == null:
+		return
+	modal.add_text("已经装过同名插件：\n\n%s\n\n覆盖安装 = 删掉旧目录重新解包；跳过冲突项 = 保留现在这一份。" % "\n".join(conflicts))
+	modal.add_buttons([
+		{"text": "取消", "callback": func() -> void:
+			modal.close()
 			_import_plan.clear()
-	)
-	dlg.visibility_changed.connect(func() -> void:
-		if not dlg.visible:
-			dlg.queue_free()
-	)
-	host.add_child(dlg)
-	dlg.popup_centered(Vector2i(520, 260))
+			_set_status("已取消导入，插件没有改动。", 3.0)},
+		{"text": "跳过冲突项", "callback": func() -> void:
+			modal.close()
+			_run_import(false, true)},
+		{"text": "覆盖安装", "primary": true, "callback": func() -> void:
+			modal.close()
+			_run_import(true, false)},
+	])
 
 
 func _prepare_vehicle_views(folder: String) -> void:
@@ -4042,9 +4068,8 @@ func _open_export(key: String) -> void:
 	_export_key = key
 	var base := ProjectSettings.globalize_path("user://plugin_exports")
 	DirAccess.make_dir_recursive_absolute(base)
-	export_dialog.current_dir = base
-	export_dialog.current_file = String(e.get("id", "plugin")) + JHRailJhrPackage.EXTENSION
-	export_dialog.popup_centered_ratio(0.6)
+	_pending_export_name = String(e.get("id", "plugin")) + JHRailJhrPackage.EXTENSION
+	JHRailAppModal.pick_path(_dialog_host(), "导出为 .JHR 插件包", "save", ["jhr"], _on_export_selected, base, _pending_export_name)
 
 
 func _on_export_selected(path: String) -> void:
