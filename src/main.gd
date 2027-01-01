@@ -191,7 +191,11 @@ const COACH_TAPS := 3
 const COACH_TAP_INTERVAL_MS := 1000
 
 func _ready() -> void:
+	var startup = get_meta("startup_overlay",null) if has_meta("startup_overlay") else null
 	_parse_args()
+	if startup:
+		remove_meta("startup_overlay")
+		await startup.show_stage("正在读取离线线路和地形",55)
 	if OS.has_feature("android"):
 		if OS.has_feature("jh_zero_test") and OS.has_method("jh_zerofg"):
 			var scale_guard := str(OS.call("jh_zerofg", -11))
@@ -234,6 +238,8 @@ func _ready() -> void:
 		set_process(false)
 		get_tree().quit.call_deferred(2)
 		return
+	if startup:
+		await startup.show_stage("正在装配轨道、车辆和沿线景物",72)
 	_build_world()
 	_sync_blank_scene()
 	if not profile.configure(get_viewport(), weather.env, lighting):
@@ -251,8 +257,14 @@ func _ready() -> void:
 			OS.call("jh_zerofg",101 if bool(_prefs.get("zero_sgsr",true)) else 100)
 			if not _android_boot_guard:
 				_start_android_fg(_prefs)
+	if startup:
+		await startup.show_stage("正在加载插件和首页",94)
 	_setup_plugins()
 	_build_ui()
+	if startup:
+		await startup.show_stage("首页已就绪",100)
+		process_mode = Node.PROCESS_MODE_INHERIT
+		startup.queue_free()
 	if OS.has_feature("jh_rail_only"): _rail_only.call_deferred()
 	if _gpu_probe_requested():
 		if _android_boot_guard:

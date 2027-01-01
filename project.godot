@@ -4,6 +4,7 @@ config_version=5
 config/name="JHRail"
 config/icon="res://assets/branding/jhrail_icon_512.png"
 run/main_scene="res://main.tscn"
+run/main_scene.android="res://src/ui/android_boot.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 boot_splash/bg_color=Color(1, 1, 1, 1)
 boot_splash/image="res://assets/branding/jhrail_logo_boot.png"
