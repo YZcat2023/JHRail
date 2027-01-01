@@ -703,16 +703,25 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 		)
 
 	var sec2 := _make_section(parent, "独立参数", "所有数值独立保存，并实时应用到当前世界预览。雪天可以没有积雪，晴天暖天也可以有厚积雪。")
-	_add_slider(sec2, "气温", -20.0, 40.0, 0.5, doc.temp_c, "%.1f °C", func(v: float): doc.set_temperature(v); _preview_task_env())
+	var weather_ui := WeatherPanel.new()
+	var source := WeatherModel.new(1,fposmod(doc.start_sec/3600.,24.))
+	source.set_season(doc.season)
+	source.force(doc.weather_type,true)
+	WeatherPanel.sync_overrides(source,doc.manual_weather)
+	weather_ui.embed_editor(sec2,source,true,func(values: Dictionary):
+		doc.manual_weather = values
+		if values.has("temp"): doc.temp_c = values.temp
+		if values.has("wind"): doc.wind_pct = values.wind*100.
+		_preview_task_env()
+	)
 	_add_slider(sec2, "积雪厚度", 5.0, 26.0, 1.0, doc.snow_cm, "%.0f cm", func(v: float): doc.set_snow_cm(v); _preview_task_env())
-	_add_slider(sec2, "风速", 0.0, 100.0, 1.0, doc.wind_pct, "%.0f%%", func(v: float): doc.set_wind_pct(v); _preview_task_env())
 	_add_slider(sec2, "时间流速", 0.5, 10.0, 0.1, doc.time_flow_x, "%.1f ×", func(v: float): doc.time_flow_x = v; _preview_task_env())
 	var summary := _make_section(parent, "环境组合（互不强制）", "")
 	var chips := HFlowContainer.new()
 	chips.add_theme_constant_override("h_separation", 8)
 	summary.add_child(chips)
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "季节：%s" % JHRailRouteDoc.SEASON_NAMES[doc.season], JHRailEditorKit.COL_ACCENT))
-	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "气温：%d°C" % int(round(doc.temp_c)), JHRailEditorKit.COL_ACCENT))
+	chips.add_child(JHRailEditorKit.make_chip_label(fonts, ("气温：%d°C" % int(round(doc.temp_c)) if doc.manual_weather.has("temp") else "气温：自动"), JHRailEditorKit.COL_ACCENT))
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "天气：%s" % doc.weather_name(), JHRailEditorKit.COL_ACCENT))
 	chips.add_child(JHRailEditorKit.make_chip_label(fonts, "积雪：%d cm（独立保持）" % int(round(doc.snow_cm)), JHRailEditorKit.COL_GOOD))
 	var apply_row := _flow(summary, 8)

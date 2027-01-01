@@ -1877,26 +1877,17 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	model.set_calendar(doc.calendar())
 	model.set_month(doc.env.month)
 	model.force(doc.env.weather, true)
-	model.set_manual("temp", doc.env.temp_c)
-	model.set_manual("wind", doc.env.wind_pct / 100.0)
+	WeatherPanel.sync_overrides(model,WeatherPanel.editor_values(doc.env))
 	model.set_snow_thickness_m(doc.env.snow_cm / 100.0)
-	panel.setup(model)
-	climate.add_child(panel)
+	panel.embed_editor(climate,model,false,func(values: Dictionary):
+		doc.env.manual_weather = values
+		if values.has("temp"): doc.env.temp_c = values.temp
+		if values.has("wind"): doc.env.wind_pct = values.wind*100.
+		if main_ref != null and main_ref.get("weather_model") != null:
+			WeatherPanel.sync_overrides(main_ref.weather_model,values)
+		_checkpoint.call_deferred()
+	)
 	_build_coordinates(sec, panel)
-
-	# 复用驾驶页的卡片和信号，外层滚动由编辑器负责。只展示线路能持久化的字段。
-	var column := panel._title.get_parent() as VBoxContainer
-	column.reparent(panel, false)
-	panel._glass_bg.hide()
-	panel._kicker.get_parent().hide()
-	panel._title.hide()
-	panel._sub.hide()
-	panel._reset_btn.get_parent().hide()
-	# 全量天气面板：不隐藏任何环境调节项或自动恢复控件。
-	for card in panel._cards:
-		card.visible = true
-	for auto_button in panel._auto_buttons.values():
-		auto_button.show()
 	panel.month_slider.scrollable = false
 	panel.month_slider.value_changed.connect(func(value: float):
 		doc.set_month(roundi(value))
@@ -1904,8 +1895,6 @@ func _build_environment_panel(parent: VBoxContainer) -> void:
 	)
 	_bind_env_value(panel.time_slider, "time_hours")
 	_bind_env_value(panel.thickness_slider, "snow_cm")
-	_bind_env_value(panel._sliders.temp, "temp_c")
-	_bind_env_value(panel._sliders.wind, "wind_pct")
 
 	var presets := HFlowContainer.new()
 	presets.add_theme_constant_override("h_separation", 8)

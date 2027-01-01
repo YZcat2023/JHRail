@@ -3414,14 +3414,14 @@ func apply_editor_environment(env: Dictionary, location: WeatherModel.Calendar =
 	_apply_editor_env_values(
 		int(env.get("season", 3)), float(env.get("temp_c", 0.0)), int(env.get("weather", 0)),
 		float(env.get("snow_cm", 8.0)), float(env.get("wind_pct", 20.0)),
-		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)), int(env.get("month", 0)))
+		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)), int(env.get("month", 0)), WeatherPanel.editor_values(env))
 
 func apply_editor_task_environment(doc: JHRailTaskDoc) -> void:
 	if doc == null:
 		return
-	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0))
+	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0),0,doc.manual_weather)
 
-func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float, month: int = 0) -> void:
+func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float, month: int = 0, manual_weather: Dictionary = {}) -> void:
 	if weather_model == null:
 		return
 	var s := clampi(season_v, 0, 3)
@@ -3434,8 +3434,7 @@ func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow
 	else:
 		weather_model.set_season(s)
 	weather_model.force(w, true, true)
-	weather_model.set_manual("temp", clampf(temp_c, WeatherModel.TEMP_MIN, WeatherModel.TEMP_MAX))
-	weather_model.set_manual("wind", clampf(wind_pct / 100.0, 0.0, 1.0))
+	WeatherPanel.sync_overrides(weather_model,manual_weather)
 	weather_model.set_snow_thickness_m(scm / 100.0)
 	weather_model.set_snow_cover(clampf(scm / 26.0, 0.0, 1.0))
 	weather_model.time_scale = maxf(time_flow_x, 0.0) / 3600.0

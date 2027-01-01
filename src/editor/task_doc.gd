@@ -57,6 +57,7 @@ var temp_c := -3.0
 var weather_type := 0
 var snow_cm := 8.0
 var wind_pct := 20.0
+var manual_weather := {"temp":-3.0,"wind":.2}
 var time_flow_x := 1.0
 var objectives: Array = []
 var rules := {
@@ -113,6 +114,7 @@ func reset_template(track_length: float = 1400.0) -> void:
 	weather_type = 0
 	snow_cm = 8.0
 	wind_pct = 20.0
+	manual_weather = {"temp":temp_c,"wind":.2}
 	time_flow_x = 1.0
 	rules = {
 		"fail_timeout": true, "fail_overspeed": true, "fail_signal": true, "fail_collision": true,
@@ -325,6 +327,7 @@ func set_weather(idx: int) -> void:
 
 func set_temperature(value: float) -> void:
 	temp_c = clampf(value, -20.0, 40.0)
+	manual_weather["temp"] = temp_c
 
 func set_season(idx: int) -> void:
 	season = clampi(idx, 0, 3)
@@ -334,6 +337,7 @@ func set_snow_cm(value: float) -> void:
 
 func set_wind_pct(value: float) -> void:
 	wind_pct = clampf(value, 0.0, 100.0)
+	manual_weather["wind"] = wind_pct/100.
 
 func weather_name(idx: int = -1) -> String:
 	var i := weather_type if idx < 0 else idx
@@ -345,7 +349,7 @@ func weather_name(idx: int = -1) -> String:
 func environment_params() -> Dictionary:
 	return {
 		"season": season, "temp_c": temp_c, "weather": weather_type, "snow_cm": snow_cm,
-		"wind_pct": wind_pct, "time_flow_x": time_flow_x,
+		"wind_pct": wind_pct, "time_flow_x": time_flow_x, "manual_weather":manual_weather.duplicate(),
 		"time_hours": fposmod(start_sec / 3600.0, 24.0),
 	}
 
@@ -615,7 +619,7 @@ func to_dict() -> Dictionary:
 		"fleet": fleet.duplicate(true), "start_sec": start_sec, "end_sec": end_sec, "unlimited": unlimited,
 		"checkpoints": checkpoints.duplicate(true), "timetable": timetable.duplicate(true),
 		"season": season, "temp_c": temp_c, "weather_type": weather_type, "snow_cm": snow_cm,
-		"wind_pct": wind_pct, "time_flow_x": time_flow_x,
+		"wind_pct": wind_pct, "time_flow_x": time_flow_x, "manual_weather":manual_weather.duplicate(),
 		"objectives": objectives.duplicate(true), "rules": rules.duplicate(true),
 		"score_weights": score_weights.duplicate(true), "grades": grades.duplicate(true),
 	}
@@ -645,6 +649,7 @@ static func from_dict(d: Dictionary) -> JHRailTaskDoc:
 	doc.weather_type = clampi(int(d.get("weather_type", doc.weather_type)), 0, 7)
 	doc.snow_cm = clampf(float(d.get("snow_cm", doc.snow_cm)), 5.0, 26.0)
 	doc.wind_pct = clampf(float(d.get("wind_pct", doc.wind_pct)), 0.0, 100.0)
+	doc.manual_weather = d.get("manual_weather",{"temp":doc.temp_c,"wind":doc.wind_pct/100.}).duplicate()
 	doc.time_flow_x = clampf(float(d.get("time_flow_x", doc.time_flow_x)), 0.0, 3.0)
 	if d.get("rules", {}) is Dictionary:
 		for k in (d["rules"] as Dictionary).keys():

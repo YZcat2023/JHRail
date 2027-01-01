@@ -820,3 +820,39 @@ func set_panel_visible(v: bool) -> void:
 	if v:
 		refresh()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+# Overrides are sparse: an absent key follows the preset (including negative temperatures).
+static func editor_values(env: Dictionary) -> Dictionary:
+	return env.get("manual_weather",{"temp":env.temp_c,"wind":env.wind_pct/100.0})
+
+static func sync_overrides(target: WeatherModel, values: Dictionary) -> void:
+	for row in ROWS:
+		var key := String(row.key)
+		if values.has(key):
+			target.set_manual(key,float(values[key]))
+		elif target.is_manual(key):
+			target.clear_manual_key(key)
+
+func embed_editor(parent: Control, source: WeatherModel, task_mode: bool, update: Callable) -> void:
+	compact = true
+	setup(source)
+	parent.add_child(self)
+	var column := _title.get_parent() as VBoxContainer
+	column.reparent(self,false)
+	_glass_bg.hide()
+	_kicker.get_parent().hide()
+	_title.hide()
+	_sub.hide()
+	_close_btn.hide()
+	_reset_btn.show()
+	if task_mode:
+		_cards[0].hide()
+		_cards[1].hide()
+		_thickness_card.hide()
+	for slider in _sliders.values(): slider.scrollable = false
+	changed.connect(func():
+		var values := {}
+		for key in _auto_buttons:
+			if source.is_manual(key): values[key] = source.manual_value(key)
+		update.call(values)
+	)
