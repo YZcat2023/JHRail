@@ -13,13 +13,26 @@ static func bind_flora(route: Dictionary, bank: Resource) -> bool:
 	if bank == null or not bank.has_meta("models"): return false
 	var models: Dictionary = bank.get_meta("models")
 	var links: Array = route.get("flora_links", [])
-	if links.is_empty(): return false
+	if route.get("flora_format") != 2 or links.size() != 6177: return false
 	for row in links:
-		if not row is Array or row.size()!=3 or not row[0] is MultiMesh: return false
+		if not row is Array or row.size()!=6 or not row[0] is MultiMesh: return false
 		if not models.has(row[1]) or row[2] not in [0,1,2] or models[row[1]].size()!=3: return false
 		var mesh = models[row[1]][row[2]]
 		if not mesh is ArrayMesh or mesh.get_surface_count()==0: return false
-		row[0].mesh = mesh
+		var mm: MultiMesh = row[0]
+		if mm.instance_count != 0 or mm.mesh != null: return false
+		if not row[3] is int or not row[4] is int or not row[5] is PackedFloat32Array: return false
+		if row[3] <= 0 or row[4] < -1 or row[4] > row[3]: return false
+		var stride := 12 if mm.transform_format == MultiMesh.TRANSFORM_3D else 8
+		if mm.use_colors: stride += 4
+		if mm.use_custom_data: stride += 4
+		if row[5].size() != stride * row[3]: return false
+		# Changing a populated MultiMesh forces a GPU readback to rebuild bounds.
+		mm.mesh = mesh
+		mm.instance_count = row[3]
+		mm.buffer = row[5]
+		mm.visible_instance_count = row[4]
+	route.erase("flora_links")
 	return true
 
 func read_route(seed_value: int, desktop: bool = false) -> bool:
@@ -50,9 +63,14 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 			if not mesh is ArrayMesh or mesh.get_surface_count()==0: return false
 	for c in data.chunks.values():
 		if not c.scene is PackedScene: return false
-	if shared and not bind_flora(data,load("res://assets/treegen_library.res")):
-		push_error("Invalid Xihe vegetation bindings")
-		return false
+	if shared:
+		var read_end := Time.get_ticks_msec()
+		var bank := load("res://assets/treegen_library.res")
+		var bind_start := Time.get_ticks_msec()
+		if not bind_flora(data,bank):
+			push_error("Invalid Xihe vegetation bindings")
+			return false
+		print("[route] read_ms=",read_end-start," bank_ms=",bind_start-read_end," bind_ms=",Time.get_ticks_msec()-bind_start)
 	print("[route] ",id," loaded ",Time.get_ticks_msec()-start," ms, tiles=",data.ground.size())
 	return true
 

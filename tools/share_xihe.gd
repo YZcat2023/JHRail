@@ -36,17 +36,25 @@ func bake() -> bool:
 			if pair.is_empty():
 				if n.has_meta("tg_level"): return false
 				continue
-			links.append([mm,pair[0],pair[1]])
-			signatures.append([pair[0],pair[1],mm.instance_count,hash(mm.buffer)])
+			var buffer := mm.buffer
+			links.append([mm,pair[0],pair[1],mm.instance_count,mm.visible_instance_count,buffer])
+			signatures.append([pair[0],pair[1],mm.instance_count,mm.visible_instance_count,buffer])
 		scene.free()
-	var token := BoxMesh.new()
-	for row in links: row[0].mesh = token
+	# Store the baked buffer separately so loading never uploads a placeholder.
+	for row in links:
+		var mm: MultiMesh = row[0]
+		mm.visible_instance_count = -1
+		mm.instance_count = 0
+		mm.mesh = null
+	data.flora_format = 2
 	data.flora_links = links
 	pack.set_meta("route",data)
 	if ResourceSaver.save(pack,OUTPUT,ResourceSaver.FLAG_COMPRESS)!=OK: return false
 	var saved = ResourceLoader.load(OUTPUT,"Resource",ResourceLoader.CACHE_MODE_IGNORE)
 	var route: Dictionary = saved.get_meta("route")
+	var start := Time.get_ticks_msec()
 	if Route.bind_flora(route,null) or not Route.bind_flora(route,bank): return false
+	print("Xihe bind ms=",Time.get_ticks_msec()-start)
 	var index := 0
 	var lookup := {}
 	for id in models:
@@ -58,7 +66,7 @@ func bake() -> bool:
 			var mm: MultiMesh = n.multimesh
 			if not mm.mesh: return false
 			if not lookup.has(mm.mesh): continue
-			if index>=signatures.size() or signatures[index]!=lookup[mm.mesh]+[mm.instance_count,hash(mm.buffer)]: return false
+			if index>=signatures.size() or signatures[index]!=lookup[mm.mesh]+[mm.instance_count,mm.visible_instance_count,mm.buffer]: return false
 			index+=1
 		scene.free()
 	print("Xihe shared verified ",index," / ",links.size()," bytes ",FileAccess.get_file_as_bytes(OUTPUT).size())
