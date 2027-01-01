@@ -949,10 +949,21 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		var current: bool = main_ref.current_route_doc != null and main_ref.current_route_doc.storage_id == key
 		var card := _make_card(LOOK_CARD,18.0,13.0)
 		body.add_child(card)
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 12)
+		card.add_child(srow)
+		srow.add_child(_make_route_thumb(key))
+		var scol := VBoxContainer.new()
+		scol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scol.add_theme_constant_override("separation", 6)
+		srow.add_child(scol)
+		var stitle := VBoxContainer.new()
+		stitle.add_theme_constant_override("separation", 1)
+		scol.add_child(stitle)
+		stitle.add_child(_make_label(saved.name,19,COL_TEXT,true))
+		stitle.add_child(_make_label("自建线路 · %s" % ("旧存档" if key=="blank" else key.right(6)),13,COL_MUTED))
 		var flow := _make_flow(12,8)
-		card.add_child(flow)
-		flow.add_child(_make_label(saved.name,19,COL_TEXT,true))
-		flow.add_child(_make_label("自建线路 · %s" % ("旧存档" if key=="blank" else key.right(6)),13,COL_MUTED))
+		scol.add_child(flow)
 		var edit := _make_glass_button("继续编辑","route",126,42,LOOK_BTN,13,17,10)
 		edit.pressed.connect(main_ref.open_blank_line.bind(key))
 		flow.add_child(edit)
@@ -961,6 +972,9 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		switch.set_active(current)
 		switch.pressed.connect(_select_saved_line.bind(key))
 		flow.add_child(switch)
+		var thumb := _make_glass_button("缩略图","book",110,42,LOOK_BTN,13,17,10)
+		thumb.pressed.connect(_open_thumb_dialog.bind(key, String(saved.name)))
+		flow.add_child(thumb)
 		var erase := _make_glass_button("删除线路","trash",118,42,LOOK_BTN_DANGER,13,17,10)
 		erase.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		erase.pressed.connect(_ask_delete_saved_line.bind(key, String(saved.name)))
@@ -979,6 +993,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		cv.add_child(row)
+		row.add_child(_make_route_thumb(rid))
 		var lv := VBoxContainer.new()
 		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lv.add_theme_constant_override("separation", 1)
@@ -990,11 +1005,153 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		btn.disabled = is_current
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		btn.pressed.connect(_on_route_selected.bind(rid, seed_value))
-		row.add_child(btn)
+		# 两个按钮放进流式容器：窄窗口时自动换行，不把卡片撑出滚动区。
+		var acts := _make_flow(10.0, 8.0)
+		acts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		acts.add_child(btn)
+		var thumb_btn := _make_glass_button("缩略图", "book", 110.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		thumb_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		thumb_btn.pressed.connect(_open_thumb_dialog.bind(rid, String(r["name"])))
+		acts.add_child(thumb_btn)
+		row.add_child(acts)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
 
 var _delete_dialog: ConfirmationDialog
+var _thumb_dialog: AcceptDialog
+var _thumb_preview: TextureRect
+var _thumb_route_id := ""
+var _thumb_route_name := ""
+
+## 卡片左侧的线路缩略图块：有图用图，内置线路没图时画线路示意图，自建线路给一句提示。
+func _make_route_thumb(route_id: String) -> Control:
+	var card := _make_card(LOOK_SMALL, 0.0, 0.0)
+	card.custom_minimum_size = Vector2(168.0, 94.0)
+	card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	card.clip_contents = true
+	var tex := JHRailRouteDoc.thumb_texture(route_id)
+	if tex != null:
+		var shot := TextureRect.new()
+		shot.texture = tex
+		shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		shot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(shot)
+		return card
+	var preset: Dictionary = JHCatalog.route_by_id(route_id)
+	if not preset.is_empty():
+		var sketch := JHRailRouteSketch.new()
+		sketch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sketch.configure(int(preset.get("seed", 0)), null, false)
+		card.add_child(sketch)
+		return card
+	var hint := _make_label("暂无缩略图", 12, COL_MUTED)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	card.add_child(hint)
+	return card
+
+func _line_is_loaded(route_id: String) -> bool:
+	return main_ref != null and main_ref.has_method("is_line_loaded") and main_ref.is_line_loaded(route_id)
+
+func _refresh_thumb_preview() -> void:
+	if _thumb_preview == null or not is_instance_valid(_thumb_preview):
+		return
+	_thumb_preview.texture = JHRailRouteDoc.thumb_texture(_thumb_route_id)
+
+func _open_thumb_dialog(route_id: String, line_name: String) -> void:
+	if is_instance_valid(_thumb_dialog) and _thumb_dialog.visible:
+		return
+	_thumb_route_id = route_id
+	_thumb_route_name = line_name
+	var dialog := AcceptDialog.new()
+	_thumb_dialog = dialog
+	dialog.title = "线路缩略图 · %s" % line_name
+	dialog.ok_button_text = "关闭"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	dialog.add_child(box)
+	var frame := _make_card(LOOK_SMALL, 0.0, 0.0)
+	frame.custom_minimum_size = Vector2(336.0, 189.0)
+	frame.clip_contents = true
+	box.add_child(frame)
+	_thumb_preview = TextureRect.new()
+	_thumb_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_thumb_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_thumb_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(_thumb_preview)
+	box.add_child(_make_label("可以挑一张本地图片（PNG / JPG / WebP），也可以用这条线路当前的画面直接生成；两种都会压到 640×360 以内，跟着线路存档走。", 12, COL_MUTED, false, false, true))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	var pick := _make_glass_button("从文件选择", "book", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	pick.pressed.connect(_pick_thumb_file)
+	row.add_child(pick)
+	var shot := _make_glass_button("用当前画面生成", "", 176.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+	shot.pressed.connect(_render_thumb)
+	if not _line_is_loaded(route_id):
+		shot.disabled = true
+		shot.tooltip_text = "先把这条线路切成当前线路，再生成缩略图"
+	row.add_child(shot)
+	var clear := _make_glass_button("移除缩略图", "trash", 140.0, 42.0, LOOK_BTN_DANGER, 13, 17, 10.0)
+	clear.pressed.connect(_clear_thumb)
+	if not JHRailRouteDoc.has_user_thumb(route_id):
+		clear.disabled = true
+	row.add_child(clear)
+	root.add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			dialog.queue_free())
+	_refresh_thumb_preview()
+	dialog.popup_centered(Vector2i(600, 460))
+
+func _pick_thumb_file() -> void:
+	var route_id := _thumb_route_id
+	var line_name := _thumb_route_name
+	if route_id == "":
+		return
+	var fd := FileDialog.new()
+	fd.title = "选择线路缩略图 · %s" % line_name
+	fd.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	fd.access = FileDialog.ACCESS_FILESYSTEM
+	fd.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; 图片"])
+	root.add_child(fd)
+	fd.file_selected.connect(func(path: String):
+		if JHRailRouteDoc.store_thumb_file(route_id, path):
+			notice = "已设置「%s」的缩略图" % line_name
+		else:
+			notice = "这张图片无法作为缩略图：%s" % path
+		_refresh_thumb_preview()
+		_build_page())
+	fd.visibility_changed.connect(func():
+		if not fd.visible:
+			fd.queue_free())
+	fd.popup_centered_ratio(0.7)
+
+func _render_thumb() -> void:
+	var route_id := _thumb_route_id
+	var line_name := _thumb_route_name
+	if route_id == "" or main_ref == null:
+		return
+	if not main_ref.has_method("capture_route_thumb"):
+		return
+	var done: bool = await main_ref.capture_route_thumb(route_id)
+	notice = ("已用当前画面生成「%s」的缩略图" % line_name) if done else ("「%s」的缩略图没取到画面" % line_name)
+	_refresh_thumb_preview()
+	_build_page()
+
+func _clear_thumb() -> void:
+	var route_id := _thumb_route_id
+	var line_name := _thumb_route_name
+	if route_id == "":
+		return
+	if JHRailRouteDoc.remove_user_thumb(route_id):
+		notice = "已移除「%s」的缩略图" % line_name
+	else:
+		notice = "「%s」没有可移除的缩略图" % line_name
+	_refresh_thumb_preview()
+	_build_page()
 
 func _ask_delete_saved_line(key: String, line_name: String) -> void:
 	if main_ref == null:

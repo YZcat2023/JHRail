@@ -6,6 +6,9 @@ extends RefCounted
 const SAVE_DIR := "user://editor/routes"
 # 删除线路时先把存档移到回收目录，误删还能从文件系统找回。
 const TRASH_DIR := "user://editor/routes_trash"
+# 线路缩略图与存档分开存：一个线路一张 PNG，随存档一起删除。
+const THUMB_DIR := "user://editor/routes/thumbs"
+const THUMB_MAX := Vector2i(640, 360)
 const ACCENTS := [
 	{"id": "vermilion", "name": "朱砂", "color": Color(0.88, 0.34, 0.24), "hint": "老胡桃木 · 灰钢 · 黄铜刻度"},
 	{"id": "gold", "name": "鎏金", "color": Color(0.86, 0.68, 0.34), "hint": "暖金刻度 · 深胡桃木 · 哑光钢"},
@@ -644,7 +647,65 @@ static func delete_saved(route_id: String) -> bool:
 	var tmp := path + ".tmp"
 	if FileAccess.file_exists(tmp):
 		DirAccess.remove_absolute(tmp)
+	# 缩略图跟着存档一起进回收目录，避免残影留在下次同名线路上。
+	remove_user_thumb(route_id)
 	return true
+
+## ---------------------------------------------------------------- 线路缩略图
+
+static func thumb_path(route_id: String) -> String:
+	return "%s/%s.png" % [THUMB_DIR, route_id.validate_filename()]
+
+static func has_user_thumb(route_id: String) -> bool:
+	return FileAccess.file_exists(thumb_path(route_id))
+
+## 缩略图取用顺序：用户指定/生成的优先，其次包内预置 res://assets/route_thumbs/<id>.png。
+static func thumb_texture(route_id: String) -> Texture2D:
+	var path := thumb_path(route_id)
+	if FileAccess.file_exists(path):
+		var img := Image.new()
+		if img.load(path) != OK:
+			return null
+		return ImageTexture.create_from_image(img)
+	var packed := "res://assets/route_thumbs/%s.png" % route_id.validate_filename()
+	if ResourceLoader.exists(packed):
+		return load(packed) as Texture2D
+	return null
+
+## 统一把缩略图压到 640×360 以内，避免把整张原图塞进存档。
+static func store_thumb_image(route_id: String, img: Image) -> bool:
+	if img == null or img.is_empty():
+		return false
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_DIR)) != OK:
+		return false
+	var work: Image = img.duplicate()
+	if work.is_compressed():
+		work.decompress()
+	if work.get_format() != Image.FORMAT_RGB8 and work.get_format() != Image.FORMAT_RGBA8:
+		work.convert(Image.FORMAT_RGBA8)
+	var w := work.get_width()
+	var h := work.get_height()
+	if w > THUMB_MAX.x or h > THUMB_MAX.y:
+		var scale := minf(float(THUMB_MAX.x) / float(w), float(THUMB_MAX.y) / float(h))
+		work.resize(maxi(1, int(round(float(w) * scale))), maxi(1, int(round(float(h) * scale))), Image.INTERPOLATE_LANCZOS)
+	return work.save_png(thumb_path(route_id)) == OK
+
+static func store_thumb_file(route_id: String, src_path: String) -> bool:
+	var img := Image.new()
+	if img.load(src_path) != OK:
+		return false
+	return store_thumb_image(route_id, img)
+
+static func remove_user_thumb(route_id: String) -> bool:
+	var path := thumb_path(route_id)
+	if not FileAccess.file_exists(path):
+		return false
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TRASH_DIR))
+	var stamp := Time.get_datetime_string_from_system().replace("-", "").replace(":", "")
+	var target := "%s/thumb-%s-%s.png" % [TRASH_DIR, route_id.validate_filename(), stamp]
+	if FileAccess.file_exists(target):
+		target = "%s-%d.png" % [target.get_basename(), Time.get_ticks_usec()]
+	return DirAccess.rename_absolute(path, target) == OK
 
 func _vegetation_doc_dict() -> Dictionary:
 	var groups: Array = []

@@ -957,6 +957,32 @@ func select_saved_line(key: String) -> bool:
 	apply_editor_environment(saved.env,saved.calendar())
 	return true
 
+## 这条线路现在是不是装在世界里：内置线路看 current_route_id，自建线路看存档 ID。
+func is_line_loaded(key: String) -> bool:
+	if key.is_empty():
+		return false
+	if key == current_route_id:
+		return true
+	return current_route_doc != null and String(current_route_doc.storage_id) == key
+
+## 用当前画面生成线路缩略图（引擎内渲染出图，不抓桌面窗口）。
+## 首页正在显示时先把它藏起来两帧，取到的是线路本身而不是磨砂背景。
+func capture_route_thumb(route_id: String) -> bool:
+	if not is_line_loaded(route_id):
+		return false
+	var home_was_visible := home != null and home.root != null and home.root.visible
+	if home_was_visible:
+		home.root.visible = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img: Image = get_viewport().get_texture().get_image()
+	if home_was_visible and home != null and home.root != null:
+		home.root.visible = true
+	if img == null:
+		return false
+	return JHRailRouteDoc.store_thumb_image(route_id, img)
+
 ## 删除自建线路存档。删的是正在跑的线路时先切回默认线路，切不回去就中止，避免运行中的线路指向空存档。
 func delete_saved_line(key: String) -> bool:
 	key = key.strip_edges()

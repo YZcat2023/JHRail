@@ -952,6 +952,23 @@ func _test_main_integration() -> void:
 	var pscroll_end: float = pscroll.get_global_rect().end.x if pscroll != null else -1.0
 	var ppanel_end: float = main.home.page_panel.get_global_rect().end.x if main.home.page_panel != null else -1.0
 	ok(pscroll != null and pbody != null and pbody.size.x <= pscroll.size.x + 1.0 and pscroll_end <= ppanel_end + 1.0, "首页线路页内容不超出滚动区域与右侧面板 (body=%.0f scroll=%.0f scroll_end=%.0f panel_end=%.0f)" % [pbody.size.x if pbody != null else -1.0, pscroll.size.x if pscroll != null else -1.0, pscroll_end, ppanel_end])
+	# 线路卡片：内置线路必有缩略图入口；有自建线路存档时还应有删除线路按钮
+	var has_delete := false
+	var has_thumb := false
+	var walk: Array = [pbody] if pbody != null else []
+	while not walk.is_empty():
+		var node = walk.pop_back()
+		if node is JHRailHomeWidgets.GlassButton:
+			var btn_label := String((node as JHRailHomeWidgets.GlassButton).label.text)
+			if btn_label == "删除线路": has_delete = true
+			if btn_label == "缩略图": has_thumb = true
+		walk.append_array(node.get_children())
+	var saved_ids := JHRailRouteDoc.list_saved_ids()
+	var custom_lines := 0
+	for sid in saved_ids:
+		if String(sid) != "blank" and String(sid).begins_with("line_"): custom_lines += 1
+	ok(has_thumb, "线路页每张卡片带缩略图按钮")
+	ok(has_delete == (custom_lines > 0), "自建线路卡片带删除线路按钮 (自建 %d 条)" % custom_lines)
 	main.home.show_page("settings")
 	await process_frame
 	# 首页四块统一向右消失点透视
