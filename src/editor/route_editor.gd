@@ -2547,6 +2547,8 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 	list.add_theme_font_override("font",fonts.ui)
 	list.add_theme_font_size_override("font_size",14)
 	list.add_theme_constant_override("v_separation",10)
+	if adding:
+		stack.add_child(JHRailEditorKit.make_label(fonts,"点选预览，再点同一项加入",11,JHRailEditorKit.COL_MUTED))
 	stack.add_child(list)
 	if props:
 		tree_picker.set_meta("prop_list",list)
@@ -2587,7 +2589,10 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 		else:
 			caption.text = "暂无可用模型"
 		view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# Automatic previews (initial layout, search, member removal) never confirm a choice.
+	var choice := {"armed": ""}
 	var populate := func(query: String):
+		choice.armed = ""
 		list.clear()
 		var term := query.strip_edges().to_lower()
 		var selected := 0
@@ -2616,7 +2621,21 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 		preview.call(selected)
 		if props and prop_id.is_empty() and term.is_empty() and model.mesh != null:
 			prop_id = String(list.get_item_metadata(selected).id)
+	if adding:
+		list.item_clicked.connect(func(index: int, _pos: Vector2, button: int):
+			if button != MOUSE_BUTTON_LEFT: return
+			var id := String(list.get_item_metadata(index).id)
+			if choice.armed == id and model.mesh != null:
+				excluded[id] = true
+				_on_veg_member_add(group_id,id)
+				populate.call(search.text)
+				return
+			list.select(index)
+			preview.call(index)
+			choice.armed = id if model.mesh != null else ""
+		)
 	list.item_selected.connect(func(index: int):
+		if adding: return
 		preview.call(index)
 		if vehicles:
 			if model.get_meta("available",false):
@@ -2629,10 +2648,6 @@ func _open_tree_picker(current: String, group_id: String, props := false, vehicl
 		var id := String(list.get_item_metadata(index).id)
 		if props:
 			_select_catalog_prop(id)
-		elif adding:
-			excluded[id] = true
-			_on_veg_member_add(group_id,id)
-			populate.call(search.text)
 		else:
 			_on_veg_tree_species(id)
 	)

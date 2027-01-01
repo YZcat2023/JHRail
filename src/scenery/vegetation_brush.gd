@@ -12,7 +12,6 @@ extends Node3D
 signal changed(reason: String)
 signal status(text: String)
 
-const TREE_MIN_DIST := 7.0      # 距轨心小于此值不长树（道砟坡脚）
 const TREE_MAX_SLOPE := 0.62
 const STAMP_MIN_STEP := 1.6     # 笔画采样最小步长（米）
 const KEEP_CLEAR_MAX := 500
@@ -484,8 +483,6 @@ func _valid_tree_spot(x: float, z: float) -> bool:
 		return false
 	if not field.in_bounds(x,z,4.0):
 		return false
-	if track != null and field.distance_to_track(x, z) < TREE_MIN_DIST:
-		return false
 	if field.slope_at(x, z) > TREE_MAX_SLOPE or field.is_cut_face(x, z):
 		return false
 	if field.is_in_tunnel_sector(x, z, 12.0, 58.0):
@@ -576,7 +573,7 @@ func _plant_single(at: Vector3) -> void:
 	var x := at.x
 	var z := at.z
 	if not _valid_tree_spot(x, z):
-		status.emit("单株种植：这里不长树（轨道旁/坡面/禁植区/公路）")
+		status.emit("单株种植：这里不长树（边界/坡面/隧道/禁植区/公路）")
 		return
 	var sc := _rand_scale()
 	var rec := {"species": sid, "x": x, "z": z, "scale": sc, "rot": _rng.randf() * TAU}
