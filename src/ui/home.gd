@@ -132,7 +132,7 @@ func close_home() -> void:
 
 func enter_driving() -> void:
 	if main_ref != null and main_ref.has_method("prepare_driving") and not main_ref.prepare_driving():
-		notice = "没有可接管的机车领头编组，请在线路编辑器检查车辆"
+		notice = main_ref.driving_notice
 		if page != "":
 			_build_page()
 		elif dock_meta != null:

@@ -491,13 +491,21 @@ func _reset_player() -> void:
 	signal_system.set_parked_segments([])
 	signal_system.reset_runtime(train_sim.s, 0.0)
 
+var driving_notice := ""
+
+func _report_takeover_failure(reason: String) -> bool:
+	driving_notice = reason
+	return false
+
 func prepare_driving() -> bool:
+	driving_notice = ""
 	if train_node.vehicle_count() > 0: return true
 	sync_static_vehicles(current_route_doc)
 	var records: Array = current_route_doc.scenery.get("vehicles", []) if current_route_doc != null else []
 	var chosen := Consist.new()
 	if records.is_empty():
-		if current_route_id == "blank": return false
+		if current_route_id == "blank":
+			return _report_takeover_failure("请在线路编辑器的轨道上放置一台机车")
 		chosen = Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset)
 	else:
 		# Hidden legacy records do not participate in driving on a built edge.
@@ -506,12 +514,13 @@ func prepare_driving() -> bool:
 			if first == null or first.used_fallback or first.kind != "powered": continue
 			for row in group.rows:
 				var spec := VehicleRegistry.build(Yard.normalized_id(row))
-				if spec == null or spec.used_fallback: return false
+				if spec == null or spec.used_fallback:
+					return _report_takeover_failure("车辆未加载，请检查插件：" + Yard.normalized_id(row))
 				Yard.Info.bind_spec(spec, row)
 				spec.raw["yard_reverse"] = row.reverse
 				chosen.add(spec)
 			var path := vehicle_rail(group.rows[0])
-			if path == null: return false
+			if path == null: return _report_takeover_failure("编组所在轨道不可用，请在线路编辑器检查")
 			if path != track:
 				_editor_reference = track
 				_bind_drive_path(path)
@@ -519,7 +528,21 @@ func prepare_driving() -> bool:
 			train_sim.s = Yard.station(path, group.rows[0])
 			_take_parked_group(group)
 			break
-	if chosen.vehicles.is_empty(): return false
+	if chosen.vehicles.is_empty():
+		var on_track := false
+		for record in records:
+			if vehicle_rail(record) == null: continue
+			on_track = true
+			var id := Yard.normalized_id(record)
+			var spec := VehicleRegistry.build(id)
+			if spec == null or spec.used_fallback:
+				return _report_takeover_failure("车辆未加载，请检查插件：" + id)
+			if spec.kind == "powered":
+				if not _static_cars.values().any(func(node): return node.get_meta("vehicle_id") == record.id):
+					return _report_takeover_failure("机车模型未加载，请检查插件：" + id)
+				return _report_takeover_failure("机车不在编组首位，请在线路编辑器调整顺序")
+		if not on_track: return _report_takeover_failure("车辆所在轨道不可用，请在线路编辑器检查")
+		return _report_takeover_failure("只有拖车，请在线路编辑器给编组前端加机车")
 	train_sim.set_consist(chosen)
 	train_node.setup(train_sim, track)
 	train_node.set_process(true)
@@ -4711,7 +4734,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 				var previous: Array = editable[key.slice(0,4)]
 				var existing: Node3D = pending.get(previous)
 				if is_instance_valid(existing) and existing.get_meta("editable_options")==options:
-					var updated := VehicleRegistry.build(rec.id)
+					var updated := VehicleRegistry.build(Yard.normalized_id(rec))
 					if updated != null and not updated.used_fallback:
 						Yard.Info.bind_spec(updated,rec)
 						Yard.Info.apply_to(existing.get_child(0).get_child(0),updated)
@@ -4720,7 +4743,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 			if is_instance_valid(car):
 				pending.erase(lookup)
 			else:
-				var spec := VehicleRegistry.build(rec.id)
+				var spec := VehicleRegistry.build(Yard.normalized_id(rec))
 				if spec == null or spec.used_fallback: continue
 				Yard.Info.bind_spec(spec,rec)
 				car = Node3D.new()
