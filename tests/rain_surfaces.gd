@@ -22,6 +22,10 @@ func wet_layer(mat: Material) -> ShaderMaterial:
 	return null
 
 func run() -> void:
+	test_objects()
+	if "--objects-only" in OS.get_cmdline_user_args():
+		quit(failed)
+		return
 	test_waterline()
 	test_contacts()
 	var smooth := StandardMaterial3D.new()
@@ -181,6 +185,66 @@ func test_waterline() -> void:
 	field._grid_h[k-1] = -.003
 	check(PuddleLayer.capacity(field.grid_heights(),k)==0.,"有下泄坡口时不积水")
 	layer.free()
+
+func test_objects() -> void:
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.position = Vector3(2,2,2)
+	var ri := RainImpacts.new()
+	root.add_child(ri)
+	ri.setup(WeatherModel.new())
+	ri._cam = cam
+	var deck := MeshInstance3D.new()
+	deck.mesh = BoxMesh.new()
+	deck.position.y = .6
+	root.add_child(deck)
+	deck.add_to_group("rain_receivers")
+	var roof := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = BoxMesh.new()
+	mm.instance_count = 1
+	mm.set_instance_transform(0,Transform3D.IDENTITY)
+	roof.multimesh = mm
+	roof.position.y = 3.
+	root.add_child(roof)
+	roof.add_to_group("rain_receivers")
+	ri._collect_receivers()
+	check(is_equal_approx(ri._contact_surface(0,0).y,3.5),"批量实例屋顶先于下层站台截雨")
+	roof.hide()
+	ri._collect_receivers()
+	check(is_equal_approx(ri._contact_surface(0,0).y,1.1),"隐藏实例不挡站台")
+	roof.free()
+	deck.free()
+	var car := Node3D.new()
+	root.add_child(car)
+	var body := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(3,3,6)
+	body.mesh = box
+	body.position.y = 1.5
+	body.set_meta("rain_hull",true)
+	car.add_child(body)
+	var equipment := MeshInstance3D.new()
+	equipment.mesh = BoxMesh.new()
+	equipment.position.y = 3.5
+	car.add_child(equipment)
+	ri._add_vehicle_record(car,ri._subtree_local_aabb(car,car))
+	check(is_equal_approx(ri._sample_vehicle_roof(ri._vehicles[0],0.,0.).position.y,4.),"车壳标记不遮掉车顶设备")
+	ri.rng.seed = 131
+	for i in 30:
+		ri.step(.016,1.,0.,1.,Vector2.RIGHT,cam,Vector3.ZERO)
+	var side := false
+	var top := false
+	for i in ri._s_n:
+		if ri._s_age[i]<0.:
+			continue
+		side = side or (ri._s_nrm[i].x<-.9 and is_equal_approx(ri._s_pos[i].x,-1.5))
+		top = top or is_equal_approx(ri._s_pos[i].y,3.)
+	check(side and top,"迎雨侧墙和车顶均生成已撞击水花")
+	ri.free()
+	car.free()
+	cam.free()
 
 func test_contacts() -> void:
 	var cam := Camera3D.new()

@@ -166,6 +166,8 @@ func bind_scenery(w) -> void:
 			var id := String(node.name).trim_prefix("MM_")
 			var far := id.ends_with("_LOD1")
 			id = id.trim_suffix("_LOD1")
+			if not far and not _woody(id) and gen.catalog.has(id) and not SceneryGenerator.is_plant(id,gen.catalog[id].get("category","")):
+				node.add_to_group("rain_receivers")
 			if gen.catalog.has(id) and not id.begins_with("tg_"):
 				gen.catalog[id]["_mesh_far" if far else "_mesh"] = node.multimesh.mesh
 				_catalog_meshes[id] = true

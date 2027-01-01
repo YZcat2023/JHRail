@@ -442,9 +442,7 @@ func _subtree_local_aabb(node: Node3D, vehicle: Node3D) -> AABB:
 		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
 			if mi.mesh != null and mi.visible:
-				var a := (inv * _world_xform(mi)) * mi.get_aabb()
-				if mi.has_meta("rain_hull"):
-					return a
+				var a := (inv * _world_xform(mi)) * mi.mesh.get_aabb()
 				if not has:
 					result = a
 					has = true
@@ -467,7 +465,6 @@ func _world_xform(node: Node3D) -> Transform3D:
 
 func _collect_roof_surfaces(node: Node3D, vehicle: Node3D) -> Array:
 	var inv_vehicle := _world_xform(vehicle).affine_inverse()
-	var hull_nodes: Array = []
 	var all_nodes: Array = []
 	var stack: Array = [node]
 	while not stack.is_empty():
@@ -478,19 +475,17 @@ func _collect_roof_surfaces(node: Node3D, vehicle: Node3D) -> Array:
 				var xf := inv_vehicle * _world_xform(mi)
 				var pair := [mi, xf]
 				all_nodes.append(pair)
-				if mi.has_meta("rain_hull"):
-					hull_nodes.append(pair)
 		for ch in cur.get_children():
 			stack.append(ch)
-	var chosen: Array = hull_nodes if not hull_nodes.is_empty() else all_nodes
 	var out: Array = []
-	for item in chosen:
+	for item in all_nodes:
 		var mi: MeshInstance3D = item[0]
 		var tri := mi.mesh.generate_triangle_mesh()
 		if tri == null:
 			continue
 		var xf: Transform3D = item[1]
-		out.append({"mesh": tri, "xform": xf, "inv": xf.affine_inverse()})
+		if not is_zero_approx(xf.basis.determinant()):
+			out.append({"mesh": tri, "xform": xf, "inv": xf.affine_inverse(),"bounds":xf*mi.mesh.get_aabb()})
 	return out
 
 func _sample_vehicle_roof(v: Dictionary, lx: float, lz: float) -> Dictionary:
@@ -500,28 +495,34 @@ func _sample_vehicle_roof(v: Dictionary, lx: float, lz: float) -> Dictionary:
 	if surfaces.is_empty():
 		return {"position": Vector3(lx, roof_y, lz), "normal": Vector3.UP}
 	var from_p := Vector3(lx, roof_y + 0.6, lz)
-	var best_y := -1e20
+	return _vehicle_hit(surfaces,from_p,Vector3.DOWN)
+
+func _vehicle_hit(surfaces: Array, from_p: Vector3, direction: Vector3) -> Dictionary:
+	var nearest := INF
 	var best_pos := Vector3.ZERO
 	var best_n := Vector3.UP
 	var found := false
 	for s in surfaces:
+		if s.has("bounds") and s.bounds.intersects_ray(from_p,direction) == null:
+			continue
 		var mesh: TriangleMesh = s["mesh"]
 		var inv: Transform3D = s["inv"]
-		var hit := mesh.intersect_ray(inv * from_p, inv.basis * Vector3.DOWN)
+		var hit := mesh.intersect_ray(inv * from_p, inv.basis * direction)
 		if hit.is_empty():
 			continue
 		var xf: Transform3D = s["xform"]
 		var hp: Vector3 = xf * (hit["position"] as Vector3)
-		if hp.y <= best_y:
+		var distance := hp.distance_squared_to(from_p)
+		if distance >= nearest:
 			continue
 		var ln: Vector3 = inv.basis.transposed() * (hit["normal"] as Vector3)
 		if ln.length_squared() < 1e-8:
 			continue
-		best_y = hp.y
+		nearest = distance
 		best_pos = hp
 		best_n = ln.normalized()
 		found = true
-	if not found or best_n.y < 0.15:
+	if not found or best_n.dot(direction) >= 0.:
 		return {}
 	return {"position": best_pos, "normal": best_n}
 
@@ -755,15 +756,31 @@ func _collect_receivers() -> void:
 	if _cam == null or not is_inside_tree():
 		return
 	for item in get_tree().get_nodes_in_group("rain_receivers"):
-		if not item is MeshInstance3D or item.mesh == null or not item.is_visible_in_tree():
+		if not item is GeometryInstance3D or not item.is_visible_in_tree():
 			continue
 		var xf: Transform3D = item.global_transform
 		var box: AABB = xf * item.get_aabb()
 		if box.get_center().distance_to(_cam.global_position) > PropMeshFactory.RUNOFF_RANGE.y + box.size.length()*.5:
 			continue
-		var tri: TriangleMesh = item.mesh.generate_triangle_mesh()
-		if tri != null:
-			_receivers.append({"box":box,"xf":xf,"inv":xf.affine_inverse(),"tri":tri})
+		if item is MeshInstance3D and item.mesh != null:
+			_add_receiver(item.mesh,xf,box)
+		elif item is MultiMeshInstance3D and item.multimesh != null:
+			var mm: MultiMesh = item.multimesh
+			if mm.mesh == null:
+				continue
+			var bounds := mm.mesh.get_aabb()
+			for i in (mm.instance_count if mm.visible_instance_count < 0 else mm.visible_instance_count):
+				var world := xf * mm.get_instance_transform(i)
+				var extent := world * bounds
+				if extent.grow(PropMeshFactory.RUNOFF_RANGE.y).has_point(_cam.global_position):
+					_add_receiver(mm.mesh,world,extent)
+
+func _add_receiver(mesh: Mesh, xf: Transform3D, box: AABB) -> void:
+	if is_zero_approx(xf.basis.determinant()):
+		return
+	var tri := mesh.generate_triangle_mesh()
+	if tri != null:
+		_receivers.append({"box":box,"xf":xf,"inv":xf.affine_inverse(),"tri":tri})
 
 func _intercept(from: Vector3, to: Vector3, surf: Dictionary) -> Dictionary:
 	for rec in _receivers:
@@ -777,7 +794,7 @@ func _intercept(from: Vector3, to: Vector3, surf: Dictionary) -> Dictionary:
 			continue
 		var pos: Vector3 = rec.xf*hit.position
 		var n := _normal_world(rec.xf,hit.normal)
-		if n.y>.7 and pos.y > surf.y:
+		if n.y>0. and pos.y > surf.y:
 			surf = {"y":pos.y,"normal":n,"kind":"receiver","position":pos}
 	return surf
 
@@ -1018,31 +1035,36 @@ func step(dt: float, rain: float, snow: float, _wind: float, _wind_vec: Vector2,
 			continue
 		_cover_boxes.append({"inv":gx.affine_inverse(),"box":aabb})
 		var car_scale := minf(1.,aabb.size.z/12.)
-		var cx := aabb.position.x + aabb.size.x * 0.5
-		var cz := aabb.position.z + aabb.size.z * 0.5
 		if liquid > 0.01 and not sheltered and not _hidden:
 			v["roof_accum"] = float(v["roof_accum"]) + liquid * FLUX * aabb.size.x * aabb.size.z * 0.84 * 0.90 * dt
 			var b2 := 0
 			while float(v["roof_accum"]) >= 1.0 and b2 < 80:
 				v["roof_accum"] = float(v["roof_accum"]) - 1.0
 				b2 += 1
-				var lx := cx + rng.randf_range(-aabb.size.x * 0.42, aabb.size.x * 0.42)
-				var lz := cz + rng.randf_range(-aabb.size.z * 0.45, aabb.size.z * 0.45)
-				var hit := _sample_vehicle_roof(v, lx, lz)
+				var fall := _fall_speed()
+				var relative := (gx.basis.inverse()*(fall-velocity)).normalized()
+				# 按相对来雨方向在包围盒迎雨面按投影面积抽样，再取真实网格首个交点。
+				var area := relative.abs()*Vector3(aabb.size.y*aabb.size.z,aabb.size.x*aabb.size.z,aabb.size.x*aabb.size.y)
+				var pick := rng.randf()*(area.x+area.y+area.z)
+				var axis := 0 if pick<area.x else (1 if pick<area.x+area.y else 2)
+				var entry := aabb.position+aabb.size*Vector3(rng.randf(),rng.randf(),rng.randf())
+				entry[axis] = aabb.position[axis] if relative[axis]>0. else aabb.end[axis]
+				var hit := _vehicle_hit(v.roof_surfaces,entry-relative*.05,relative)
 				if hit.is_empty():
 					continue
 				var lp: Vector3 = hit["position"]
 				var ln: Vector3 = hit["normal"]
 				var wn := _normal_world(gx, ln)
-				if wn.y < 0.12:
+				var wp := gx * lp
+				if not _receivers.is_empty() and _intercept(wp+Vector3.UP*24.,wp,{"y":wp.y}).y > wp.y:
 					continue
 				var size := rng.randf_range(.043,.078)
 				var ring_size := rng.randf_range(.067,.161)
-				if not _roof_edge_safe(v,lx,lz,ring_size*.5,lp,ln):
+				if wn.y < .7:
+					ring_size = .046
+				elif not _roof_edge_safe(v,lp.x,lp.z,ring_size*.5,lp,ln):
 					size = minf(.036,size)
 					ring_size = .046
-				var wp := gx * lp
-				var fall := _fall_speed()
 				var delay := clampf((_cam.global_position.y+1.45-wp.y)/-fall.y,0.,.52) if _cam != null else 0.
 				delay -= rng.randf()*dt
 				_strike(wp,wn,velocity,size,rng.randf_range(.17,.26),ring_size,rng.randf_range(.31,.5),fall,delay)
