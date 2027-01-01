@@ -27,21 +27,49 @@ func surface(color: String, group := "") -> SurfaceTool:
 	if color in [GREEN,STRAW,ROOF,CAP] and group=="": group = "coach_paint"
 	return super.surface(color,group)
 
+# Match the 81 mm end sheet and the centre door header in end_details().
+const END_INNER := 12.6695
+const END_OUTER := END_INNER+.081
+const HALF_WIDTH := 1.555
+const SILL_KNEE := 1.075
+
 # Use a continuous barrel, not a lid laid over the two AC recesses.
 func cut_crown(level: int) -> void:
 	var shell := surface(ROOF,"crown")
-	var wall := surface(GREEN,"end")
+	var wall := surface(GREEN,"paint_break")
 	var steps: int = [48,24,12][level]
+	var rim := PackedVector2Array()
+	for j in steps+1:
+		var t := PI*j/steps
+		rim.append(Vector2(HALF_WIDTH*cos(t),_section(sin(t))))
 	for j in steps:
 		for k in [0,2,1,2,3,1]:
 			var t: float = PI*(j+k%2)/steps
-			roof_vertex(shell,Vector3(1.555*cos(t),_section(sin(t)),-12.75 if k<2 else 12.75),
-					Vector3(cos(t)/1.555,sin(t)/_rise_rate(sin(t)),0).normalized())
-		for e in [-1,1]:
-			for q in ([-1,j,j+1] if e<0 else [-1,j+1,j]):
-				var t: float = PI*q/steps
-				wall.set_normal(Vector3.BACK*e)
-				wall.add_vertex(Vector3(0,eave_y,e*12.75) if q<0 else Vector3(1.555*cos(t),_section(sin(t)),e*12.75))
+			var p := rim[j+k%2]
+			roof_vertex(shell,Vector3(p.x,p.y,-END_OUTER if k<2 else END_OUTER),
+					Vector3(cos(t)/HALF_WIDTH,sin(t)/_rise_rate(sin(t)),0).normalized())
+	# Share every edge with the barrel above and the five wall panels below.
+	for x in [-SILL_KNEE,-.44,.44,SILL_KNEE]:
+		rim.append(Vector2(x,eave_y))
+	for e: int in [-1,1]:
+		var z := e*END_OUTER
+		wall.set_normal(Vector3.BACK*e)
+		for i in rim.size():
+			var a := rim[i]
+			var b := rim[(i+1)%rim.size()]
+			wall.add_vertex(Vector3(0,CEILING,z))
+			for p in ([a,b] if e<0 else [b,a]):
+				wall.add_vertex(Vector3(p.x,p.y,z))
+
+func cabin(level: int) -> void:
+	super.cabin(level)
+	if series!=Series.B: return
+	# The vestibule ceiling is above the eaves. Return the lining down to
+	# the end and side walls so the roof is closed from inside as well.
+	var y := (eave_y+CEILING)*.5
+	for s in [-1,1]:
+		box("ded9ca",0,y,s*(END_INNER+.025),2.93,CEILING-eave_y,.05)
+		box("ded9ca",s*1.49,y,0,.05,CEILING-eave_y,2.*END_INNER)
 
 # A roof-normal flange beds into the roof; the spigot, rim and crown
 # above it stay vertical/horizontal in vehicle coordinates on both flanks.
@@ -231,13 +259,16 @@ func _boarding_steps(side: int, z: float, level: int) -> void:
 # with the coupler opening, rather than a curved valance below the sill.
 func end_side_wall(side: int, end: int, _level: int) -> void:
 	var st := surface(end_paint(),"paint_break")
-	var profile := [Vector2(.44,.982),Vector2(1.075,.982),Vector2(1.55,1.209)]
-	var dz := Vector3.BACK*end*.081
+	var width := HALF_WIDTH if series==Series.B else 1.55
+	var profile := [Vector2(.44,.982),Vector2(SILL_KNEE,.982),Vector2(width,1.209)]
+	# Subtract the rounded endpoints so the float32 seam is exact.
+	var inner := Vector3.BACK*end*END_INNER
+	var dz := Vector3.BACK*end*END_OUTER-inner
 	for i in 2:
 		var a: Vector2 = profile[i]
 		var b: Vector2 = profile[i+1]
-		var u := Vector3(side*a.x,a.y,end*12.6695)
-		var v := Vector3(side*b.x,b.y,end*12.6695)
+		var u := Vector3(side*a.x,a.y,inner.z)
+		var v := Vector3(side*b.x,b.y,inner.z)
 		var h := Vector3(u.x,eave_y,u.z)
 		var k := Vector3(v.x,eave_y,v.z)
 		var normal := Vector3.BACK*end
@@ -262,8 +293,10 @@ func end_fittings(s: int, level: int) -> void:
 		var pin := Vector3(s*1.393,h,s*12.747)
 		rod(GREEN,pin,pin+out*.069,.036,8)
 		rod(IRON,pin+out*.069,pin+out*.085,.027,8)
-	for side in [-1,1]:
-		box("244b36",side*1.528,(1.209+eave_y)*.5,s*12.763,.041,eave_y-1.209,.033)
+	# The B end sheet now folds all the way round to the side skin.
+	if series==Series.Z:
+		for side in [-1,1]:
+			box("244b36",side*1.528,(1.209+eave_y)*.5,s*12.763,.041,eave_y-1.209,.033)
 
 # Silver face width, not the glass opening. Keep the original daylight
 # aperture and pier pitch; the extra metal grows into the green surround.
@@ -307,7 +340,9 @@ func build_side(side: int, level: int) -> void:
 		last = z+half
 	_pier(side,last,11.7065)
 	for e in [-1,1]:
-		box(GREEN,x,(1.209+eave_y)*.5,e*12.672,.09,eave_y-1.209,.156)
+		# Stop at the end sheet, not behind its outer face.
+		var jamb := DOOR_Z+.4435
+		box(GREEN,x,(1.209+eave_y)*.5,e*(jamb+END_INNER)*.5,.09,eave_y-1.209,END_INNER-jamb)
 		vestibule_door(side,e,level)
 
 func body(level: int) -> void:

@@ -10,8 +10,10 @@ func _check() -> void:
 	var matches := 0
 	for entry in manager._collect_entries():
 		if entry.dir!=spec.manifest_path.get_base_dir(): continue
-		for model in ["YZ25K","YZ25G","YZ25T","YZ25B"]: assert(entry.name.contains(model))
-		print("Plugin manager: ",entry.name)
+		var models := []
+		for item in manager._vehicle_items_of(entry): models.append(item.model_name)
+		for model in ["YZ25K","YZ25G","YZ25T","YZ25B"]: assert(model in models)
+		print("Plugin manager: ",entry.name," ",models)
 		matches += 1
 	manager.free()
 	assert(matches==1)
@@ -33,6 +35,7 @@ func _check() -> void:
 		assert(shell.mesh!=k.get_node("Exterior"+lod).mesh)
 		assert(car.get_node("bogey_A"+lod).mesh!=k.get_node("bogey_A"+lod).mesh)
 		_check_end(shell.mesh)
+		_check_eaves(shell.mesh,car)
 		_check_sashes(shell.mesh,car,level)
 		var palette := []
 		var roofs := 0
@@ -159,7 +162,7 @@ func _check_end(mesh: Mesh) -> void:
 				wells[corner]=true
 	assert(drops.size()==4)
 	for heights in drops.values():
-		assert(is_equal_approx(heights[1550],1.209))
+		assert(is_equal_approx(heights[1555],1.209))
 		assert(is_equal_approx(heights[1075],.982))
 		for h in heights.values(): assert(h>=.9819,"no sag below the centre sill")
 	assert(brackets.size()==8 and flares.size()==4 and wells.size()==4)
@@ -182,6 +185,32 @@ func _check_end(mesh: Mesh) -> void:
 								Vector3(side*.9,height,end*12.15),a,pts[ids[k+1]],pts[ids[k+2]])
 						if hit!=null: nearest=minf(nearest,origin.distance_to(hit))
 				assert(nearest>.54 and nearest<.72,"expected a deep, backed step well")
+
+func _check_eaves(mesh: Mesh, car: Variant) -> void:
+	# The cap and wall must share the same five edges, with opposite winding.
+	var edges := {}
+	for i in mesh.get_surface_count():
+		var data := mesh.surface_get_arrays(i)
+		var pts: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		var ids = data[Mesh.ARRAY_INDEX]
+		if ids==null or ids.is_empty(): ids = range(pts.size())
+		for j in range(0,ids.size(),3):
+			var a := pts[ids[j]]
+			if absf(a.z)<12.74 or a.y<.98: continue
+			var b := pts[ids[j+1]]
+			var c := pts[ids[j+2]]
+			if absf(a.x)>1.5 and a.y>=car.eave_y:
+				assert(absf(a.z)<12.751,"projecting corner strip above the end sheet")
+			if a.z!=b.z or a.z!=c.z or not is_equal_approx(absf(a.z),12.7505): continue
+			var n := (c-a).cross(b-a)
+			if n.z*a.z<=0: continue
+			for edge in [[a,b],[b,c],[c,a]]:
+				if edge[0].y!=car.eave_y or edge[1].y!=car.eave_y: continue
+				assert(mesh.surface_get_material(i).has_meta("jhrail_vehicle_paint"))
+				edges[edge]=true
+	assert(edges.size()==20)
+	for edge in edges:
+		assert(edges.has([edge[1],edge[0]]),"unmatched cap / end wall edge: "+str(edge))
 
 func _check_sashes(mesh: Mesh, car: Variant, level: int) -> void:
 	var rims := PackedVector3Array()
