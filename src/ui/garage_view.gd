@@ -179,7 +179,28 @@ func _process(delta: float) -> void:
 		rig.update(delta)
 		_redraw_if_moved()
 
+# ZeroFG samples the window before Canvas. Keep the isolated world and its
+# picking coordinates, but render it directly into the same target as driving.
+var _main_target: Viewport
+
+func present_on_main(target: Viewport) -> void:
+	_main_target = target
+	texture = null
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	RenderingServer.viewport_set_scenario(target.get_viewport_rid(), viewport.find_world_3d().scenario)
+	RenderingServer.viewport_attach_camera(target.get_viewport_rid(), camera.get_camera_rid())
+	tree_exiting.connect(_restore_main, CONNECT_ONE_SHOT)
+
+func _restore_main() -> void:
+	if is_instance_valid(_main_target):
+		var rid := _main_target.get_viewport_rid()
+		var current := _main_target.get_camera_3d()
+		RenderingServer.viewport_set_scenario(rid, _main_target.find_world_3d().scenario)
+		RenderingServer.viewport_attach_camera(rid, current.get_camera_rid() if current else RID())
+	_main_target = null
+
 func _redraw() -> void:
+	if _main_target != null: return
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _notification(what: int) -> void:

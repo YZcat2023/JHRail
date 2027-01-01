@@ -58,14 +58,7 @@ func setup(home, catalog: Array[VehicleSpec]) -> void:
 	if home.main_ref != null and home.main_ref.mobile_render and OS.has_feature("jh_arm_asr"):
 		var driving := get_viewport()
 		view.apply_mobile_quality(driving, home.main_ref.shadow_quality != "off", home.main_ref.quality_post_glow)
-		# The gallery is a full-screen 2D overlay with its own 3D viewport.
-		# Keep the canvas live and restore only a change we own.
-		if not driving.disable_3d:
-			tree_exiting.connect(func():
-				if is_instance_valid(driving):
-					driving.disable_3d = false
-			, CONNECT_ONE_SHOT)
-			driving.disable_3d = true
+		view.present_on_main(driving)
 	_read_banners()
 	resized.connect(_layout)
 	_layout()
