@@ -260,14 +260,6 @@ func _run() -> void:
 	var yard_xf := _layout_transform("old_station_yard")
 	print("[pedcap] actual station yard xf.origin=", yard_xf.origin)
 
-	var doc := JHRailRouteDoc.from_catalog(JHCatalog.route_by_id(String(main.current_route_id)), main.track)
-	doc.set_city_areas([
-		{"id": "pedcap_old", "x0": ca.x - 44.0, "z0": ca.y - 30.0, "x1": ca.x + 44.0, "z1": ca.y + 30.0, "style": "auto", "density": 1.0, "variant": 20261217},
-		{"id": "pedcap_site", "x0": site_center.x - 32.0, "z0": site_center.y - 23.0, "x1": site_center.x + 32.0, "z1": site_center.y + 23.0, "style": "construction", "density": 1.0, "variant": 7182818},
-	])
-	var t0 := Time.get_ticks_msec()
-	main.apply_editor_city(doc)
-	print("[pedcap] apply_editor_city ms=", Time.get_ticks_msec() - t0, " city=", main.city_system.get_stats())
 	print("[pedcap] pedestrians=", main.pedestrians.get_stats())
 	await _wait_frames(10)
 

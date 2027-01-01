@@ -432,7 +432,7 @@ func _test_water_integration() -> void:
 	sys.queue_free()
 
 func _test_route_editor_ui() -> void:
-	print("\n[editor/route_ui] 线路编辑器八书签 / 景物搜索 / 地表 / 水系 / 城市面板冒烟")
+	print("\n[editor/route_ui] 线路编辑器八书签 / 景物搜索 / 地表 / 水系 / 车辆面板冒烟")
 	var host := FakeHost.new()
 	host.track = TrackPath.new()
 	host.track.generate(20261215)
@@ -444,7 +444,7 @@ func _test_route_editor_ui() -> void:
 	ed.setup(host)
 	ed.open("railway")
 	ok(ed.is_open() and ed.active_tab == "railway" and ed.panel_content.get_child_count() > 0, "线路编辑器打开并构建铁路书签面板")
-	ok(ed.tab_buttons.size() == 8, "线路编辑器顶部有 8 个分类书签（铁路/地表/景物/绿植/信号/水系/城市/环境）")
+	ok(ed.tab_buttons.keys() == ["railway", "ground", "scenery", "vegetation", "signal", "water", "vehicles", "environment"], "线路编辑器书签顺序为铁路、地表、景物、绿植、信号、水系、车辆、环境")
 	ok(not ed.get("doc").to_dict().has("seed"), "线路编辑器文档不包含 seed")
 	# 线路信息：名称 / 代号 / 标语可在编辑器里直接改
 	var name_edit := ed.panel_content.find_child("RouteNameEdit", true, false) as LineEdit
@@ -477,7 +477,7 @@ func _test_route_editor_ui() -> void:
 	ok(ed.doc.accessory_exclusions("fence").size() == 1, "重复的排除区间不会重复写入")
 	ed._on_accessory_exclusion_remove("fence", 0)
 	ok(ed.doc.accessory_exclusions("fence").is_empty(), "可删除排除区间恢复铺设")
-	for tab in ["ground", "scenery", "vegetation", "signal", "water", "city", "environment"]:
+	for tab in ["ground", "scenery", "vegetation", "signal", "water", "vehicles", "environment"]:
 		ed._on_tab_pressed(String(tab))
 		await process_frame
 		ok(ed.active_tab == String(tab) and ed.panel_content.get_child_count() > 0, "线路编辑器书签 %s 可切换并生成面板" % String(tab))
@@ -532,40 +532,6 @@ func _test_route_editor_ui() -> void:
 		level_edit.text_submitted.emit(level_edit.text)
 		await process_frame
 		ok(level_edit.text == "%.2f" % float(stroke.level), "非法水位输入回退到当前水位")
-	# 随机城市：在画布上拖矩形划定区域 → 只在框内生成；风格 / 重掷 / 删除
-	ed._on_tab_pressed("city")
-	await process_frame
-	ok(ed.active_tab == "city" and ed.city_canvas != null, "城市书签生成城市区域画布")
-	var wa: Vector2 = ed.city_canvas.world_to_local(Vector2(-60.0, -40.0))
-	var wb: Vector2 = ed.city_canvas.world_to_local(Vector2(40.0, 50.0))
-	var press := InputEventMouseButton.new()
-	press.button_index = MOUSE_BUTTON_LEFT
-	press.pressed = true
-	press.position = wa
-	ed.city_canvas._gui_input(press)
-	var move := InputEventMouseMotion.new()
-	move.position = wb
-	ed.city_canvas._gui_input(move)
-	var rel := InputEventMouseButton.new()
-	rel.button_index = MOUSE_BUTTON_LEFT
-	rel.pressed = false
-	rel.position = wb
-	ed.city_canvas._gui_input(rel)
-	await process_frame
-	ok(ed.doc.city["areas"].size() == 1, "在画布上拖出矩形后写入 1 个城市区域")
-	var area0: Dictionary = ed.doc.city["areas"][0] as Dictionary
-	ok(absf((float(area0["x1"]) - float(area0["x0"])) - 100.0) < 2.0 and absf((float(area0["z1"]) - float(area0["z0"])) - 90.0) < 2.0, "区域矩形尺寸与拖拽范围一致（约 100×90 m）")
-	ok(int(area0.get("variant", 0)) != 0, "新区域自动带非零随机变体号")
-	ok(not ed.doc.to_dict().has("seed") and not JSON.stringify(ed.doc.to_dict()).contains("seed"), "城市区域写入线路文档后仍不含 seed 字样（变体号存为 variant）")
-	ed.selected_city = 0
-	ed._on_city_style("construction")
-	ok(String((ed.doc.city["areas"][0] as Dictionary)["style"]) == "construction", "城市风格可改为建筑工地（整片工地）")
-	var v_before := int((ed.doc.city["areas"][0] as Dictionary)["variant"])
-	ed.selected_city = 0
-	ed._on_city_density(1.1)
-	ok(int((ed.doc.city["areas"][0] as Dictionary)["variant"]) == v_before, "调节密度保持区域变体不变")
-	ed._on_city_delete()
-	ok(ed.doc.city["areas"].is_empty(), "可删除选中城市区域")
 	# 环境解耦
 	ed._on_tab_pressed("environment")
 	await process_frame

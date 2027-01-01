@@ -47,12 +47,13 @@ var water_path: Array = []
 var _stamps := 0
 var _cells := {}
 var _path := {}
+var _stroke_grass := ""
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 var _owner_doc
 const HISTORY_LIMIT := 10
 
-const EDIT_FIELDS := ["control_points","rail_datum","rail_heights","rail_nodes","rail_links","rail_paint","speed_limit_kmh","bed_style","sleeper_style","sleeper_spacing_m","mast_spacing_m","ground","scenery","grass_quality","vegetation","signal_layout","env","water","city","accessories","latitude","longitude","climate_region"]
+const EDIT_FIELDS := ["control_points","rail_datum","rail_heights","rail_nodes","rail_links","rail_paint","speed_limit_kmh","bed_style","sleeper_style","sleeper_spacing_m","mast_spacing_m","ground","scenery","grass_quality","vegetation","signal_layout","env","water","accessories","latitude","longitude","climate_region"]
 var _baseline := {}
 var restored_fields := []
 

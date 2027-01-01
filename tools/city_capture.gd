@@ -82,14 +82,6 @@ func _run() -> void:
 	var cb := _best_center([ra])
 	var rb := Rect2(cb.x - 34.0, cb.y - 28.0, 68.0, 56.0)
 	print("[citycap] areaA center=", ca, " rect=", ra, " | areaB center=", cb, " rect=", rb)
-	var doc := JHRailRouteDoc.from_catalog(JHCatalog.route_by_id(String(main.current_route_id)), main.track)
-	doc.set_city_areas([
-		{"id": "cap_old", "x0": ra.position.x, "z0": ra.position.y, "x1": ra.end.x, "z1": ra.end.y, "style": "auto", "density": 1.0, "variant": 20261217},
-		{"id": "cap_site", "x0": rb.position.x, "z0": rb.position.y, "x1": rb.end.x, "z1": rb.end.y, "style": "construction", "density": 1.0, "variant": 7182818},
-	])
-	var t0 := Time.get_ticks_msec()
-	main.apply_editor_city(doc)
-	print("[citycap] apply_editor_city ms=", Time.get_ticks_msec() - t0, " stats=", main.city_system.get_stats())
 	await _wait_frames(10)
 
 	var gy_a: float = main.field.height_at(ca.x, ca.y)

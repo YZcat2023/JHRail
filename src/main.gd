@@ -3626,10 +3626,6 @@ func _prepare_city_from_saved_route() -> void:
 	# 城市不接入：开局与换线路都不再规划城市区域，也不改动地形 pads。
 	return
 
-## 编辑器「城市」页：城市已不接入世界，保持空实现，避免再生成任何城市几何。
-func apply_editor_city(doc: JHRailRouteDoc) -> void:
-	return
-
 func apply_editor_environment(env: Dictionary, location: WeatherModel.Calendar = null) -> void:
 	if env.is_empty() or weather_model == null:
 		return

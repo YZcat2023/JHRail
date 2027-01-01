@@ -178,12 +178,7 @@ func _run_main() -> void:
 	cam.current = true
 	main.add_child(cam)
 	await _wait_frames(10)
-	# 选一块 96×64 m 旧城街，生成城市并随之重建乡村设施，保证城乡避让。
 	var ca := _best_center([])
-	var ra := Rect2(ca.x - 48.0, ca.y - 32.0, 96.0, 64.0)
-	var doc := JHRailRouteDoc.from_catalog(JHCatalog.route_by_id(String(main.current_route_id)), main.track)
-	doc.set_city_areas([{"id": "cap_utility", "x0": ra.position.x, "z0": ra.position.y, "x1": ra.end.x, "z1": ra.end.y, "style": "old_town", "density": 1.0, "variant": 20261217}])
-	main.apply_editor_city(doc)
 	await _wait_frames(20)
 	var gy: float = main.field.height_at(ca.x, ca.y)
 	print("[utilitycap] city spots: poles=", main.city_system.utility_pole_spots.size(), " lamps=", main.city_system.utility_lamp_spots.size())
