@@ -44,35 +44,99 @@ static func install(host, actions: Control, toolbar := false) -> void:
 			if panel.visible: panel.move_to_front()
 	)
 
+func _surface(fill: Color, edge: Color) -> StyleBoxFlat:
+	var skin := StyleBoxFlat.new()
+	skin.bg_color = fill
+	skin.border_color = edge
+	skin.set_border_width_all(1)
+	skin.set_corner_radius_all(10)
+	skin.content_margin_left = 10
+	skin.content_margin_right = 10
+	skin.content_margin_top = 6
+	skin.content_margin_bottom = 6
+	return skin
+
+func _action(btn: Button, primary := false) -> void:
+	btn.custom_minimum_size.y = 40
+	btn.add_theme_font_size_override("font_size",14)
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var bg := Color("b4e6ff") if primary else Color("233342")
+		var edge := Color("89b2ce55")
+		if state=="disabled": bg = Color("172330")
+		if state=="hover": bg = bg.lightened(.12)
+		if state=="pressed": bg = bg.darkened(.12)
+		if state=="focus":
+			bg = Color.TRANSPARENT
+			edge = Color("74d3ff")
+		btn.add_theme_stylebox_override(state,_surface(bg,edge))
+	for key in ["font_color","font_hover_color","font_pressed_color","font_focus_color","font_hover_pressed_color"]:
+		btn.add_theme_color_override(key,Color("092337") if primary else Color("e2eff9"))
+	btn.add_theme_color_override("font_disabled_color",Color("8494a4"))
+
+func _fit_panel() -> void:
+	var bounds: Vector2 = editor.root.size
+	if bounds.x<1 or bounds.y<1: return
+	size = Vector2(478,426).min(bounds-Vector2(16,16))
+	position = (bounds-size-Vector2(12,12)).max(Vector2.ZERO)
+
 func setup(host) -> void:
 	editor = host
 	task = editor.doc is JHRailTaskDoc
 	z_index = 80
 	apply_look(JHRailEditorKit.LOOK_PANEL)
-	set_margins(14,12)
+	set_margins(16,12)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
-	add_child(box)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	add_child(scroll)
+	scroll.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation",9)
 	var header := HBoxContainer.new()
 	box.add_child(header)
 	var title := Label.new()
-	title.text = "✦  AI 布景    ·    拖动标题移动"
+	title.text = "✦  AI 布景助手"
+	title.add_theme_font_size_override("font_size",19)
+	title.add_theme_color_override("font_color",Color("d5efff"))
+	title.mouse_default_cursor_shape = Control.CURSOR_MOVE
+	title.tooltip_text = "拖动标题移动面板"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
 	title.gui_input.connect(_drag)
 	header.add_child(title)
 	var close := Button.new()
-	close.text = "关闭"
+	close.text = "×"
+	close.tooltip_text = "关闭助手"
+	_action(close)
+	close.custom_minimum_size.x = 40
+	close.add_theme_font_size_override("font_size",20)
 	close.pressed.connect(hide)
 	header.add_child(close)
-	prompt.placeholder_text = "例：在 100–180 米右侧每隔 10 米放一棵树"
+	prompt.placeholder_text = "例如：在线路右侧每隔 10 米种一棵树"
+	prompt.custom_minimum_size.y = 46
+	prompt.expand_to_text_length = false
+	for field in [prompt,output]:
+		field.add_theme_font_size_override("font_size",15)
+		field.add_theme_color_override("font_color",Color("eef6ff"))
+		field.add_theme_color_override("font_readonly_color",Color("c5d9e9"))
+		field.add_theme_color_override("font_placeholder_color",Color("9bb2c5"))
+		for state in ["normal","read_only","focus"]:
+			field.add_theme_stylebox_override(state,_surface(Color.TRANSPARENT if state=="focus" else Color("101e2be8"),Color("7aceff") if state=="focus" else Color("526b8066")))
 	prompt.max_length = 2000
 	box.add_child(prompt)
 	var files := HBoxContainer.new()
+	files.add_theme_constant_override("separation",6)
+	_action(upload)
+	_action(remove_file)
+	attach.add_theme_font_size_override("font_size",14)
+	filename.clip_text = true
 	box.add_child(files)
 	attach.text = "附上截图"
 	attach.tooltip_text = "仅本次发送当前 3D 场景，不含界面"
-	upload.text = "上传文件"
+	upload.text = "＋ 附件"
 	upload.pressed.connect(_choose_file)
 	filename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	filename.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -84,20 +148,31 @@ func setup(host) -> void:
 	output.editable = false
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	output.custom_minimum_size.y = 68
+	var caption := Label.new()
+	caption.text = "方案预览"
+	caption.add_theme_color_override("font_color",Color("a9ddfc"))
+	caption.add_theme_font_size_override("font_size",14)
+	box.add_child(caption)
+	output.custom_minimum_size.y = 74
 	box.add_child(output)
-	output.text = "先在设置中配置 AI 提供商并选择模型。" if API.model == "" else "将向 %s 发送指令、景物目录、线路长度和相机位置。" % API.model
+	output.text = "尚未连接模型。请在「设置」中选择 AI 提供商和模型。" if API.model == "" else "将向 %s 发送指令、景物目录、线路长度和相机位置。" % API.model
 	var note := Label.new()
 	note.text = "景物影响共享线路，需单独保存；天气仅改任务。" if task else "指令确认后写入当前线路，退出编辑时自动保存。"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_color_override("font_color",Color("adc1d1"))
 	note.add_theme_font_size_override("font_size",13)
 	box.add_child(note)
-	var row := HBoxContainer.new()
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_END
+	row.add_theme_constant_override("h_separation",7)
+	row.add_theme_constant_override("v_separation",6)
 	box.add_child(row)
-	for b in [send, apply, undo, save_route]:
+	for b in [undo, save_route, apply, send]:
+		_action(b,b==send)
 		row.add_child(b)
 	send.text = "生成方案"
 	send.pressed.connect(_send)
-	apply.text = "执行"
+	apply.text = "执行方案"
 	apply.disabled = true
 	apply.pressed.connect(_apply)
 	undo.text = "撤销"
@@ -110,8 +185,8 @@ func setup(host) -> void:
 	prompt.text_changed.connect(func(_v): _discard())
 	visibility_changed.connect(_visibility)
 	editor.closed.connect(queue_free)
-	size = Vector2(410,300).min(editor.root.size)
-	position = (editor.root.size-size-Vector2(12,12)).max(Vector2.ZERO)
+	editor.root.resized.connect(_fit_panel)
+	_fit_panel()
 
 func _choose_file() -> void:
 	var picker := FileDialog.new()

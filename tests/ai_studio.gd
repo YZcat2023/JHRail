@@ -47,7 +47,7 @@ func run():
 		e.doc = JHRailTaskDoc.new() if e is JHRailTaskEditor else current_route_doc
 		e.root.show()
 		e.main_ref = self
-		var button = e.root.get_node("AIButton")
+		var button = e.root.find_child("AIButton",true,false)
 		assert(button is JHRailEditorKit.GlassIconButton)
 		button.pressed.emit()
 		var panel = e.root.get_node("AIStudio")
