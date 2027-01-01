@@ -17,13 +17,13 @@ const SHADOW_TIERS := {
 }
 ## 贴图质量档 → Viewport.texture_mipmap_bias：正值更省带宽但远景更糊，0.0 最锐利。
 const TEXTURE_TIERS := {"low": 1.0, "medium": 0.5, "high": 0.0}
-## 手机端阴影档：图集比桌面各降一级、接触阴影一律关掉（移动 GPU 上性价比太低）。
+## 手机端阴影档：按移动端独立设置图集、接触阴影一律关掉（移动 GPU 上性价比太低）。
 ## 旧写法把所有非“关”档都压成同一个低档，导致选“中”也没变化；现在每档真的不同。
 const SHADOW_TIERS_MOBILE := {
 	"off": {"atlas": 2048, "soft": 0, "pos": 2048, "contact": false, "max_distance": 230.0},
 	"low": {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0},
-	"medium": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 220.0},
-	"high": {"atlas": 4096, "soft": 3, "pos": 4096, "contact": false, "max_distance": 220.0},
+	"medium": {"atlas": 4196, "soft": 1, "pos": 4196, "contact": false, "max_distance": 220.0},
+	"high": {"atlas": 8192, "soft": 3, "pos": 8192, "contact": false, "max_distance": 220.0},
 }
 const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 
