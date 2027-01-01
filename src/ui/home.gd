@@ -1039,14 +1039,15 @@ func _make_route_thumb(route_id: String) -> Control:
 		shot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(shot)
 		return card
+	# 空白线路没有线形可言，直接写 NEW；只有真实目录线路才画线路示意图。
 	var preset: Dictionary = JHCatalog.route_by_id(route_id)
-	if not preset.is_empty():
+	if route_id != "blank" and not preset.is_empty():
 		var sketch := JHRailRouteSketch.new()
 		sketch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sketch.configure(int(preset.get("seed", 0)), null, false)
 		card.add_child(sketch)
 		return card
-	var hint := _make_label("暂无缩略图", 12, COL_MUTED)
+	var hint := _make_label("NEW", 14, COL_MUTED, false, true)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	card.add_child(hint)
