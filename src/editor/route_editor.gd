@@ -215,12 +215,12 @@ func _build_shell() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# 左侧 1/4 侧栏：只占画面左边 25%，右侧留出三维场景。
+	# 底色和侧栏共用同一宽度；切换书签时不能由内容反向撑宽。
 	backdrop = ColorRect.new()
 	backdrop.name = "RouteEditorColumnTint"
 	backdrop.color = Color(0.012, 0.020, 0.034, 0.34)
 	backdrop.anchor_left = 0.0
-	backdrop.anchor_right = 0.25
+	backdrop.anchor_right = 0.0
 	backdrop.anchor_top = 0.0
 	backdrop.anchor_bottom = 1.0
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -230,7 +230,7 @@ func _build_shell() -> void:
 	column = margin
 	margin.name = "RouteEditorColumn"
 	margin.anchor_left = 0.0
-	margin.anchor_right = 0.25
+	margin.anchor_right = 0.0
 	margin.anchor_top = 0.0
 	margin.anchor_bottom = 1.0
 	margin.offset_left = 0.0
@@ -238,7 +238,6 @@ func _build_shell() -> void:
 	margin.offset_right = 0.0
 	margin.offset_bottom = 0.0
 	margin.grow_horizontal = Control.GROW_DIRECTION_END
-	margin.custom_minimum_size = Vector2(392, 0)
 	margin.mouse_filter = Control.MOUSE_FILTER_STOP
 	margin.add_theme_constant_override("margin_left", 14)
 	margin.add_theme_constant_override("margin_right", 10)
@@ -268,25 +267,24 @@ func _build_shell() -> void:
 
 	var top := JHRailEditorKit.make_hbox(main_v, 8)
 	top.custom_minimum_size = Vector2(0, 40)
-	var brand := JHRailEditorKit.make_hbox(top, 7)
+	var brand := JHRailEditorKit.make_hbox(top, 7, true)
 	brand.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	brand.add_child(JHRailEditorKit.make_icon("route", 22))
 	var brand_v := JHRailEditorKit.make_vbox(brand, 0)
 	brand_v.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	brand_v.add_child(JHRailEditorKit.make_label(fonts, "线路编辑", 16, JHRailEditorKit.COL_TEXT, true))
 	brand_v.add_child(JHRailEditorKit.make_label(fonts, "JHRail · LINE WORKSHOP", 9, JHRailEditorKit.COL_FAINT, false, false, true))
-	top.add_child(JHRailEditorKit.make_spacer())
 	var actions := JHRailEditorKit.make_hbox(top, 6)
 	actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var save_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
+	save_btn.configure("保存", "save", 66, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
 	actions.add_child(save_btn)
-	_save_as.configure("另存为", "save", 88, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+	_save_as.configure("另存为", "save", 78, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	_save_as.pressed.connect(_prompt_save_as.bind(false))
 	actions.add_child(_save_as)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
+	back_btn.configure("返回", "back", 66, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	back_btn.pressed.connect(close_editor)
 	actions.add_child(back_btn)
 
@@ -325,12 +323,15 @@ func _build_shell() -> void:
 	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel_scroll.custom_minimum_size = Vector2(0, 300)
 	JHRailEditorKit.style_scroll(panel_scroll)
-	# 横向滚动打开：超宽内容自己滚动，不再把侧栏撑宽（宽度恒定）。
-	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	panel_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	# DISABLED 会把内容最小宽度传给整列。AUTO 隔离尺寸，八页正常布局都应无需横滚。
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	panel_v.add_child(panel_scroll)
-	panel_content = JHRailEditorKit.make_vbox(panel_scroll, 10)
+	# 玻璃滚动条宽 6，滚动容器只按轨道样式预留 4；卡片右侧再留出间隔。
+	var inset := MarginContainer.new()
+	inset.add_theme_constant_override("margin_right", 8)
+	inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_scroll.add_child(inset)
+	panel_content = JHRailEditorKit.make_vbox(inset, 10)
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.resized.connect(_apply_column_width)
 	_apply_column_width()
@@ -342,15 +343,8 @@ func _apply_column_width() -> void:
 	if total <= 0.0:
 		total = get_viewport().get_visible_rect().size.x
 	var w := clampf(total * 0.25, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH)
-	for c in [column, backdrop]:
-		if c == null:
-			continue
-		var ctrl: Control = c
-		ctrl.anchor_left = 0.0
-		ctrl.anchor_right = 0.0
-		ctrl.offset_left = 0.0
-		ctrl.offset_right = w
-	column.custom_minimum_size = Vector2(0, 0)
+	column.offset_right = w
+	backdrop.offset_right = w
 
 func _set_status(text: String) -> void:
 	if status_label != null:
@@ -671,7 +665,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	var info := _make_section(stack, "线路信息", "名称、代号和标语写进线路存档，改完点右上角保存；驾驶界面与首页读同一份。")
 	var name_row := JHRailEditorKit.make_hbox(info, 6)
 	name_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
-	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 260, 13)
+	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 0, 13)
 	name_edit.name = "RouteNameEdit"
 	name_edit.max_length = 40
 	name_edit.placeholder_text = "线路名称"
@@ -679,7 +673,8 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	name_row.add_child(name_edit)
 	var code_row := JHRailEditorKit.make_hbox(info, 6)
 	code_row.add_child(JHRailEditorKit.make_label(fonts, "代号", 12, JHRailEditorKit.COL_MUTED))
-	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 120, 13)
+	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 0, 13)
+	code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	code_edit.name = "RouteCodeEdit"
 	code_edit.max_length = 16
 	code_edit.placeholder_text = "留空即自建线路"
@@ -692,7 +687,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	code_row.add_child(year_input)
 	var tag_row := JHRailEditorKit.make_hbox(info, 6)
 	tag_row.add_child(JHRailEditorKit.make_label(fonts, "标语", 12, JHRailEditorKit.COL_MUTED))
-	var tag_edit := JHRailEditorKit.make_line_edit(fonts, doc.tagline, 300, 13)
+	var tag_edit := JHRailEditorKit.make_line_edit(fonts, doc.tagline, 0, 13)
 	tag_edit.name = "RouteTaglineEdit"
 	tag_edit.max_length = 60
 	tag_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
