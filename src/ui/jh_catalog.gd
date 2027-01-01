@@ -117,6 +117,7 @@ const STATION_SETS := {
 }
 
 static func station_names(route_id: String) -> Array:
+	if route_id == "xihe" and OS.has_feature("jh_shared_xihe"): return []
 	if STATION_SETS.has(route_id):
 		return (STATION_SETS[route_id] as Array).duplicate()
 	return ["起点站", "东环站", "南环站", "西环站"]
@@ -137,12 +138,17 @@ static func coordinate_label(route_id: String, track_len: float, s_m: float, dir
 			best_i = i
 	var km := int(floor(ss / 1000.0))
 	var m := int(floor(fposmod(ss, 1000.0)))
+	if names.is_empty(): return "%sK%d+%03dm" % [direction_label,km,m]
 	return "%s%sK%d+%03dm" % [String(names[best_i % names.size()]), direction_label, km, m]
 
 static func route_by_id(route_id: String) -> Dictionary:
 	for route in ROUTES:
 		if String(route["id"]) == route_id:
-			return (route as Dictionary).duplicate(true)
+			var info := (route as Dictionary).duplicate(true)
+			if route_id == "xihe" and OS.has_feature("jh_shared_xihe"):
+				info.tagline = "3 公里单线试车"
+				info.description = "沿白蜡树列、浅沟和东段杉林自由驾驶。"
+			return info
 	return {}
 
 static func route_for_seed(seed_value: int) -> String:
@@ -164,6 +170,6 @@ static func route_stats(seed_value: int) -> Dictionary:
 	}
 
 static func station_progress(route_id: String) -> Array:
-	if route_id == "xihe": return [0.06,0.5,0.94]
+	if route_id == "xihe": return [] if OS.has_feature("jh_shared_xihe") else [0.06,0.5,0.94]
 	if route_id == "blank": return [0.0,1.0]
 	return [0.03, 0.97] if route_id == "qingling" else STATION_PROGRESS

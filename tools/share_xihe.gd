@@ -22,6 +22,25 @@ func bake() -> bool:
 			keys[fingerprint(models[id][level])] = [id,level]
 	var pack = load("res://assets/mobile_routes/xihe.res")
 	var data: Dictionary = pack.get_meta("route")
+	# Only the Android shared copy is stationless. Keep the source and PC rail intact.
+	var rail: Node = data.rail.instantiate()
+	var original_count: int = data.rail.get_state().get_node_count()
+	var removed := 0
+	if data.stations.size() != 3: return false
+	for stop in data.stations:
+		var station := rail.get_node_or_null(NodePath(stop.name))
+		if station == null or station.get_child_count() < 12:
+			push_error("Missing Xihe station subtree: " + str(stop.name))
+			rail.free()
+			return false
+		removed += 1 + station.find_children("*","",true,false).size()
+		station.free()
+	var stripped := PackedScene.new()
+	var result := stripped.pack(rail)
+	rail.free()
+	if result != OK: return false
+	data.rail = stripped
+	data.stations = []
 	var links := []
 	var seen := {}
 	var signatures := []
@@ -52,6 +71,16 @@ func bake() -> bool:
 	if ResourceSaver.save(pack,OUTPUT,ResourceSaver.FLAG_COMPRESS)!=OK: return false
 	var saved = ResourceLoader.load(OUTPUT,"Resource",ResourceLoader.CACHE_MODE_IGNORE)
 	var route: Dictionary = saved.get_meta("route")
+	if not route.stations.is_empty() or route.rail.get_state().get_node_count() != original_count - removed:
+		push_error("Unexpected Xihe rail node count")
+		return false
+	var check: Node = route.rail.instantiate()
+	for station_name in JHCatalog.station_names("xihe"):
+		if check.find_child(station_name,true,false) != null:
+			check.free()
+			return false
+	check.free()
+	print("Xihe stations=0 removed=",removed," remaining rail nodes=",original_count-removed)
 	var start := Time.get_ticks_msec()
 	if Route.bind_flora(route,null) or not Route.bind_flora(route,bank): return false
 	print("Xihe bind ms=",Time.get_ticks_msec()-start)

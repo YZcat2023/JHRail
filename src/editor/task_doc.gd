@@ -130,6 +130,15 @@ static func create_for_route(p_route_id: String, track_length: float) -> JHRailT
 	if p_route_id == "xihe":
 		doc.task_id = "xihe_run"
 		doc.name = "溪河线 · 单线试车"
+		if OS.has_feature("jh_shared_xihe"):
+			doc.briefing = "沿溪河线自由试车。"
+			doc.prestart_hint = "注意线路尽头。"
+			doc.checkpoints.clear()
+			doc.timetable.clear()
+			doc.objectives.clear()
+			doc.fleet.resize(1)
+			doc.fleet[0].start_s = 0.0
+			return doc
 		doc.briefing = "从西埠站出发，经过柳塘站，在石岙站停车。"
 		doc.prestart_hint = "确认出站信号，注意终点停车。"
 		doc.checkpoints.clear()

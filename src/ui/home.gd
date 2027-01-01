@@ -925,7 +925,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	body.add_child(list_title)
 	for route in JHCatalog.ROUTES:
 		if route.id not in ["xihe","blank"]: continue
-		var r: Dictionary = route
+		var r: Dictionary = JHCatalog.route_by_id(route.id)
 		var rid := String(r["id"])
 		var seed_value := int(r["seed"])
 		var is_current := main_ref != null and String(main_ref.current_route_id) == rid
@@ -950,7 +950,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		btn.pressed.connect(_on_route_selected.bind(rid, seed_value))
 		row.add_child(btn)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
-		cv.add_child(_make_label(String(ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+		cv.add_child(_make_label(String(r.description if rid == "xihe" and OS.has_feature("jh_shared_xihe") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
 
 func _on_route_selected(route_id: String, seed_value: int) -> void:
 	if main_ref == null:

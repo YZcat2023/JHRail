@@ -56,7 +56,7 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 		if not data.grass[key] is Texture2D: return false
 	if data.ground.size()!=(40 if id=="xihe" else 4) or data.chunks.size()!=(25 if id=="xihe" else 1): return false
 	if data.footprint.tiles.size()!=data.ground.size(): return false
-	if id=="xihe" and (not is_equal_approx(data.track.length,3000.0) or data.stations.size()!=3): return false
+	if id=="xihe" and (not is_equal_approx(data.track.length,3000.0) or data.stations.size() != (0 if shared else 3)): return false
 	for key in data.footprint.tiles:
 		if not data.ground.has(key) or data.ground[key].meshes.size()!=3: return false
 		for mesh in data.ground[key].meshes:
