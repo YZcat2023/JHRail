@@ -1327,7 +1327,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		return
 	elif kind == "grass":
 		var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
-		var grass_opts: Array = [{"id": "", "name": "不指定草种"}]
+		var grass_opts: Array = [{"id": "", "name": "随机草种"}]
 		for g in doc.vegetation_groups("grass"):
 			if String(g.id).begins_with("grass_single_"): continue
 			grass_opts.append({"id": String(g.get("id", "")), "name": "组 · %s" % String(g.get("name", ""))})
@@ -1481,7 +1481,7 @@ func _on_veg_grass_group(id: String) -> void:
 		var gid := "grass_single_" + pid
 		doc.upsert_vegetation_group({"id": gid, "name": "单种草：%s" % String(VEG_GRASS_NAMES.get(pid, pid)), "kind": "grass", "members": [{"id": pid, "abundance": 1.0}]})
 		t["grass_group"] = gid
-	_set_status("草刷组 → %s" % (String(doc.vegetation_group(t.get("grass_group", "")).get("name", "")) if String(t.get("grass_group", "")) != "" else "未指定"))
+	_set_status("草刷组 → %s" % (String(doc.vegetation_group(t.get("grass_group", "")).get("name", "")) if String(t.get("grass_group", "")) != "" else "随机草种（每笔画一种）"))
 	_rebuild_panel()
 
 func _on_veg_radius(v: float) -> void:
@@ -1763,12 +1763,12 @@ func _apply_signal_layout() -> void:
 		main_ref.apply_editor_signal(doc)
 
 func _build_water_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent,"水系画刷","相接水面合为一体，河流沿笔画方向流动。风浪跟随线路天气。")
+	var sec := _make_section(parent,"水系画刷","相接水面合为一体。水流不是另一种水体：选中一片水，把起点和终点设在它自己身上，它就从起点流向终点。风浪跟随线路天气。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation",6)
 	flow.add_theme_constant_override("v_separation",6)
 	sec.add_child(flow)
-	for pair in [["lake","湖泊"],["river","河流"],["select","选取"]]:
+	for pair in [["lake","湖泊"],["select","选取"]]:
 		var key := String(pair[0])
 		_make_pill(flow,pair[1],water_tool==key,func():
 			water_tool = key
@@ -1818,11 +1818,23 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 			body.mud = v/100
 			main_ref.update_water_params(water_selected,body)
 		)
-		if body.kind == "river":
-			_add_slider(props,"流速",0,8,0.1,body.speed,"%.1f 米/秒",func(v: float):
+		var flowing: bool = JHRailRouteDoc.is_flowing(body)
+		props.add_child(JHRailEditorKit.make_label(fonts,
+			"水流：把光标停在这片水面上，再点下面的按钮取起点/终点；两端都有了就按起点→终点流动。",
+			11, JHRailEditorKit.COL_FAINT, false, true, true))
+		var flow_row := JHRailEditorKit.make_hbox(props, 6)
+		_make_pill(flow_row, "起点设在这里", flowing, func(): _set_water_flow("start"))
+		_make_pill(flow_row, "终点设在这里", flowing, func(): _set_water_flow("end"))
+		if flowing:
+			_make_pill(flow_row, "取消水流", false, func(): _set_water_flow("clear"))
+			_add_slider(props,"流速",0,8,0.1,float(body.get("speed", 1.2)),"%.1f 米/秒",func(v: float):
 				body.speed = v
 				main_ref.update_water_params(water_selected,body)
 			)
+		if flowing and body.get("start") is Array and body.get("end") is Array:
+			props.add_child(JHRailEditorKit.make_label(fonts,
+				"起点 (%.0f, %.0f) → 终点 (%.0f, %.0f)" % [float(body.start[0]), float(body.start[1]), float(body.end[0]), float(body.end[1])],
+				11, JHRailEditorKit.COL_FAINT, false, true, true))
 	_make_pill(props,"删除整片水体" if body.kind in ["lake","river"] else "删除地形笔画",false,func():
 		var brush: VegetationBrush = main_ref.vegetation_brush
 		brush._begin_stroke()
@@ -1833,6 +1845,26 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		main_ref.refresh_route_water()
 		_rebuild_panel()
 	)
+
+## 用光标位置给选中水体取起点/终点。光标必须在海面上（画刷悬停有效）。
+func _set_water_flow(which: String) -> void:
+	if water_selected < 0:
+		return
+	if which == "clear":
+		doc.clear_water_flow(water_selected)
+	else:
+		var brush: VegetationBrush = main_ref.vegetation_brush if main_ref != null else null
+		if brush == null or not brush.hover_valid:
+			_set_status("把光标停在这片水面上再取点。")
+			return
+		var at := Vector2(brush.hover_pos.x, brush.hover_pos.z)
+		if not doc.set_water_flow(water_selected, which, at):
+			_set_status("取点失败：这片水体没有可用的笔迹。")
+			return
+	_checkpoint.call_deferred()
+	if main_ref != null and main_ref.has_method("refresh_route_water"):
+		main_ref.refresh_route_water()
+	_rebuild_panel()
 
 func finish_water_path(path: Array, box := false) -> void:
 	if path.is_empty(): return

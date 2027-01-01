@@ -957,6 +957,70 @@ func _grass_cuts(zone: Dictionary) -> Array:
 static func water_radius_at(body: Dictionary, point: Array) -> float:
 	return float(point[3]) if point.size()>3 else float(body.radius)
 
+## 河流不是另一种水体：任何一片水都能用「起点 → 终点」定义水流方向。
+static func is_flowing(body: Dictionary) -> bool:
+	return body.get("start") is Array and body.get("end") is Array
+
+## 取点设起点或终点；两端都有了就把笔迹排成从起点流向终点。
+func set_water_flow(index: int, which: String, at: Vector2) -> bool:
+	if which != "start" and which != "end":
+		return false
+	var bodies: Array = water.get("strokes", [])
+	if index < 0 or index >= bodies.size():
+		return false
+	var body: Dictionary = bodies[index]
+	if not (body.get("path") is Array) or (body.path as Array).is_empty():
+		return false
+	body[which] = [at.x, at.y]
+	if is_flowing(body):
+		apply_water_flow(body)
+	water["version"] = int(water.get("version", 0)) + 1
+	return true
+
+func clear_water_flow(index: int) -> bool:
+	var bodies: Array = water.get("strokes", [])
+	if index < 0 or index >= bodies.size():
+		return false
+	var body: Dictionary = bodies[index]
+	body.erase("start")
+	body.erase("end")
+	if String(body.get("kind", "")) == "river":
+		body["kind"] = "lake"
+	water["version"] = int(water.get("version", 0)) + 1
+	return true
+
+## 把笔迹转成「起点在前、终点在后」：先转到离起点最近的笔迹点，再看要不要整条反转。
+func apply_water_flow(body: Dictionary) -> void:
+	if not is_flowing(body):
+		return
+	var path: Array = (body.path as Array).duplicate(true)
+	if path.is_empty():
+		return
+	var start := Vector2(float(body.start[0]), float(body.start[1]))
+	var end := Vector2(float(body.end[0]), float(body.end[1]))
+	var best := 0
+	var best_d := INF
+	for i in path.size():
+		var p := Vector2(float(path[i][0]), float(path[i][1]))
+		var d := p.distance_squared_to(start)
+		if d < best_d:
+			best_d = d
+			best = i
+	if best > 0:
+		path = path.slice(best) + path.slice(0, best)
+	var head := Vector2(float(path[0][0]), float(path[0][1]))
+	var tail := Vector2(float(path[path.size() - 1][0]), float(path[path.size() - 1][1]))
+	if head.distance_squared_to(end) < tail.distance_squared_to(start):
+		path.reverse()
+	path[0][0] = start.x
+	path[0][1] = start.y
+	path[path.size() - 1][0] = end.x
+	path[path.size() - 1][1] = end.y
+	body.path = path
+	body["kind"] = "river"
+	if float(body.get("speed", 0.0)) <= 0.0:
+		body["speed"] = 1.2
+
 static func _water_touches(a: Dictionary, b: Dictionary) -> bool:
 	var samples := sample_path(b)
 	for p in sample_path(a):
@@ -988,6 +1052,12 @@ func merge_water_bodies() -> int:
 			if body.kind=="lake" and other.kind=="river":
 				body.kind = "river"
 				body.speed = other.speed
+			# 水流是水体的属性：合并后哪一边设了起点/终点就沿用，并重新排一遍方向。
+			if not is_flowing(body) and is_flowing(other):
+				body["start"] = (other.start as Array).duplicate()
+				body["end"] = (other.end as Array).duplicate()
+			if is_flowing(body):
+				apply_water_flow(body)
 			items.remove_at(j)
 			if selected==j:
 				selected = i

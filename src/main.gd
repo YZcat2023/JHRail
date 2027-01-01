@@ -3712,8 +3712,14 @@ func _run_editor_capture(kind: String) -> void:
 		route_editor._on_tab_pressed(String(tab))
 		if String(tab) == "water":
 			await _wait_frames(12)
-			route_editor.water_tool = "river"
+			route_editor.water_tool = "lake"
 			route_editor.finish_water_path([[-14,8,field.height_at(-14,8)],[0,8,field.height_at(0,8)]])
+			# 水流是水体的属性：画完整片水再给它取起点/终点。
+			var bodies: Array = route_editor.doc.water.get("strokes", [])
+			if not bodies.is_empty():
+				route_editor.doc.set_water_flow(bodies.size() - 1, "start", Vector2(-14.0, 8.0))
+				route_editor.doc.set_water_flow(bodies.size() - 1, "end", Vector2(0.0, 8.0))
+				refresh_route_water()
 			await _save_capture_png("editor_route_water")
 			continue
 		elif String(tab) == "ground":

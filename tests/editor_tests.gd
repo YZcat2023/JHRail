@@ -26,6 +26,7 @@ func _run() -> void:
 	_test_track_and_signal_edit()
 	_test_line_accessories()
 	_test_grass_clear_doc()
+	_test_water_flow_doc()
 	_test_task_doc()
 	_test_weather_snow_decoupling()
 	_test_water_integration()
@@ -125,6 +126,25 @@ func _test_grass_clear_doc() -> void:
 	var box: Dictionary = back.grass_clear_areas()[1]
 	ok(approx(float(disc.get("x", 0.0)), 12.0) and approx(float(disc.get("r", 0.0)), 8.0) and box.has("rect"), "橡皮草区保留圆盘与矩形两种形状")
 	ok(back.keep_clear_areas().is_empty(), "橡皮草区不写进禁植区，树种不受影响")
+
+## 水流是水体的属性：同一片水设起点/终点就流动，清掉就回静水，不存在「河流」这种独立水体。
+func _test_water_flow_doc() -> void:
+	print("\n[editor/water_flow] 河流是水体的起止点，不是另一种水体")
+	var base := JHCatalog.route_by_id("jinghu_2000")
+	var doc := JHRailRouteDoc.from_catalog(base, null)
+	doc.water["strokes"] = [{
+		"kind": "lake", "radius": 8.0, "depth": 2.0, "base": 0.0, "level": -0.2, "mud": 0.2, "speed": 0.0,
+		"path": [[0.0, 0.0, 0.0, 8.0, 2.0], [40.0, 0.0, 0.0, 8.0, 2.0], [80.0, 0.0, 0.0, 8.0, 2.0]],
+	}]
+	ok(not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "刚画好的水体是静水")
+	ok(doc.set_water_flow(0, "start", Vector2(80.0, 0.0)), "可以给水体取起点")
+	ok(not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "只有起点还不算水流")
+	ok(doc.set_water_flow(0, "end", Vector2(0.0, 0.0)), "可以给水体取终点")
+	var body: Dictionary = doc.water.strokes[0]
+	ok(JHRailRouteDoc.is_flowing(body) and String(body.kind) == "river", "起止点齐全后这片水开始流动")
+	ok(approx(float(body.path[0][0]), 80.0) and approx(float(body.path[body.path.size() - 1][0]), 0.0), "笔迹排成从起点流向终点")
+	ok(float(body.speed) > 0.0, "流动的水体自动给出可调流速")
+	ok(doc.clear_water_flow(0) and not JHRailRouteDoc.is_flowing(doc.water.strokes[0]) and String(doc.water.strokes[0].kind) == "lake", "取消水流后回到静水")
 
 func _trash_count(prefix: String) -> int:
 	var dir := DirAccess.open(JHRailRouteDoc.TRASH_DIR)
