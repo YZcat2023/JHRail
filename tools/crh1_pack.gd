@@ -127,10 +127,21 @@ func bake() -> void:
 		root.add_child(node)
 		node.set_sun_height(-.1)
 		assert(node.get_node("Cabin1").visible)
+		node.set_sun_height(.1)
+		assert(not node.get_node("Cabin1").visible)
 		node.set_doors(-1,true)
 		node._process(2.)
 		assert(absf(node.get_node("DoorL").position.z)>1.3)
 		assert(node.get_node("DoorR").position==Vector3.ZERO)
+		for side in [-1,1]:
+			var leaf = node.get_node("DoorL" if side<0 else "DoorR")
+			assert(leaf.get_node("LOD0").get_aabb().get_center().x*side>1.)
+			node.set_doors(side,true)
+			node._process(2.)
+			assert(leaf.position.x*side>.14 and absf(leaf.position.z)>1.3)
+			node.set_doors(side,false)
+			node._process(2.)
+			assert(leaf.position.is_zero_approx())
 		node.free()
 		train.add(spec)
 	var route := TrackPath.new()
@@ -144,6 +155,15 @@ func bake() -> void:
 	for item in preview._items:
 		assert(item.bogies.size()==2 and item.wheels.size()==4)
 		assert(absf(item.wheels[0].node.rotation.y)>1.)
+	var steering := 0.
+	for item in preview._items:
+		for bogie in item.bogies:
+			steering = maxf(steering,absf(bogie.node.rotation.y-bogie.rest_y))
+	assert(steering>.0001)
+	print("TURN peak yaw ",steering)
+	preview.sync_to_track(501.)
+	for item in preview._items:
+		assert(absf(item.wheels[0].node.rotation.y+1./.4575)<.001)
 	preview.sync_to_track(500.)
 	for item in preview._items:
 		assert(absf(item.wheels[0].node.rotation.y)<.001)

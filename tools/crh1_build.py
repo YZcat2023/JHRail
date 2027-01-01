@@ -7,7 +7,6 @@ from collections import defaultdict
 from functools import lru_cache
 import sys, json, math
 import numpy as np
-from PIL import Image
 import msts2glb as m
 
 WHITE = 'edf1f1'
@@ -136,7 +135,7 @@ class Model:
                 pbr = dict(metallicFactor=.25 if mat in (FRAME,ALLOY) else .04,roughnessFactor=.49)
                 item = dict(name=mat,pbrMetallicRoughness=pbr)
                 if mat in (GLASS,FRONT):
-                    pbr.update(baseColorFactor=[.055,.115,.146,.54 if mat==GLASS else .38],roughnessFactor=.15)
+                    pbr.update(baseColorFactor=[.017,.039,.057,.66 if mat==GLASS else .78],roughnessFactor=.15)
                     item['alphaMode']='BLEND'
                 else:
                     color = 'fff4d6' if mat==LAMP else mat
@@ -235,7 +234,7 @@ def body(model,head,level,door,spaces):
             if isdoor:
                 wall(a,b,.94,1.25)
                 wall(a,b,3.32,4.084)
-                model.part='DoorL' if (side==1) != (model.no==8) else 'DoorR'
+                model.part='DoorL' if (side<0) != (model.no==8) else 'DoorR'
                 for z0,z1 in [(a,a+.035),(b-.035,b)]:
                     flank(model,side,z0,z1,1.25,3.32,RUBBER,level)
                 for y in [1.25,3.29]: flank(model,side,a+.035,b-.035,y,y+.03,RUBBER,level)
@@ -264,23 +263,36 @@ def body(model,head,level,door,spaces):
         model.box(ALLOY,[side*1.535,1.245,door],[.20,.043,1.395])
         flank(model,side,door-.59,door+.59,3.345,3.575,RUBBER,level,.008)
         if level<2:
-            side_text(model,side,door,3.465,.134,f'{model.no:02d}', 'f5bd66')
+            side_text(model,side,door,3.46,.131,f'{model.no:02d}', 'f5bd66',.031)
         if head:
             # Draw all marks as curved vector geometry; no decals or image maps.
-            side_text(model,side,-2.08,3.31,.329,'和谐号',BAND)
-            side_text(model,side,8.64,1.56,.133,'CRH1-070',BAND)
-        else:
-            side_text(model,side,-door,1.56,.127,f'CRH1-{model.no:02d}',BAND)
+            side_text(model,side,-2.08,3.29,.339,'和谐号',BAND)
+            if level<2:
+                side_text(model,side,9.25,1.552,.148,'CRH-010A',BAND)
+                flank(model,side,hi-.022,hi,1.012,3.943,FRAME,level,.004)
+        # Close both faces and the bottom return of the recessed skirt.
         # Actual bogie pockets: no opaque skirt across the axles.
         for a,b in [(lo,-12.17 if head else -12.08),(-7.60 if head else -7.20,7.08 if head else 7.20)]+([] if head else [(12.08,hi)]):
             flank(model,side,a,b,.238,.94,WHITE,level)
-            model.box(FRAME,[side*1.32,.256,(a+b)/2],[.094,.034,b-a])
+            flank(model,side,a,b,.238,.94,FRAME,level,-.052,True)
+            model.box(FRAME,[side*1.342,.25,(a+b)/2],[.058,.024,b-a])
+            for edge,sign in ((a,-1),(b,1)):
+                yy=np.asarray(levels(.238,.94,level))
+                rim=np.stack([side*radius(yy),yy,yy*0+edge],axis=1)
+                model.grid(WHITE,[rim,rim-[side*.052,0,0]],[0,0,sign],smooth=False)
             if level<2 and b-a>8:
-                for z in np.arange(-6,6.8,1.45):
-                    model.box(ALLOY,[side*1.502,.652,z],[.018,.36,.018])
-                for z in [-5.6,-2.7,2.95,5.9]:
-                    for y in np.linspace(.51,.79,7 if not level else 3):
-                        flank(model,side,z-.46,z+.46,y,y+.019,FRAME,level,.005)
+                # Access hatches follow the actual sill curvature, not a box in front.
+                for z in [-6.5,-5.1,-3.99,-2.41,-1.08,.45,1.88,2.55,4.12,5.18,6.58]:
+                    flank(model,side,z-.008,z+.008,.242,.935,FRAME,level,.005)
+                    if not level:
+                        for dz in [-.074,.074]:
+                            x=side*radius(.844)
+                            model.tube(FRAME,[x,.844,z+dz],[x+side*.013,.844,z+dz],.021,7)
+                flank(model,side,a,b,.923,.94,FRAME,level,.004)
+                for z,w in [(-5.82,.43),(-3.2,.61),(1.17,.51),(4.68,.351)]:
+                    flank(model,side,z-w,z+w,.348,.741,FRAME,level,.008)
+                    for x in np.arange(z-w+.023,z+w,.067 if not level else .126):
+                        flank(model,side,x,x+.024,.358,.732,ALLOY,level,.013)
         if level<2:
             model.box(ALLOY,[side*1.458,3.667,(lo+hi)/2],[.026,.031,hi-lo])
             model.box(LAMP,[side*.85,3.52,(lo+hi)/2],[.14,.024,hi-lo-.32])
@@ -300,10 +312,13 @@ def body(model,head,level,door,spaces):
         for i in range([7,4,2][level]):
             offset=(i+.5)*.28/[7,4,2][level]
             model.box(RUBBER if i%2==0 else FRAME,[0,2.32,z+e*offset],[1.52,2.40,.28/[7,4,2][level]])
-    model.tube(FRAME,[-.47,.92,lo],[.47,.92,hi if not head else 12.18],.037,[12,8,5][level])
+    model.tube(FRAME,[-.47,.938,lo],[.47,.938,hi if not head else 12.18],.037,[12,8,5][level])
+    if head:
+        model.box(FRAME,[0,1.065,11.24],[2.78,.218,2.201])
+        model.box('726e67',[0,1.21,11.27],[2.81,.116,2.26])
     # Flush floor underside and cable/air trunk.
     for a,b in [(lo,-7.52),(7.07,hi)]:
-        model.box(FRAME,[0,1.075,(a+b)/2],[3.06,.175,b-a])
+        model.box(FRAME,[0,1.05,(a+b)/2],[3.121,.22,b-a])
     return door
 
 
@@ -311,6 +326,7 @@ def body(model,head,level,door,spaces):
 # Single-line artwork in a 10 x 14 design grid. Stroke ribbons are projected
 # to the curved surface, not rendered to a font or copied from the ACE files.
 GLYPHS = {
+    'A':'0,14 4,0 6,0 10,14;2,9 8,9',
     'C':'9,3 8,1 6,0 3,0 1,2 0,5 0,9 1,12 3,14 6,14 8,13 9,11',
     'R':'0,14 0,0 6,0 8,1 9,3 9,5 7,7 0,7;5,7 10,14',
     'H':'0,0 0,14;9,0 9,14;0,7 9,7',
@@ -342,14 +358,14 @@ def strokes(model,word,height,place,color,normal):
             pts=pts*(height/14)+[(i-(len(word)-1)*.5)*pitch,0]
             for a,b in zip(pts,pts[1:]):
                 u=unit(b-a)
-                v=np.array([-u[1],u[0]])*height*(.055 if wide else .063)
+                v=np.array([-u[1],u[0]])*height*(.055 if wide else .091 if word=='CRH' else .063)
                 ends=[a-u*height*.027,b+u*height*.027]
                 model.grid(color,[[place(*(p+v)),place(*(p-v))] for p in ends],
                            normal,smooth=False)
 
 
-def side_text(m,side,z,y,h,word,color):
-    strokes(m,word,h,lambda u,v:[side*(radius(y+v)+.009),y+v,z-side*u],color,[side,0,0])
+def side_text(m,side,z,y,h,word,color,depth=.009):
+    strokes(m,word,h,lambda u,v:[side*(radius(y+v)+depth),y+v,z+side*u],color,[side,0,0])
 
 
 def cab(m,lod):
@@ -361,7 +377,7 @@ def cab(m,lod):
         k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
         return 10.143+(section(y)-10.143)*max(0.,1-abs(x/radius(y))**k)**(1/k)
     def width(y):
-        return min(.58+.15*(y-1.55),radius(y)*.72)
+        return min(.774+.144*(y-1.55),radius(y)*.92)
     def flank_x(z,y):
         k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
         return radius(y)*max(0.,1-abs((z-10.143)/max(section(y)-10.143,.001))**k)**(1/k)
@@ -372,23 +388,36 @@ def cab(m,lod):
         # rearward extension by Z so the cab quarter-light stays rectangular.
         rows=[(x,y,front(x,y)) for x in np.linspace(0,w-.09,[7,5,3][lod])]
         rows+=[(w-.052,y,front(w-.052,y)),(w,y,front(w,y))]
-        split=10.143+min(1.42,(front(w,y)-10.143)*.84)
+        split=10.143+min(1.46,(front(w,y)-10.143)*.94)
         start=math.asin(min(1,w/r))
         stop=math.asin(min(1,flank_x(split,y)/r))
         for a in np.linspace(start,stop,[11,7,4][lod])[1:-1]:
             x=r*math.sin(a)
             rows.append((x,y,front(x,y)))
-        for z in [split,10.143+(split-10.143)*.96,10.143+(split-10.143)*.54,10.143+(split-10.143)*.50,10.143]:
+        # Give the cab side light radiused corners by moving boundary columns.
+        def inset(lo,hi,r):
+            dy=min(r,max(0.,lo+r-y,y-hi+r))
+            return r-math.sqrt(max(0.,r*r-dy*dy))
+        r0=inset(2.576,3.392,.117)
+        r1=inset(2.62,3.348,.073)
+        scale=(split-10.143)/1.46
+        for dz in [1.46,1.373-r0,1.329-r1,.713+r1,.669+r0,0.]:
+            z=10.143+dz*scale
             rows.append((flank_x(z,y),y,z))
         return [(-x,h,z) for x,h,z in rows[:0:-1]]+rows
     ys=[.94,1.12,1.29,1.43,1.55,1.70,1.845,1.88,2.045,2.085,2.145,2.19,
         2.34,2.52,2.60,2.64,2.86,3.0,3.055,3.18,3.35,3.39,3.43,3.57,3.77,3.91,4.01,4.05,4.08]
+    ys=sorted(set(ys+[2.576,2.59,2.62,2.65,2.693,3.275,3.314,3.348,3.374,3.392,3.235,3.29,2.276,2.224,1.39]))
     if lod==0:
         ys=sorted(set(ys+[1.21,1.61,2.25,2.72,3.28,3.68,3.85,3.97,4.034]))
     pts=np.array([xy(y) for y in ys])
     a,b=np.gradient(pts,axis=(0,1))
     normals=unit(np.cross(b,a))
     center=pts.shape[1]//2
+    # The first and last points meet the straight sides tangentially.
+    for i,y in enumerate(ys):
+        for col,side in [(0,-1),(-1,1)]:
+            normals[i,col]=unit(np.array([side,(radius(y-.04)-radius(y+.04))/.08,0.]))
     for i in range(len(ys)-1):
         y=(ys[i]+ys[i+1])*.5
         for j in range(pts.shape[1]-1):
@@ -397,54 +426,113 @@ def cab(m,lod):
             z=pts[k][:,:,2].mean()
             edge=min(j,2*center-1-j)
             mat=WHITE
-            if 1.55<y<4.01 and x<width(y):
+            if 1.39<y<4.01 and abs(j+.5-center)<[8,6,4][lod]:
                 mat='0e192c'
-                if 2.145<y<3.055 and x<width(y)-.052:mat=RUBBER
-                if 2.19<y<3. and x<width(y)-.09:mat=FRONT
-            elif 1.88<y<2.045 and z<12.46:mat=NAVY
-            if 2.6<y<3.43 and 1<=edge<=3:
-                mat=FRONT if 2.64<y<3.39 and edge==2 else RUBBER
+                if 2.224<y<3.29 and abs(j+.5-center)<[7,5,3][lod]:mat=RUBBER
+                if 2.276<y<3.235 and abs(j+.5-center)<[6,4,2][lod]:mat=FRONT
+            if 2.576<y<3.392 and 1<=edge<=3:
+                mat=FRONT if 2.62<y<3.348 and edge==2 else RUBBER
             m.grid(mat,pts[k],normals[k],smooth=False)
-    for row,f in [(pts[0],-1),(pts[-1],1)]:
-        m.grid(WHITE,[row,row*[1,1,0]+[0,0,10.143]],[0,f,0],smooth=False)
-    m.grid(FRAME,[pts[0],pts[0]*[.95,0,1]+[0,.85,0]],[0,-1,0])
+            if mat==FRONT:
+                m.grid(mat,pts[k]-.004*normals[k],-normals[k],smooth=False)
+    # Each tapered stripe is a surface ribbon sampled along the shoulder.
+    for side in (-1,1):
+        ribbon=[]
+        for q in np.linspace(0,1,[28,16,9][lod]):
+            z=10.143+2.583*q
+            row=[]
+            for y in (1.88,1.88+.165*(1-q**1.38)):
+                row.append([side*(flank_x(z,y)+.009),y,z])
+            ribbon.append(row)
+        m.grid(NAVY,ribbon,[side,0,.45])
+    row=pts[-1]
+    m.grid(WHITE,[row,row*[1,1,0]+[0,0,10.143]],[0,1,0],smooth=False)
+    # The chin rolls down into a recessed bottom, ending at the wheel pocket.
+    rim=pts[0]
+    inner=rim.copy()
+    inner[:,2]=10.143
+    m.grid(FRAME,[rim,inner],[0,-1,0],smooth=False)
+    for y,half,tip,rear in [(.856,1.505,13.372,11.43),(.76,1.476,13.305,11.53),
+                            (.684,1.45,13.211,11.60),(.618,1.387,13.078,11.67)]:
+        p=pts[0].copy()
+        p[:,0]*=half/radius(.94)
+        p[:,1]=y
+        p[:,2]=rear+(tip-rear)*(p[:,2]-pts[0,2,2])/(section(.94)-pts[0,2,2])
+        # Avoid stretching the aft boundary of the upper ring across the bogie.
+        if y==.856:
+            rim=rim[2:-2]
+        p=p[2:-2]
+        m.grid(WHITE,[rim,p],np.stack([p[:,0],p[:,1]*0-1,p[:,2]-11.65],1))
+        m.grid(FRAME,[[rim[0],rim[-1]],[p[0],p[-1]]],[0,-1,-1])
+        rim=p
+    m.grid(FRAME,[rim,rim*[1,1,0]+[0,0,11.67]],[0,-1,0],smooth=False)
+    # Swept snowguard: a slightly flared lower lip and a rounded plan profile.
+    skirt=[]
+    for y,half,tip,rear in [(.245,1.252,13.177,12.495),(.31,1.24,13.166,12.521),
+                            (.58,1.178,13.12,12.621),(.837,1.134,13.076,12.705)]:
+        a=np.linspace(-math.pi*.5,math.pi*.5,[37,21,11][lod])
+        x=half*np.sin(a)
+        z=rear+(tip-rear)*np.maximum(0.,1-(x/half)**6)**.32
+        skirt.append(np.stack([x,x*0+y,z],1))
+    skirt=np.array(skirt)
+    m.grid(WHITE,skirt,[0,0,1])
+    back=skirt-[0,0,.073]
+    m.grid(FRAME,back,[0,0,-1])
+    for j in (0,-1):
+        m.grid(WHITE,[skirt[:,j],back[:,j]],[1 if j else -1,0,0])
+        m.grid(WHITE,[skirt[j],back[j]],[0,1 if j else -1,0])
     m.box('34444f',[0,1.92,11.60],[2.30,.20,.50])
     m.box(FRAME,[0,1.45,11.60],[1.59,.75,.31])
     m.box('52606a',[0,1.75,10.58],[.54,.16,.54])
     m.box('364654',[0,2.04,10.31],[.52,.76,.105])
-    m.box(LINER,[0,2.41,10.16],[2.97,2.25,.052])
-    m.box(FRAME,[0,.67,12.76],[2.08,.46,.61])
-    m.box(WHITE,[0,.425,12.79],[2.19,.205,.74])
-    m.box(RUBBER,[0,.365,13.173],[1.85,.087,.031])
+    m.box('46545b',[0,2.41,10.16],[2.97,2.25,.052])
+    m.box('49555c',[0,3.58,10.87],[2.26,.074,1.42])
     if lod<2:
-        strokes(m,'和谐号',.208,lambda u,v:[u,1.84+v,front(u,1.84+v)+.016],WHITE,[0,.5,1])
+        strokes(m,'和谐号',.202,lambda u,v:[-u,1.796+v,front(u,1.796+v)+.016],WHITE,[0,.5,1])
         for side in [-1,1]:
             def mark(u,v):
-                z=11.105-side*u
-                return [side*(flank_x(z,2.327+v)+.016),2.327+v,z]
-            strokes(m,'CRH',.191,mark,NAVY,[side,0,0])
-            for k in range(3):
-                t=np.linspace(0,1,14)
-                u=.312+.065*k+.211*np.sin(t*2.52)-.104*t
-                v=.203-.326*t-.027*k
-                m.grid(NAVY,[[mark(x,y),mark(x+.049*math.sin(ti*math.pi),y)]
-                             for x,y,ti in zip(u,v,t)],[side,0,0],smooth=False)
+                z=11.053+side*u
+                return [side*(flank_x(z,2.334+v)+.014),2.334+v,z]
+            strokes(m,'CRH',.293,lambda x,y:mark(x+.335,y),NAVY,[side,0,0])
+            for k in range(4):
+                t=np.linspace(0,1,18)
+                # The four swept ribbons finish clear of the C on both sides.
+                u=-.172-.091*k+.048*(1-t)**2+(.075-.016*k)*t**2
+                v=.196-.041*k-(.251-.008*k)*t
+                m.grid(NAVY,[[mark(x,y),mark(x-.064*math.sin(ti*math.pi)**.62,y)]
+                            for x,y,ti in zip(u,v,t)],[side,0,0],smooth=False)
         for sign in [-1,1]:
             curve=[]
-            for y in np.linspace(1.02,1.50,8):
-                x=sign*.578
+            for y in np.linspace(.949,1.39,8):
+                x=sign*.746
                 curve.append([x,y,front(x,y)+.01])
             for a,b in zip(curve,curve[1:]):m.tube(FRAME,a,b,.009,6)
-            for y in [1.08,1.12,1.16,1.20,1.24]:
-                x=sign*.858
+            for y in [.954,.986,1.018,1.05,1.082]:
+                x=sign*1.038
                 m.tube(FRAME,[x-.083,y,front(x-.083,y)+.015],[x+.083,y,front(x+.083,y)+.015],.009,6)
-        m.tube(RUBBER,[0,2.11,13.10],[-.51,2.73,12.72],.018,8)
-        m.tube(RUBBER,[-.46,2.42,12.92],[-.57,2.97,12.555],.028,8)
-    for x,y in [(0,3.63),(-.147,3.63),(.147,3.63)]+[(s*(width(y)-.096),y) for s in [-1,1] for y in [1.69,1.83,1.97]]:
+            # Fit the lamp recess and nose access lines directly to the loft.
+            for x1,x2,y1,y2 in [(.72,1.374,1.526,1.43),(1.374,1.31,1.43,.949),
+                                (.59,.64,1.575,2.092),(.802,.87,1.575,2.092),
+                                (.59,.802,1.575,1.575),(.64,.87,2.092,2.092)]:
+                path=[]
+                for q in np.linspace(0,1,10 if not lod else 4):
+                    x=sign*(x1+(x2-x1)*q)
+                    y=y1+(y2-y1)*q
+                    path.append([x,y,front(x,y)+.014])
+                for a,b in zip(path,path[1:]):m.tube(FRAME,a,b,.009,5)
+        for y in [.957,1.39,2.095,3.765]:
+            w=.746 if y<=1.39 else width(y)
+            line=[[x,y,front(x,y)+.014] for x in np.linspace(-w,w,14)]
+            for a,b in zip(line,line[1:]):m.tube(FRAME,a,b,.009,6)
+        def wipe(x,y):
+            return [x,y,front(x,y)+.062]
+        m.tube(RUBBER,wipe(0,2.118),wipe(-.49,2.723),.018,8)
+        m.tube(RUBBER,wipe(-.46,2.302),wipe(-.513,3.194),.024,8)
+    for x,y in [(0,3.526),(-.147,3.526),(.147,3.526)]+[(s*(width(y)-.104),y) for s in [-1,1] for y in [1.667,1.831,1.995]]:
         a=np.array([x,y,front(x,y)+.017])
         d=unit(np.array([0,.61,1]))
         m.tube(ALLOY,a-d*.048,a+d*.018,.066,14 if lod<2 else 7)
-        m.tube('972f2c' if y==1.97 else LAMP,a+d*.018,a+d*.025,.049,14 if lod<2 else 7)
+        m.tube('972f2c' if y==1.995 else LAMP,a+d*.018,a+d*.025,.049,14 if lod<2 else 7)
 
 
 def truck(m,piv,k,lod):
