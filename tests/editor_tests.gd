@@ -133,10 +133,10 @@ func _test_water_flow_doc() -> void:
 	var base := JHCatalog.route_by_id("jinghu_2000")
 	var doc := JHRailRouteDoc.from_catalog(base, null)
 	doc.water["strokes"] = [{
-		"kind": "lake", "radius": 8.0, "depth": 2.0, "base": 0.0, "level": -0.2, "mud": 0.2, "speed": 0.0,
+		"kind": "river", "radius": 8.0, "depth": 2.0, "base": 0.0, "level": -0.2, "mud": 0.2, "speed": 1.2,
 		"path": [[0.0, 0.0, 0.0, 8.0, 2.0], [40.0, 0.0, 0.0, 8.0, 2.0], [80.0, 0.0, 0.0, 8.0, 2.0]],
 	}]
-	ok(not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "刚画好的水体是静水")
+	ok(not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "没设起止点的水体沿笔迹方向流动")
 	ok(doc.set_water_flow(0, "start", Vector2(80.0, 0.0)), "可以给水体取起点")
 	ok(not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "只有起点还不算水流")
 	ok(doc.set_water_flow(0, "end", Vector2(0.0, 0.0)), "可以给水体取终点")
@@ -144,7 +144,8 @@ func _test_water_flow_doc() -> void:
 	ok(JHRailRouteDoc.is_flowing(body) and String(body.kind) == "river", "起止点齐全后这片水开始流动")
 	ok(approx(float(body.path[0][0]), 80.0) and approx(float(body.path[body.path.size() - 1][0]), 0.0), "笔迹排成从起点流向终点")
 	ok(float(body.speed) > 0.0, "流动的水体自动给出可调流速")
-	ok(doc.clear_water_flow(0) and not JHRailRouteDoc.is_flowing(doc.water.strokes[0]) and String(doc.water.strokes[0].kind) == "lake", "取消水流后回到静水")
+	ok(doc.clear_water_flow(0) and not JHRailRouteDoc.is_flowing(doc.water.strokes[0]), "取消起止点后不再有显式流向")
+	ok(String(doc.water.strokes[0].kind) == "river", "取消起止点不等于变成死水：仍然按笔迹流动")
 
 func _trash_count(prefix: String) -> int:
 	var dir := DirAccess.open(JHRailRouteDoc.TRASH_DIR)
@@ -507,7 +508,7 @@ func _test_route_editor_ui() -> void:
 	ed.water_tool = "select"
 	ed.finish_water_path([[-14.0,8.0,1.0]])
 	ok(ed.water_selected==ed.doc.water.strokes.size()-1,"拾取画出的河流")
-	# 水位是数字输入：直接键入米数，回显两位小数，越界钳制、非法回退
+	# 水位是数字输入：直接键入米数，回显两位小数，不设上下限、非法回退
 	ed._on_tab_pressed("water")
 	await process_frame
 	var stroke: Dictionary = ed.doc.water.strokes[ed.water_selected] as Dictionary
@@ -518,8 +519,15 @@ func _test_route_editor_ui() -> void:
 		level_edit.text = "9999"
 		level_edit.text_submitted.emit(level_edit.text)
 		await process_frame
-		ok(absf(float(stroke.level) - (float(stroke.base) + 2.0)) < 0.001, "超出上限的水位输入被钳制到最高水位")
-		ok(level_edit.text == "%.2f" % float(stroke.level), "钳制后数字框显示实际生效水位")
+		ok(absf(float(stroke.level) - 9999.0) < 0.001, "数字框水位不设上下限，键入多少就是多少")
+		ok(level_edit.text == "%.2f" % float(stroke.level), "数字框回显实际生效水位")
+		var bar := ed.panel_content.find_child("WaterLevelSlider",true,false) as JHRailEditorKit.GlassSlider
+		ok(bar != null and approx(bar.value, stroke.base + 5.0), "水位滑块停在基准 +5 米，不改写数字")
+		level_edit.text = "-876.25"
+		level_edit.focus_exited.emit()
+		ok(approx(stroke.level, -876.25) and approx(bar.value, stroke.base - 5.0), "负水位不受滑块下限约束")
+		bar._update_from_x(bar.size.x * 0.5)
+		ok(approx(stroke.level, stroke.base, 0.026) and level_edit.text == "%.2f" % bar.value, "拖动水位同步回填数字")
 		level_edit.text = "abc"
 		level_edit.text_submitted.emit(level_edit.text)
 		await process_frame

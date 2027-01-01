@@ -984,8 +984,7 @@ func clear_water_flow(index: int) -> bool:
 	var body: Dictionary = bodies[index]
 	body.erase("start")
 	body.erase("end")
-	if String(body.get("kind", "")) == "river":
-		body["kind"] = "lake"
+	# 不设起点/终点时仍然是流动的水：方向回到笔迹本身的走向。
 	water["version"] = int(water.get("version", 0)) + 1
 	return true
 
@@ -1020,6 +1019,23 @@ func apply_water_flow(body: Dictionary) -> void:
 	body["kind"] = "river"
 	if float(body.get("speed", 0.0)) <= 0.0:
 		body["speed"] = 1.2
+
+## 水流箭头的两个落点：设了起点/终点就用它，否则取笔迹的两端。
+static func flow_anchors(body: Dictionary) -> Array:
+	if not (body.get("path") is Array) or (body.path as Array).is_empty():
+		return []
+	var start := Vector2.ZERO
+	var end := Vector2.ZERO
+	if is_flowing(body):
+		start = Vector2(float(body.start[0]), float(body.start[1]))
+		end = Vector2(float(body.end[0]), float(body.end[1]))
+	else:
+		var path: Array = body.path
+		start = Vector2(float(path[0][0]), float(path[0][1]))
+		end = Vector2(float(path[path.size() - 1][0]), float(path[path.size() - 1][1]))
+	if start.distance_squared_to(end) < 0.25:
+		return []
+	return [start, end]
 
 static func _water_touches(a: Dictionary, b: Dictionary) -> bool:
 	var samples := sample_path(b)

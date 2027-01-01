@@ -111,9 +111,11 @@ static func open(host: Control, title_text: String, width: float = 560.0) -> JHR
 	_open_count += 1
 	modal.host_ref = host
 	modal.name = "AppModal"
-	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	modal.mouse_filter = Control.MOUSE_FILTER_STOP
 	host.add_child(modal)
+	# 先入树再铺满：入树前设 anchors 会按 0 尺寸算偏移，弹窗会跑到宿主外面点不到。
+	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal.set_deferred("size", host.size)
 	modal._build(title_text, width)
 	return modal
 

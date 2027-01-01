@@ -174,6 +174,8 @@ func _finish_close() -> void:
 	if is_instance_valid(_marker_root): _marker_root.hide()
 	_reset_rail_selection()
 	open_state = false
+	if is_instance_valid(_flow_root):
+		_flow_root.hide()
 	set_process(false)
 	closed.emit()
 
@@ -596,6 +598,7 @@ func _rebuild_panel() -> void:
 		"vehicles": _build_vehicle_panel(panel_content)
 		"environment": _build_environment_panel(panel_content)
 	panel_scroll.set_deferred("scroll_vertical", 0)
+	_sync_water_flow_markers()
 
 func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Callable, width: float = 168.0) -> JHRailEditorKit.Choice:
 	var ob := JHRailEditorKit.Choice.new()
@@ -1763,12 +1766,12 @@ func _apply_signal_layout() -> void:
 		main_ref.apply_editor_signal(doc)
 
 func _build_water_panel(parent: VBoxContainer) -> void:
-	var sec := _make_section(parent,"水系画刷","相接水面合为一体。水流不是另一种水体：选中一片水，把起点和终点设在它自己身上，它就从起点流向终点。风浪跟随线路天气。")
+	var sec := _make_section(parent,"水系画刷","相接水面合为一体，画出来的水本身就沿笔画方向流动。想改流向就从起点走到终点：选中一片水，把起点和终点设在它身上。风浪跟随线路天气。")
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation",6)
 	flow.add_theme_constant_override("v_separation",6)
 	sec.add_child(flow)
-	for pair in [["lake","湖泊"],["select","选取"]]:
+	for pair in [["lake","绘制"],["select","选取"]]:
 		var key := String(pair[0])
 		_make_pill(flow,pair[1],water_tool==key,func():
 			water_tool = key
@@ -1785,8 +1788,6 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 	var props := _make_section(parent, "当前水体" if body.kind in ["lake","river"] else "当前地形", "调整和删除作用于整个选中对象。")
 	if body.kind in ["lake","river"]:
 		var base := float(body.base)
-		var level_min := base-float(body.depth)+0.1
-		var level_max := base+2.0
 		var level_head := JHRailEditorKit.make_hbox(props,8)
 		var level_name := JHRailEditorKit.make_label(fonts,"水位",12,JHRailEditorKit.COL_MUTED)
 		level_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1798,15 +1799,25 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		level_edit.select_all_on_focus = true
 		level_head.add_child(level_edit)
 		level_head.add_child(JHRailEditorKit.make_label(fonts,"米",12,JHRailEditorKit.COL_MUTED))
-		props.add_child(JHRailEditorKit.make_label(fonts,"直接输入水位，范围 %.2f ～ %.2f 米" % [level_min,level_max],11,JHRailEditorKit.COL_FAINT,false,true))
+		var apply_level := func(v: float):
+			body.level = v
+			level_edit.text = "%.2f" % float(body.level)
+			if main_ref != null:
+				main_ref.update_water_params(water_selected,body)
+		# 拖动条只管基准高度上下 5 米；要更大的值直接在右边数字里敲，数字不设上限。
+		var level_bar := JHRailEditorKit.GlassSlider.new(base-5.0, base+5.0, 0.05, float(body.level))
+		level_bar.name = "WaterLevelSlider"
+		props.add_child(level_bar)
+		_bind_preview_slider(level_bar)
+		level_bar.value_changed.connect(apply_level)
 		var commit_level := func():
 			var raw := level_edit.text.strip_edges()
 			var typed := raw.to_float()
 			if raw.is_valid_float() and is_finite(typed):
-				body.level = clampf(typed,level_min,level_max)
-			level_edit.text = "%.2f" % float(body.level)
-			if main_ref != null:
-				main_ref.update_water_params(water_selected,body)
+				apply_level.call(typed)
+			else:
+				level_edit.text = "%.2f" % float(body.level)
+			level_bar.set_value_silent(float(body.level))
 		level_edit.text_submitted.connect(func(_text):
 			if level_edit.has_focus():
 				level_edit.release_focus()
@@ -1820,13 +1831,14 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		)
 		var flowing: bool = JHRailRouteDoc.is_flowing(body)
 		props.add_child(JHRailEditorKit.make_label(fonts,
-			"水流：把光标停在这片水面上，再点下面的按钮取起点/终点；两端都有了就按起点→终点流动。",
+			"水流：不设起止点时沿笔画方向流动。把光标停在这片水面上再点下面两个按钮，就能把流向定成起点 → 终点。"
+			+ "绿色箭头是起点，红色箭头是终点。",
 			11, JHRailEditorKit.COL_FAINT, false, true, true))
 		var flow_row := JHRailEditorKit.make_hbox(props, 6)
-		_make_pill(flow_row, "起点设在这里", flowing, func(): _set_water_flow("start"))
-		_make_pill(flow_row, "终点设在这里", flowing, func(): _set_water_flow("end"))
+		_make_pill(flow_row, "设置起点", flowing, func(): _set_water_flow("start"))
+		_make_pill(flow_row, "设置终点", flowing, func(): _set_water_flow("end"))
 		if flowing:
-			_make_pill(flow_row, "取消水流", false, func(): _set_water_flow("clear"))
+			_make_pill(flow_row, "取消起止点", false, func(): _set_water_flow("clear"))
 			_add_slider(props,"流速",0,8,0.1,float(body.get("speed", 1.2)),"%.1f 米/秒",func(v: float):
 				body.speed = v
 				main_ref.update_water_params(water_selected,body)
@@ -1845,6 +1857,90 @@ func _build_water_panel(parent: VBoxContainer) -> void:
 		main_ref.refresh_route_water()
 		_rebuild_panel()
 	)
+
+var _flow_root: Node3D
+var _flow_start: Node3D
+var _flow_end: Node3D
+
+## 水流方向标记：绿色立体箭头 = 起点，红色立体箭头 = 终点，两个都指向水流方向。
+func _sync_water_flow_markers() -> void:
+	var body := {}
+	if active_tab == "water" and open_state and doc != null and water_selected >= 0:
+		var strokes: Array = doc.water.get("strokes", [])
+		if water_selected < strokes.size() and strokes[water_selected] is Dictionary:
+			var candidate: Dictionary = strokes[water_selected]
+			if String(candidate.get("kind", "")) in ["lake", "river"]:
+				body = candidate
+	var anchors: Array = JHRailRouteDoc.flow_anchors(body) if not body.is_empty() else []
+	if anchors.is_empty():
+		if is_instance_valid(_flow_root):
+			_flow_root.hide()
+		return
+	var start: Vector2 = anchors[0]
+	var end: Vector2 = anchors[1]
+	var dir := end - start
+	if dir.length_squared() < 0.04:
+		if is_instance_valid(_flow_root):
+			_flow_root.hide()
+		return
+	if not is_instance_valid(_flow_root):
+		_flow_root = Node3D.new()
+		_flow_root.name = "WaterFlowArrows"
+		add_child(_flow_root)
+		_flow_start = _build_flow_arrow(Color(0.18, 0.95, 0.38))
+		_flow_end = _build_flow_arrow(Color(0.95, 0.22, 0.18))
+		_flow_root.add_child(_flow_start)
+		_flow_root.add_child(_flow_end)
+	_flow_root.show()
+	var level := float(body.get("level", 0.0)) + 0.6
+	var ground := 0.0
+	if main_ref != null and main_ref.get("field") != null:
+		ground = maxf(main_ref.field.height_at(start.x, start.y), main_ref.field.height_at(end.x, end.y))
+	var y := maxf(level, ground + 0.6)
+	_place_flow_arrow(_flow_start, Vector3(start.x, y, start.y), dir)
+	_place_flow_arrow(_flow_end, Vector3(end.x, y, end.y), dir)
+
+## 箭头沿 -Z 建模（细杆 + 圆锥头），用 look_at 转到水流方向。
+func _build_flow_arrow(color: Color) -> Node3D:
+	var holder := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.85
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shaft := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.16
+	sm.bottom_radius = 0.16
+	sm.height = 2.4
+	sm.radial_segments = 10
+	shaft.mesh = sm
+	shaft.material_override = mat
+	shaft.rotation.x = -PI * 0.5
+	shaft.position = Vector3(0.0, 0.0, -1.2)
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(shaft)
+	var head := MeshInstance3D.new()
+	var hm := CylinderMesh.new()
+	hm.top_radius = 0.0
+	hm.bottom_radius = 0.46
+	hm.height = 1.3
+	hm.radial_segments = 12
+	head.mesh = hm
+	head.material_override = mat
+	head.rotation.x = -PI * 0.5
+	head.position = Vector3(0.0, 0.0, -3.0)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(head)
+	return holder
+
+func _place_flow_arrow(node: Node3D, at: Vector3, dir: Vector2) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	node.global_position = at
+	node.look_at(at + Vector3(dir.x, 0.0, dir.y).normalized(), Vector3.UP)
 
 ## 用光标位置给选中水体取起点/终点。光标必须在海面上（画刷悬停有效）。
 func _set_water_flow(which: String) -> void:
@@ -1865,6 +1961,7 @@ func _set_water_flow(which: String) -> void:
 	if main_ref != null and main_ref.has_method("refresh_route_water"):
 		main_ref.refresh_route_water()
 	_rebuild_panel()
+	_sync_water_flow_markers()
 
 func finish_water_path(path: Array, box := false) -> void:
 	if path.is_empty(): return
@@ -1913,7 +2010,8 @@ func finish_water_path(path: Array, box := false) -> void:
 		var base := float(first[2])
 		if kind == "flatten" and box and main_ref != null:
 			base = main_ref.field.height_at(first[0],first[1])
-		strokes.append({"box":box,"kind":kind,"path":path.duplicate(true),"radius":water_radius,"depth":earth_amount.get(kind,water_depth),"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if kind=="river" else 0.0})
+		# 画出来的水默认就沿笔画流动（河流）；湖泊只是没有明显流向的那一种，属于同一类水体。
+		strokes.append({"box":box,"kind":"river" if kind in ["lake","river"] else kind,"path":path.duplicate(true),"radius":water_radius,"depth":earth_amount.get(kind,water_depth),"base":base,"level":base-0.15,"mud":0.18,"speed":1.2 if kind in ["lake","river"] else 0.0})
 		water_selected = doc.merge_water_bodies()
 		if main_ref != null and main_ref.has_method("refresh_route_water"):
 			main_ref.refresh_route_water()
