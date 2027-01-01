@@ -90,7 +90,6 @@ var _painted_nodes: Array[OpenGrass3D] = []
 var _painted_bases: Array = []
 var _painted_role: Array = []
 const PAINTED_MASK_SIZE := 512
-const PAINTED_GROUP_MAX := 4
 
 ## 创建/重配 OpenGrass 节点，并按当前 TerrainField 重烘高度图与密度遮罩。
 var _mask_rect := MASK_RECT
@@ -448,10 +447,7 @@ func _rebuild_painted_grass() -> void:
 	if painted_zones.is_empty() or painted_groups.is_empty():
 		return
 	var height_ready := _height_tex != null
-	var built_groups := 0
 	for g in painted_groups:
-		if built_groups >= PAINTED_GROUP_MAX:
-			break
 		if not (g is Dictionary):
 			continue
 		var gd: Dictionary = g
@@ -484,6 +480,7 @@ func _rebuild_painted_grass() -> void:
 			node.trails = false
 			node.horizon_culling = false
 			node.blade_horizon_culling = false
+			node.position.y = _height_min
 			node.terrain_rect = _height_rect
 			node.height_scale = _height_scale
 			node.heightmap = _height_tex
@@ -503,8 +500,6 @@ func _rebuild_painted_grass() -> void:
 			})
 			_painted_role.append({"group": gid, "preset": preset, "abundance": float(m.get("abundance", 1.0))})
 			used += 1
-		if used > 0:
-			built_groups += 1
 	_apply_layer_look(_painted_nodes, _painted_bases, [], _last_w(), _snow_cover)
 	_refresh_grass_visibility()
 
@@ -607,8 +602,9 @@ func _painted_mask_image(group_id: String) -> Image:
 		if v <= 0.0:
 			continue
 		var wx3 := ox + (float(ix3) + 0.5) * sx
-		var d := field.distance_to_track(wx3, wz3)
-		v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, d)
+		# Blank routes have an invisible reference spline, not a rail bed.
+		if field.track.seed_value != TrackPath.BLANK:
+			v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, field.distance_to_track(wx3, wz3))
 		if v > 0.0 and road_mask_query.is_valid():
 			v *= clampf(float(road_mask_query.call(wx3, wz3)), 0.0, 1.0)
 		if v > 0.0 and not pads.is_empty():
@@ -714,16 +710,13 @@ func snow_buried() -> bool:
 	return _snow_ground > SNOW_BURY_COVER
 
 ## 统一决定草层是否可见：画质 off 或雪埋都整层关闭渲染与每帧更新。
-func _uses_treegen_cover() -> bool:
-	return track != null and track.seed_value == TrackPath.XIHE
-
 func _refresh_grass_visibility() -> void:
 	var show := quality != "off" and not snow_buried()
 	for herb in herb_layers.values():
 		herb.set_quality(show, quality == "low", current_load_radius())
 	for node in _layer_nodes:
 		if node != null and is_instance_valid(node):
-			node.visible = show and not _uses_treegen_cover()
+			node.visible = show
 			node.set_process(node.visible)
 	for node in _painted_nodes:
 		if node != null and is_instance_valid(node):
@@ -863,7 +856,7 @@ func _apply_node_quality(node: OpenGrass3D) -> void:
 	if node == null:
 		return
 	node.set_motion_lod(_motion_lod)
-	if quality == "off" or snow_buried() or (_uses_treegen_cover() and node in _layer_nodes):
+	if quality == "off" or snow_buried():
 		node.visible = false
 		node.set_process(false)
 	else:
@@ -964,7 +957,7 @@ func _rebuild_mask() -> void:
 			for ix in n:
 				var x := ox + (float(ix) + 0.5) * sx
 				if not fld.in_bounds(x,z): continue
-				var d := fld.distance_to_track(x, z)
+				var d := INF if fld.track.seed_value == TrackPath.BLANK else fld.distance_to_track(x, z)
 				var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
 				if m > 0.0 and query.is_valid():
 					m *= clampf(float(query.call(x, z)), 0.0, 1.0)

@@ -732,7 +732,8 @@ func _road_blocks_scenery(x: float, z: float, clearance: float = 0.0) -> bool:
 	return farmland != null and is_instance_valid(farmland) and farmland.block_scenery_at(x, z, clearance)
 
 func _road_mask_only(x: float, z: float) -> float:
-	if not field.in_bounds(x,z) or current_route_id=="blank": return 0.0
+	if not field.in_bounds(x,z): return 0.0
+	if current_route_id == "blank": return 1.0
 	if current_route_id=="xihe" and preload("res://src/core/xihe.gd").reserved(x,z): return 0.0
 	if current_route_id == "qingling" and _reserved_line(x,z,0):
 		return 0.0
