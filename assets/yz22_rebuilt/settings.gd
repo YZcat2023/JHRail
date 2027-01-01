@@ -40,8 +40,7 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
     var values:=DEFAULT.duplicate()
     values.merge(source,true)
     var stations:=STATIONS.duplicate()
-    data.service_color = SERVICE_COLORS.get(String(data.service_level), "#2d7d46")
-        for k in ["origin","dest"]:
+    for k in ["origin","dest"]:
         if not values[k] in stations:stations.append(values[k])
     var shade:=ColorRect.new()
     shade.name="CoachOptions"
@@ -114,9 +113,9 @@ static func show_on(host:Control,source:Dictionary,save:Callable) -> void:
             if f is OptionButton:data[key]=f.selected if key=="paint" else SERVICE_LEVELS[f.selected] if key=="service_level" else stations[f.selected]
             elif f is CheckBox:data[key]=f.button_pressed
             else:data[key]=f.text.strip_edges().to_upper()
-        data.service_color = SERVICE_COLORS.get(String(data.service_level), "#2d7d46")
         for k in ["origin","dest"]:
             if data[k]!=values[k]:data.erase(k+"_en")
+        data.service_color = SERVICE_COLORS.get(String(data.service_level), "#2d7d46")
         return data
     fields.ac.toggled.connect(func(_v):update.call())
     fields.relay.toggled.connect(func(_v):update.call())

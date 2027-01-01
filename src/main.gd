@@ -357,8 +357,6 @@ func _parse_args() -> void:
 	if not QUALITY_AA_MODES.has(aa_mode):
 		aa_mode = "off"
 	render_scale = clampf(float(_prefs.get("render_scale", 0.67)), _min_render_scale(), 1.0)
-	if OS.has_feature("android") and is_equal_approx(render_scale, 0.85):
-		render_scale = 0.67
 	quality_post_ssao = bool(_prefs.get("post_ssao", false))
 	quality_post_ssr = bool(_prefs.get("post_ssr", false))
 	quality_post_glow = bool(_prefs.get("post_glow", true))

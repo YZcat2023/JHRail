@@ -1836,6 +1836,7 @@ func _build_quality_card(body: VBoxContainer) -> void:
 	var scales := [[0.5, "50%"], [0.67, "67%"], [1.0, "100%"]]
 	if OS.has_feature("android"):
 		scales.push_front([0.35, "35%"])
+		scales.insert(2, [0.85, "85%"])
 	else:
 		scales.insert(2, [0.85, "85%"])
 	for sv in scales:
