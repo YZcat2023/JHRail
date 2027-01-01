@@ -4136,7 +4136,7 @@ func _update_voice(delta: float, energy: float, mist: float, beam: float, darkne
 	if voice_link.is_online() and not _driving_blocked() and not _text_input_focused():
 		var code := key_bindings.keycode("voice_ptt")
 		ptt = code > 0 and Input.is_key_pressed(code)
-	voice_audio.transmitting = ptt
+	voice_audio.set_transmitting(ptt)
 	_ptt_held = ptt
 
 ## 首页「联机」页要用的即时读数（电平、延迟、状态）。
@@ -4775,5 +4775,6 @@ func _rail_only() -> void:
 	for n in 65: await get_tree().process_frame
 	var vp := get_viewport()
 	print("[rail-only] drive=",not home.is_open()," rail=",track_nodes.root.visible," train=",train_node.visible," ground=",terrain.visible," scenery=",scenery.visible," primitives=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)," shadow=",vp.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
+
 
 

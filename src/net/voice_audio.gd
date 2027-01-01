@@ -93,8 +93,27 @@ func _setup_mic_player() -> void:
 	_mic_player.bus = CAPTURE_BUS
 	_mic_player.volume_db = 0.0
 	add_child(_mic_player)
-	_mic_player.play()
-	mic_enabled = true
+	# 隐私默认关闭：节点存在，但不启动麦克风采集。
+	mic_enabled = false
+
+func set_mic_enabled(on: bool) -> void:
+	on = bool(on)
+	if on == mic_enabled:
+		return
+	mic_enabled = on
+	if _mic_player == null:
+		return
+	if on:
+		_mic_player.play()
+		if capture != null:
+			capture.clear_buffer()
+	else:
+		_mic_player.stop()
+		transmitting = false
+		_send_acc.clear()
+		if capture != null:
+			capture.clear_buffer()
+		mic_level = 0.0
 
 func _setup_playback() -> void:
 	var gen := AudioStreamGenerator.new()
@@ -170,6 +189,8 @@ func cycle_output_device(step: int = 1) -> String:
 
 func set_transmitting(on: bool) -> void:
 	on = bool(on)
+	# 只有按住 PTT 时才打开采集；松开立即关闭。
+	set_mic_enabled(on)
 	if on == transmitting:
 		return
 	transmitting = on
@@ -187,7 +208,7 @@ func _process(delta: float) -> void:
 	peer_level = maxf(0.0, peer_level - delta * 2.6)
 
 func _read_capture() -> void:
-	if capture == null:
+	if not mic_enabled or capture == null:
 		return
 	var frames := capture.get_frames_available()
 	if frames <= 0:
@@ -289,3 +310,5 @@ func play_test_tone(seconds: float = 0.45) -> bool:
 ## 说话中的电平（给首页电平条用）。
 func is_transmitting() -> bool:
 	return transmitting and mic_enabled
+
+
