@@ -932,7 +932,27 @@ func _route_info() -> Dictionary:
 func _on_route_requested(route_id: String, seed_value: int) -> void:
 	request_route_switch(route_id, seed_value)
 
-func _apply_route_choice(route_id: String, seed_value: int) -> void:
+func open_blank_line(key: String) -> void:
+	var line := JHRailRouteDoc.load_saved(key) if not key.is_empty() else JHRailRouteDoc.from_catalog(JHCatalog.route_by_id("blank"), null)
+	if line == null or line.route_id != "blank":
+		hud.show_toast("线路存档无法读取", "error")
+		return
+	_apply_route_choice("blank", TrackPath.BLANK, line)
+	if current_route_doc != line: return
+	if key.is_empty():
+		line.control_points = track.control_points_xz()
+	open_route_editor("railway")
+	field.apply_terrain_params(current_route_doc.terrain_params())
+	if not key.is_empty() and current_route_doc.ground.coverage != JHRailRouteDoc.Footprint.starter():
+		refresh_ground_coverage(current_route_doc)
+	else:
+		refresh_route_water()
+	sync_rail_links(current_route_doc)
+	sync_props(current_route_doc, true)
+	refresh_ground_paint()
+	_apply_vegetation_doc(current_route_doc)
+
+func _apply_route_choice(route_id: String, seed_value: int, editing: JHRailRouteDoc = null) -> void:
 	if track == null or field == null:
 		return
 	var next_route: MobileRoute
@@ -952,7 +972,7 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 	_mobile_route = next_route
 	if current_route_id == "blank" and target_id != "blank": cam_rig.set_mode(CameraRig.Mode.ORBIT)
 	current_route_id = target_id
-	current_route_doc = JHRailRouteDoc.load_saved(current_route_id)
+	current_route_doc = editing if editing != null else JHRailRouteDoc.load_saved(current_route_id)
 	weather_model.set_calendar(_route_calendar())
 	track_seed = seed_value
 	terrain_seed = seed_value + 17
@@ -966,7 +986,8 @@ func _apply_route_choice(route_id: String, seed_value: int) -> void:
 			if is_instance_valid(old):
 				old.queue_free()
 		city_system = null
-		_load_scenery_config()
+		_load_scenery_config(editing == null)
+		if editing != null: _apply_editor_scenery_overrides(editing)
 		_mobile_route.mount(self)
 	_reset_route_runtime(t0)
 
@@ -2879,6 +2900,7 @@ func open_task_editor(tab_id: String = "") -> void:
 		return
 	if route_editor != null and route_editor.is_open():
 		route_editor.close_editor()
+		if route_editor.is_open(): return
 	_enter_editor_mode()
 	task_editor.open(tab_id)
 
@@ -2906,7 +2928,7 @@ func _enter_editor_mode() -> void:
 func _on_editor_closed() -> void:
 	_editor_camera_locked = false
 	if train_node != null:
-		train_node.visible = true
+		train_node.visible = current_route_id != "blank"
 		if train_node.model_root != null: train_node.model_root.visible = true
 		if train_node.trailer_visual != null: train_node.trailer_visual.visible = true
 	_sync_vegetation_paint_mode()

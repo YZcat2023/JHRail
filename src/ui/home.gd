@@ -921,10 +921,21 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	stats.add_child(_make_info_block("最小曲线半径", "%.0f" % float(info.get("min_radius", 0.0)), "m"))
 	stats.add_child(_make_info_block("景物密度", "%.2f" % float(info.get("density", 1.0)), "×", 128.0))
 
+	var create := _make_glass_button("新增空白线路", "route", 160.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
+	create.pressed.connect(main_ref.open_blank_line.bind(""))
+	body.add_child(create)
+	for key in JHRailRouteDoc.list_saved_ids():
+		if key != "blank" and not key.begins_with("line_"): continue
+		var saved := JHRailRouteDoc.load_saved(key)
+		if saved == null or saved.route_id != "blank": continue
+		var suffix := "旧存档" if key == "blank" else key.right(6)
+		var edit := _make_glass_button("继续编辑 · %s (%s)" % [saved.name, suffix], "route", 180.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		edit.pressed.connect(main_ref.open_blank_line.bind(key))
+		body.add_child(edit)
 	var list_title := _make_label("线路列表", 14, COL_MUTED)
 	body.add_child(list_title)
 	for route in JHCatalog.ROUTES:
-		if route.id not in ["xihe","blank"]: continue
+		if route.id != "xihe": continue
 		var r: Dictionary = JHCatalog.route_by_id(route.id)
 		var rid := String(r["id"])
 		var seed_value := int(r["seed"])

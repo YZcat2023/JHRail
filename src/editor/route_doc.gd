@@ -22,6 +22,7 @@ const ACCESSORY_SPECS := [
 	{"id": "fence", "name": "围栏", "hint": "沿轨道两侧连续布置路侧围栏；排除区间整段留空。"},
 ]
 
+var storage_id := ""
 var route_id := "custom_route"
 var climate_region := Calendar.BASE
 # 空值表示未填，不能用 0 代替：赤道和本初子午线均有效。
@@ -563,7 +564,20 @@ func set_city_areas(areas: Array) -> void:
 	city["version"] = int(city.get("version", 0)) + 1
 
 func doc_path() -> String:
-	return "%s/%s.json" % [SAVE_DIR, route_id.validate_filename()]
+	return saved_path(storage_id if storage_id != "" else route_id)
+
+func save_blank_as(title: String) -> String:
+	title = title.strip_edges()
+	if route_id != "blank" or title.is_empty(): return ""
+	var key := "line_" + Crypto.new().generate_random_bytes(16).hex_encode()
+	if has_saved(key): return ""
+	var data := to_dict()
+	data["name"] = title
+	var path := _write_doc(saved_path(key), data)
+	if not path.is_empty():
+		storage_id = key
+		name = title
+	return path
 
 static func saved_path(route_id: String) -> String:
 	return "%s/%s.json" % [SAVE_DIR, route_id.validate_filename()]
@@ -572,12 +586,19 @@ static func has_saved(route_id: String) -> bool:
 	return FileAccess.file_exists(saved_path(route_id))
 
 func save_to_disk() -> String:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SAVE_DIR))
-	var path := doc_path()
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(to_dict(), "\t"))
-		f.close()
+	if route_id == "blank" and storage_id.is_empty(): return ""
+	return _write_doc(doc_path(), to_dict())
+
+static func _write_doc(path: String, data: Dictionary) -> String:
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SAVE_DIR)) != OK: return ""
+	var tmp := path + ".tmp"
+	var file := FileAccess.open(tmp, FileAccess.WRITE)
+	if file == null: return ""
+	var ok := file.store_string(JSON.stringify(data, "\t"))
+	file.flush()
+	ok = ok and file.get_error() == OK
+	file.close()
+	if not ok or DirAccess.rename_absolute(tmp, path) != OK: return ""
 	return path
 
 static func load_saved(route_id: String) -> JHRailRouteDoc:
@@ -586,7 +607,9 @@ static func load_saved(route_id: String) -> JHRailRouteDoc:
 		return null
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if parsed is Dictionary:
-		return from_dict(parsed)
+		var loaded := from_dict(parsed)
+		loaded.storage_id = route_id
+		return loaded
 	return null
 
 static func list_saved_ids() -> PackedStringArray:

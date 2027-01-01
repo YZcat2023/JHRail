@@ -429,8 +429,10 @@ func _save() -> void:
 	if route == null or route != dirty_route or route.route_id != editor.main_ref.current_route_id:
 		_finish("线路已变化，未保存。")
 		return
-	route.save_to_disk()
-	var saved := JHRailRouteDoc.load_saved(route.route_id)
+	if route.save_to_disk().is_empty():
+		_finish("未保存，请在线路编辑器中检查存档或另存为。")
+		return
+	var saved := JHRailRouteDoc.load_saved(route.storage_id if route.storage_id != "" else route.route_id)
 	if saved == null or not is_same_layout(saved,route):
 		_finish("无法验证保存结果，请检查线路存档。")
 		return

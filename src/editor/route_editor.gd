@@ -110,6 +110,10 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	if not root.visible:
 		water_selected = -1
 		_prepare_doc(from_doc)
+		_save_as.visible = doc.route_id == "blank"
+		_coordinate_error = false
+		selected_point = 0
+		_picked_car = -1
 		if main_ref!=null and main_ref.has_method("_ensure_vegetation_systems") and main_ref._ensure_vegetation_systems():
 			main_ref.vegetation_brush.watch_document(doc)
 	active_tab = tab_id if tab_id != "" else "railway"
@@ -128,7 +132,18 @@ func close_editor() -> void:
 	if doc != null:
 		if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 			main_ref._finish_brush_stroke()
-		doc.save_to_disk()
+		if _coordinate_error:
+			_set_status("请修正经纬度后再保存。")
+			return
+		if doc.route_id == "blank" and doc.storage_id.is_empty():
+			_prompt_save_as(true)
+			return
+		if doc.save_to_disk().is_empty():
+			_set_status("保存失败，未退出编辑。")
+			return
+	_finish_close()
+
+func _finish_close() -> void:
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)
 	root.visible = false
@@ -241,6 +256,9 @@ func _build_shell() -> void:
 	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
 	actions.add_child(save_btn)
+	_save_as.text = "另存为"
+	_save_as.pressed.connect(_prompt_save_as.bind(false))
+	actions.add_child(_save_as)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
 	back_btn.configure("返回", "back", 70, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	back_btn.pressed.connect(close_editor)
@@ -329,14 +347,57 @@ func _on_tab_pressed(tab_id: String) -> void:
 	_update_tabs()
 	_rebuild_panel()
 
+var _save_as := Button.new()
+
+func _prompt_save_as(exit_after: bool) -> void:
+	if _coordinate_error:
+		_set_status("请先修正经纬度。")
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "线路另存为"
+	dialog.ok_button_text = "保存"
+	dialog.cancel_button_text = "继续编辑"
+	var title := LineEdit.new()
+	title.placeholder_text = "请输入线路名称"
+	title.max_length = 48
+	title.custom_minimum_size.x = 300
+	if not doc.storage_id.is_empty(): title.text = doc.name + " 副本"
+	dialog.add_child(title)
+	root.add_child(dialog)
+	dialog.get_ok_button().disabled = title.text.strip_edges().is_empty()
+	title.text_changed.connect(func(value: String):
+		dialog.get_ok_button().disabled = value.strip_edges().is_empty())
+	dialog.register_text_enter(title)
+	dialog.confirmed.connect(func():
+		if main_ref != null: main_ref._finish_brush_stroke()
+		if doc.save_blank_as(title.text).is_empty():
+			_set_status("另存失败，请检查名称和存储空间。")
+			return
+		if exit_after:
+			_finish_close()
+		else:
+			_saved())
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
+	title.grab_focus()
+
 func _on_save_pressed() -> void:
+	if doc.route_id == "blank" and doc.storage_id.is_empty():
+		_prompt_save_as(false)
+		return
 	if _coordinate_error:
 		_set_status("经纬度未成对或超出范围，请修正或同时留空。")
 		return
 	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 		main_ref._finish_brush_stroke()
-	var path := doc.save_to_disk()
-	_set_status("已保存：%s" % path.get_file())
+	if doc.save_to_disk().is_empty():
+		_set_status("保存失败，请检查存储空间。")
+		return
+	_saved()
+
+func _saved() -> void:
+	_set_status("已保存：%s" % doc.name)
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)
 	route_applied.emit(doc)
