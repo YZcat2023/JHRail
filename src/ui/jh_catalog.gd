@@ -116,7 +116,7 @@ const STATION_SETS := {
 }
 
 static func station_names(route_id: String) -> Array:
-	if route_id == "default" and OS.has_feature("jh_shared_default"): return []
+	if route_id == "default": return []
 	if STATION_SETS.has(route_id):
 		return (STATION_SETS[route_id] as Array).duplicate()
 	return ["起点站", "东环站", "南环站", "西环站"]
@@ -169,7 +169,8 @@ static func route_stats(seed_value: int) -> Dictionary:
 	}
 
 static func station_progress(route_id: String) -> Array:
-	if route_id == "default": return [] if OS.has_feature("jh_shared_default") else [0.06,0.5,0.94]
+	if route_id == "default": return []
 	if route_id == "blank": return [0.0,1.0]
 	return [0.03, 0.97] if route_id == "qingling" else STATION_PROGRESS
+
 

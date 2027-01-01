@@ -15,7 +15,7 @@
     -13.3985614776611
   ],
   "route": "DEFAULT",
-  "storage_id": "line_35ffb4a1c216fd947a3cb5b2d19e6912",
+  "storage_id": "",
   "unix": 1798799565.103,
   "viewport": [
     2560,
@@ -58,3 +58,4 @@
   ],
   "sun_elevation_deg_calculated": 34.30832713440941
 }
+
