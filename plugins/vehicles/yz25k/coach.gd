@@ -41,6 +41,12 @@ const RIM := "bec6cd"
 const PROFILE := preload("res://plugins/vehicles/yz25k/window_normal.tres")
 const LAMP := "fff2cf"
 static var cache := {}
+const BAKED_DIR := "res://assets/android_coaches"
+
+static var baked_dir := BAKED_DIR if OS.has_feature("android") else ""
+
+static func mesh_file(key: Variant) -> String:
+	return str(key).md5_text() + ".res"
 static var side_mask: ImageTexture
 
 static func weathering() -> ImageTexture:
@@ -1857,6 +1863,12 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 	var key: Variant = Vector2i(kind,family)
 	if is_g and (kind==0 or (kind>=5 and kind<=8)):
 		key = "%s:%d" % [get_script().resource_path,kind]
+	if not baked_dir.is_empty() and not cache.has(key):
+		var pack := load(baked_dir.path_join(mesh_file(key)))
+		if pack == null or not pack.has_meta("lods"):
+			push_error("Missing Android coach mesh: " + str(key))
+			return
+		cache[key] = pack.get_meta("lods")
 	if not cache.has(key):
 		cache[key] = []
 		var original: Array = JSON.parse_string(FileAccess.get_file_as_string("res://plugins/vehicles/yz25k/running_gear.json"))
@@ -1900,7 +1912,7 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				mesh.set_meta("saloon_openings",_openings)
 			cache[key].append(mesh)
 	if kind==0:
-		_openings = cache[key][0].get_meta("saloon_openings")
+		_openings.assign(cache[key][0].get_meta("saloon_openings"))
 	for level in 3:
 		var mi := MeshInstance3D.new()
 		mi.name = "LOD%d"%level

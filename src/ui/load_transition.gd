@@ -134,7 +134,7 @@ func _attach_views() -> void:
 		if not Views.textures.has(String(_cars[i]["key"])):
 			missing.append(_specs[i])
 	if not missing.is_empty():
-		_views.call("prepare", missing)
+		_views.call("prepare", missing, not (mode == "garage" and OS.has_feature("mobile")))
 
 func _on_view_rendered(_key: String) -> void:
 	queue_redraw()

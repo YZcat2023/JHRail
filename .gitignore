@@ -24,3 +24,5 @@ build/
 
 # 本地 Android/打包工具链（模板、JDK、SDK），不入库
 .toolchain/
+
+/assets/android_coaches/

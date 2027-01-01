@@ -39,7 +39,7 @@ static func _crop(img: Image) -> Image:
 		result.resize(maxi(1, roundi(rect.size.x * scale)), maxi(1, roundi(rect.size.y * scale)), Image.INTERPOLATE_LANCZOS)
 	return result
 
-func prepare(vehicles: Array) -> void:
+func prepare(vehicles: Array, allow_render := true) -> void:
 	for v: VehicleSpec in vehicles:
 		var key := key_for(v)
 		if textures.has(key) or _pending.has(key):
@@ -50,7 +50,7 @@ func prepare(vehicles: Array) -> void:
 		if img != null:
 			textures[key] = ImageTexture.create_from_image(img)
 			rendered.emit(key)
-		elif DisplayServer.get_name() != "headless":
+		elif allow_render and DisplayServer.get_name() != "headless":
 			_pending[key] = v
 	if not _busy and not _pending.is_empty():
 		_busy = true

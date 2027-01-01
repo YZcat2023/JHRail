@@ -145,6 +145,10 @@ if (-not $SkipImport) {
   Write-Host "[1/4] 跳过资源导入"
 }
 
+# ImageTexture serialization needs a real rendering device, not the headless dummy.
+& $godotExe --path $root --minimized --resolution 640x360 --script res://tools/bake_android_coaches.gd
+if ($LASTEXITCODE -ne 0) { throw "Android coach mesh bake failed" }
+
 Write-Host "[2/4] 导出 Android release（preset: $Preset）..."
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
