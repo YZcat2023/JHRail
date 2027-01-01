@@ -16,11 +16,6 @@ const TILE_ORDER := ["routes", "vehicles", "plugins", "network"]
 const QUALITY_AA_LABELS := {"off": "关闭", "fxaa": "FXAA", "smaa": "SMAA", "msaa2": "MSAA 2×", "msaa4": "MSAA 4×", "msaa8": "MSAA 8×", "taa": "TAA"}
 const MOTION_SHUTTERS := {0: "关", 240: "1/240 秒", 120: "1/120 秒", 60: "1/60 秒"}
 const MOTION_PERSISTENCE := {0: "关", 12: "自然", 22: "明显"}
-const ROUTE_NOTES := {
-	"default": "3 公里单线，西埠站经柳塘站至石岙站。",
-	"chengyu_1999": "连续曲线更紧凑，沿线景物更密，适合检验小半径通过。",
-	"guangnan_2001": "舒缓的南方晨光线，适合晴天、阵雨与黄昏长时间巡航。",
-}
 const COL_TEXT := Color(0.975, 0.985, 1.0, 0.96)
 const COL_MUTED := Color(0.92, 0.95, 0.98, 0.86)
 const COL_FAINT := Color(0.87, 0.91, 0.95, 0.72)
@@ -897,6 +892,7 @@ func _build_tutorial_row(action: String, detail: String) -> JHRailHomeWidgets.Gl
 # ---------------- 线路页 ----------------
 
 func _build_routes_page(body: VBoxContainer) -> void:
+	body.custom_minimum_size.y = 0
 	var info: Dictionary = main_ref._route_info() if main_ref != null and main_ref.has_method("_route_info") else {}
 	var summary := _make_card(LOOK_CARD, 20.0, 16.0)
 	body.add_child(summary)
@@ -911,7 +907,7 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	tv.add_theme_constant_override("separation", 2)
 	top.add_child(tv)
 	tv.add_child(_make_label("当前线路", 11, COL_MUTED))
-	tv.add_child(_make_label(String(info.get("name", "未加载")), 24, COL_TEXT, true))
+	tv.add_child(_make_label(String(info.get("name", "未加载")), 24, COL_TEXT, true, false, true))
 	tv.add_child(_make_label(String(info.get("tagline", "")), 13, COL_MUTED, false, false, true))
 	var code_text := String(info.get("code", "")).strip_edges()
 	top.add_child(_make_chip("%s · %s" % [code_text if code_text != "" else "自建", String(info.get("year", "--"))], true))
@@ -921,103 +917,108 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	stats.add_child(_make_info_block("最小曲线半径", "%.0f" % float(info.get("min_radius", 0.0)), "m"))
 	stats.add_child(_make_info_block("景物密度", "%.2f" % float(info.get("density", 1.0)), "×", 128.0))
 
-	var create := _make_glass_button("新增空白线路", "route", 160.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
+	var heading := HBoxContainer.new()
+	body.add_child(heading)
+	var title := _make_label("线路列表", 15, COL_TEXT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heading.add_child(title)
+	var create := _make_glass_button("新增空白线路", "route", 144, 40, LOOK_BTN_PRIMARY, 13, 17, 10)
 	create.pressed.connect(main_ref.open_blank_line.bind(""))
-	body.add_child(create)
-	body.add_child(_make_label("线路列表", 14, COL_MUTED))
+	heading.add_child(create)
+
 	for key in JHRailRouteDoc.list_saved_ids():
 		if key != "blank" and not key.begins_with("line_"): continue
 		var saved := JHRailRouteDoc.load_saved(key)
 		if saved == null or saved.route_id != "blank": continue
 		var current: bool = main_ref.current_route_doc != null and main_ref.current_route_doc.storage_id == key
-		var card := _make_card(LOOK_CARD,18.0,13.0)
-		body.add_child(card)
-		var srow := HBoxContainer.new()
-		srow.add_theme_constant_override("separation", 12)
-		card.add_child(srow)
-		srow.add_child(_make_route_thumb(key))
-		var scol := VBoxContainer.new()
-		scol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		scol.add_theme_constant_override("separation", 6)
-		srow.add_child(scol)
-		var stitle := VBoxContainer.new()
-		stitle.add_theme_constant_override("separation", 1)
-		scol.add_child(stitle)
-		stitle.add_child(_make_label(saved.name,19,COL_TEXT,true))
-		stitle.add_child(_make_label("自建线路 · %s" % ("旧存档" if key=="blank" else key.right(6)),13,COL_MUTED))
-		var flow := _make_flow(12,8)
-		scol.add_child(flow)
-		var edit := _make_glass_button("继续编辑","route",126,42,LOOK_BTN,13,17,10)
-		edit.pressed.connect(main_ref.open_blank_line.bind(key))
-		flow.add_child(edit)
-		var switch := _make_glass_button("正在运行" if current else "切换线路","route",126,42,LOOK_BTN,13,17,10)
-		switch.disabled = current
-		switch.set_active(current)
-		switch.pressed.connect(_select_saved_line.bind(key))
-		flow.add_child(switch)
-		var stask := _make_glass_button("任务编辑","mission",126,42,LOOK_BTN,13,17,10)
-		stask.pressed.connect(_open_editor_for_line.bind(key, "task"))
-		flow.add_child(stask)
-		var thumb := _make_glass_button("缩略图","book",110,42,LOOK_BTN,13,17,10)
-		thumb.pressed.connect(_open_thumb_dialog.bind(key, String(saved.name)))
-		flow.add_child(thumb)
-		var info_btn := _make_glass_button("信息","book",96,42,LOOK_BTN,13,17,10)
-		info_btn.pressed.connect(_open_route_info.bind(key, String(saved.name)))
-		flow.add_child(info_btn)
-		var erase := _make_glass_button("删除线路","trash",118,42,LOOK_BTN_DANGER,13,17,10)
-		erase.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		erase.pressed.connect(_ask_delete_saved_line.bind(key, String(saved.name)))
-		flow.add_child(erase)
-	for route in JHCatalog.ROUTES:
-		if route.id != "default": continue
-		var r: Dictionary = JHCatalog.route_by_id(route.id)
-		var rid := String(r["id"])
-		var seed_value := int(r["seed"])
-		var is_current := main_ref != null and String(main_ref.current_route_id) == rid
-		var card := _make_card(LOOK_CARD, 18.0, 13.0)
-		body.add_child(card)
-		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 5)
-		card.add_child(cv)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		cv.add_child(row)
-		row.add_child(_make_route_thumb(rid))
-		var lv := VBoxContainer.new()
-		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lv.add_theme_constant_override("separation", 1)
-		row.add_child(lv)
-		lv.add_child(_make_label(String(r["name"]), 19, COL_TEXT, true))
-		var preset_code := String(r.get("code", "")).strip_edges()
-		lv.add_child(_make_label("%s · %s" % [preset_code if preset_code != "" else "自建", String(r["year"])], 13, COL_MUTED))
-		var btn := _make_glass_button("正在运行" if is_current else "切换线路", "route", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-		btn.set_active(is_current)
-		btn.disabled = is_current
-		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		btn.pressed.connect(_on_route_selected.bind(rid, seed_value))
-		# 两个按钮放进流式容器：窄窗口时自动换行，不把卡片撑出滚动区。
-		var acts := _make_flow(10.0, 8.0)
-		acts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		acts.add_child(btn)
-		var thumb_btn := _make_glass_button("缩略图", "book", 110.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-		thumb_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		thumb_btn.pressed.connect(_open_thumb_dialog.bind(rid, String(r["name"])))
-		acts.add_child(thumb_btn)
-		var info_btn := _make_glass_button("信息", "book", 96.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-		info_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		info_btn.pressed.connect(_open_route_info.bind(rid, String(r["name"])))
-		acts.add_child(info_btn)
-		var redit := _make_glass_button("线路编辑", "route", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-		redit.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		redit.pressed.connect(_open_editor_for_route.bind(rid, seed_value, "route"))
-		acts.add_child(redit)
-		var rtask := _make_glass_button("任务编辑", "mission", 126.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-		rtask.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		rtask.pressed.connect(_open_editor_for_route.bind(rid, seed_value, "task"))
-		acts.add_child(rtask)
-		row.add_child(acts)
-		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
-		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+		var meta := PackedStringArray(["自建线路"])
+		if not saved.code.is_empty() and saved.code != saved.name:
+			meta.append(saved.code)
+		else:
+			meta.append("旧存档" if key == "blank" else key.right(6))
+		if not saved.year.is_empty():
+			meta.append(saved.year)
+		var switch := Callable() if current else _select_saved_line.bind(key)
+		body.add_child(_make_route_card(key, saved.name, " · ".join(meta), saved.tagline, switch,
+			_open_editor_for_line.bind(key, "route"), _open_editor_for_line.bind(key, "task"), true))
+
+	var rid := JHCatalog.DEFAULT_ROUTE
+	var preset := JHCatalog.route_by_id(rid)
+	var ident: Dictionary = main_ref.route_identity(rid)
+	var seed_value := int(preset["seed"])
+	var meta := PackedStringArray(["内置线路"])
+	var code := String(ident.code).strip_edges()
+	if not code.is_empty() and code != ident.name:
+		meta.append(code)
+	if not String(ident.year).is_empty():
+		meta.append(ident.year)
+	var detail := String(ident.tagline)
+	if OS.has_feature("jh_shared_default"):
+		detail += "\n" + String(preset.description)
+	else:
+		meta.append("3 公里单线")
+	var switch := Callable() if main_ref.current_route_id == rid else _on_route_selected.bind(rid, seed_value)
+	body.add_child(_make_route_card(rid, ident.name, " · ".join(meta), detail, switch,
+		_open_editor_for_route.bind(rid, seed_value, "route"), _open_editor_for_route.bind(rid, seed_value, "task"), false))
+
+## 上排只放缩略图、线路资料和可用的切换入口；编辑工具独占整行，不能挤进资料栏。
+func _make_route_card(key: String, line_name: String, meta: String, detail: String,
+		switch_action: Callable, edit_action: Callable, task_action: Callable, custom: bool) -> Control:
+	var look := LOOK_CARD.duplicate()
+	look.tint = Color(0.03, 0.04, 0.06, 0.34)
+	var card := _make_card(look, 16, 14)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	card.add_child(content)
+	var header := BoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	content.add_child(header)
+	var profile := HBoxContainer.new()
+	profile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	profile.add_theme_constant_override("separation", 12)
+	header.add_child(profile)
+	var thumb := _make_route_thumb(key)
+	profile.add_child(thumb)
+	var labels := VBoxContainer.new()
+	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	labels.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	labels.add_theme_constant_override("separation", 3)
+	profile.add_child(labels)
+	labels.add_child(_make_label(line_name, 19, COL_TEXT, true, false, true))
+	labels.add_child(_make_label(meta, 12, COL_MUTED, false, false, true))
+	if not detail.is_empty():
+		labels.add_child(_make_label(detail, 13, COL_TEXT, false, false, true))
+	if switch_action.is_valid():
+		var switch := _make_glass_button("切换线路", "route", 120, 42, LOOK_BTN_PRIMARY, 13, 17, 10)
+		switch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		switch.pressed.connect(switch_action)
+		header.add_child(switch)
+	var actions := GridContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	actions.add_theme_constant_override("v_separation", 8)
+	content.add_child(actions)
+	_add_route_action(actions, "继续编辑" if custom else "线路编辑", edit_action)
+	_add_route_action(actions, "任务编辑", task_action)
+	_add_route_action(actions, "线路信息", _open_route_info.bind(key, line_name))
+	_add_route_action(actions, "缩略图", _open_thumb_dialog.bind(key, line_name))
+	if custom:
+		_add_route_action(actions, "删除线路", _ask_delete_saved_line.bind(key, line_name), true)
+	# 以实际可用宽度分栏。四个常用操作窄屏排成两对，不让最后一个独占一行。
+	content.resized.connect(func():
+		var width := content.size.x
+		header.vertical = width < 500
+		thumb.custom_minimum_size = Vector2(96, 54) if width < 400 else Vector2(168, 94)
+		var count := actions.get_child_count()
+		var capacity := maxi(1, floori((width + 8) / 104))
+		actions.columns = count if capacity >= count else mini(capacity, 3 if custom else 2))
+	return card
+
+func _add_route_action(actions: GridContainer, caption: String, action: Callable, danger: bool = false) -> void:
+	var btn := _make_glass_button(caption, "", 0, 40, LOOK_BTN_DANGER if danger else LOOK_BTN, 13, 17, 8)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.pressed.connect(action)
+	actions.add_child(btn)
 
 ## 卡片左侧的线路缩略图块：有图用图，没有缩略图就写文字占位（空白线路 NEW，其余 UNKNOWN）。
 func _make_route_thumb(route_id: String) -> Control:
