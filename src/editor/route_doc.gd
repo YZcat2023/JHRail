@@ -4,6 +4,8 @@ extends RefCounted
 ## 不包含任何随机种子/骰子，也不包含车辆；线路编辑只维护静态世界本身。
 
 const SAVE_DIR := "user://editor/routes"
+# 删除线路时先把存档移到回收目录，误删还能从文件系统找回。
+const TRASH_DIR := "user://editor/routes_trash"
 const ACCENTS := [
 	{"id": "vermilion", "name": "朱砂", "color": Color(0.88, 0.34, 0.24), "hint": "老胡桃木 · 灰钢 · 黄铜刻度"},
 	{"id": "gold", "name": "鎏金", "color": Color(0.86, 0.68, 0.34), "hint": "暖金刻度 · 深胡桃木 · 哑光钢"},
@@ -624,6 +626,25 @@ static func list_saved_ids() -> PackedStringArray:
 			out.append(name.get_basename())
 	out.sort()
 	return out
+
+## 删除自建线路：只移入回收目录并保留时间戳，不直接抹掉存档。
+static func delete_saved(route_id: String) -> bool:
+	var path := saved_path(route_id)
+	if not FileAccess.file_exists(path):
+		return false
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TRASH_DIR)) != OK:
+		return false
+	var stamp := Time.get_datetime_string_from_system().replace("-", "").replace(":", "")
+	var base := "%s/%s-%s" % [TRASH_DIR, route_id.validate_filename(), stamp]
+	var target := base + ".json"
+	if FileAccess.file_exists(target):
+		target = "%s-%d.json" % [base, Time.get_ticks_usec()]
+	if DirAccess.rename_absolute(path, target) != OK:
+		return false
+	var tmp := path + ".tmp"
+	if FileAccess.file_exists(tmp):
+		DirAccess.remove_absolute(tmp)
+	return true
 
 func _vegetation_doc_dict() -> Dictionary:
 	var groups: Array = []

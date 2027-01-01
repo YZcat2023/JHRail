@@ -957,6 +957,25 @@ func select_saved_line(key: String) -> bool:
 	apply_editor_environment(saved.env,saved.calendar())
 	return true
 
+## 删除自建线路存档。删的是正在跑的线路时先切回默认线路，切不回去就中止，避免运行中的线路指向空存档。
+func delete_saved_line(key: String) -> bool:
+	key = key.strip_edges()
+	if key.is_empty() or not JHRailRouteDoc.has_saved(key):
+		return false
+	var was_running: bool = current_route_doc != null and String(current_route_doc.storage_id) == key
+	if was_running:
+		var fallback := String(JHCatalog.DEFAULT_ROUTE)
+		_apply_route_choice(fallback, int(JHCatalog.route_by_id(fallback).get("seed", 0)))
+		if current_route_doc != null and String(current_route_doc.storage_id) == key:
+			if hud != null:
+				hud.show_toast("该线路仍在运行，删除已中止", "error")
+			return false
+	if not JHRailRouteDoc.delete_saved(key):
+		if hud != null:
+			hud.show_toast("删除线路失败：存档未能移入回收目录", "error")
+		return false
+	return true
+
 func open_blank_line(key: String) -> void:
 	var line := JHRailRouteDoc.load_saved(key) if not key.is_empty() else JHRailRouteDoc.from_catalog(JHCatalog.route_by_id("blank"), null)
 	if line == null or line.route_id != "blank":

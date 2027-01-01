@@ -89,7 +89,32 @@ func _test_route_doc() -> void:
 	ok(FileAccess.file_exists(path), "线路文档可保存到 user://editor/routes")
 	var loaded := JHRailRouteDoc.load_saved("editor_test_tmp_route")
 	ok(loaded != null and loaded.name == "测试环线" and String(loaded.ground["surface_type"]) == "alpine", "线路文档可从磁盘重新载入")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	# 删除 = 移入回收目录（不直接抹掉存档），列表里随即消失
+	var trash_before := _trash_count("editor_test_tmp_route")
+	ok(JHRailRouteDoc.delete_saved("editor_test_tmp_route"), "线路存档可删除：移入回收目录")
+	ok(not JHRailRouteDoc.has_saved("editor_test_tmp_route") and JHRailRouteDoc.load_saved("editor_test_tmp_route") == null, "删除后线路存档不可再载入")
+	var listed := false
+	for id in JHRailRouteDoc.list_saved_ids():
+		if String(id) == "editor_test_tmp_route": listed = true
+	ok(not listed, "删除后线路不再出现在存档列表")
+	ok(_trash_count("editor_test_tmp_route") == trash_before + 1, "回收目录留有一份存档副本")
+	ok(not JHRailRouteDoc.delete_saved("editor_test_tmp_route"), "重复删除不产生新副本")
+	_purge_trash("editor_test_tmp_route")
+
+func _trash_count(prefix: String) -> int:
+	var dir := DirAccess.open(JHRailRouteDoc.TRASH_DIR)
+	if dir == null: return 0
+	var n := 0
+	for f in dir.get_files():
+		if f.begins_with(prefix): n += 1
+	return n
+
+func _purge_trash(prefix: String) -> void:
+	var dir := DirAccess.open(JHRailRouteDoc.TRASH_DIR)
+	if dir == null: return
+	for f in dir.get_files():
+		if f.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("%s/%s" % [JHRailRouteDoc.TRASH_DIR, f]))
 
 func _test_ground_and_terrain() -> void:
 	print("\n[editor/ground] 八种具体地表类型与地形/贴图重建")

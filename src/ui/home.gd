@@ -36,6 +36,7 @@ const LOOK_BLOCK := {"tint": Color(0.03, 0.04, 0.06, 0.16), "alpha": 1.0, "radiu
 const LOOK_BTN := {"tint": Color(0.03, 0.04, 0.06, 0.20), "alpha": 1.0, "radius": 16.0, "blur": 6.0, "border": 0.58, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 9.0, "dispersion": 0.0, "zoom": 0.020, "clarity": 1.0}
 const LOOK_BTN_PRIMARY := {"tint": Color(0.05, 0.07, 0.10, 0.34), "alpha": 1.0, "radius": 17.0, "blur": 7.0, "border": 0.78, "sheen": 0.34, "desat": 0.0, "bright": 1.0, "refraction": 10.0, "dispersion": 0.0, "zoom": 0.022, "clarity": 1.0}
 const LOOK_SMALL := {"tint": Color(0.03, 0.04, 0.06, 0.16), "alpha": 1.0, "radius": 13.0, "blur": 5.0, "border": 0.45, "sheen": 0.20, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
+const LOOK_BTN_DANGER := {"tint": Color(0.16, 0.04, 0.04, 0.30), "alpha": 1.0, "radius": 16.0, "blur": 5.0, "border": 0.62, "sheen": 0.26, "desat": 0.0, "bright": 1.0, "refraction": 8.0, "dispersion": 0.0, "zoom": 0.016, "clarity": 1.0}
 var main_ref = null
 var fonts: JHRailHomeWidgets.Fonts
 var root: Control
@@ -960,6 +961,10 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		switch.set_active(current)
 		switch.pressed.connect(_select_saved_line.bind(key))
 		flow.add_child(switch)
+		var erase := _make_glass_button("删除线路","trash",118,42,LOOK_BTN_DANGER,13,17,10)
+		erase.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		erase.pressed.connect(_ask_delete_saved_line.bind(key, String(saved.name)))
+		flow.add_child(erase)
 	for route in JHCatalog.ROUTES:
 		if route.id != "default": continue
 		var r: Dictionary = JHCatalog.route_by_id(route.id)
@@ -988,6 +993,40 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		row.add_child(btn)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+
+var _delete_dialog: ConfirmationDialog
+
+func _ask_delete_saved_line(key: String, line_name: String) -> void:
+	if main_ref == null:
+		return
+	if is_instance_valid(_delete_dialog) and _delete_dialog.visible:
+		return
+	var running: bool = main_ref.current_route_doc != null and String(main_ref.current_route_doc.storage_id) == key
+	var dialog := ConfirmationDialog.new()
+	_delete_dialog = dialog
+	dialog.title = "删除线路"
+	dialog.dialog_text = "删除「%s」？\n存档会移入回收目录 user://editor/routes_trash，需要时还能找回。" % line_name
+	if running:
+		dialog.dialog_text += "\n这条线路正在运行，删除后会自动切回默认线路。"
+	dialog.ok_button_text = "删除"
+	dialog.cancel_button_text = "取消"
+	root.add_child(dialog)
+	dialog.confirmed.connect(_on_delete_saved_line.bind(key, line_name))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			dialog.queue_free())
+	dialog.popup_centered()
+
+func _on_delete_saved_line(key: String, line_name: String) -> void:
+	if main_ref == null:
+		return
+	if main_ref.delete_saved_line(key):
+		_recent_route_name = main_ref.current_route_doc.name if main_ref.current_route_doc != null else _recent_route_name
+		notice = "已删除线路「%s」，存档已移入回收目录" % line_name
+	else:
+		notice = "删除线路「%s」失败，存档保持原样" % line_name
+	_refresh_display_state()
+	_build_page()
 
 func _select_saved_line(key: String) -> void:
 	if not main_ref.select_saved_line(key):

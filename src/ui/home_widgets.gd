@@ -391,6 +391,20 @@ class IconView extends Control:
 					Vector2(c.x + u * 0.74, c.y - u * 0.04),
 				]), col, w, true)
 				paint_round_rect(ci, Rect2(c.x - u * 0.50, c.y - u * 0.04, u * 1.00, u * 0.74), u * 0.12, col, w)
+			"trash":
+				# 垃圾桶：桶盖、提手与桶身，桶身内两条竖肋。
+				ci.draw_line(Vector2(c.x - u * 0.52, c.y - u * 0.56), Vector2(c.x + u * 0.52, c.y - u * 0.56), col, w, true)
+				ci.draw_line(Vector2(c.x - u * 0.22, c.y - u * 0.56), Vector2(c.x - u * 0.22, c.y - u * 0.78), col, w * 0.9, true)
+				ci.draw_line(Vector2(c.x + u * 0.22, c.y - u * 0.56), Vector2(c.x + u * 0.22, c.y - u * 0.78), col, w * 0.9, true)
+				ci.draw_line(Vector2(c.x - u * 0.22, c.y - u * 0.78), Vector2(c.x + u * 0.22, c.y - u * 0.78), col, w * 0.9, true)
+				ci.draw_polyline(PackedVector2Array([
+					Vector2(c.x - u * 0.40, c.y - u * 0.42),
+					Vector2(c.x - u * 0.30, c.y + u * 0.74),
+					Vector2(c.x + u * 0.30, c.y + u * 0.74),
+					Vector2(c.x + u * 0.40, c.y - u * 0.42),
+				]), col, w, true)
+				ci.draw_line(Vector2(c.x - u * 0.14, c.y - u * 0.26), Vector2(c.x - u * 0.10, c.y + u * 0.56), col, w * 0.75, true)
+				ci.draw_line(Vector2(c.x + u * 0.14, c.y - u * 0.26), Vector2(c.x + u * 0.10, c.y + u * 0.56), col, w * 0.75, true)
 			_:
 				ci.draw_arc(c, u * 0.80, 0.0, TAU, 28, col, w, true)
 
