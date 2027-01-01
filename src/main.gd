@@ -3659,16 +3659,7 @@ func _run_editor_capture(kind: String) -> void:
 		if only != "" and tab != only:
 			continue
 		route_editor._on_tab_pressed(String(tab))
-		if String(tab) == "scenery":
-			await _wait_frames(4)
-			route_editor._on_scenery_search_changed("松")
-			await _wait_frames(4)
-			await _save_capture_png("editor_route_scenery_search")
-			route_editor._on_scenery_search_changed("不存在的景物xyz")
-			await _wait_frames(4)
-			await _save_capture_png("editor_route_scenery_empty")
-			route_editor._on_scenery_clear_search()
-		elif String(tab) == "water":
+		if String(tab) == "water":
 			await _wait_frames(12)
 			route_editor.water_tool = "river"
 			route_editor.finish_water_path([[-14,8,field.height_at(-14,8)],[0,8,field.height_at(0,8)]])

@@ -31,8 +31,6 @@ const CATEGORY_NAMES := {
 	"": "全部", "building": "建筑", "rock": "岩石", "near": "近轨杂物", "prop": "近轨杂物",
 	"tree": "乔木", "shrub": "灌木", "grass":"草本", "bush": "灌木", "custom": "自定义",
 }
-## 景物检索的分类控件不显示树木：树木归入「绿植」书签（2026-12-19 用户要求）。
-const SCENERY_FILTER_HIDDEN_CATEGORIES := SceneryGenerator.PLANT_CATEGORIES
 ## 侧栏宽度恒定：切书签时不随内容变宽（2026-12-29 用户要求）。
 const COLUMN_MIN_WIDTH := 392.0
 const COLUMN_MAX_WIDTH := 468.0
@@ -63,10 +61,6 @@ var _coordinate_error := false
 
 var plan: JHRailRoutePlanCanvas
 
-var scenery_search := ""
-var scenery_category := ""
-var _scenery_results_host: VBoxContainer
-var _scenery_search_edit: LineEdit
 
 var _ground_dirty := false
 var _ground_last_ms := 0
@@ -572,8 +566,6 @@ func _rebuild_panel() -> void:
 	plan = null
 	city_canvas = null
 	_city_side_host = null
-	_scenery_results_host = null
-	_scenery_search_edit = null
 	var tname := ""
 	for td in TABS:
 		if String(td["id"]) == active_tab:
@@ -1121,7 +1113,7 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 			var query: LineEdit = tree_picker.get_meta("prop_search")
 			query.text = ""
 			query.text_changed.emit("")
-	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"],["restore","恢复自动景物"]]:
+	for pair in [["place","放置"],["pick","选取"],["erase","橡皮"],["auto","自动布置"]]:
 		var key := String(pair[0])
 		_make_pill(bar,pair[1],prop_tool==key,func():
 			prop_tool = key
@@ -1129,9 +1121,9 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 			prop_first = Vector2.INF
 			_rebuild_panel()
 		)
-	if prop_tool in ["erase","restore"]:
+	if prop_tool == "erase":
 		_brush_size(sec_prop)
-	else:
+	elif prop_tool != "auto":
 		var def: Dictionary = main_ref.scenery.catalog.get(prop_id,{}) if main_ref!=null and main_ref.scenery!=null else {}
 		if not def.is_empty():
 			sec_prop.add_child(JHRailEditorKit.make_label(fonts,def.get("display_name",prop_id),13,JHRailEditorKit.COL_TEXT,true))
@@ -1150,129 +1142,21 @@ func _build_scenery_panel(parent: VBoxContainer) -> void:
 					_rebuild_panel()
 				)
 	var controls: VBoxContainer = tree_picker.get_meta("prop_controls")
-	controls.visible = prop_tool not in ["erase","restore"]
+	controls.visible = prop_tool not in ["erase","auto"]
 	_sync_prop_control(controls,"Rotation",prop_rotation)
 	_sync_prop_control(controls,"Height",prop_height)
-	var prop_density := _make_section(parent, "沿线景物密度")
-	_add_slider(prop_density, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
-	_add_slider(prop_density, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
-	var sec := _make_section(parent, "景物库检索", "输入名称、别名或标签筛选景物；每条可单独设置布置权重。")
-	var srow := JHRailEditorKit.make_hbox(sec, 8)
-	srow.add_child(JHRailEditorKit.make_icon("search", 18))
-	_scenery_search_edit = JHRailEditorKit.make_line_edit(fonts, scenery_search, 150, 14)
-	_scenery_search_edit.placeholder_text = "搜索景物名称、别名或标签…"
-	_scenery_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scenery_search_edit.text_changed.connect(_on_scenery_search_changed)
-	srow.add_child(_scenery_search_edit)
-	var clear_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-	clear_btn.configure("清除", "close", 92, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-	clear_btn.pressed.connect(_on_scenery_clear_search)
-	srow.add_child(clear_btn)
-	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 6)
-	flow.add_theme_constant_override("v_separation", 6)
-	sec.add_child(flow)
-	if SCENERY_FILTER_HIDDEN_CATEGORIES.has(scenery_category):
-		scenery_category = ""
-	for c in _scenery_filter_categories():
-		var cid := String(c)
-		_make_pill(flow, String(CATEGORY_NAMES.get(cid, cid)), scenery_category == cid, func(): _on_scenery_category(cid))
-	var stats := _make_section(parent, "布置概览", "")
+	var auto_sec := _make_section(parent, "自动布置", "沿线自动散布的杂物、民居与树林；参数随线路保存，由离线烘焙生成。")
 	var total_text := "尚未载入三维景物"
 	if main_ref != null and main_ref.scenery != null:
 		var st: Dictionary = main_ref.scenery.get_stats()
 		total_text = "实例总数 %d · 当前加载 %d · 分块 %d/%d" % [int(st.get("total_instances", 0)), int(st.get("active_instances", 0)), int(st.get("active_chunks", 0)), int(st.get("chunks", 0))]
-	var st_l := JHRailEditorKit.make_label(fonts, total_text, 12, JHRailEditorKit.COL_MUTED, false, false, true)
-	stats.add_child(st_l)
-	_add_slider(stats, "景物总密度", 0.4, 1.6, 0.05, float(doc.scenery.get("density", 1.0)), "%.2f ×", func(v: float): doc.scenery["density"] = v; _queue_scenery_preview())
-	_scenery_results_host = JHRailEditorKit.make_vbox(parent, 8)
-	_fill_scenery_results()
+	auto_sec.add_child(JHRailEditorKit.make_label(fonts, total_text, 12, JHRailEditorKit.COL_MUTED, false, false, true))
+	_add_slider(auto_sec, "近轨杂物密度", 0.0, 2.0, 0.05, float(doc.scenery.get("near_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["near_density"] = v; _queue_scenery_preview())
+	_add_slider(auto_sec, "民居/建筑密度", 0.0, 2.0, 0.05, float(doc.scenery.get("house_density", 1.0)), "%.2f ×", func(v: float): doc.scenery["house_density"] = v; _queue_scenery_preview())
+	_add_slider(auto_sec, "景物总密度", 0.4, 1.6, 0.05, float(doc.scenery.get("total_density", doc.scenery.get("density", 1.0))), "%.2f ×", func(v: float): doc.scenery["density"] = v; _queue_scenery_preview())
+	if prop_tool == "auto":
+		auto_sec.add_child(JHRailEditorKit.make_label(fonts, "当前处在「自动布置」：这里只调自动散布的参数，不动手动放置的景物。", 12, JHRailEditorKit.COL_MUTED, false, false, true))
 
-func _scenery_filter_categories() -> Array:
-	var cats: Array = [""]
-	for e in _catalog_entries():
-		var c := String(e["category"])
-		if SCENERY_FILTER_HIDDEN_CATEGORIES.has(c):
-			continue
-		if not cats.has(c):
-			cats.append(c)
-	return cats
-
-func _on_scenery_search_changed(text_value: String) -> void:
-	scenery_search = text_value
-	_fill_scenery_results()
-
-func _on_scenery_clear_search() -> void:
-	scenery_search = ""
-	if _scenery_search_edit != null and is_instance_valid(_scenery_search_edit):
-		_scenery_search_edit.text = ""
-		_scenery_search_edit.grab_focus()
-	_fill_scenery_results()
-
-func _on_scenery_category(cat_id: String) -> void:
-	scenery_category = cat_id
-	_rebuild_panel()
-
-func _on_prop_weight_changed(id: String, v: float) -> void:
-	doc.scenery["weights"][id] = v
-	_queue_scenery_preview()
-	_set_status("景物权重：%s = %.2f×" % [id, v])
-
-func _fill_scenery_results() -> void:
-	if _scenery_results_host == null or not is_instance_valid(_scenery_results_host):
-		return
-	for c in _scenery_results_host.get_children():
-		_scenery_results_host.remove_child(c)
-		c.queue_free()
-	var entries := _prop_entries()
-	var q := scenery_search.strip_edges().to_lower()
-	var matched: Array = []
-	for e in entries:
-		if scenery_category != "" and String(e["category"]) != scenery_category:
-			continue
-		if q != "" and not String(e["search"]).contains(q):
-			continue
-		matched.append(e)
-	if matched.is_empty():
-		var empty := JHRailEditorKit.make_card(_scenery_results_host, 18.0, 20.0)
-		var ev := JHRailEditorKit.make_vbox(empty, 8)
-		var eh := JHRailEditorKit.make_hbox(ev, 8)
-		eh.add_child(JHRailEditorKit.make_icon("search", 20))
-		var txt := "未找到匹配「%s」的景物" % scenery_search.strip_edges() if q != "" else "当前分类下没有可用景物"
-		eh.add_child(JHRailEditorKit.make_label(fonts, txt, 14, JHRailEditorKit.COL_MUTED, true))
-		var eb: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
-		eb.configure("清除检索", "close", 112, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
-		eb.pressed.connect(_on_scenery_clear_search)
-		ev.add_child(eb)
-		return
-	for e in matched:
-		var id := String(e["id"])
-		var def: Dictionary = e["def"]
-		var card := JHRailEditorKit.make_card(_scenery_results_host, 14.0, 10.0)
-		var row := JHRailEditorKit.make_vbox(card, 6)
-		var lv := JHRailEditorKit.make_vbox(row, 1)
-		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var cn := String(CATEGORY_NAMES.get(String(e["category"]), String(e["category"])))
-		lv.add_child(JHRailEditorKit.make_label(fonts, "%s  ·  %s" % [String(e["display"]), cn], 14, JHRailEditorKit.COL_TEXT, true))
-		lv.add_child(JHRailEditorKit.make_label(fonts, "ID %s · 原始权重 %.2f" % [id, float(def.get("weight", 1.0))], 11, JHRailEditorKit.COL_FAINT, false, false, true))
-		var weights: Dictionary = doc.scenery.get("weights", {})
-		var w := float(weights.get(id, 1.0))
-		var sl: JHRailEditorKit.GlassSlider = JHRailEditorKit.GlassSlider.new(0.0, 3.0, 0.05, w)
-		_bind_preview_slider(sl)
-		var srow := JHRailEditorKit.make_hbox(row, 8)
-		sl.custom_minimum_size = Vector2(0, 26)
-		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var wl := JHRailEditorKit.make_label(fonts, "%.2f ×" % w, 13, JHRailEditorKit.COL_TEXT, true, false, true)
-		wl.custom_minimum_size = Vector2(64, 0)
-		wl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		srow.add_child(sl)
-		srow.add_child(wl)
-		sl.value_changed.connect(func(v: float):
-			wl.text = "%.2f ×" % v
-			_on_prop_weight_changed(id, v)
-		)
-
-# ---------------------------------------------------------------- 4. 绿植
 const VEG_GRASS_NAMES := {
 	"steppe": "草原针茅", "feather_grass": "羽茅", "prairie": "北美高草", "meadow": "草甸",
 	"wildflowers": "野花", "lawn": "草坪", "fescue_tussock": "羊茅丛", "rye": "黑麦",
@@ -2987,13 +2871,11 @@ func _update_prop() -> void:
 	main_ref.sync_props(doc)
 
 func _prop_stroke(path: Array) -> void:
-	if prop_tool in ["erase","restore"]:
+	if prop_tool == "erase":
 		var areas: Array = doc.scenery.get_or_add("prop_clear", [])
 		for p in path:
-			areas.append({"x":p[0],"z":p[1],"r":water_radius,"restore":prop_tool=="restore"})
+			areas.append({"x":p[0],"z":p[1],"r":water_radius})
 		main_ref.scenery.set_prop_clear(areas)
-		if prop_tool=="restore":
-			return
 	var items: Array = doc.scenery.get_or_add("placed",[])
 	var a := Vector2(path[0][0],path[0][1])
 	var b := Vector2(path.back()[0],path.back()[1])

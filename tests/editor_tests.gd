@@ -423,18 +423,15 @@ func _test_route_editor_ui() -> void:
 		ed._on_tab_pressed(String(tab))
 		await process_frame
 		ok(ed.active_tab == String(tab) and ed.panel_content.get_child_count() > 0, "线路编辑器书签 %s 可切换并生成面板" % String(tab))
-	# 景物搜索：命中、空态、清除
+	# 景物书签：工具条与自动布置参数
 	ed._on_tab_pressed("scenery")
 	await process_frame
-	var scenery_filter_cats: Array = ed._scenery_filter_categories()
-	ok(not scenery_filter_cats.has("tree") and scenery_filter_cats.has("building"), "景物检索分类条不显示「树木」控件（树木归入绿植书签）")
-	ed._on_scenery_search_changed("松")
-	var hit_count := ed._scenery_results_host.get_child_count()
-	ok(hit_count >= 1 and ed.scenery_search == "松", "景物搜索按名称/别名/标签过滤命中")
-	ed._on_scenery_search_changed("zzz_no_such_scenery_999")
-	ok(ed._scenery_results_host.get_child_count() == 1, "景物搜索无结果时显示空态卡片")
-	ed._on_scenery_clear_search()
-	ok(ed.scenery_search == "" and ed._scenery_results_host.get_child_count() >= 2, "清除检索恢复景物列表")
+	ok(ed.prop_tool in ["place","pick","erase","auto"], "景物书签工具条不再有「恢复自动景物」")
+	ed.prop_tool = "auto"
+	ed._rebuild_panel()
+	await process_frame
+	ok(ed.doc.scenery.has("near_density") and ed.doc.scenery.has("house_density") and ed.doc.scenery.has("density"), "自动布置参数随线路文档保存")
+	ed.prop_tool = "place"
 	# 地表类型切换
 	ed._on_tab_pressed("ground")
 	await process_frame
