@@ -50,7 +50,7 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 	if not data.has_all(["track","field","footprint","rail","ground","grass","chunks","terrain","stations","weather","scenery","network","roads","utilities","stats","finish","slope","catalog","protection","tunnels","road_mesh","underpass","utility_mesh"]): return false
 	if not data.field.has("baked_weather") or not data.field.baked_weather.has_all(["rain","water","snow","colliders"]): return false
 	if not data.rail is PackedScene or data.track.seed_value!=seed_value or data.field.version!=data.field._baked_version or data.field._grid_h.size()!=TerrainField.COLS*TerrainField.ROWS: return false
-	var custom_default := id == "xihe" and data.track.control_points.size() <= 8
+	var custom_default: bool = id == "xihe" and data.track.control_points.size() <= 8
 	if data.footprint.bounds.size != (Vector2(100,100) if custom_default else (Vector2(3000,160) if id=="xihe" else Vector2(100,100))) or data.ground.is_empty() or data.chunks.is_empty(): return false
 	if data.field.seed_value!=seed_value+17 or not data.grass.has_all(["_height_tex","_mask_tex","_slope_tex","_mask_rect","_height_rect"]): return false
 	for key in ["_height_tex","_mask_tex","_slope_tex"]:
