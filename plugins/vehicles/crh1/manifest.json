@@ -1,0 +1,167 @@
+{
+	"id": "crh1",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"crh1_1": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "和谐号 CRH1 · 01 车",
+			"kind": "powered",
+			"length_m": 27.3,
+			"mass_t": 58,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-01",
+			"model_path": "res://plugins/vehicles/crh1/crh1_1.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 65,
+				"power_kw": 1060,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		},
+		"crh1_2": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "和谐号 CRH1 · 02 车",
+			"kind": "powered",
+			"length_m": 26.9,
+			"mass_t": 58,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-02",
+			"model_path": "res://plugins/vehicles/crh1/crh1_2.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 65,
+				"power_kw": 1060,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		},
+		"crh1_3": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "拖车",
+			"display_name": "和谐号 CRH1 · 03 车",
+			"kind": "trailer",
+			"length_m": 26.9,
+			"mass_t": 57,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-03",
+			"model_path": "res://plugins/vehicles/crh1/crh1_3.scn",
+			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "passenger"
+		},
+		"crh1_4": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "拖车",
+			"display_name": "和谐号 CRH1 · 04 车",
+			"kind": "trailer",
+			"length_m": 26.9,
+			"mass_t": 57,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-04",
+			"model_path": "res://plugins/vehicles/crh1/crh1_4.scn",
+			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "passenger"
+		},
+		"crh1_5": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "和谐号 CRH1 · 05 车",
+			"kind": "powered",
+			"length_m": 26.9,
+			"mass_t": 58,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-05",
+			"model_path": "res://plugins/vehicles/crh1/crh1_5.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 65,
+				"power_kw": 1060,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		},
+		"crh1_6": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "拖车",
+			"display_name": "和谐号 CRH1 · 06 车",
+			"kind": "trailer",
+			"length_m": 26.9,
+			"mass_t": 57,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-06",
+			"model_path": "res://plugins/vehicles/crh1/crh1_6.scn",
+			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "passenger"
+		},
+		"crh1_7": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "和谐号 CRH1 · 07 车",
+			"kind": "powered",
+			"length_m": 26.9,
+			"mass_t": 58,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-07",
+			"model_path": "res://plugins/vehicles/crh1/crh1_7.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 65,
+				"power_kw": 1060,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		},
+		"crh1_8": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "和谐号 CRH1 · 08 车",
+			"kind": "powered",
+			"length_m": 27.3,
+			"mass_t": 58,
+			"max_speed_kmh": 200,
+			"model_name": "CRH1-08",
+			"model_path": "res://plugins/vehicles/crh1/crh1_8.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 65,
+				"power_kw": 1060,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}
