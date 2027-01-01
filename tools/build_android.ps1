@@ -149,6 +149,11 @@ if (-not $SkipImport) {
 & $godotExe --path $root --minimized --resolution 640x360 --script res://tools/bake_android_coaches.gd
 if ($LASTEXITCODE -ne 0) { throw "Android coach mesh bake failed" }
 
+if ($features -match 'jh_shared_xihe') {
+  & $godotExe --path $root --minimized --resolution 640x360 --script res://tools/share_xihe.gd
+  if ($LASTEXITCODE -ne 0) { throw "Xihe shared mesh verification failed" }
+}
+
 Write-Host "[2/4] 导出 Android release（preset: $Preset）..."
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -186,7 +191,12 @@ if (-not (Test-Path -LiteralPath $outApk)) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($outApk)
 try {
-  foreach ($route in @('xihe', 'blank')) {
+  $xihe = 'xihe'
+  if ($features -match 'jh_shared_xihe') {
+    $xihe = 'xihe_shared'
+    if ($archive.GetEntry('assets/assets/mobile_routes/xihe.res') -or !$archive.GetEntry('assets/assets/treegen_library.res')) { throw 'Bad shared route payload' }
+  }
+  foreach ($route in @($xihe, 'blank')) {
     $entry = $archive.GetEntry("assets/assets/mobile_routes/$route.res")
     if (-not $entry -or $entry.Length -eq 0) { throw "Missing packaged route $route" }
   }

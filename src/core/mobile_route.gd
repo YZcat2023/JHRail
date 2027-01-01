@@ -9,11 +9,26 @@ var _lit_plugins := {}
 static func applies(host, id: String, seed_value: int) -> bool:
 	return id in ["xihe","blank"] and JHCatalog.route_for_seed(seed_value)==id and not host.args.has("terrain-seed")
 
+static func bind_flora(route: Dictionary, bank: Resource) -> bool:
+	if bank == null or not bank.has_meta("models"): return false
+	var models: Dictionary = bank.get_meta("models")
+	var links: Array = route.get("flora_links", [])
+	if links.is_empty(): return false
+	for row in links:
+		if not row is Array or row.size()!=3 or not row[0] is MultiMesh: return false
+		if not models.has(row[1]) or row[2] not in [0,1,2] or models[row[1]].size()!=3: return false
+		var mesh = models[row[1]][row[2]]
+		if not mesh is ArrayMesh or mesh.get_surface_count()==0: return false
+		row[0].mesh = mesh
+	return true
+
 func read_route(seed_value: int, desktop: bool = false) -> bool:
 	var id := JHCatalog.route_for_seed(seed_value)
 	if id not in ["xihe","blank"]: return false
 	var start := Time.get_ticks_msec()
 	var path := "res://assets/mobile_routes/%s%s.res" % [id,"_pc" if desktop else ""]
+	var shared := OS.has_feature("jh_shared_xihe") and id=="xihe" and not desktop
+	if shared: path = "res://assets/mobile_routes/xihe_shared.res"
 	if not ResourceLoader.exists(path): return false
 	var res := ResourceLoader.load(path,"Resource",ResourceLoader.CACHE_MODE_IGNORE)
 	if res == null or not res.has_meta("route"): return false
@@ -35,6 +50,9 @@ func read_route(seed_value: int, desktop: bool = false) -> bool:
 			if not mesh is ArrayMesh or mesh.get_surface_count()==0: return false
 	for c in data.chunks.values():
 		if not c.scene is PackedScene: return false
+	if shared and not bind_flora(data,load("res://assets/treegen_library.res")):
+		push_error("Invalid Xihe vegetation bindings")
+		return false
 	print("[route] ",id," loaded ",Time.get_ticks_msec()-start," ms, tiles=",data.ground.size())
 	return true
 
