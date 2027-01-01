@@ -968,18 +968,18 @@ func _apply(redraw_clouds := false) -> void:
 	sun.global_transform = Transform3D(Basis.looking_at(-active_dir, up), Vector3.ZERO)
 
 	# --- 环境光 / 曝光 ---
-	# 白天环境光以天空辐射图为主（晴天约 76%，天空上冷下亮，阴影自然偏蓝），
-	# 剩余比例由纯色补光托底；阴雨天降低天空占比并用更亮的补光维持明度。
+	# 11–13 时环境光为黑色，前后各一小时渐变；天空背景和太阳直射不变。
+	var noon_black := 1.0 - smoothstep(1.0, 2.0, absf(hour - 12.0))
 	var fill_col := Color(0.10, 0.14, 0.26).lerp(Color(0.52, 0.64, 0.86), day)
 	fill_col = fill_col.lerp(Color(0.52, 0.55, 0.60), ov_k * 0.5 * day)
 	# 天光先于地面；霞光不写入无方向补光，避免背光面和地面被天空辐射图染亮。
 	var ground_day := smoothstep(0.018, 0.36, sin_elev)
 	var shade := Color(0.09, 0.115, 0.17).lerp(fill_col, ground_day)
-	env.ambient_light_color = shade.lerp(Color(0.80, 0.86, 1.0), flash)
+	env.ambient_light_color = shade.lerp(Color.BLACK, noon_black).lerp(Color(0.80, 0.86, 1.0), flash)
 	var fill := lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
 	fill += day * (overcast_k * 0.22 + precip_k * 0.12 + snow * 0.06)
 	env.ambient_light_energy = lerpf(0.095, fill, ground_day) + flash * 2.2
-	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day)
+	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day) * (1.0 - noon_black)
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
 	env.glow_enabled = quality_glow
