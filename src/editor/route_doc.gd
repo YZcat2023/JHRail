@@ -111,6 +111,7 @@ var vegetation := {
 	"trees": [],
 	"grass": [],
 	"keep_clear": [],
+	"grass_clear": [],
 	"tool": {},
 }
 const VEG_TOOL_MODES := ["tree_brush", "tree_single", "grass_brush", "auto_scatter", "keep_clear", "erase"]
@@ -745,13 +746,21 @@ func _vegetation_doc_dict() -> Dictionary:
 				clear.append(cc.duplicate(true))
 				continue
 			clear.append({"x": float(cc.get("x", 0.0)), "z": float(cc.get("z", 0.0)), "r": float(cc.get("r", 6.0))})
+	var erased: Array = []
+	for c in vegetation.get("grass_clear", []):
+		if c is Dictionary:
+			var ec: Dictionary = c
+			if ec.has("rect"):
+				erased.append(ec.duplicate(true))
+				continue
+			erased.append({"x": float(ec.get("x", 0.0)), "z": float(ec.get("z", 0.0)), "r": float(ec.get("r", 6.0))})
 	return {
-		"groups": groups, "trees": trees, "grass": grass, "keep_clear": clear,
+		"groups": groups, "trees": trees, "grass": grass, "keep_clear": clear, "grass_clear": erased,
 		"tool": (vegetation.get("tool", {}) as Dictionary).duplicate(true) if vegetation.get("tool", {}) is Dictionary else {},
 	}
 
 func _load_vegetation(raw) -> void:
-	vegetation = {"groups": [], "trees": [], "grass": [], "keep_clear": [], "tool": {}}
+	vegetation = {"groups": [], "trees": [], "grass": [], "keep_clear": [], "grass_clear": [], "tool": {}}
 	if not (raw is Dictionary):
 		vegetation["tool"] = VEG_DEFAULT_TOOL.duplicate(true)
 		return
@@ -828,6 +837,20 @@ func _load_vegetation(raw) -> void:
 				"x": float(cd.get("x", 0.0)), "z": float(cd.get("z", 0.0)),
 				"r": clampf(float(cd.get("r", 6.0)), 1.0, 40.0),
 			})
+	# 橡皮擦掉的草区：只压草，不封树种，和禁植区分开存。
+	var raw_erased = rd.get("grass_clear", [])
+	if raw_erased is Array:
+		for c in raw_erased:
+			if not (c is Dictionary):
+				continue
+			var ed: Dictionary = c
+			if ed.has("rect") and ed.rect is Array and ed.rect.size() == 4:
+				vegetation.grass_clear.append(ed.duplicate(true))
+				continue
+			(vegetation["grass_clear"] as Array).append({
+				"x": float(ed.get("x", 0.0)), "z": float(ed.get("z", 0.0)),
+				"r": clampf(float(ed.get("r", 6.0)), 1.0, 40.0),
+			})
 	var tool: Dictionary = VEG_DEFAULT_TOOL.duplicate(true)
 	var rd_tool = rd.get("tool", {})
 	if rd_tool is Dictionary:
@@ -902,6 +925,10 @@ func grass_zones() -> Array:
 
 func keep_clear_areas() -> Array:
 	return vegetation.get("keep_clear", []) if vegetation.get("keep_clear", []) is Array else []
+
+## 橡皮擦掉的草区：自动散草和手绘草都要让开，用户手上的动作永远优先于自动生成。
+func grass_clear_areas() -> Array:
+	return vegetation.get("grass_clear", []) if vegetation.get("grass_clear", []) is Array else []
 
 func terrain_params() -> Dictionary:
 	return {

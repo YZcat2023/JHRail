@@ -23,7 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "右键点击轨道放车（触屏双击），靠近车端自动吸附。移动模式先点车再点目标。",
+	"vehicles": "右键点击轨道放车（触屏单击），靠近车端自动吸附。移动模式先点车再点目标。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -659,22 +659,27 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var info := _make_section(stack, "线路信息", "名称、代号、标语和强调色写进线路存档，改完点右上角保存；驾驶界面与首页读同一份。")
-	var id_row := HFlowContainer.new()
-	id_row.add_theme_constant_override("h_separation", 6)
-	id_row.add_theme_constant_override("v_separation", 6)
-	info.add_child(id_row)
-	id_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
-	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 208, 13)
+	var name_row := JHRailEditorKit.make_hbox(info, 6)
+	name_row.add_child(JHRailEditorKit.make_label(fonts, "名称", 12, JHRailEditorKit.COL_MUTED))
+	var name_edit := JHRailEditorKit.make_line_edit(fonts, doc.name, 260, 13)
 	name_edit.name = "RouteNameEdit"
 	name_edit.max_length = 40
 	name_edit.placeholder_text = "线路名称"
-	id_row.add_child(name_edit)
-	id_row.add_child(JHRailEditorKit.make_label(fonts, "代号", 12, JHRailEditorKit.COL_MUTED))
-	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 118, 13)
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(name_edit)
+	var code_row := JHRailEditorKit.make_hbox(info, 6)
+	code_row.add_child(JHRailEditorKit.make_label(fonts, "代号", 12, JHRailEditorKit.COL_MUTED))
+	var code_edit := JHRailEditorKit.make_line_edit(fonts, doc.code, 120, 13)
 	code_edit.name = "RouteCodeEdit"
 	code_edit.max_length = 16
 	code_edit.placeholder_text = "JH-0000"
-	id_row.add_child(code_edit)
+	code_row.add_child(code_edit)
+	code_row.add_child(JHRailEditorKit.make_label(fonts, "年份", 12, JHRailEditorKit.COL_MUTED))
+	var year_input := JHRailEditorKit.make_line_edit(fonts, doc.year, 96, 13)
+	year_input.name = "RouteYearEdit"
+	year_input.max_length = 12
+	year_input.placeholder_text = "2000.12"
+	code_row.add_child(year_input)
 	var tag_row := JHRailEditorKit.make_hbox(info, 6)
 	tag_row.add_child(JHRailEditorKit.make_label(fonts, "标语", 12, JHRailEditorKit.COL_MUTED))
 	var tag_edit := JHRailEditorKit.make_line_edit(fonts, doc.tagline, 300, 13)
@@ -694,7 +699,7 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 			_apply_route_identity("强调色改为「%s」" % aname)
 			_rebuild_panel()
 		)
-	for field in [name_edit, code_edit, tag_edit]:
+	for field in [name_edit, code_edit, tag_edit, year_input]:
 		var edit: LineEdit = field
 		edit.text_submitted.connect(func(_t): edit.release_focus())
 	name_edit.focus_exited.connect(func():
@@ -719,6 +724,13 @@ func _build_railway_panel(parent: VBoxContainer) -> void:
 			return
 		doc.tagline = v
 		_apply_route_identity("标语已更新")
+	)
+	year_input.focus_exited.connect(func():
+		var v := year_input.text.strip_edges().substr(0, 12)
+		if v == doc.year:
+			return
+		doc.year = v
+		_apply_route_identity("年份已更新")
 	)
 	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点，再双击空地自动连接一次；触屏单击即等同这次确认，不用点两下。先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
@@ -1350,12 +1362,12 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 			gstats = "当前：%s · 密度 %.0f 根/m² ×%.2f · 半径 %.0f m · 手绘草层 %d" % [String(gs.get("quality", "-")), float(gs.get("density", 0.0)), float(gs.get("density_scale", 1.0)), float(gs.get("radius", 0.0)), int(gs.get("painted_layers", 0))]
 		qsec.add_child(JHRailEditorKit.make_label(fonts, gstats, 12, JHRailEditorKit.COL_MUTED, false, true, true))
 	elif mode == "keep_clear":
-		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，淡粉色区域内禁止种植。")
+		var kc := _make_section(parent, "禁植刷", "右键拖动清除范围内的树木、灌木和草，淡粉色区域内禁止种植（连自动散布一起压住）。")
 		_area_mode(kc)
 		if not box_mode: _brush_size(kc)
 		kc.add_child(JHRailEditorKit.make_label(fonts, "禁植区记录世界坐标，随线路文档保存；需要恢复时到「橡皮」下选择「解除全部禁植区」。", 11, JHRailEditorKit.COL_FAINT, false, true))
 	else:
-		var er := _make_section(parent, "橡皮", "右键拖动擦除手植树木和草，擦完可重新种植，不改变禁植区。")
+		var er := _make_section(parent, "橡皮", "右键拖动擦除手植树木和草；自动散草也一并让开，擦过的地方以后不再自己长草，只压草不封树种。")
 		_add_slider(er, "画刷半径", 1.5, 40.0, 0.5, radius, "%.1f m", _on_veg_radius)
 
 		_build_veg_stats(parent)
@@ -1429,8 +1441,9 @@ func _veg_stats_text() -> String:
 	var n_trees := doc.painted_trees().size()
 	var n_grass := doc.grass_zones().size()
 	var n_clear := doc.keep_clear_areas().size()
+	var n_erase := doc.grass_clear_areas().size()
 	var n_groups := doc.vegetation_groups("").size()
-	return "手植树木 %d 株 · 草区 %d 个 · 禁植区 %d 处 · 自建组 %d 个" % [n_trees, n_grass, n_clear, n_groups]
+	return "手植树木 %d 株 · 草区 %d 个 · 禁植区 %d 处 · 橡皮除草地 %d 处 · 自建组 %d 个" % [n_trees, n_grass, n_clear, n_erase, n_groups]
 
 func _refresh_vegetation_stats() -> void:
 	if panel_content == null:
@@ -2244,9 +2257,9 @@ func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
 
 func _vehicle_hint()->String:
 	match _vehicle_mode:
-		"move":return "右键拖动车体，松开落位。触屏先点一下，再按住拖动。"
+		"move":return "右键拖动车体，松开落位。触屏按住拖动。"
 		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
-	return "右键放置（触屏双击），点车身中心选组，点车端加挂。"
+	return "右键放置（触屏单击），点车身中心选组，点车端加挂。"
 
 ## 移动和加挂按车长取最近的一辆，
 ## 避免车宽、相机俯角或旧存档里 id 大小写不同导致点不中。
@@ -2689,7 +2702,8 @@ func _refresh_picker_after_layout(view: SubViewport, list: ItemList, preview: Ca
 		preview.call(selected[0])
 
 var markers: Control
-var rail_tool := "move"
+## 首次打开端点编辑默认就是「新增端点」：新线路从铺第一个端点开始，不该先落在移动模式。
+var rail_tool := "add"
 var paint_speed := 90.0
 var remove_span := false
 var surface_tool := "extend"
@@ -2860,7 +2874,9 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			var target := Vector2(hit.x,hit.z)
 
 			var now := Time.get_ticks_msec()
-			if _origin_id==-1 and not event.double_click and (now-_last_empty>400 or pos.distance_to(_last_pixel)>12):
+			# 触屏没有双击：移动端一次点击就是确认，不再要求第二下。
+			var confirmed: bool = bool(event.double_click) or OS.has_feature("mobile")
+			if _origin_id==-1 and not confirmed and (now-_last_empty>400 or pos.distance_to(_last_pixel)>12):
 				_last_empty = now
 				_last_pixel = pos
 				return true
@@ -2883,7 +2899,8 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			var created := doc.add_rail_node(target,source)
 			_pending_isolated = created if source == -1 else -1
 			_origin_id = -1
-			_set_status("已创建独立端点，再双击空地可连接" if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
+			var again := "再点空地可连接" if OS.has_feature("mobile") else "再双击空地可连接"
+			_set_status("已创建独立端点，" + again if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
 			_refresh_branches()
 		elif nearest!=-1:
 			if rail_tool=="delete":

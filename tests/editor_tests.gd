@@ -25,6 +25,7 @@ func _run() -> void:
 	_test_ground_and_terrain()
 	_test_track_and_signal_edit()
 	_test_line_accessories()
+	_test_grass_clear_doc()
 	_test_task_doc()
 	_test_weather_snow_decoupling()
 	_test_water_integration()
@@ -109,6 +110,21 @@ func _test_route_doc() -> void:
 	ok(not JHRailRouteDoc.has_user_thumb("editor_test_tmp_route"), "删除线路时缩略图一并移入回收目录")
 	ok(not JHRailRouteDoc.delete_saved("editor_test_tmp_route"), "重复删除不产生新副本")
 	_purge_trash("editor_test_tmp_route")
+
+## 橡皮擦区的往返：用户擦过的草区要随文档保存，自动草才不会再长回来。
+func _test_grass_clear_doc() -> void:
+	print("\n[editor/grass_clear] 橡皮擦掉的草区随文档保存，压住自动散草")
+	var base := JHCatalog.route_by_id("jinghu_2000")
+	var doc := JHRailRouteDoc.from_catalog(base, null)
+	ok(doc.grass_clear_areas().is_empty(), "新文档没有橡皮草区")
+	doc.vegetation["grass_clear"].append({"x": 12.0, "z": -34.0, "r": 8.0})
+	doc.vegetation["grass_clear"].append({"rect": [0.0, 0.0, 20.0, 20.0]})
+	var back := JHRailRouteDoc.from_dict(JSON.parse_string(JSON.stringify(doc.to_dict())))
+	ok(back.grass_clear_areas().size() == 2, "橡皮草区随文档往返")
+	var disc: Dictionary = back.grass_clear_areas()[0]
+	var box: Dictionary = back.grass_clear_areas()[1]
+	ok(approx(float(disc.get("x", 0.0)), 12.0) and approx(float(disc.get("r", 0.0)), 8.0) and box.has("rect"), "橡皮草区保留圆盘与矩形两种形状")
+	ok(back.keep_clear_areas().is_empty(), "橡皮草区不写进禁植区，树种不受影响")
 
 func _trash_count(prefix: String) -> int:
 	var dir := DirAccess.open(JHRailRouteDoc.TRASH_DIR)

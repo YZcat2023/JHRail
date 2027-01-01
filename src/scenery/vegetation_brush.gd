@@ -15,6 +15,7 @@ signal status(text: String)
 const TREE_MAX_SLOPE := 0.62
 const STAMP_MIN_STEP := 1.6     # 笔画采样最小步长（米）
 const KEEP_CLEAR_MAX := 500
+const GRASS_CLEAR_MAX := 800
 
 var field: TerrainField
 var track: TrackPath
@@ -458,6 +459,7 @@ func _apply_at(at: Vector3) -> void:
 
 func _mark_box(rect: Rect2) -> void:
 	doc.vegetation.keep_clear.append({"rect":[rect.position.x,rect.position.y,rect.size.x,rect.size.y]})
+	doc.vegetation["grass_clear"].append({"rect":[rect.position.x,rect.position.y,rect.size.x,rect.size.y]})
 	doc.vegetation.trees = doc.painted_trees().filter(func(tree): return not rect.grow(0.0001).has_point(Vector2(tree.x,tree.z)))
 	doc.vegetation.grass = doc.grass_zones().filter(func(zone):
 		return not rect.encloses(Rect2(Vector2(zone.x,zone.z)-Vector2.ONE*zone.r,Vector2.ONE*zone.r*2))
@@ -639,6 +641,12 @@ func _erase(at: Vector3, marking := false) -> void:
 		clear.append({"x":at.x, "z":at.z, "r":r})
 		if clear.size() > KEEP_CLEAR_MAX:
 			clear.remove_at(0)
+	if not marking:
+		# 橡皮也要压住自动散草：用户擦过的地方以后不再自己长草（只压草，不封树种）。
+		var erased: Array = doc.vegetation["grass_clear"]
+		erased.append({"x":at.x, "z":at.z, "r":r})
+		if erased.size() > GRASS_CLEAR_MAX:
+			erased.remove_at(0)
 	status.emit(("禁植：" if marking else "橡皮：") + "清除手植树木 %d 株 · 半径 %.1f 米" % [trees.size()-kept.size(), r])
 	changed.emit("erase")
 

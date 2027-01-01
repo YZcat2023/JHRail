@@ -1778,8 +1778,6 @@ func _process(delta: float) -> void:
 			train_node.visible = false
 			if train_node.model_root != null: train_node.model_root.visible = false
 			if train_node.trailer_visual != null: train_node.trailer_visual.visible = false
-	if _route_tap_until and Time.get_ticks_msec() > _route_tap_until:
-		_flush_route_tap()
 	if frame_stats:
 		_sample_frame(Time.get_ticks_usec())
 	_apply_two_finger_motion()
@@ -2028,11 +2026,8 @@ func _update_emergency_latch(dt: float) -> void:
 
 ## 鼠标抬起可能被 HUD 控件消费而到不了 _unhandled_input：这里先兜底清掉拖动状态，
 ## 避免松开左键后相机仍跟着鼠标移动“自行旋转”。窗口失焦同样收手。
-# 移动端线路画布：首击暂存，第二次按下时锁定右键直至抬手。
-const ROUTE_TAP_MS := 300
-const ROUTE_TAP_RADIUS := 36.0
-var _route_tap_until := 0
-var _route_tap_tab := ""
+# 移动端线路画布：没有右键，单击抬手就按右键动作执行（不再需要点两下），
+# 手指移动超过阈值则按左键拖动交给相机与画刷。
 var _route_finger := -1
 var _route_right := false
 var _vehicle_dragging := false
@@ -2048,16 +2043,7 @@ func _route_touch_button(pos: Vector2, down: bool) -> void:
 	if not _handle_vegetation_input(button):
 		_handle_camera_mouse_button(button)
 
-func _flush_route_tap() -> void:
-	_route_tap_until = 0
-	if capture_mode or not _route_camera_active() or cam_rig == null or (hud != null and hud.quality_open):
-		return
-	if route_editor.active_tab == _route_tap_tab and _route_view_contains(_route_origin):
-		_route_touch_button(_route_origin, true)
-		_route_touch_button(_route_origin, false)
-
 func _cancel_route_touch() -> void:
-	_route_tap_until = 0
 	if _route_started:
 		if route_editor != null:
 			route_editor._drag_point = -1
@@ -2078,11 +2064,7 @@ func _route_touch(event: InputEvent) -> bool:
 			if not _touch_points.is_empty():
 				_cancel_route_touch()
 			elif _route_view_contains(event.position):
-				var second := _route_tap_until > 0 and Time.get_ticks_msec() <= _route_tap_until and _route_origin.distance_to(event.position) <= ROUTE_TAP_RADIUS and _route_tap_tab == route_editor.active_tab
-				if _route_tap_until and not second:
-					_flush_route_tap()
-				_route_tap_until = 0
-				_route_right = second
+				_route_right = false
 				_route_origin = event.position
 				_route_finger = event.index
 				var focus := get_viewport().gui_get_focus_owner()
@@ -2093,14 +2075,14 @@ func _route_touch(event: InputEvent) -> bool:
 		elif event.index == _route_finger:
 			if not event.canceled and _route_view_contains(event.position):
 				_mouse_screen_pos = event.position
-				if not _route_started and not _route_right:
-					_route_finger = -1
-					_route_tap_tab = route_editor.active_tab
-					_route_tap_until = Time.get_ticks_msec() + ROUTE_TAP_MS
-					return false
 				if not _route_started:
+					# 单击（没有拖动）：直接按右键动作执行一次，移动端不需要点第二下。
+					_route_right = true
 					_route_touch_button(_route_origin, true)
-				_route_touch_button(event.position, false)
+					_route_touch_button(event.position, false)
+					_route_right = false
+				else:
+					_route_touch_button(event.position, false)
 				_route_started = false
 			_cancel_route_touch()
 	elif event is InputEventScreenDrag and event.index == _route_finger:
@@ -2769,8 +2751,15 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	sleeper_mat.albedo_color = PropMeshFactory.wet_color(mats.tie_color, w, 0.25).lerp(frost_tint, fr*0.5)
 	sleeper_mat.roughness = lerpf(0.9, 0.72, w)
 	var phen: Vector2 = weather_model.phenology()
+	# 草先算，地表再取草色：地表远景与草色共用同一套季节色，不再各调一套。
+	if grass != null:
+		grass.set_phenology(phen.x, phen.y)
+		grass.set_calendar(weather_model.month, weather_model.calendar)
+		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 	if terrain != null:
 		terrain.set_phenology(phen.x, phen.y, int(weather_model.season))
+		if grass != null:
+			terrain.set_grass_reference(grass.ground_albedo())
 	terrain.material.albedo_color = PropMeshFactory.wet_color(terrain.season_base_color, w, 0.23).lerp(Color(1.52,1.62,1.78),fr*0.80)
 	terrain.material.roughness = lerpf(0.95, 0.80, w)
 	terrain.material.metallic_specular = lerpf(0.22, 0.34, w)
@@ -2785,10 +2774,6 @@ func _apply_wetness(wet: float, snow: float, frost: float = 0.0) -> void:
 	if pedestrians != null and is_instance_valid(pedestrians):
 		pedestrians.set_weather(w, sn, fr)
 	PropMeshFactory.set_surface_wet(w, weather_model.standing_water, float(weather_model.current.get("rain", 0.0)), sn, float(Time.get_ticks_msec()) * 0.001)
-	if grass != null:
-		grass.set_phenology(phen.x, phen.y)
-		grass.set_calendar(weather_model.month, weather_model.calendar)
-		grass.set_weather(w, sn, fr, weather_model.snow_thickness_m())
 	_set_flora_month(int(weather_model.month))
 	if farmland != null:
 		farmland.set_season(int(weather_model.season))
@@ -3151,7 +3136,7 @@ func _apply_vegetation_doc(doc: JHRailRouteDoc, _regen_scenery: bool = false) ->
 			if is_instance_valid(vegetation_layer):
 				vegetation_layer.clear()
 			if is_instance_valid(grass):
-				grass.set_painted_grass([], [], [])
+				grass.set_painted_grass([], [], [], [])
 			return
 	if not _ensure_vegetation_systems():
 		return
@@ -3162,7 +3147,7 @@ func _apply_vegetation_doc(doc: JHRailRouteDoc, _regen_scenery: bool = false) ->
 		vegetation_layer.catalog = scenery.catalog if scenery != null else {}
 		vegetation_layer.apply(doc.painted_trees())
 	if grass != null and is_instance_valid(grass):
-		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
+		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas(), doc.grass_clear_areas())
 	scenery.set_painted_clear(doc.keep_clear_areas())
 	_veg_groups_dirty.clear()
 	_veg_grass_dirty = false
@@ -3205,9 +3190,9 @@ func _flush_vegetation_grass(force: bool = false) -> void:
 	_veg_grass_last_ms = now
 	var doc := current_route_doc
 	if _veg_groups_dirty.is_empty():
-		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas())
+		grass.set_painted_grass(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas(), doc.grass_clear_areas())
 	else:
-		grass.refresh_painted_masks(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas(), _veg_groups_dirty)
+		grass.refresh_painted_masks(doc.grass_zones(), doc.vegetation_groups("grass"), doc.keep_clear_areas(), _veg_groups_dirty, doc.grass_clear_areas())
 	_veg_groups_dirty.clear()
 
 func _flush_vegetation_keep_clear(force: bool = false) -> void:

@@ -25,10 +25,18 @@ const HEIGHT_RECT := Rect2(
 ## 积雪覆盖度超过 30% 时整层草被雪埋住，直接不生成：
 ## 草不可能被这么厚的雪压着还立着，留几根枯莖反而穿帮。
 const SNOW_BURY_COVER := 0.30
-## 道砟坡脚在轨心 2.95 m（Ballast.build 的 toe）。路基肩就要长草：3.15 m 起有草，7 m 外满密度；
-## 以前写成 5.6 m 起、15 m 才满密度，路基肩到 15 m 之间基本是秃的。
-const GRASS_START_M := 3.15
-const GRASS_FULL_M := 7.0
+## 草从路基外沿起算：道砟坡脚在轨心 2.95 m（Ballast.build 的 toe），外面还有 3 m 道砟外坡
+## （config/ballast.json 的 radius），所以路基面外沿约 5.95 m。草必须切在这条边上，
+## 压在道砟/路基面上的草就是穿帮；0.35 m 内从 0 拉到满密度，只留一条避免锯齿的窄羽化。
+const ROADBED_TOE_M := 2.95
+const ROADBED_SLOPE_M := 3.0
+const GRASS_EDGE_FEATHER_M := 0.35
+## 沿线草带：距轨心 GRASS_BAND_FULL_M 内照常生成，到 GRASS_BAND_END_M 渐隐为 0。
+## 以前全图满密度，一进线路远处的田地也铺满草丝，看着像整张地图都种了草。
+const GRASS_BAND_FULL_M := 26.0
+const GRASS_BAND_END_M := 38.0
+## 沿线带遮罩的粗算网格：逐像素求轨心距离太贵，带遮罩是平滑函数，256² 足够。
+const BAND_GRID := 256
 const FLOAT_LAYER_KEYS: Array[String] = ["density", "blade_height", "blade_width", "clumping", "dryness", "seed_heads", "backlight", "arch", "flexibility", "tile_size"]
 const COLOR_LAYER_KEYS: Array[String] = ["root_color", "tip_color", "dry_color", "head_color", "head_color_2"]
 
@@ -58,6 +66,8 @@ var flood_field: TerrainField
 var _slope_tex: ImageTexture
 var _height_min := 0.0
 var _height_scale := 1.0
+## 路基外沿半径（轨心起算，米）：道砟坡脚 + 道砟外坡，随线形逐段半径取最大值。
+var _roadbed_edge := ROADBED_TOE_M + ROADBED_SLOPE_M
 var _baked_maps := false
 var _wind_strength := -1.0
 var _wind_dir := Vector2.ZERO
@@ -86,6 +96,8 @@ var _grass_species: Array = []
 var painted_groups: Array = []
 var painted_zones: Array = []
 var painted_clear: Array = []
+## 橡皮擦掉的草区：只压草，不封树种；自动散草与手绘草都让开。
+var painted_erase: Array = []
 var _painted_nodes: Array[OpenGrass3D] = []
 var _painted_bases: Array = []
 var _painted_role: Array = []
@@ -98,6 +110,7 @@ var _height_rect := HEIGHT_RECT
 func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAULT_QUALITY, maps: Dictionary = {}) -> void:
 	field = p_field
 	track = p_track
+	_refresh_roadbed_edge()
 	_baked_maps = not maps.is_empty()
 	if _baked_maps:
 		_mask_rect = MASK_RECT
@@ -117,6 +130,9 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 		open_grass.horizon_culling = false
 		open_grass.blade_horizon_culling = false
 	if _baked_maps:
+		# 烘焙遮罩是离线烘好的（还带着旧的全图满密度），这里运行时统一再乘一层沿线草带，
+		# 免得为一处公式改动整条线路重烘。
+		_mask_tex = ImageTexture.create_from_image(_banded_mask_image(_mask_tex.get_image()))
 		_herb_mask = _mask_tex.get_image()
 	_clear_extra_layers()
 	_layer_nodes = [open_grass]
@@ -131,10 +147,19 @@ func setup(p_field: TerrainField, p_track: TrackPath, p_quality: String = DEFAUL
 	_rebuild_painted_grass()
 	_refresh_grass_visibility()
 
+## 道砟外坡半径逐段可改（赛道段设置），草边取整条线的最大值，宁肯多让一点也不能压上路基。
+func _refresh_roadbed_edge() -> void:
+	var slope := ROADBED_SLOPE_M
+	if track != null and not track.ballast_radius.is_empty():
+		for v in track.ballast_radius:
+			slope = maxf(slope, float(v))
+	_roadbed_edge = ROADBED_TOE_M + slope
+
 func refresh_terrain(p_field: TerrainField, p_pads: Array = []) -> void:
 	_baked_maps = false
 	field = p_field
 	pads = p_pads if p_pads != null else []
+	_refresh_roadbed_edge()
 	_rebuild_textures()
 	_rebuild_painted_grass()
 
@@ -399,10 +424,11 @@ func get_herb_stats() -> Dictionary:
 		out[String(id)] = (herb_layers[id] as TracksideHerbLayer).get_stats()
 	return out
 
-func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
+func set_painted_grass(zones: Array, groups: Array, clear: Array, erased: Array = []) -> void:
 	painted_zones = zones if zones != null else []
 	painted_groups = groups if groups != null else []
 	painted_clear = clear if clear != null else []
+	painted_erase = erased if erased != null else []
 	_sync_clear_mask()
 	for layer in herb_layers.values():
 		layer.set_clear(painted_clear)
@@ -410,7 +436,7 @@ func set_painted_grass(zones: Array, groups: Array, clear: Array) -> void:
 
 ## 画刷只改分布，不改组的参数。保留已配置的 OpenGrass 节点和材质；
 ## 新增/移除组（含画满 900 圈淘汰旧组）才需要重建层。
-func refresh_painted_masks(zones: Array, groups: Array, clear: Array, dirty: Dictionary) -> void:
+func refresh_painted_masks(zones: Array, groups: Array, clear: Array, dirty: Dictionary, erased: Array = []) -> void:
 	var live := {}
 	for zone in zones:
 		live[zone.group] = true
@@ -418,10 +444,11 @@ func refresh_painted_masks(zones: Array, groups: Array, clear: Array, dirty: Dic
 	for i in _painted_nodes.size():
 		masks[_painted_role[i].group] = _painted_nodes[i].mask
 	if live.size() != masks.size() or not live.has_all(masks.keys()) or groups != painted_groups:
-		set_painted_grass(zones, groups, clear)
+		set_painted_grass(zones, groups, clear, erased)
 		return
 	painted_zones = zones
 	painted_clear = clear
+	painted_erase = erased if erased != null else []
 	_sync_clear_mask()
 	if dirty.has("*"):
 		for layer in herb_layers.values():
@@ -520,9 +547,10 @@ static func _rail_distance(fld: TerrainField, x: float, z: float) -> float:
 		return fld.branch_distance(x,z)
 	return fld.distance_to_track(x,z)
 
-static func _clearance_start(sx: float, sz: float) -> float:
-	# Include the filtering footprint and room for wind-bent blades.
-	return GRASS_START_M + 0.45 + Vector2(sx,sz).length() * 0.75
+func _clearance_start(_sx: float, _sz: float) -> float:
+	# 路基外沿 + 道砟边噪声（±0.44 m）+ 遮罩线性过滤的半像素。
+	# 不要再加更大的余量：草边离开路基越远，路基外就露出一圈秃地。
+	return _roadbed_edge + 0.5
 
 func _painted_mask_image(group_id: String) -> Image:
 	var n := PAINTED_MASK_SIZE
@@ -764,6 +792,19 @@ func _apply_look() -> void:
 	_push_snow_uniforms()
 
 ## 每层草自己的物候偏移：同一个月里早熟种先抽穗发黄、晚熟种还青着，草甸才有「有绿有黄」。
+## 当前物候与天气下草地的代表色（根色→梢色按叶面积加权），地表远景以它为准调色。
+func ground_albedo() -> Color:
+	var acc := Color(0.0, 0.0, 0.0, 0.0)
+	var n := 0
+	for node in _layer_nodes:
+		if node == null or not is_instance_valid(node):
+			continue
+		acc += node.root_color.lerp(node.tip_color, 0.62)
+		n += 1
+	if n == 0:
+		return Color(0.0, 0.0, 0.0, 0.0)
+	return Color(acc.r / float(n), acc.g / float(n), acc.b / float(n))
+
 func _layer_autumn(meta: Dictionary) -> float:
 	var key := String(meta.get("label", "")) + "|" + String(meta.get("preset", ""))
 	if key == "|":
@@ -966,7 +1007,11 @@ func _rebuild_mask() -> void:
 				var x := ox + (float(ix) + 0.5) * sx
 				if not fld.in_bounds(x,z): continue
 				var d := _rail_distance(fld,x,z)
-				var m := smoothstep(grass_start, maxf(GRASS_FULL_M,grass_start+1.0), d)
+				if d >= GRASS_BAND_END_M: continue
+				var m := smoothstep(grass_start, grass_start + GRASS_EDGE_FEATHER_M, d)
+				if m > 0.0:
+					# 沿线草带：超过 GRASS_BAND_FULL_M 逐渐变稀，GRASS_BAND_END_M 外一根都不留。
+					m *= 1.0 - smoothstep(GRASS_BAND_FULL_M, GRASS_BAND_END_M, d)
 				if m > 0.0 and query.is_valid():
 					m *= clampf(float(query.call(x, z)), 0.0, 1.0)
 				if m > 0.0 and not pad_list.is_empty():
@@ -1015,12 +1060,76 @@ func _rebuild_mask() -> void:
 				if offset.length_squared() <= 13.5*13.5:
 					bytes[iz*n+ix] = 0
 	var img := Image.create_from_data(n, rows, false, Image.FORMAT_R8, bytes)
-	_mask_tex = ImageTexture.create_from_image(img)
-	_herb_mask = img
+	var banded := _banded_mask_image(img)
+	_mask_tex = ImageTexture.create_from_image(banded)
+	_herb_mask = banded
 	_scatter_herbs()
 	var slope_img := Image.create_from_data(n, rows, false, Image.FORMAT_R8, slope_bytes)
 	_slope_tex = ImageTexture.create_from_image(slope_img)
 	_bind_mask()
+
+## 沿线草带遮罩：把距轨心的距离换成 1→0 的系数乘到密度图上。
+## 粗网格 256² 先算距离（逐像素算要十几秒），再双线性采样到遮罩分辨率；按行带并行写回。
+func _banded_mask_image(src: Image) -> Image:
+	if src == null or field == null:
+		return src
+	var img := src.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	if img.get_format() != Image.FORMAT_R8:
+		img.convert(Image.FORMAT_R8)
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	if w < 4 or h < 4:
+		return img
+	var g := BAND_GRID
+	var band := PackedFloat32Array()
+	band.resize(g * g)
+	var bx := _mask_rect.size.x / float(g)
+	var bz := _mask_rect.size.y / float(g)
+	for iz in g:
+		var z := _mask_rect.position.y + (float(iz) + 0.5) * bz
+		for ix in g:
+			var x := _mask_rect.position.x + (float(ix) + 0.5) * bx
+			var d := _rail_distance(field, x, z)
+			band[iz * g + ix] = 1.0 - smoothstep(GRASS_BAND_FULL_M, GRASS_BAND_END_M, d)
+	var data: PackedByteArray = img.get_data()
+	var out := PackedByteArray()
+	out.resize(w * h)
+	var band_rows := 32
+	var band_count := ceili(float(h) / float(band_rows))
+	var parts := {}
+	var mutex := Mutex.new()
+	var task := WorkerThreadPool.add_group_task(func(bi: int) -> void:
+		var iy0 := bi * band_rows
+		var iy1 := mini(h, iy0 + band_rows)
+		var buf := PackedByteArray()
+		buf.resize((iy1 - iy0) * w)
+		for iy in range(iy0, iy1):
+			var fz := (float(iy) + 0.5) / float(h) * float(g) - 0.5
+			var z0 := clampi(int(floor(fz)), 0, g - 1)
+			var z1 := mini(z0 + 1, g - 1)
+			var tz := clampf(fz - float(z0), 0.0, 1.0)
+			var row: int = (iy - iy0) * w
+			for ix in w:
+				var fx := (float(ix) + 0.5) / float(w) * float(g) - 0.5
+				var x0 := clampi(int(floor(fx)), 0, g - 1)
+				var x1 := mini(x0 + 1, g - 1)
+				var tx := clampf(fx - float(x0), 0.0, 1.0)
+				var b := lerpf(lerpf(band[z0*g+x0], band[z0*g+x1], tx), lerpf(band[z1*g+x0], band[z1*g+x1], tx), tz)
+				var v: int = data[iy * w + ix]
+				buf[row + ix] = v if b >= 0.999 else int(round(float(v) * clampf(b, 0.0, 1.0)))
+		mutex.lock()
+		parts[bi] = buf
+		mutex.unlock()
+	, band_count, -1, true, "grass band")
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for bi in band_count:
+		var buf: PackedByteArray = parts[bi]
+		var off: int = bi * band_rows * w
+		for k in buf.size():
+			out[off + k] = buf[k]
+	return Image.create_from_data(w, h, false, Image.FORMAT_R8, out)
 
 func _sync_clear_mask() -> void:
 	if _mask_tex == null:
@@ -1029,7 +1138,7 @@ func _sync_clear_mask() -> void:
 		_clear_target = _mask_tex
 		_clear_base = _mask_tex.get_image()
 		_clear_signature = hash([])
-	var signature := hash([painted_clear,flooded])
+	var signature := hash([painted_clear,painted_erase,flooded])
 	if signature == _clear_signature or _clear_base == null:
 		return
 	_mask_tex.update(_masked_grass_image())
@@ -1038,7 +1147,7 @@ func _sync_clear_mask() -> void:
 func _masked_grass_image() -> Image:
 	var img := _clear_base.duplicate() as Image
 	var scale := Vector2(img.get_size()) / _mask_rect.size
-	for disc in painted_clear:
+	for disc in painted_clear + painted_erase:
 		if disc.has("rect"):
 			var box := JHRailRouteDoc.clear_rect(disc)
 			var low := Vector2i(((box.position-_mask_rect.position)*scale).floor())

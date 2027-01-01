@@ -1017,13 +1017,64 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(r.description if rid == "default" and OS.has_feature("jh_shared_default") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
 
-var _delete_dialog: ConfirmationDialog
-var _thumb_dialog: AcceptDialog
+var _modal_layer: Control
 var _thumb_preview: TextureRect
 var _thumb_route_id := ""
 var _thumb_route_name := ""
+var _picker_list: VBoxContainer
+var _picker_path_label: Label
+var _picker_dir := ""
+var _picker_selected := ""
+var _picker_use_btn: JHRailHomeWidgets.GlassButton
+var _picker_rows: Array = []
 
-## 卡片左侧的线路缩略图块：有图用图，内置线路没图时画线路示意图，自建线路给一句提示。
+## 应用内弹窗：全部用项目自己的玻璃面板画，不弹系统/引擎原生窗口。
+## 结构 = 全屏暗幕（吃掉点击）+ 居中玻璃卡片（标题行 + 内容 + 按钮行）。
+func _open_modal(title: String, width: float) -> Dictionary:
+	_close_modal()
+	var layer := Control.new()
+	layer.name = "HomeModal"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(layer)
+	_modal_layer = layer
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.03, 0.04, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(center)
+	var card := _make_card(LOOK_PANEL, 24.0, 20.0)
+	card.custom_minimum_size = Vector2(width, 0.0)
+	center.add_child(card)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	card.add_child(body)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	body.add_child(head)
+	var title_label := _make_label(title, 17, COL_TEXT, true)
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(title_label)
+	var close := _make_glass_button("关闭", "", 96.0, 36.0, LOOK_SMALL, 12, 15, 8.0)
+	close.pressed.connect(_close_modal)
+	head.add_child(close)
+	return {"layer": layer, "card": card, "body": body}
+
+func _close_modal() -> void:
+	if _modal_layer != null and is_instance_valid(_modal_layer):
+		root.remove_child(_modal_layer)
+		_modal_layer.queue_free()
+	_modal_layer = null
+
+func _modal_open() -> bool:
+	return _modal_layer != null and is_instance_valid(_modal_layer)
+
+## 卡片左侧的线路缩略图块：有图用图，内置线路没图时画线路示意图，其余写 NEW。
 func _make_route_thumb(route_id: String) -> Control:
 	var card := _make_card(LOOK_SMALL, 0.0, 0.0)
 	card.custom_minimum_size = Vector2(168.0, 94.0)
@@ -1039,15 +1090,9 @@ func _make_route_thumb(route_id: String) -> Control:
 		shot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(shot)
 		return card
-	# 空白线路没有线形可言，直接写 NEW；只有真实目录线路才画线路示意图。
-	var preset: Dictionary = JHCatalog.route_by_id(route_id)
-	if route_id != "blank" and not preset.is_empty():
-		var sketch := JHRailRouteSketch.new()
-		sketch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sketch.configure(int(preset.get("seed", 0)), null, false)
-		card.add_child(sketch)
-		return card
-	var hint := _make_label("NEW", 14, COL_MUTED, false, true)
+	# 没有缩略图就用文字占位：新建的空白线路写 NEW，其它线路写 UNKNOWN。
+	# 不再自己画线路示意图当默认图。
+	var hint := _make_label("NEW" if route_id == "blank" else "UNKNOWN", 14, COL_MUTED, false, true)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	card.add_child(hint)
@@ -1062,32 +1107,26 @@ func _refresh_thumb_preview() -> void:
 	_thumb_preview.texture = JHRailRouteDoc.thumb_texture(_thumb_route_id)
 
 func _open_thumb_dialog(route_id: String, line_name: String) -> void:
-	if is_instance_valid(_thumb_dialog) and _thumb_dialog.visible:
-		return
 	_thumb_route_id = route_id
 	_thumb_route_name = line_name
-	var dialog := AcceptDialog.new()
-	_thumb_dialog = dialog
-	dialog.title = "线路缩略图 · %s" % line_name
-	dialog.ok_button_text = "关闭"
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	dialog.add_child(box)
+	var modal := _open_modal("线路缩略图 · %s" % line_name, 620.0)
+	var body: VBoxContainer = modal["body"]
 	var frame := _make_card(LOOK_SMALL, 0.0, 0.0)
-	frame.custom_minimum_size = Vector2(336.0, 189.0)
+	frame.custom_minimum_size = Vector2(384.0, 216.0)
 	frame.clip_contents = true
-	box.add_child(frame)
+	body.add_child(frame)
 	_thumb_preview = TextureRect.new()
 	_thumb_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_thumb_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_thumb_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.add_child(_thumb_preview)
-	box.add_child(_make_label("可以挑一张本地图片（PNG / JPG / WebP），也可以用这条线路当前的画面直接生成；两种都会压到 640×360 以内，跟着线路存档走。", 12, COL_MUTED, false, false, true))
+	body.add_child(_make_label("可以挑一张本地图片（PNG / JPG / WebP），也可以用这条线路当前的画面直接生成；两种都会压到 640×360 以内，跟着线路存档走。", 12, COL_MUTED, false, false, true))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	box.add_child(row)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	body.add_child(row)
 	var pick := _make_glass_button("从文件选择", "book", 150.0, 42.0, LOOK_BTN, 13, 17, 10.0)
-	pick.pressed.connect(_pick_thumb_file)
+	pick.pressed.connect(_open_thumb_file_picker)
 	row.add_child(pick)
 	var shot := _make_glass_button("用当前画面生成", "", 176.0, 42.0, LOOK_BTN, 13, 17, 10.0)
 	shot.pressed.connect(_render_thumb)
@@ -1100,35 +1139,7 @@ func _open_thumb_dialog(route_id: String, line_name: String) -> void:
 	if not JHRailRouteDoc.has_user_thumb(route_id):
 		clear.disabled = true
 	row.add_child(clear)
-	root.add_child(dialog)
-	dialog.visibility_changed.connect(func():
-		if not dialog.visible:
-			dialog.queue_free())
 	_refresh_thumb_preview()
-	dialog.popup_centered(Vector2i(600, 460))
-
-func _pick_thumb_file() -> void:
-	var route_id := _thumb_route_id
-	var line_name := _thumb_route_name
-	if route_id == "":
-		return
-	var fd := FileDialog.new()
-	fd.title = "选择线路缩略图 · %s" % line_name
-	fd.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	fd.access = FileDialog.ACCESS_FILESYSTEM
-	fd.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; 图片"])
-	root.add_child(fd)
-	fd.file_selected.connect(func(path: String):
-		if JHRailRouteDoc.store_thumb_file(route_id, path):
-			notice = "已设置「%s」的缩略图" % line_name
-		else:
-			notice = "这张图片无法作为缩略图：%s" % path
-		_refresh_thumb_preview()
-		_build_page())
-	fd.visibility_changed.connect(func():
-		if not fd.visible:
-			fd.queue_free())
-	fd.popup_centered_ratio(0.7)
 
 func _render_thumb() -> void:
 	var route_id := _thumb_route_id
@@ -1152,28 +1163,167 @@ func _clear_thumb() -> void:
 	else:
 		notice = "「%s」没有可移除的缩略图" % line_name
 	_refresh_thumb_preview()
+	_close_modal()
 	_build_page()
+
+## ---------------------------------------------------------------- 应用内文件选择
+
+const PICKER_IMAGE_EXT := ["png", "jpg", "jpeg", "webp", "bmp"]
+
+func _picker_start_dir() -> String:
+	var last := String(JHRailPrefs.load_data().get("thumb_pick_dir", ""))
+	if last != "" and DirAccess.dir_exists_absolute(last):
+		return last
+	var pics := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+	if pics != "" and DirAccess.dir_exists_absolute(pics):
+		return pics
+	var home_dir := OS.get_environment("USERPROFILE")
+	if home_dir != "" and DirAccess.dir_exists_absolute(home_dir):
+		return home_dir
+	return "C:/"
+
+func _open_thumb_file_picker() -> void:
+	if _thumb_route_id == "":
+		return
+	var modal := _open_modal("选择缩略图图片 · %s" % _thumb_route_name, 660.0)
+	var body: VBoxContainer = modal["body"]
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 8)
+	body.add_child(bar)
+	var up := _make_glass_button("上一级", "", 104.0, 36.0, LOOK_SMALL, 12, 15, 8.0)
+	up.pressed.connect(func():
+		var parent := _picker_dir.get_base_dir()
+		if parent != "" and parent != _picker_dir:
+			_populate_picker(parent))
+	bar.add_child(up)
+	var pics := _make_glass_button("图片", "book", 84.0, 36.0, LOOK_SMALL, 12, 15, 8.0)
+	pics.pressed.connect(func():
+		var dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+		if dir != "" and DirAccess.dir_exists_absolute(dir):
+			_populate_picker(dir))
+	bar.add_child(pics)
+	var home_btn := _make_glass_button("主目录", "home", 96.0, 36.0, LOOK_SMALL, 12, 15, 8.0)
+	home_btn.pressed.connect(func():
+		var dir := OS.get_environment("USERPROFILE")
+		if dir != "" and DirAccess.dir_exists_absolute(dir):
+			_populate_picker(dir))
+	bar.add_child(home_btn)
+	_picker_path_label = _make_label("", 11, COL_FAINT, false, true)
+	_picker_path_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_picker_path_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_picker_path_label.clip_text = true
+	bar.add_child(_picker_path_label)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(0.0, 300.0)
+	body.add_child(scroll)
+	_picker_list = VBoxContainer.new()
+	_picker_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_picker_list.add_theme_constant_override("separation", 4)
+	scroll.add_child(_picker_list)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 10)
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	body.add_child(footer)
+	var cancel := _make_glass_button("取消", "", 108.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	cancel.pressed.connect(func():
+		_close_modal()
+		_open_thumb_dialog(_thumb_route_id, _thumb_route_name))
+	footer.add_child(cancel)
+	_picker_use_btn = _make_glass_button("选用这张", "book", 140.0, 40.0, LOOK_BTN_PRIMARY, 13, 16, 10.0)
+	_picker_use_btn.disabled = true
+	_picker_use_btn.pressed.connect(_apply_picked_thumb)
+	footer.add_child(_picker_use_btn)
+	_populate_picker(_picker_start_dir())
+
+func _populate_picker(dir_path: String) -> void:
+	if _picker_list == null or not is_instance_valid(_picker_list):
+		return
+	for c in _picker_list.get_children():
+		_picker_list.remove_child(c)
+		c.queue_free()
+	_picker_rows.clear()
+	_picker_selected = ""
+	if _picker_use_btn != null and is_instance_valid(_picker_use_btn):
+		_picker_use_btn.disabled = true
+	var dir_key := dir_path.simplify_path().replace("\\", "/")
+	if dir_key.ends_with("/") and dir_key.length() > 3:
+		dir_key = dir_key.substr(0, dir_key.length() - 1)
+	_picker_dir = dir_key
+	if _picker_path_label != null and is_instance_valid(_picker_path_label):
+		_picker_path_label.text = dir_key
+	var dir := DirAccess.open(dir_key)
+	if dir == null:
+		_picker_list.add_child(_make_label("这个文件夹打不开。", 12, COL_MUTED))
+		return
+	var folders := PackedStringArray()
+	var files := PackedStringArray()
+	for d in dir.get_directories():
+		if not String(d).begins_with("."):
+			folders.append(String(d))
+	for f in dir.get_files():
+		if String(f).get_extension().to_lower() in PICKER_IMAGE_EXT:
+			files.append(String(f))
+	folders.sort()
+	files.sort()
+	for d in folders:
+		var row := _make_glass_button(d, "book", 600.0, 34.0, LOOK_SMALL, 12, 15, 10.0)
+		row.pressed.connect(_populate_picker.bind(dir_key.path_join(d)))
+		_picker_list.add_child(row)
+	for f in files:
+		var row := _make_glass_button(f, "", 600.0, 34.0, LOOK_SMALL, 12, 15, 10.0)
+		row.pressed.connect(_select_picker_file.bind(row, dir_key.path_join(f)))
+		_picker_list.add_child(row)
+		_picker_rows.append(row)
+	if folders.is_empty() and files.is_empty():
+		_picker_list.add_child(_make_label("这个文件夹里没有图片，去别的目录看看。", 12, COL_MUTED))
+
+func _select_picker_file(row: JHRailHomeWidgets.GlassButton, path: String) -> void:
+	_picker_selected = path
+	for r in _picker_rows:
+		if is_instance_valid(r):
+			r.set_active(r == row)
+	if _picker_use_btn != null and is_instance_valid(_picker_use_btn):
+		_picker_use_btn.disabled = false
+
+func _apply_picked_thumb() -> void:
+	var path := _picker_selected
+	if path == "" or _thumb_route_id == "":
+		return
+	if JHRailRouteDoc.store_thumb_file(_thumb_route_id, path):
+		JHRailPrefs.save_patch({"thumb_pick_dir": path.get_base_dir()})
+		notice = "已设置「%s」的缩略图" % _thumb_route_name
+		_close_modal()
+		_open_thumb_dialog(_thumb_route_id, _thumb_route_name)
+		_build_page()
+	else:
+		notice = "这张图片无法作为缩略图：%s" % path
+		_build_page()
 
 func _ask_delete_saved_line(key: String, line_name: String) -> void:
 	if main_ref == null:
 		return
-	if is_instance_valid(_delete_dialog) and _delete_dialog.visible:
+	if _modal_open():
 		return
 	var running: bool = main_ref.current_route_doc != null and String(main_ref.current_route_doc.storage_id) == key
-	var dialog := ConfirmationDialog.new()
-	_delete_dialog = dialog
-	dialog.title = "删除线路"
-	dialog.dialog_text = "删除「%s」？\n存档会移入回收目录 user://editor/routes_trash，需要时还能找回。" % line_name
+	var modal := _open_modal("删除线路", 560.0)
+	var body: VBoxContainer = modal["body"]
+	var text := "确定删除「%s」？存档会移入回收目录 user://editor/routes_trash，需要时还能找回。" % line_name
 	if running:
-		dialog.dialog_text += "\n这条线路正在运行，删除后会自动切回默认线路。"
-	dialog.ok_button_text = "删除"
-	dialog.cancel_button_text = "取消"
-	root.add_child(dialog)
-	dialog.confirmed.connect(_on_delete_saved_line.bind(key, line_name))
-	dialog.visibility_changed.connect(func():
-		if not dialog.visible:
-			dialog.queue_free())
-	dialog.popup_centered()
+		text += "\n这条线路正在运行，删除后会自动切回默认线路。"
+	body.add_child(_make_label(text, 13, COL_MUTED, false, false, true))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	body.add_child(row)
+	var cancel := _make_glass_button("取消", "", 110.0, 40.0, LOOK_BTN, 13, 16, 10.0)
+	cancel.pressed.connect(_close_modal)
+	row.add_child(cancel)
+	var confirm := _make_glass_button("删除", "trash", 126.0, 40.0, LOOK_BTN_DANGER, 13, 16, 10.0)
+	confirm.pressed.connect(func():
+		_close_modal()
+		_on_delete_saved_line(key, line_name))
+	row.add_child(confirm)
 
 func _on_delete_saved_line(key: String, line_name: String) -> void:
 	if main_ref == null:

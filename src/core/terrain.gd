@@ -25,6 +25,11 @@ var season: int = 1
 var season_base_color := Color(0.86, 0.93, 0.78)
 ## 物候权重（x=秋，y=冬，0..1），由「纬度 + 月份」算出；season 只留作贴图档位。
 var phenology := Vector2(0.0, 0.0)
+## 草色基准（GrassField.ground_albedo()）：草甸地表远景一律按它换算 albedo 乘数，
+## 避免「地表 LOD 一套季节色、草又一套色」对不上。alpha=0 表示还没拿到草色。
+var grass_reference := Color(0.0, 0.0, 0.0, 0.0)
+## 当前底图的平均反照率，用来把目标颜色换算成 albedo_color 乘数。
+var _tex_avg := Color(0.52, 0.55, 0.42)
 var _verts := PackedVector3Array()
 var _arrays: Array = []
 
@@ -99,8 +104,57 @@ static func season_base_color_for(s: int, p_ground_type: String = "meadow") -> C
 		_:
 			return Color(0.86, 0.93, 0.78)
 
+## 底图均值：albedo_color 是乘数，只有除以底图均值，乘出来的颜色才等于「想看到的颜色」。
+static func _texture_average(tex: Texture2D) -> Color:
+	if tex == null:
+		return Color(0.52, 0.55, 0.42)
+	var img := tex.get_image()
+	if img == null:
+		return Color(0.52, 0.55, 0.42)
+	img = img.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.resize(24, 24, Image.INTERPOLATE_BILINEAR)
+	img.convert(Image.FORMAT_RGBA8)
+	var sum := Color(0.0, 0.0, 0.0, 0.0)
+	for y in 24:
+		for x in 24:
+			sum += img.get_pixel(x, y)
+	var n := 24.0 * 24.0
+	return Color(sum.r / n, sum.g / n, sum.b / n)
+
+## 目标草色 → albedo 乘数；夹在 0.2..3.2，防止把地表压黑或烧白。
+## GROUND_ALBEDO_GAIN：地面朝天才吃满光，草叶竖着只吃一部分，直接用草叶反照率会让
+## 地表比草本身更亮；压到 0.78 才能让远景看着跟草同一个颜色。
+const GROUND_ALBEDO_GAIN := 0.78
+
+func _grass_ground_tint(target: Color) -> Color:
+	var g := GROUND_ALBEDO_GAIN
+	return Color(
+		clampf(target.r * g / maxf(_tex_avg.r, 0.02), 0.20, 3.20),
+		clampf(target.g * g / maxf(_tex_avg.g, 0.02), 0.20, 3.20),
+		clampf(target.b * g / maxf(_tex_avg.b, 0.02), 0.20, 3.20))
+
+## 草色一变就把草甸地表拉过去；其他地表类型保持自己的色板。
+func set_grass_reference(c: Color) -> void:
+	if c.a <= 0.0:
+		return
+	if grass_reference.is_equal_approx(c):
+		return
+	grass_reference = c
+	if ground_type != "meadow":
+		return
+	var tint := _grass_ground_tint(c)
+	if tint.is_equal_approx(season_base_color):
+		return
+	season_base_color = tint
+	if material != null:
+		material.albedo_color = tint
+	_refresh_season_colors()
+
 func _apply_ground_maps() -> void:
 	material.albedo_texture = _base_texture_for(ground_type, season)
+	_tex_avg = _texture_average(material.albedo_texture)
 	var leafy := material.albedo_texture == autumn_texture and autumn_texture != null
 	var prefix := TEX_DIR + ("leafy_grass" if leafy else "forrest_ground_01")
 	material.normal_texture = _load_tex(prefix + "_nor_gl_2k.jpg")
@@ -164,6 +218,9 @@ func set_phenology(autumn: float, winter: float, season_hint: int = 1) -> void:
 	var spring_hint := clampi(season_hint, 0, 3) == WeatherModel.Season.SPRING
 	var green := season_base_color_for(WeatherModel.Season.SPRING if spring_hint else WeatherModel.Season.SUMMER, ground_type)
 	var base := season_base_color_w(a, w, ground_type, green)
+	# 草色为准：拿到草色后，草甸地表的季节色不再走手调常数，直接由草色换算。
+	if ground_type == "meadow" and grass_reference.a > 0.0:
+		base = _grass_ground_tint(grass_reference)
 	if target_season == season and season_base_color.is_equal_approx(base) \
 			and absf(a - phenology.x) < 0.001 and absf(w - phenology.y) < 0.001:
 		return
