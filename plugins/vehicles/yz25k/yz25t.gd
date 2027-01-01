@@ -117,9 +117,12 @@ func set_body_info(body_data: Dictionary, shared: Dictionary) -> void:
 		sign_node.reparent(leaves[key],false)
 		sign_node.name = "Order"
 
+func cabin_window_height() -> float:
+	return .943
+
 func _bay(side: int, z: float, w: float, index: int, level: int) -> void:
 	var split := index in [0,5,11,12]
-	var height := .943
+	var height := cabin_window_height()
 	var center := (TOP+BASE)*.5
 	glazed_panel(Vector3(side*1.51,center,z),Vector3.RIGHT*side,
 		Vector2(w+.08,TOP-BASE),Vector2(w,height),.064,.09,0,NAVY,level)

@@ -238,7 +238,7 @@ func box(c: String,x: float,y: float,z: float,w: float,h: float,l: float) -> voi
 # U crosses the frame from exterior lip to glazing gasket. V follows the rim.
 # The same tangent-space profile works on both sides and on the divider.
 func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
-		inner: Vector2, next_inner: Vector2, u0: float, u1: float) -> void:
+		inner: Vector2, next_inner: Vector2, u0: float, u1: float, divider := false) -> void:
 	var n := Vector3(side,0,0)
 	var points := [outer,next,inner,next_inner]
 	var colors := [Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE]
@@ -252,6 +252,7 @@ func rim_quad(st: SurfaceTool, side: int, outer: Vector2, next: Vector2,
 		st.set_normal(n)
 		st.set_tangent(Plane(Vector3(0,dir.y,dir.x),1.0))
 		st.set_uv(Vector2(u0 if i<2 else u1,0.0 if i%2==0 else 1.0))
+		st.set_uv2(Vector2(0. if divider else 1.,0.))
 		st.set_color(colors[i])
 		st.add_vertex(Vector3(side*(1.564 if series in [Series.T,Series.B] else 1.558),q.y,q.x))
 
@@ -261,11 +262,11 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 		_openings.append(Vector4(side,center_y,z,width))
 	var st := surface(RIM)
 	depth = minf(depth,width*.14)
-	if radius<=0.: radius = depth*1.47
+	if radius<=0.: radius = KG_RADIUS+WINDOW_INSET
 	var center := Vector2(z,center_y)
 	var half := Vector2(width,height)*.5
 	# The silver trim must follow the exact corner samples of the B opening.
-	var arc_steps: int = [8,4,2][lod] if series==Series.B else (4 if lod==0 else 1)
+	var arc_steps: int = [8,4,2][lod] if series in [Series.B,Series.K,Series.G] else (4 if lod==0 else 1)
 	var outer := PackedVector2Array()
 	var inside := PackedVector2Array()
 	for corner in 4:
@@ -286,7 +287,7 @@ func window_trim(side: int, z: float, width: float, split: bool, lod: int,
 		var right := z+width*.5-depth
 		var seam := center_y+(.161 if is_g or series==Series.T else -.019)
 		rim_quad(st,side,Vector2(left,seam),Vector2(right,seam),
-				Vector2(left,seam+.038),Vector2(right,seam+.038),0,1)
+				Vector2(left,seam+.038),Vector2(right,seam+.038),0,1,true)
 
 const AC_ALLOY := "a7a8a5"
 const ALLOY := "a1a8b0"
@@ -1517,6 +1518,41 @@ func advance_doors(delta: float) -> void:
 
 var _sun_height := 1.
 var _lighting := true
+var _transmission: ShaderMaterial
+var _window_rim: StandardMaterial3D
+var _halo: ShaderMaterial
+var _panes := {}
+
+# The base glass still supplies tint, specular and reflection. Draw the filtered
+# transmission just behind it, once per batched glass surface, not per window.
+# Keep the shared mesh (including the Android bake) and other cars untouched.
+func _fit_glass(mi: MeshInstance3D) -> void:
+	if OS.has_feature("mobile") or RenderingServer.get_current_rendering_method()!="forward_plus": return
+	for i in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(i) as StandardMaterial3D
+		if not src: continue
+		if src.normal_texture==PROFILE:
+			if not _window_rim:
+				_window_rim = src.duplicate() as StandardMaterial3D
+				_halo = ShaderMaterial.new()
+				_halo.shader = preload("window_halo.gdshader")
+				_halo.render_priority = 1
+				_halo.next_pass = src.next_pass
+			mi.set_surface_override_material(i,_window_rim)
+			continue
+		if src.transparency!=BaseMaterial3D.TRANSPARENCY_ALPHA: continue
+		var key := src.albedo_color.to_html()
+		if key not in [GLASS,DOOR_GLASS]: continue
+		if not _panes.has(key):
+			if not _transmission:
+				_transmission = ShaderMaterial.new()
+				_transmission.shader = preload("window_transmission.gdshader")
+				_transmission.set_shader_parameter("saloon_lit",night)
+				_transmission.render_priority = -2
+			var pane := src.duplicate() as StandardMaterial3D
+			pane.next_pass = _transmission
+			_panes[key] = pane
+		mi.set_surface_override_material(i,_panes[key])
 
 # Garage leaves stay closed. Match the shell's per-instance light selection
 # on mobile, accounting for folding doors whose local origin is the hinge.
@@ -1533,6 +1569,8 @@ func set_sun_height(height: float) -> void:
 	if night==(_lighting and height<0.):
 		return
 	night = _lighting and height<0.
+	if _transmission: _transmission.set_shader_parameter("saloon_lit",night)
+	if _window_rim: _window_rim.next_pass = _halo if night else _halo.next_pass
 	for lamp in cabin_lights:
 		lamp.visible = night
 		lamp.light_energy = .94 if night else 0.
@@ -1546,6 +1584,47 @@ const CEILING := 3.610
 func cabin_window_height() -> float:
 	return SASH_H
 
+# Share the exact contour between the K/G skin, glazing and lining. Other
+# series already cut their outer skin in glazed_panel. Coordinates: (Z,Y).
+func _window_ring(bay: Vector4, height: float, level: int, exterior := false) -> void:
+	var st := surface(BLUE,"belt_panel") if exterior else surface("dfd5bd","lining_rim")
+	var reveal := window_reveal() if exterior else st
+	var pane := surface(GLASS,"saloon_glass") if exterior else null
+	var steps: int = [8,4,2][level]
+	var inset := WINDOW_INSET if series in [Series.K,Series.G] else .024
+	var radius := KG_RADIUS
+	match series:
+		Series.B: radius = .121-inset
+		Series.Z: radius = .107-inset
+		Series.T: radius = .064-inset
+	var half := Vector2(bay.w,height)*.5
+	var depth := Vector3.RIGHT*bay.x*(.09 if exterior else .021)
+	var face := Vector3.LEFT*bay.x
+	var origin := Vector3(bay.x*(1.465 if exterior else 1.4385),bay.y,bay.z)
+	var wall := PackedVector3Array()
+	var lip := PackedVector3Array()
+	for corner in 4:
+		var sign2 := Vector2(1 if corner in [0,3] else -1,1 if corner<2 else -1)
+		var pivot := sign2*(half-Vector2.ONE*(radius+inset))
+		for k in steps+1:
+			var v := Vector2.from_angle((corner+float(k)/steps)*PI*.5)
+			var p := pivot+v*radius
+			var q := pivot+v*((radius+inset)/maxf(absf(v.x),absf(v.y)))
+			wall.append(origin+Vector3(0,q.y,q.x))
+			lip.append(origin+Vector3(0,p.y,p.x))
+	for i in lip.size():
+		var j := (i+1)%lip.size()
+		roof_quad(st,wall[i],wall[j],lip[i],lip[j],face)
+		roof_quad(st,wall[i]+depth,wall[j]+depth,lip[i]+depth,lip[j]+depth,-face)
+		var inward := (lip[j]-lip[i]).cross(Vector3.RIGHT).normalized()
+		roof_quad(reveal,lip[i],lip[j],lip[i]+depth,lip[j]+depth,inward)
+		if exterior:
+			for side: int in [-1,1]:
+				var n := Vector3.RIGHT*side
+				for point in ([origin,lip[i],lip[j]] if side>0 else [origin,lip[j],lip[i]]):
+					pane.set_normal(n)
+					pane.add_vertex(point+depth*.5+n*.008)
+
 func cabin(level: int) -> void:
 	var saloon := 23.36
 	box("ded9ca",0,CEILING+.025,0,2.94,.05,25.38)
@@ -1557,6 +1636,7 @@ func cabin(level: int) -> void:
 		var left := -saloon*.5
 		for bay in _openings:
 			if bay.x!=side: continue
+			_window_ring(bay,lintel-sill,level)
 			var right := bay.z-bay.w*.5
 			if right>left:
 				box("dfd5bd",side*1.449,(sill+lintel)*.5,(left+right)*.5,.021,lintel-sill,right-left)
@@ -1601,30 +1681,20 @@ func body(level: int) -> void:
 # In the K/G belt each pier and sill used to be a closed painted box.
 # Draw its two painted faces and the exposed returns separately: no
 # coincident red/blue faces behind the aluminium, even at grazing angles.
-func _belt_panel(side: int, lo: float, hi: float, bottom: float, top: float,
-		left: bool, right: bool, cap_y := 0.) -> void:
+func _belt_pier(side: int, lo: float, hi: float, jamb := 0) -> void:
 	var paint := surface(BLUE,"belt_panel")
-	var metal := window_reveal()
-	var p := Vector3(side*1.465,bottom,lo)
+	var p := Vector3(side*1.465,SASH_LOW,lo)
 	var x := Vector3.RIGHT*side*.09
-	var y := Vector3.UP*(top-bottom)
+	var y := Vector3.UP*SASH_H
 	var z := Vector3.BACK*(hi-lo)
 	roof_quad(paint,p,p+y,p+z,p+y+z,Vector3.LEFT*side)
 	roof_quad(paint,p+x,p+x+y,p+x+z,p+x+y+z,Vector3.RIGHT*side)
-	if cap_y!=0.:
-		var edge := p+y if cap_y>0. else p
-		roof_quad(metal,edge,edge+x,edge+z,edge+x+z,Vector3.UP*cap_y)
-		return
-	# Pier returns stop at the sill and header, except the door jambs.
-	var inset := Vector3.UP*WINDOW_INSET
-	for at_right in [false,true]:
-		var exposed := right if at_right else left
-		var edge := p+z if at_right else p
-		var a := edge+inset if exposed else edge
-		var b := edge+y-inset if exposed else edge+y
-		roof_quad(metal if exposed else paint,a,a+x,b,b+x,Vector3.BACK if at_right else Vector3.FORWARD)
+	if jamb:
+		var edge := p+z if jamb>0 else p
+		roof_quad(paint,edge,edge+x,edge+y,edge+x+y,Vector3.BACK*jamb)
 
 const WINDOW_INSET := .058*.80
+const KG_RADIUS := .085
 
 func build_side(s: int, level: int) -> void:
 	if not is_g: stripes(s)
@@ -1672,16 +1742,12 @@ func build_side(s: int, level: int) -> void:
 		curtain(s,z,b-a,DRAPES[slot] if s>0 else 0,level)
 		if (s>0 and slot in [1,2,15]) or (s<0 and index in [1,2,15]):
 			box("98acaf",s*1.423,SASH_Y,z,.021,SASH_H-.02,b-a-.04)
-		var inset := WINDOW_INSET
-		_belt_panel(s,last,a+inset,SASH_LOW,SASH_TOP,index>1,true)
-		last = b-inset
-		var clear_width := b-a-2*inset
-		_belt_panel(s,a+inset,b-inset,SASH_LOW,SASH_LOW+inset,false,false,1.)
-		_belt_panel(s,a+inset,b-inset,SASH_TOP-inset,SASH_TOP,false,false,-1.)
-		box(GLASS if level<2 else "233a49",x,SASH_Y,z,.016,SASH_H-2*inset,clear_width)
+		_belt_pier(s,last,a,-1 if index==1 else 0)
+		last = b
+		_window_ring(Vector4(s,SASH_Y,z,b-a),SASH_H,level,true)
 		if level<2:
 			window_trim(s,z,b-a,split,level)
-	_belt_panel(s,last,11.706,SASH_LOW,SASH_TOP,true,false)
+	_belt_pier(s,last,11.706,1)
 	for e in [-1,1]:
 		box(BLUE,x,SASH_Y,e*12.672,.09,SASH_H,.156)
 		vestibule_door(s,e,level)
@@ -1916,7 +1982,7 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 				var st: SurfaceTool = batches[key_name]
 				if key_name=="ffffffskin":
 					st.generate_tangents()
-				if key_name=="ffffffskin" or key_name=="d9d2c3liner": st.index()
+				if key_name in ["ffffffskin","d9d2c3liner","dfd5bdlining_rim"]: st.index()
 				st.commit(mesh)
 			if kind==0 and level==0:
 				_openings.sort_custom(func(a,b): return a.z<b.z)
@@ -1928,6 +1994,8 @@ func add_lods(parent: Node3D,kind: int,side := 0,end := 0) -> void:
 		var mi := MeshInstance3D.new()
 		mi.name = "LOD%d"%level
 		mi.mesh = cache[key][level]
+		if kind==0 or (kind>=5 and kind<=8):
+			_fit_glass(mi)
 		if kind==3:
 			mi.layers |= CABIN_LAYER
 			for j in mi.mesh.get_surface_count():
