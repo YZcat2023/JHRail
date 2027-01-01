@@ -1369,6 +1369,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		var grass_sec := _make_section(parent, "草刷", "草按 OpenGrass 类型画成草区；也可以把几种草组成一个草组，组内丰度决定各层密度。")
 		var grass_opts: Array = [{"id": "", "name": "不指定草种"}]
 		for g in doc.vegetation_groups("grass"):
+			if String(g.id).begins_with("grass_single_"): continue
 			grass_opts.append({"id": String(g.get("id", "")), "name": "组 · %s" % String(g.get("name", ""))})
 		for pid in OpenGrassPresets.GRASSES.keys():
 			var key2 := String(pid)
@@ -1419,6 +1420,7 @@ func _build_vegetation_panel(parent: VBoxContainer) -> void:
 		btn_grass.pressed.connect(_on_veg_new_group.bind("grass"))
 		new_row.add_child(btn_grass)
 	var listed_groups: Array = doc.vegetation_groups(kind) if kind != "" else doc.vegetation_groups("")
+	listed_groups = listed_groups.filter(func(g): return not String(g.id).begins_with("grass_single_"))
 	if listed_groups.is_empty():
 		var empty_text := "还没有组：点上面的按钮开始。"
 		if kind == "tree":
@@ -2041,6 +2043,7 @@ func _preview_env(field: String = "") -> void:
 			"temp_c": live.set_manual("temp", doc.env.temp_c)
 			"wind_pct": live.set_manual("wind", doc.env.wind_pct / 100.0)
 			"snow_cm":
+				doc.env.snow_depth_set = true
 				live.set_snow_thickness_m(doc.env.snow_cm / 100.0)
 				live.set_snow_cover(doc.env.snow_cm / 26.0)
 			"weather": live.force(doc.env.weather, true)
@@ -2073,6 +2076,11 @@ func _edit_body(index: int) -> void:
 		return
 	var members := Yard.group_indices(main_ref.vehicle_rail(cars[index]),cars,index) if index>=0 else [0]
 	var row: Dictionary = cars[index] if index>=0 else _body_templates.get(key,{"id":key})
+	if index>=0:
+		var fixed := Yard.Info.fixed_bureau(cars,members)
+		if not fixed.is_empty():
+			row = row.duplicate()
+			row["_fixed_bureau"] = fixed
 	BodyPanel.new().open(root,spec,row,members.size(),Yard.numbers(cars,index),func(data: Dictionary):
 		if index<0:
 			_body_templates[key] = data
@@ -2084,6 +2092,9 @@ func _edit_body(index: int) -> void:
 			_set_status("已保存本车，配属和方向牌同步至 %d 辆"%members.size())
 		_rebuild_panel()
 	)
+
+func _vehicle_label(id: String) -> String:
+	return "SS1" if id == "ss1_0809" else id.to_upper()
 
 func _build_vehicle_panel(parent: VBoxContainer) -> void:
 	var sec := _make_section(parent,"车辆与编组",_vehicle_hint())
@@ -2126,10 +2137,10 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_rebuild_panel()
 	)
 	if not _vehicle_id.is_empty() and _saved_set.is_empty():
-		_make_pill(sec,"车体信息 · 新放置 "+_vehicle_id.to_upper(),false,_edit_body.bind(-1))
+		_make_pill(sec,"车体信息 · 新放置 "+_vehicle_label(_vehicle_id),false,_edit_body.bind(-1))
 	var cars: Array = doc.scenery.get("vehicles",[])
 	for i in cars.size():
-		var label := "车体信息 · %d  %s  %s" % [i+1,str(cars[i].id).to_upper(),cars[i].get("body",{}).get("number","")]
+		var label := "车体信息 · %d  %s  %s" % [i+1,_vehicle_label(str(cars[i].id)),cars[i].get("body",{}).get("number","")]
 		_make_pill(sec,label,i==_picked_car,_edit_body.bind(i))
 	if not is_instance_valid(tree_picker):
 		_open_tree_picker(_vehicle_id,"",false,true)
@@ -2250,6 +2261,7 @@ func vehicle_drag_end(pixel: Vector2, cam: Camera3D) -> void:
 	_drag_cars.clear()
 	_drag_members.clear()
 	doc.scenery.vehicles = result.cars
+	_set_status("已吸附并连挂" if result.joined else "已移动编组")
 	main_ref.sync_static_vehicles(doc,true)
 	_checkpoint()
 	_rebuild_panel()
@@ -2269,6 +2281,7 @@ func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
 	if moved.has("error"):
 		_set_status(moved.error)
 		return {}
+	_set_status("已吸附，松开连挂" if moved.joined else "松开右键确认位置")
 	for node in _drag_cars:
 		if not is_instance_valid(node): return {}
 		var row: Dictionary = moved.cars[node.get_meta("record_index")]
@@ -2336,7 +2349,7 @@ func place_vehicle(point:Vector3)->void:
 		main_ref.sync_static_vehicles(doc)
 		_checkpoint()
 		_rebuild_panel()
-		_set_status("已移动 %d 辆"%group.size())
+		_set_status("已吸附并连挂" if moved.joined else "已移动 %d 辆"%group.size())
 		return
 	var hit:=_vehicle_hit(rail,cars,at,.3,0.)
 	if hit>=0:

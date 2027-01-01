@@ -56,6 +56,7 @@ var season := 3
 var temp_c := -3.0
 var weather_type := 0
 var snow_cm := 8.0
+var snow_depth_set := false
 var wind_pct := 20.0
 var manual_weather := {"temp":-3.0,"wind":.2}
 var time_flow_x := 1.0
@@ -113,6 +114,7 @@ func reset_template(track_length: float = 1400.0) -> void:
 	temp_c = -3.0
 	weather_type = 0
 	snow_cm = 8.0
+	snow_depth_set = false
 	wind_pct = 20.0
 	manual_weather = {"temp":temp_c,"wind":.2}
 	time_flow_x = 1.0
@@ -342,6 +344,7 @@ func set_season(idx: int) -> void:
 	season = clampi(idx, 0, 3)
 
 func set_snow_cm(value: float) -> void:
+	snow_depth_set = true
 	snow_cm = clampf(value, 5.0, 26.0)
 
 func set_wind_pct(value: float) -> void:
@@ -357,7 +360,7 @@ func weather_name(idx: int = -1) -> String:
 
 func environment_params() -> Dictionary:
 	return {
-		"season": season, "temp_c": temp_c, "weather": weather_type, "snow_cm": snow_cm,
+		"season": season, "temp_c": temp_c, "weather": weather_type, "snow_cm": snow_cm, "snow_depth_set":snow_depth_set,
 		"wind_pct": wind_pct, "time_flow_x": time_flow_x, "manual_weather":manual_weather.duplicate(),
 		"time_hours": fposmod(start_sec / 3600.0, 24.0),
 	}
@@ -627,7 +630,7 @@ func to_dict() -> Dictionary:
 		"briefing": briefing, "prestart_hint": prestart_hint, "route_id": route_id,
 		"fleet": fleet.duplicate(true), "start_sec": start_sec, "end_sec": end_sec, "unlimited": unlimited,
 		"checkpoints": checkpoints.duplicate(true), "timetable": timetable.duplicate(true),
-		"season": season, "temp_c": temp_c, "weather_type": weather_type, "snow_cm": snow_cm,
+		"season": season, "temp_c": temp_c, "weather_type": weather_type, "snow_cm": snow_cm, "snow_depth_set":snow_depth_set,
 		"wind_pct": wind_pct, "time_flow_x": time_flow_x, "manual_weather":manual_weather.duplicate(),
 		"objectives": objectives.duplicate(true), "rules": rules.duplicate(true),
 		"score_weights": score_weights.duplicate(true), "grades": grades.duplicate(true),
@@ -657,6 +660,7 @@ static func from_dict(d: Dictionary) -> JHRailTaskDoc:
 	doc.temp_c = clampf(float(d.get("temp_c", doc.temp_c)), -20.0, 40.0)
 	doc.weather_type = clampi(int(d.get("weather_type", doc.weather_type)), 0, 7)
 	doc.snow_cm = clampf(float(d.get("snow_cm", doc.snow_cm)), 5.0, 26.0)
+	doc.snow_depth_set = bool(d.get("snow_depth_set",doc.snow_cm != 8.0))
 	doc.wind_pct = clampf(float(d.get("wind_pct", doc.wind_pct)), 0.0, 100.0)
 	doc.manual_weather = d.get("manual_weather",{"temp":doc.temp_c,"wind":doc.wind_pct/100.}).duplicate()
 	doc.time_flow_x = clampf(float(d.get("time_flow_x", doc.time_flow_x)), 0.0, 3.0)

@@ -51,19 +51,47 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         rows.append({"i":i,"s":station(rail,cars[i]),"length":span})
     var center:=group_center(rail,cars,indices)
     var shift:=delta(rail,at,center)
-    var moved:={}
+    # Only the two outer couplers can snap. Use actual lengths for mixed consists.
+    var left:=INF
+    var right:=-INF
     for row in rows:
-        var target:=float(row.s)+shift
-        if not rail.curve.closed and (target<0. or target>rail.length):
-            return {"error":"超出轨道端点"}
-        var s:=rail.at_distance(target)
-        for j in cars.size():
-            if indices.has(j) or not on_rail(rail,cars[j]):continue
-            var other:=size_of(cars[j])
-            if other<=0:continue
-            if absf(delta(rail,s,station(rail,cars[j])))<float(row.length)*.5+other*.5+GAP-.02:
-                return {"error":"目标位置已被占用"}
-        moved[int(row.i)]=s
+        var offset:=delta(rail,row.s,center)
+        left=minf(left,offset-float(row.length)*.5)
+        right=maxf(right,offset+float(row.length)*.5)
+    var occupied:Array[Vector2]=[]
+    var corrections:Array[float]=[]
+    for j in cars.size():
+        if indices.has(j) or not on_rail(rail,cars[j]):continue
+        var half:=size_of(cars[j])*.5
+        if half<=0:continue
+        var other:=station(rail,cars[j])
+        occupied.append(Vector2(other,half))
+        var d:=delta(rail,other,at)
+        var correction:=d-half-GAP-right if d>=0 else d+half+GAP-left
+        if absf(correction)<=MAGNET:corrections.append(correction)
+    corrections.sort_custom(func(a,b):return absf(a)<absf(b))
+    # Try the nearest valid snap before testing the unsnapped pointer position.
+    corrections.append(0.)
+    var moved:={}
+    var joined:=false
+    var reason:="目标位置已被占用"
+    for k in corrections.size():
+        var middle:=center+shift+corrections[k]
+        if not rail.curve.closed and (middle+left<-.001 or middle+right>rail.length+.001):
+            reason="超出轨道端点"
+            continue
+        var clear:=true
+        for obstacle in occupied:
+            var d:=delta(rail,obstacle.x,middle)
+            if d+obstacle.y+GAP>left+.015 and d-obstacle.y-GAP<right-.015:
+                clear=false
+                break
+        if not clear:continue
+        for row in rows:
+            moved[int(row.i)]=rail.at_distance(float(row.s)+shift+corrections[k])
+        joined=k<corrections.size()-1
+        break
+    if moved.is_empty():return {"error":reason}
     var result:=cars.duplicate(true)
     for i in moved.keys():
         var s:float=float(moved[i])
@@ -72,7 +100,7 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         result[i]["x"]=c.x
         result[i]["z"]=c.z
     reconcile(rail,result,indices)
-    return {"cars":result}
+    return {"cars":result,"joined":joined}
 
 ## 找到轨道里程 at 处最近的车（删除用），返回 [下标, 中心距]。
 static func nearest(rail:TrackPath,cars:Array,at:float)->Array:
@@ -186,7 +214,7 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
         if profile.get("legacy_coach",false):
             var settings:=preload("res://assets/yz22_rebuilt/settings.gd")
             var opts:Dictionary=rec.get("coach_options",settings.saved()).duplicate(true)
-            if not rec.has("body"): opts.paint=randi_range(0,settings.PAINTS.size()-1)
+            if not rec.has("body"): opts.paint=settings.RANDOM_PAINTS.pick_random()
             rec.coach_options=opts
         Info.ensure(rec,profile,used,true)
         var reason:=Info.check_number(rec.body.number,profile)

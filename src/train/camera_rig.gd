@@ -80,6 +80,8 @@ var free_pitch := 0.0
 var free_fov := BASE_FOV
 var free_height_limit := 100.0
 var free_agl := 1.8
+var _free_agl_target := 1.8
+var _free_fov_target := BASE_FOV
 var _lift_steps := 0.0
 var _height_trim := 0.0
 const FREE_LIFT_STEPS := 16.0
@@ -247,8 +249,8 @@ func free_zoom(steps: float) -> void:
 	var travel := _lift_steps + log(free_fov / FREE_FOV_MAX) / log(1.0 / 0.90) - steps
 	_lift_steps = clampf(travel, 0.0, FREE_LIFT_STEPS)
 	free_fov = maxf(FREE_FOV_MIN, FREE_FOV_MAX * pow(0.90, maxf(-travel, 0.0)))
-	free_agl = clampf(_free_base_height() + _height_trim, FREE_MIN_AGL, free_height_limit)
-	_apply_free_pose()
+	_free_fov_target = free_fov
+	_free_agl_target = clampf(_free_base_height() + _height_trim, FREE_MIN_AGL, free_height_limit)
 
 func _free_ground_y(x: float, z: float) -> float:
 	if ground_height.is_valid():
@@ -980,6 +982,8 @@ func update(dt: float) -> void:
 	_user_touch = maxf(_user_touch - dt, 0.0)
 	if mode == Mode.FREE:
 		_advance_free_glide(dt)
+		free_agl = lerpf(free_agl,_free_agl_target,1.0-exp(-dt*12.0))
+		free_fov = lerpf(free_fov,_free_fov_target,1.0-exp(-dt*12.0))
 		_apply_free_pose()
 		return
 	if mode == Mode.ORBIT:

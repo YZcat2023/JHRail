@@ -1,0 +1,60 @@
+{
+  "agl": 3.35529242694162,
+  "cloud": 0.0,
+  "fov": 75.0,
+  "hour": 13.4086673426865,
+  "month": 1,
+  "offset": [
+    0.0,
+    0.0
+  ],
+  "pitch": -0.0951424678865593,
+  "position": [
+    39.5288772583008,
+    3.35529232025146,
+    -13.3985614776611
+  ],
+  "route": "DEFAULT",
+  "storage_id": "line_35ffb4a1c216fd947a3cb5b2d19e6912",
+  "unix": 1798799565.103,
+  "viewport": [
+    2560,
+    1334
+  ],
+  "yaw": -2.40592607246117,
+  "second_sample_hour": 13.4173534032415,
+  "yaw_deg": -137.8494097725113,
+  "pitch_deg": -5.451261862358818,
+  "splash": {
+    "hour": 8,
+    "month": 1,
+    "cloud": 0,
+    "sun_direction_calculated": [
+      0.8070854835655795,
+      0.2164987250751593,
+      0.5493098617889043
+    ],
+    "sun_elevation_deg_calculated": 12.50346907227267
+  },
+  "saved_environment_not_live": {
+    "manual_weather": {
+      "temp": -3.0,
+      "wind": 0.2
+    },
+    "month": 6,
+    "season": 1,
+    "snow_cm": 8.0,
+    "temp_c": -3.0,
+    "time_flow_x": 1.0,
+    "time_hours": 10.9166666666667,
+    "weather": 0,
+    "wind_pct": 20.0
+  },
+  "region_from_save": "central_china",
+  "sun_direction_calculated": [
+    -0.33595151592116723,
+    0.5636461047352123,
+    0.754612249812506
+  ],
+  "sun_elevation_deg_calculated": 34.30832713440941
+}

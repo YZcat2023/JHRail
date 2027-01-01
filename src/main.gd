@@ -459,7 +459,19 @@ func _bind_driver_lamps() -> void:
 	for i in hud.lamps.size():
 		train_node.switch_lamp(i, bool(hud.lamps[i]))
 
+var _editor_reference: TrackPath
+var _edge_sets: Array = []
+
+func _bind_drive_path(path: TrackPath) -> void:
+	track = path
+	cam_rig.track = path
+	signal_system.reset_for_track(path)
+	weather.attach_world(path, train_node, field)
+
 func _reset_player() -> void:
+	if _editor_reference != null:
+		_bind_drive_path(_editor_reference)
+		_editor_reference = null
 	_picked_up.clear()
 	_branch_run.clear()
 	_sim_accum = 0.0
@@ -487,10 +499,11 @@ func prepare_driving() -> bool:
 	var records: Array = current_route_doc.scenery.get("vehicles", []) if current_route_doc != null else []
 	var chosen := Consist.new()
 	if records.is_empty():
+		if current_route_id == "blank": return false
 		chosen = Consist.single_ss1("单5700") if current_route_id == "qingling" else Consist.by_preset(consist_preset)
 	else:
-		if _static_cars.size() != records.size(): return false
-		for group in _yard_sets:
+		# Hidden legacy records do not participate in driving on a built edge.
+		for group in _yard_sets + _edge_sets:
 			var first := VehicleRegistry.build(Yard.normalized_id(group.rows[0]))
 			if first == null or first.used_fallback or first.kind != "powered": continue
 			for row in group.rows:
@@ -499,7 +512,13 @@ func prepare_driving() -> bool:
 				Yard.Info.bind_spec(spec, row)
 				spec.raw["yard_reverse"] = row.reverse
 				chosen.add(spec)
-			train_sim.s = Yard.station(track, group.rows[0])
+			var path := vehicle_rail(group.rows[0])
+			if path == null: return false
+			if path != track:
+				_editor_reference = track
+				_bind_drive_path(path)
+				_yard_sets = _edge_sets.filter(func(other): return vehicle_rail(other.rows[0]) == path)
+			train_sim.s = Yard.station(path, group.rows[0])
 			_take_parked_group(group)
 			break
 	if chosen.vehicles.is_empty(): return false
@@ -933,6 +952,13 @@ func _route_info() -> Dictionary:
 func _on_route_requested(route_id: String, seed_value: int) -> void:
 	request_route_switch(route_id, seed_value)
 
+func select_saved_line(key: String) -> bool:
+	var saved := JHRailRouteDoc.load_saved(key)
+	if saved == null or saved.route_id != "blank": return false
+	if not restore_editor_state(saved): return false
+	apply_editor_environment(saved.env,saved.calendar())
+	return true
+
 func open_blank_line(key: String) -> void:
 	var line := JHRailRouteDoc.load_saved(key) if not key.is_empty() else JHRailRouteDoc.from_catalog(JHCatalog.route_by_id("blank"), null)
 	if line == null or line.route_id != "blank":
@@ -979,6 +1005,7 @@ func _apply_route_choice(route_id: String, seed_value: int, editing: JHRailRoute
 			return
 	if _mobile_route != null:
 		_mobile_route.release(scenery)
+	_editor_reference = null
 	_mobile_route = next_route
 	if current_route_id == "blank" and target_id != "blank": cam_rig.set_mode(CameraRig.Mode.ORBIT)
 	current_route_id = target_id
@@ -1672,6 +1699,35 @@ func _hud_data() -> Dictionary:
 		"signal": signal_snap,
 	}
 
+# Development-only camera telemetry. Retain only the latest local pose, never pixels.
+var _view_next_ms := 0
+func _record_editor_view() -> void:
+	var now := Time.get_ticks_msec()
+	if now < _view_next_ms or current_route_doc == null: return
+	_view_next_ms = now + 500
+	var cam: Camera3D = cam_rig.cam
+	var xf := cam.global_transform
+	var state := {"unix":Time.get_unix_time_from_system(),"pid":OS.get_process_id(),
+		"route":current_route_doc.name,"storage_id":current_route_doc.storage_id,
+		"position":[xf.origin.x,xf.origin.y,xf.origin.z],
+		"yaw":cam_rig.free_yaw,"pitch":cam_rig.free_pitch,"agl":cam_rig.free_agl,
+		"fov":cam.fov,"offset":[cam.h_offset,cam.v_offset],"viewport":[get_viewport().size.x,get_viewport().size.y],
+		"hour":weather_model.time_hours,"month":weather_model.month,"cloud":weather_model.current.get("cloud",0)}
+	var sun := weather_model.sun_direction(weather_model.time_hours)
+	state["sun_direction"] = [sun.x,sun.y,sun.z]
+	state["weather"] = weather_model.snapshot()
+	state["wind_azimuth_deg"] = weather_model.wind_azimuth_deg
+	state["region"] = current_route_doc.climate_region
+	state["latitude"] = weather_model.calendar.latitude
+	state["longitude"] = current_route_doc.longitude
+	state["time_scale"] = weather_model.time_scale
+	var path := "res://.godot/jhrail_view.json"
+	var file := FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if file == null: return
+	file.store_string(JSON.stringify(state))
+	file.close()
+	DirAccess.rename_absolute(path+".tmp",path)
+
 func _process(delta: float) -> void:
 	if _editor_camera_locked:
 		if cam_rig != null and cam_rig.mode != CameraRig.Mode.FREE: cam_rig.enter_free()
@@ -1761,6 +1817,7 @@ func _process(delta: float) -> void:
 	_update_voice(dt, 2.2 + darkness * 9.0 + clampf(gloom, 0.0, 1.0) * 4.0, weather.mist_factor, weather.beam_scatter, darkness)
 	_update_utility_night(darkness)
 	cam_rig.update(dt)
+	if OS.has_feature("editor") and _route_camera_active() and not args.has("no-view-record"): _record_editor_view()
 	terrain.update_view(cam_rig.cam.global_position,object_load_distance)
 	if _veg_mode_active and vegetation_brush != null:
 		_update_brush_pointer()
@@ -3480,14 +3537,14 @@ func apply_editor_environment(env: Dictionary, location: WeatherModel.Calendar =
 	_apply_editor_env_values(
 		int(env.get("season", 3)), float(env.get("temp_c", 0.0)), int(env.get("weather", 0)),
 		float(env.get("snow_cm", 8.0)), float(env.get("wind_pct", 20.0)),
-		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)), int(env.get("month", 0)), WeatherPanel.editor_values(env))
+		float(env.get("time_flow_x", 1.0)), float(env.get("time_hours", 6.5)), int(env.get("month", 0)), WeatherPanel.editor_values(env), bool(env.get("snow_depth_set",false)))
 
 func apply_editor_task_environment(doc: JHRailTaskDoc) -> void:
 	if doc == null:
 		return
-	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0),0,doc.manual_weather)
+	_apply_editor_env_values(doc.season, doc.temp_c, doc.weather_type, doc.snow_cm, doc.wind_pct, doc.time_flow_x, fposmod(doc.start_sec / 3600.0, 24.0),0,doc.manual_weather,doc.snow_depth_set)
 
-func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float, month: int = 0, manual_weather: Dictionary = {}) -> void:
+func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow_cm: float, wind_pct: float, time_flow_x: float, time_hours: float, month: int = 0, manual_weather: Dictionary = {}, snow_depth_set := false) -> void:
 	if weather_model == null:
 		return
 	var s := clampi(season_v, 0, 3)
@@ -3502,7 +3559,8 @@ func _apply_editor_env_values(season_v: int, temp_c: float, weather_v: int, snow
 	weather_model.force(w, true, true)
 	WeatherPanel.sync_overrides(weather_model,manual_weather)
 	weather_model.set_snow_thickness_m(scm / 100.0)
-	weather_model.set_snow_cover(clampf(scm / 26.0, 0.0, 1.0))
+	# The default depth is a thickness parameter, not an instruction to cover dry ground.
+	weather_model.set_snow_cover(scm / 26.0 if snow_depth_set else -1.0)
 	weather_model.time_scale = maxf(time_flow_x, 0.0) / 3600.0
 	if terrain != null:
 		terrain.set_season(s)
@@ -4533,6 +4591,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 			pending[node.get_meta("record_index")] = node
 	_static_cars = {}
 	_yard_sets.clear()
+	_edge_sets.clear()
 	if doc != null and track != null:
 		var records: Array = []
 		var keys: Array = []
@@ -4621,8 +4680,8 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 				var stage: Node = _static_cars[keys[row.i]].get_child(0)
 				for vehicle in stage.get_children():
 					if vehicle.has_method("set_tail_end"): vehicle.call("set_tail_end",signal_end)
-			if rows[0].has("rail_edge"): continue
-			_yard_sets.append({"front":group[0].s+group[0].length*.5,
+			var yard := _edge_sets if rows[0].has("rail_edge") else _yard_sets
+			yard.append({"front":group[0].s+group[0].length*.5,
 				"rear":group[-1].s-group[-1].length*.5,
 				"collectable":rows.all(func(row):return Yard.couplable(row)),"keys_list":ids,"rows":rows})
 	for car in pending.values():

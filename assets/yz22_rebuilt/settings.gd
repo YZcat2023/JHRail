@@ -2,14 +2,15 @@ extends RefCounted
 
 const DEFAULT := {"serial":471025,"order":6,"paint":0,"ac":false,"dynamo":true,"fans":true,"origin":"北京","dest":"上海","train":"K22","relay":false,"next":"K21","open":false,"service_level":"普快","service_color":"#2d7d46"}
 const STATIONS := ["北京","天津","济南","南京","上海"]
-const PAINTS := ["松绿黄带","深绿米带","米红直达","青绿黄带"]
+const PAINTS := ["松绿黄带","深绿米带","米红直达（仅自定义）","青绿黄带"]
+const RANDOM_PAINTS := [0, 1, 3]
 static func randomize_record(data:Dictionary) -> Dictionary:
     var r:=RandomNumberGenerator.new()
     r.randomize()
     var next:=data.duplicate(true)
     next.serial=r.randi_range(300000,499999)
     next.order=r.randi_range(1,10)
-    next.paint=r.randi_range(0,PAINTS.size()-1)
+    next.paint=RANDOM_PAINTS[r.randi_range(0,RANDOM_PAINTS.size()-1)]
     next.ac=r.randf()<.34
     next.dynamo=not next.ac and r.randf()<.65
     next.fans=r.randf()<.53

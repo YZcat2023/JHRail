@@ -182,15 +182,21 @@ func _build() -> void:
 	time_slider.custom_minimum_size = Vector2(0.0, ROW_H)
 	time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	time_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	time_top.add_child(time_slider)
+	if compact:
+		time_slider.custom_minimum_size.y = 42
+		time_cv.add_child(time_slider)
+	else:
+		time_top.add_child(time_slider)
 	_time_value_label = _lbl("10:30", 14, JHRailHome.COL_TEXT, true, true)
 	_time_value_label.custom_minimum_size = Vector2(VALUE_W, 0.0)
 	_time_value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_time_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if compact: _time_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	time_top.add_child(_time_value_label)
 	var time_spacer := Control.new()
 	time_spacer.custom_minimum_size = Vector2(AUTO_W, 0.0)
 	time_top.add_child(time_spacer)
+	time_spacer.visible = not compact
 	var time_hint := _lbl("拖动改变 00:00–24:00；光照、天空与明暗立即变化", 12, Color(0.95, 0.97, 1.0, 0.90), false, false, true)
 	time_cv.add_child(time_hint)
 	time_slider.value_changed.connect(_on_time_slider)
@@ -236,7 +242,11 @@ func _build() -> void:
 		slider.custom_minimum_size = Vector2(0.0, ROW_H)
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		top.add_child(slider)
+		if compact:
+			slider.custom_minimum_size.y = 42
+			cv.add_child(slider)
+		else:
+			top.add_child(slider)
 		if key == "cloud":
 			var shuffle := JHRailHomeWidgets.GlassButton.new(_fonts)
 			shuffle.configure("", "refresh", 52.0, ROW_H, JHRailHome.LOOK_SMALL, 12, 22, 0.0)
@@ -251,10 +261,12 @@ func _build() -> void:
 		vl.custom_minimum_size = Vector2(76.0 if key == "cloud" else VALUE_W, 0.0)
 		vl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if compact: vl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(vl)
 		var btn := _glass_btn("自动中", AUTO_W, ROW_H, JHRailHome.LOOK_SMALL, 11)
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		top.add_child(btn)
+		btn.visible = not compact
 		var hint := _lbl(String(rd["hint"]), 12, Color(0.95, 0.97, 1.0, 0.90), false, false, true)
 		cv.add_child(hint)
 		slider.value_changed.connect(func(val: float) -> void: _on_slider(key, val))
@@ -293,15 +305,21 @@ func _build() -> void:
 	thickness_slider.custom_minimum_size = Vector2(0.0, ROW_H)
 	thickness_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thickness_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tt.add_child(thickness_slider)
+	if compact:
+		thickness_slider.custom_minimum_size.y = 42
+		tv.add_child(thickness_slider)
+	else:
+		tt.add_child(thickness_slider)
 	_thickness_value_label = _lbl("13.0 cm · 中", 12, JHRailHome.COL_TEXT, false, true)
 	_thickness_value_label.custom_minimum_size = Vector2(VALUE_W, 0.0)
 	_thickness_value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_thickness_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if compact: _thickness_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tt.add_child(_thickness_value_label)
 	var thickness_spacer := Control.new()
 	thickness_spacer.custom_minimum_size = Vector2(AUTO_W, 0.0)
 	tt.add_child(thickness_spacer)
+	thickness_spacer.visible = not compact
 	var marks := HBoxContainer.new()
 	marks.add_theme_constant_override("separation", 0)
 	tv.add_child(marks)
@@ -574,7 +592,7 @@ func refresh() -> void:
 			var tman := model.is_manual("temp")
 			var tc := float(model.manual_value("temp")) if tman else float(snap.get("temp", 0.0))
 			slider.set_value_no_signal(clampf(tc, WeatherModel.TEMP_MIN, WeatherModel.TEMP_MAX))
-			vl.text = "%.1f°C  %s" % [tc, "手动" if tman else "自动"]
+			vl.text = "%.1f°C" % tc if compact else "%.1f°C  %s" % [tc, "手动" if tman else "自动"]
 			vl.add_theme_color_override("font_color", JHRailHome.COL_TEXT if tman else JHRailHome.COL_MUTED)
 			_sync_btn_text(btn, "恢复自动" if tman else "自动中")
 			btn.disabled = not tman
@@ -587,7 +605,7 @@ func refresh() -> void:
 			cur /= WeatherModel.FOG_MAX
 		var pct := int(round(clampf(cur, 0.0, 1.0) * 100.0))
 		slider.set_value_no_signal(float(pct))
-		vl.text = ("%d%%  手动" % pct) if manual else ("%d%%  自动" % pct)
+		vl.text = "%d%%" % pct if compact else (("%d%%  手动" % pct) if manual else ("%d%%  自动" % pct))
 		vl.add_theme_color_override("font_color", JHRailHome.COL_TEXT if manual else JHRailHome.COL_MUTED)
 		_sync_btn_text(btn, "恢复自动" if manual else "自动中")
 		btn.disabled = not manual
@@ -844,7 +862,8 @@ func embed_editor(parent: Control, source: WeatherModel, task_mode: bool, update
 	_title.hide()
 	_sub.hide()
 	_close_btn.hide()
-	_reset_btn.show()
+	_reset_btn.get_parent().hide()
+	thickness_slider.scrollable = false
 	if task_mode:
 		_cards[0].hide()
 		_cards[1].hide()

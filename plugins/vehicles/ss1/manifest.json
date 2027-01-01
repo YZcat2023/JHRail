@@ -49,9 +49,9 @@
     "ss1_0809": {
       "role": "variant",
       "base": "ss1_base",
-      "display_name": "韶山一型电力机车 SS1 0809",
+      "display_name": "韶山一型电力机车 SS1",
       "number": "0809",
-      "summary": "本作垂直切片使用韶山一型电力机车 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，外观与部件来自插件模型。"
+      "summary": "韶山一型电力机车。牵引、黏着与制动由 TrainSim 实时解算，外观与部件来自插件模型。"
     }
   }
 }

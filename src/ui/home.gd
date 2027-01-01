@@ -364,16 +364,17 @@ func _build_ui() -> void:
 	page_panel = _make_card(LOOK_PANEL, 22.0, 20.0)
 	page_panel.name = "HomePagePanel"
 	page_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	page_panel.anchor_left = 0.0
+	# 设置页作为浮动面板贴右：移动端不让整块面板按左侧起点铺开，避免右边内容被裁掉。
+	page_panel.anchor_left = 1.0 if OS.has_feature("mobile") else 0.5
 	page_panel.anchor_top = 0.0
 	page_panel.anchor_right = 1.0
 	page_panel.anchor_bottom = 1.0
-	page_panel.offset_left = 4.0
+	page_panel.offset_left = -680.0 if OS.has_feature("mobile") else 4.0
 	page_panel.offset_top = 86.0
 	page_panel.offset_right = -4.0
 	page_panel.offset_bottom = -14.0
 	page_panel.visible = false
-	right.add_child(page_panel)
+	root.add_child(page_panel)
 	page_host = VBoxContainer.new()
 	page_host.name = "PageHost"
 	page_host.add_theme_constant_override("separation", 12)
@@ -416,6 +417,19 @@ func _on_viewport_size_changed() -> void:
 	if tile_grid == null or not is_instance_valid(tile_grid):
 		return
 	_layout_home_tiles.call_deferred()
+	_layout_page_panel.call_deferred()
+
+func _layout_page_panel() -> void:
+	if page_panel == null or not is_instance_valid(page_panel) or root == null:
+		return
+	if OS.has_feature("mobile"):
+		page_panel.anchor_left = 1.0
+		page_panel.offset_left = -minf(680.0, maxf(root.size.x - 24.0, 320.0))
+		page_panel.offset_right = -12.0
+	else:
+		page_panel.anchor_left = 0.5
+		page_panel.offset_left = 4.0
+		page_panel.offset_right = -4.0
 
 ## 窗口放大/缩小时按左侧半屏重新计算 2x2 方块边长，方块内容与磨砂一起跟随。
 func _layout_home_tiles() -> void:
@@ -757,7 +771,9 @@ func _collect_recent_consist() -> void:
 				actual_short = "未接管"
 				actual_code = "未接管列车"
 				actual_number = ""
-		if main_ref.current_route_id != "":
+		if main_ref.current_route_doc != null:
+			route_name = main_ref.current_route_doc.name
+		elif main_ref.current_route_id != "":
 			var preset := JHCatalog.route_by_id(String(main_ref.current_route_id))
 			if not preset.is_empty():
 				route_name = String(preset.get("name", route_name))
@@ -924,16 +940,26 @@ func _build_routes_page(body: VBoxContainer) -> void:
 	var create := _make_glass_button("新增空白线路", "route", 160.0, 42.0, LOOK_BTN_PRIMARY, 13, 17, 10.0)
 	create.pressed.connect(main_ref.open_blank_line.bind(""))
 	body.add_child(create)
+	body.add_child(_make_label("线路列表", 14, COL_MUTED))
 	for key in JHRailRouteDoc.list_saved_ids():
 		if key != "blank" and not key.begins_with("line_"): continue
 		var saved := JHRailRouteDoc.load_saved(key)
 		if saved == null or saved.route_id != "blank": continue
-		var suffix := "旧存档" if key == "blank" else key.right(6)
-		var edit := _make_glass_button("继续编辑 · %s (%s)" % [saved.name, suffix], "route", 180.0, 42.0, LOOK_BTN, 13, 17, 10.0)
+		var current: bool = main_ref.current_route_doc != null and main_ref.current_route_doc.storage_id == key
+		var card := _make_card(LOOK_CARD,18.0,13.0)
+		body.add_child(card)
+		var flow := _make_flow(12,8)
+		card.add_child(flow)
+		flow.add_child(_make_label(saved.name,19,COL_TEXT,true))
+		flow.add_child(_make_label("自建线路 · %s" % ("旧存档" if key=="blank" else key.right(6)),13,COL_MUTED))
+		var edit := _make_glass_button("继续编辑","route",126,42,LOOK_BTN,13,17,10)
 		edit.pressed.connect(main_ref.open_blank_line.bind(key))
-		body.add_child(edit)
-	var list_title := _make_label("线路列表", 14, COL_MUTED)
-	body.add_child(list_title)
+		flow.add_child(edit)
+		var switch := _make_glass_button("正在运行" if current else "切换线路","route",126,42,LOOK_BTN,13,17,10)
+		switch.disabled = current
+		switch.set_active(current)
+		switch.pressed.connect(_select_saved_line.bind(key))
+		flow.add_child(switch)
 	for route in JHCatalog.ROUTES:
 		if route.id != "xihe": continue
 		var r: Dictionary = JHCatalog.route_by_id(route.id)
@@ -962,6 +988,15 @@ func _build_routes_page(body: VBoxContainer) -> void:
 		row.add_child(btn)
 		cv.add_child(_make_label(String(r.get("tagline", "")), 13, COL_MUTED))
 		cv.add_child(_make_label(String(r.description if rid == "xihe" and OS.has_feature("jh_shared_xihe") else ROUTE_NOTES.get(rid, r.get("description", ""))), 13, COL_MUTED, false, false, true))
+
+func _select_saved_line(key: String) -> void:
+	if not main_ref.select_saved_line(key):
+		notice = "无法载入自建线路"
+	else:
+		_refresh_display_state()
+		notice = "已切换到 " + main_ref.current_route_doc.name
+	_update_nav_state()
+	_build_page()
 
 func _on_route_selected(route_id: String, seed_value: int) -> void:
 	if main_ref == null:

@@ -7,8 +7,8 @@ static func is_open_line(id: String) -> bool:
 
 const ROUTES := [
 	{
-		"id":"xihe", "climate_region":"central_china", "code":"XH-01", "year":"2001.04",
-		"name":"溪河线", "seed":TrackPath.XIHE, "accent":"jade",
+		"id":"xihe", "climate_region":"central_china", "code":"DEFAULT", "year":"2001.04",
+		"name":"DEFAULT", "seed":TrackPath.XIHE, "accent":"jade",
 		"tagline":"西埠站 · 柳塘站 · 石岙站",
 		"description":"3 公里单线试车。西埠站发车，沿白蜡树列、柳塘浅沟和东段杉林到石岙站停车。",
 	},
@@ -52,10 +52,10 @@ const LOCO_MODEL := "SS1"
 
 static var VEHICLE := {
 	"id": "ss1_0809",
-	"code": "SS1 0809",
+	"code": "SS1",
 	"name": "韶山一型电力机车",
 	"era": "千禧干线 · 电力机车",
-	"summary": "本作垂直切片使用韶山一型电力机车 0809 号车体。牵引、黏着与制动由 TrainSim 实时解算，模型来自项目内 GLB 资源。",
+	"summary": "韶山一型电力机车。牵引、黏着与制动由 TrainSim 实时解算，模型来自项目内 GLB 资源。",
 	"file": "res://assets/models/ss1/ss1_r24.glb",
 	"specs": [
 		{"label": "整备质量", "value": "138", "unit": "t"},
@@ -74,7 +74,6 @@ static func _static_init() -> void:
 	VEHICLE["number"] = num
 	VEHICLE["code"] = LOCO_MODEL + " " + num
 	VEHICLE["label"] = "%s %s" % [LOCO_NAME, VEHICLE["code"]]
-	VEHICLE["summary"] = String(VEHICLE["summary"]).replace("0809 号车体", num + " 号车体")
 
 ## 机车全名与车号：界面文案一律从这里取，不在别处拼字符串。
 static func vehicle_name() -> String:

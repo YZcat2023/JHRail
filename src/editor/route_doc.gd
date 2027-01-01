@@ -496,6 +496,7 @@ static func from_dict(d: Dictionary) -> JHRailRouteDoc:
 	# 旧存档只有季节；新存档以月份和线路地点为准。
 	doc.set_month(int(ev.get("month", doc.calendar().month_for(int(doc.env["season"])))))
 	doc.env["snow_cm"] = clampf(float(doc.env.get("snow_cm", 8.0)), 5.0, 26.0)
+	doc.env.snow_depth_set = bool(ev.get("snow_depth_set",doc.env.snow_cm != 8.0))
 	doc.env["temp_c"] = clampf(float(doc.env.get("temp_c", 0.0)), -20.0, 40.0)
 	doc.env["time_hours"] = fposmod(float(doc.env.get("time_hours", 6.5)), 24.0)
 	var wt: Dictionary = d.get("water", {})
@@ -725,6 +726,13 @@ func _load_vegetation(raw) -> void:
 				"group": gid2, "x": float(zd.get("x", 0.0)), "z": float(zd.get("z", 0.0)),
 				"r": clampf(float(zd.get("r", 4.0)), 1.0, 40.0), "density": clampf(float(zd.get("density", 0.5)), 0.02, 1.0),
 			})
+	# A single-species stroke is self-describing, even in old files missing the group.
+	for zone in vegetation.grass:
+		var key := String(zone.group)
+		if not key.begins_with("grass_single_") or not vegetation_group(key).is_empty(): continue
+		var preset := key.trim_prefix("grass_single_")
+		if OpenGrassPresets.GRASSES.has(preset):
+			upsert_vegetation_group({"id":key,"kind":"grass","members":[{"id":preset,"abundance":1.0}]})
 	var raw_clear = rd.get("keep_clear", [])
 	if raw_clear is Array:
 		for c in raw_clear:
