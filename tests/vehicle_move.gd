@@ -66,6 +66,18 @@ func run()->void:
 	assert(Vector2(after[0].x-track.sample_transform(a).origin.x,after[0].z-track.sample_transform(a).origin.z).length()<.02)
 	print("PASS move_set keeps spacing and rewrites positions")
 
+	# 从两侧接近，留缝和轻微重叠均应先对钩，再检查碰撞。
+	var fixed:=Yard.station(track,after[2])
+	var pitch:=length+Yard.GAP
+	for side in [-1.,1.]:
+		for extra in [-3.,4.]:
+			var snap:=Yard.move_set(track,after,indices,fixed+side*(pitch*1.5+extra))
+			assert(snap.get("joined",false),str(snap))
+			assert(Yard.group_indices(track,snap.cars,2).size()==3)
+			assert(absf(Yard.station(track,snap.cars[2])-fixed)<.01)
+			assert(absf(absf(Yard.delta(track,Yard.group_center(track,snap.cars,indices),fixed))-pitch*1.5)<.01)
+	print("PASS coupler snap both directions, gap and overlap")
+
 	# 撞上第三辆车要拒绝，且原数据不变。
 	var clash:=Yard.move_set(track,after,indices,Yard.station(track,after[2]))
 	assert(clash.has("error"), "overlap must be rejected")
@@ -81,6 +93,24 @@ func run()->void:
 			assert(absf(Yard.delta(track,back.cars[index].rail_s,after[index].rail_s))<.05)
 		print("PASS closed-loop seam preserves centre and order")
 	print("PASS move_set rejects overlap and endpoints")
+
+	# 反向按整编组执行：每辆车原地掉头，里程与车钩间距不变。
+	var flipped:Array=after.duplicate(true)
+	var positions:Array=[]
+	for index in indices: positions.append(Yard.station(track,after[index]))
+	assert(Yard.reverse(flipped,indices)==indices.size())
+	for k in indices.size():
+		var index:int=indices[k]
+		assert(flipped[index].reverse and not after[index].reverse)
+		assert(absf(Yard.station(track,flipped[index])-positions[k])<.001, "掉头不得移动车辆")
+	assert(Yard.reverse(flipped,[indices[0]])==1 and not flipped[indices[0]].reverse and flipped[indices[1]].reverse)
+	print("PASS reverse flips a car or the whole consist in place")
+
+	# 删除按整编组执行：整列一并移除，组外车辆保留。
+	var trimmed:Array=flipped.duplicate(true)
+	assert(Yard.erase(trimmed,indices)==indices.size() and trimmed.size()==1 and str(trimmed[0].id)=="yz22")
+	assert(Yard.erase(trimmed,[0])==1 and trimmed.is_empty())
+	print("PASS erase removes a single car or the whole consisted group")
 
 	# 删除命中：最近的车就是被点中的那辆，旧 id 大小写也要能命中。
 	var legacy:Array=[{"id":"YZ22","reverse":false,"x":0.,"z":0.}]

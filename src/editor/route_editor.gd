@@ -23,7 +23,7 @@ const TAB_SUBTITLES := {
 	"vegetation": "草丛质量、林木密度与树种权重。",
 	"signal": "设置铁路信号机",
 	"water": "在三维场景中右键拖动画水，选择已有水体可调整参数。",
-	"vehicles": "右键点击轨道放车（触屏双击），靠近车端自动吸附。移动模式先点车再点目标。",
+	"vehicles": "右键点击轨道放车（触屏双击），靠近车端自动吸附。移动模式先点车再点目标。反向与删除按「作用对象」作用于单辆或整编组。",
 
 	"environment": "线路地区与月份决定季节，时刻、气温、天气和风可独立设置。",
 }
@@ -85,6 +85,7 @@ func setup(p_main) -> void:
 	_build_shell()
 	root.visible = false
 	if is_instance_valid(_marker_root): _marker_root.hide()
+	if is_instance_valid(_vehicle_marker): _vehicle_marker.hide()
 	_reset_rail_selection()
 	open_state = false
 	set_process(false)
@@ -170,6 +171,8 @@ func _finish_close() -> void:
 	open_state = false
 	if is_instance_valid(_flow_root):
 		_flow_root.hide()
+	if is_instance_valid(_vehicle_marker):
+		_vehicle_marker.hide()
 	set_process(false)
 	closed.emit()
 
@@ -580,6 +583,7 @@ func _rebuild_panel() -> void:
 		"environment": _build_environment_panel(panel_content)
 	panel_scroll.set_deferred("scroll_vertical", 0)
 	_sync_water_flow_markers()
+	_sync_vehicle_heading_marker()
 
 func _make_dropdown(parent: Node, options: Array, selected_id: String, cb: Callable, width: float = 168.0) -> JHRailEditorKit.Choice:
 	var ob := JHRailEditorKit.Choice.new()
@@ -2127,6 +2131,7 @@ const VehicleMeshes := preload("res://src/train/vehicle_side_views.gd")
 var _vehicle_id := ""
 var _vehicle_reverse := false
 var _vehicle_mode := "place"   # place=放置 / move=移动 / erase=移除
+var _vehicle_scope := "car"    # car=单辆 / group=整编组（反向与移除都按它执行）
 var _body_templates := {}
 const BodyPanel = preload("res://src/editor/body_info_panel.gd")
 
@@ -2175,11 +2180,24 @@ func _build_vehicle_panel(parent: VBoxContainer) -> void:
 		_vehicle_mode = "erase"
 		_rebuild_panel()
 	)
-	_make_pill(row,"反向",_vehicle_reverse,func():
-		_vehicle_reverse = not _vehicle_reverse
+	var cars_now: Array = doc.scenery.get("vehicles",[])
+	var picked := _picked_car if _picked_car >= 0 and _picked_car < cars_now.size() else -1
+	var flipped := bool(cars_now[picked].get("reverse",false)) if picked >= 0 else _vehicle_reverse
+	_make_pill(row,"反向 · " + ("已反向" if flipped else "正向"),flipped,_press_reverse)
+	var scope := JHRailEditorKit.make_hbox(sec,5)
+	scope.add_child(JHRailEditorKit.make_label(fonts,"作用对象",12,JHRailEditorKit.COL_MUTED))
+	_make_pill(scope,"单辆",_vehicle_scope=="car",func():
+		_vehicle_scope = "car"
 		_rebuild_panel()
 	)
-	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % doc.scenery.get("vehicles",[]).size(),13,JHRailEditorKit.COL_TEXT))
+	_make_pill(scope,"整编组",_vehicle_scope=="group",func():
+		_vehicle_scope = "group"
+		_rebuild_panel()
+	)
+	if picked >= 0:
+		_make_pill(scope,"删除选中",false,_delete_vehicle_selection)
+	sec.add_child(JHRailEditorKit.make_label(fonts,_vehicle_heading_text(cars_now,picked),12,JHRailEditorKit.COL_ACCENT if picked >= 0 else JHRailEditorKit.COL_MUTED,false,true))
+	sec.add_child(JHRailEditorKit.make_label(fonts,"已放置 %d 辆" % cars_now.size(),13,JHRailEditorKit.COL_TEXT))
 	var chosen:=_selected_set(doc.scenery.get("vehicles",[]))
 	var sets:=_make_section(parent,"编组库","当前选中 %d 辆 · 保存后可跨线路复用" % chosen.size())
 	var form:=JHRailEditorKit.make_hbox(sets,5)
@@ -2254,13 +2272,14 @@ func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 		if hit<0 or hit>=cars.size():
 			_set_status("请点击要移除的车体")
 			return
-		cars.remove_at(hit)
+		var members := _vehicle_scope_indices(cars,hit)
+		Yard.erase(cars,members)
 		_picked_car=mini(hit,cars.size()-1)
 		doc.scenery.vehicles=cars
 		main_ref.sync_static_vehicles(doc)
 		_checkpoint()
 		_rebuild_panel()
-		_set_status("已删除 1 辆")
+		_set_status("已删除 %d 辆%s" % [members.size(),"" if members.size()==1 else "（整编组）"])
 		return
 	var guess=Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(origin,ray)
 	if guess==null:return
@@ -2356,8 +2375,8 @@ func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
 func _vehicle_hint()->String:
 	match _vehicle_mode:
 		"move":return "右键拖动车体，松开落位。触屏双击后拖动。"
-		"erase":return "点击车辆即可删除；点击车身任意位置都算命中。"
-	return "右键放置（触屏双击），点车身中心选组，点车端加挂。"
+		"erase":return "点击车辆即可删除；按「作用对象」整编组时整列一起移除。"
+	return "右键放置（触屏双击），点车身中心选组，点车端加挂；反向与删除按「作用对象」执行。"
 
 ## 移动和加挂按车长取最近的一辆，
 ## 避免车宽、相机俯角或旧存档里 id 大小写不同导致点不中。
@@ -2377,6 +2396,132 @@ func _vehicle_hit(rail:TrackPath,cars:Array,at:float,scale:=.5,pad:=.6)->int:
 func _vehicle_group(cars:Array)->Array:
 	if main_ref == null or _picked_car < 0 or _picked_car >= cars.size(): return []
 	return Yard.group_indices(main_ref.vehicle_rail(cars[_picked_car]),cars,_picked_car)
+
+## 反向/删除的作用范围：单辆就是选中的那辆，整编组取同一车列里全部连挂车辆。
+func _vehicle_scope_indices(cars:Array,picked:int)->Array:
+	if picked < 0 or picked >= cars.size(): return []
+	if _vehicle_scope == "car": return [picked]
+	var rail: TrackPath = main_ref.vehicle_rail(cars[picked]) if main_ref != null else null
+	if rail == null: return [picked]
+	var members := Yard.group_indices(rail,cars,picked)
+	return members if not members.is_empty() else [picked]
+
+func _press_reverse() -> void:
+	var cars: Array = doc.scenery.get("vehicles",[])
+	if _picked_car < 0 or _picked_car >= cars.size():
+		_vehicle_reverse = not _vehicle_reverse
+		_rebuild_panel()
+		_set_status("新放车辆朝向：" + ("反向" if _vehicle_reverse else "正向"))
+		return
+	var members := _vehicle_scope_indices(cars,_picked_car)
+	var count := Yard.reverse(cars,members)
+	doc.scenery.vehicles = cars
+	if main_ref != null: main_ref.sync_static_vehicles(doc)
+	_checkpoint()
+	_rebuild_panel()
+	_set_status("已掉头 %d 辆%s · 现朝向：" % [count,"（单辆）" if members.size()==1 else "（整编组）"] +
+		("反向" if bool(cars[_picked_car].get("reverse",false)) else "正向"))
+
+func _delete_vehicle_selection() -> void:
+	var cars: Array = doc.scenery.get("vehicles",[])
+	if _picked_car < 0 or _picked_car >= cars.size():
+		_set_status("请先点击要删除的车体")
+		return
+	var members := _vehicle_scope_indices(cars,_picked_car)
+	Yard.erase(cars,members)
+	doc.scenery.vehicles = cars
+	_picked_car = mini(_picked_car,cars.size()-1)
+	if main_ref != null: main_ref.sync_static_vehicles(doc)
+	_checkpoint()
+	_rebuild_panel()
+	_set_status("已删除 %d 辆%s" % [members.size(),"" if members.size()==1 else "（整编组）"])
+
+## 选中车辆上方的朝向标识：箭头指向车头，正向绿色、反向琥珀色。
+func _sync_vehicle_heading_marker() -> void:
+	var cars: Array = doc.scenery.get("vehicles",[]) if doc != null else []
+	var picked := _picked_car
+	var car: Node3D = null
+	if active_tab == "vehicles" and open_state and main_ref != null and picked >= 0 and picked < cars.size():
+		for node in main_ref._static_cars.values():
+			if is_instance_valid(node) and int(node.get_meta("record_index",-1)) == picked:
+				car = node
+				break
+	if car == null:
+		if is_instance_valid(_vehicle_marker): _vehicle_marker.hide()
+		return
+	if not is_instance_valid(_vehicle_marker):
+		_build_vehicle_marker()
+	_vehicle_marker.show()
+	var box: AABB = car.get_meta("pick_bounds",AABB())
+	var top := box.end.y if box.has_surface() else 3.2
+	var spot: Vector3 = car.global_transform * Vector3(0.,top+0.75,0.)
+	_vehicle_marker.global_transform = Transform3D(car.global_transform.basis.orthonormalized(),spot)
+	var flipped := bool(cars[picked].get("reverse",false))
+	var tint := Color(1.,0.45,0.26) if flipped else Color(0.22,0.95,0.46)
+	_vehicle_marker_label.text = "反向" if flipped else "正向"
+	_vehicle_marker_label.modulate = tint
+	_vehicle_marker_label.global_position = spot + Vector3.UP * 0.9
+	if _vehicle_marker_mat != null:
+		_vehicle_marker_mat.albedo_color = tint
+		_vehicle_marker_mat.emission = tint
+
+## 箭头沿 -Z 建模（车头方向就是车辆本地 -Z），整块挂在车体坐标系上。
+func _build_vehicle_marker() -> void:
+	_vehicle_marker = Node3D.new()
+	_vehicle_marker.name = "VehicleHeadingMarker"
+	add_child(_vehicle_marker)
+	_vehicle_marker_mat = StandardMaterial3D.new()
+	_vehicle_marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_vehicle_marker_mat.emission_enabled = true
+	_vehicle_marker_mat.emission_energy_multiplier = 0.85
+	_vehicle_marker_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shaft := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.10
+	sm.bottom_radius = 0.10
+	sm.height = 1.5
+	sm.radial_segments = 8
+	shaft.mesh = sm
+	shaft.material_override = _vehicle_marker_mat
+	shaft.rotation.x = -PI * 0.5
+	shaft.position = Vector3(0.,0.,-0.75)
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vehicle_marker.add_child(shaft)
+	var head := MeshInstance3D.new()
+	var hm := CylinderMesh.new()
+	hm.top_radius = 0.0
+	hm.bottom_radius = 0.30
+	hm.height = 0.8
+	hm.radial_segments = 10
+	head.mesh = hm
+	head.material_override = _vehicle_marker_mat
+	head.rotation.x = -PI * 0.5
+	head.position = Vector3(0.,0.,-1.9)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vehicle_marker.add_child(head)
+	_vehicle_marker_label = Label3D.new()
+	_vehicle_marker_label.font_size = 48
+	_vehicle_marker_label.pixel_size = 0.0045
+	_vehicle_marker_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_vehicle_marker_label.no_depth_test = true
+	_vehicle_marker_label.outline_size = 10
+	_vehicle_marker_label.outline_modulate = Color(0.,0.,0.,0.85)
+	_vehicle_marker.add_child(_vehicle_marker_label)
+
+func _vehicle_heading_text(cars:Array,picked:int)->String:
+	if picked < 0:
+		return "未选中车辆 · 新放朝向：" + ("反向" if _vehicle_reverse else "正向") + "（点车身选中后可掉头）"
+	var members := _vehicle_scope_indices(cars,picked)
+	if _vehicle_scope == "group" and members.size() > 1:
+		var turned := 0
+		for index in members:
+			if bool(cars[index].get("reverse",false)): turned += 1
+		return "选中 %d 号车 · 整编组 %d 辆 · 整体朝向：%s" % [picked+1,members.size(),"反向" if turned*2 > members.size() else "正向"]
+	return "选中 %d 号车 · 朝向：%s" % [picked+1,"反向" if bool(cars[picked].get("reverse",false)) else "正向"]
+
+var _vehicle_marker: Node3D
+var _vehicle_marker_label: Label3D
+var _vehicle_marker_mat: StandardMaterial3D
 
 func place_vehicle(point:Vector3)->void:
 	var rail:TrackPath=main_ref.closest_vehicle_rail(point)

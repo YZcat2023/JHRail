@@ -168,6 +168,30 @@ static func groups(rail:TrackPath,cars:Array)->Array:
             out[0]=wrap
     return out
 
+## 反向是整列开关：每辆车原地掉头 180°，里程和车钩间隙不变。
+## 全部掉头后从车外看就是整列转向（相当于把每辆车放上转盘各转一圈）。
+static func reverse(cars:Array,indices:Array)->int:
+    var count:=0
+    for index in indices:
+        var i:=int(index)
+        if i<0 or i>=cars.size():continue
+        var rec:Dictionary=cars[i]
+        rec.reverse=not bool(rec.get("reverse",false))
+        count+=1
+    return count
+
+## 按索引一并移除，倒序删除，剩下的车原索引关系不变。
+static func erase(cars:Array,indices:Array)->int:
+    var sorted:=indices.duplicate()
+    sorted.sort()
+    var count:=0
+    for k in range(sorted.size()-1,-1,-1):
+        var i:=int(sorted[k])
+        if i<0 or i>=cars.size():continue
+        cars.remove_at(i)
+        count+=1
+    return count
+
 static func pack(cars:Array,group:Array)->Array:
     var saved:=[]
     for row in group:
