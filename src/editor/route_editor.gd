@@ -256,7 +256,7 @@ func _build_shell() -> void:
 	save_btn.configure("保存", "save", 78, 34, JHRailEditorKit.LOOK_BTN_PRIMARY, fonts, 12, 16)
 	save_btn.pressed.connect(_on_save_pressed)
 	actions.add_child(save_btn)
-	_save_as.text = "另存为"
+	_save_as.configure("另存为", "save", 88, 34, JHRailEditorKit.LOOK_BTN, fonts, 12, 16)
 	_save_as.pressed.connect(_prompt_save_as.bind(false))
 	actions.add_child(_save_as)
 	var back_btn: JHRailEditorKit.GlassIconButton = JHRailEditorKit.GlassIconButton.new()
@@ -347,7 +347,7 @@ func _on_tab_pressed(tab_id: String) -> void:
 	_update_tabs()
 	_rebuild_panel()
 
-var _save_as := Button.new()
+var _save_as := JHRailEditorKit.GlassIconButton.new()
 
 func _prompt_save_as(exit_after: bool) -> void:
 	if _coordinate_error:
@@ -2038,7 +2038,7 @@ func _edit_body(index: int) -> void:
 	if spec==null or spec.used_fallback:
 		_set_status("车辆插件未安装："+key)
 		return
-	var members := Yard.group_indices(main_ref.track,cars,index) if index>=0 else [0]
+	var members := Yard.group_indices(main_ref.vehicle_rail(cars[index]),cars,index) if index>=0 else [0]
 	var row: Dictionary = cars[index] if index>=0 else _body_templates.get(key,{"id":key})
 	BodyPanel.new().open(root,spec,row,members.size(),Yard.numbers(cars,index),func(data: Dictionary):
 		if index<0:
@@ -2109,7 +2109,7 @@ const Yard=preload("res://src/editor/vehicle_placement.gd")
 func _selected_set(cars:Array)->Array:
 	if cars.is_empty() or main_ref.track==null:return []
 	var selected:=_picked_car if _picked_car>=0 and _picked_car<cars.size() else cars.size()-1
-	for group in Yard.groups(main_ref.track,cars):
+	for group in Yard.groups(main_ref.vehicle_rail(cars[selected]),cars):
 		for row in group:
 			if row.i==selected:return Yard.pack(cars,group)
 	return []
@@ -2157,6 +2157,10 @@ func vehicle_click(pixel:Vector2,cam:Camera3D)->void:
 	var guess=Plane(Vector3.UP,TrackPath.BASE_Y).intersects_ray(origin,ray)
 	if guess==null:return
 	for i in 4:
+		rail = main_ref.closest_vehicle_rail(guess)
+		if rail == null:
+			_set_status("请先铺设轨道")
+			return
 		var elevation:=rail.sample_transform(rail.closest_s(guess)).origin.y
 		var point=Plane(Vector3.UP,elevation).intersects_ray(origin,ray)
 		if point==null:return
@@ -2185,8 +2189,9 @@ func vehicle_drag_start(pixel: Vector2, cam: Camera3D) -> bool:
 	if hit < 0:
 		return false
 	_picked_car = hit
-	var rail: TrackPath = main_ref.track
 	var cars: Array = doc.scenery.vehicles
+	var rail: TrackPath = main_ref.vehicle_rail(cars[hit])
+	if rail == null: return false
 	_drag_members = _vehicle_group(cars)
 	for node in main_ref._static_cars.values():
 		var index: int = node.get_meta("record_index")
@@ -2223,7 +2228,8 @@ func vehicle_drag_preview(pixel: Vector2, cam: Camera3D) -> Dictionary:
 	var origin := cam.project_ray_origin(pixel)
 	var point: Variant = Plane(Vector3.UP, _drag_level).intersects_ray(origin, ray)
 	if point == null: return {}
-	var rail: TrackPath = main_ref.track
+	var rail: TrackPath = main_ref.vehicle_rail(doc.scenery.vehicles[_picked_car])
+	if rail == null: return {}
 	var at := Yard.station(rail, {"x": point.x, "z": point.z})
 	var cars: Array = doc.scenery.get("vehicles", [])
 	var moved := Yard.move_set(rail,cars,_drag_members,at+_drag_shift)
@@ -2249,6 +2255,7 @@ func _vehicle_hit(rail:TrackPath,cars:Array,at:float,scale:=.5,pad:=.6)->int:
 	var hit:=-1
 	var best:=INF
 	for i in cars.size():
+		if not Yard.on_rail(rail,cars[i]): continue
 		var span:=Yard.size_of(cars[i])
 		var limit:=span*scale+pad if span>0. else 2.0
 		var d:=absf(Yard.delta(rail,at,Yard.station(rail,cars[i])))
@@ -2258,11 +2265,14 @@ func _vehicle_hit(rail:TrackPath,cars:Array,at:float,scale:=.5,pad:=.6)->int:
 	return hit
 
 func _vehicle_group(cars:Array)->Array:
-	return Yard.group_indices(main_ref.track,cars,_picked_car) if main_ref!=null and main_ref.track!=null else []
+	if main_ref == null or _picked_car < 0 or _picked_car >= cars.size(): return []
+	return Yard.group_indices(main_ref.vehicle_rail(cars[_picked_car]),cars,_picked_car)
 
 func place_vehicle(point:Vector3)->void:
-	var rail:TrackPath=main_ref.track
-	if rail==null:return
+	var rail:TrackPath=main_ref.closest_vehicle_rail(point)
+	if rail==null:
+		_set_status("请先铺设轨道")
+		return
 	var at:=Yard.station(rail,{"x":point.x,"z":point.z})
 	var p:=rail.sample_transform(at).origin
 	var reach:=1.85 if _vehicle_mode=="place" else 3.2
@@ -2281,6 +2291,9 @@ func place_vehicle(point:Vector3)->void:
 			return
 		if group.is_empty():
 			_set_status("先点击要移动的车")
+			return
+		if not Yard.on_rail(rail,cars[group[0]]):
+			_set_status("请选择同一轨段上的位置")
 			return
 		var moved:=Yard.move_set(rail,cars,group,at)
 		if moved.has("error"):

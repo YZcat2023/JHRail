@@ -990,6 +990,11 @@ func _apply_route_choice(route_id: String, seed_value: int, editing: JHRailRoute
 		_load_scenery_config(editing == null)
 		if editing != null: _apply_editor_scenery_overrides(editing)
 		_mobile_route.mount(self)
+	for old_link in _rail_links.values():
+		old_link.hide()
+		old_link.queue_free()
+	_rail_links.clear()
+	sync_rail_links(current_route_doc)
 	_reset_route_runtime(t0)
 
 func _reset_route_runtime(t0: int) -> void:
@@ -3239,6 +3244,9 @@ func apply_editor_route(doc: JHRailRouteDoc, rebuild_track: bool) -> void:
 	if doc.route_id != "":
 		current_route_id = String(doc.route_id)
 	if rebuild_track:
+		if doc.route_id == "blank":
+			sync_rail_links(doc)
+			return
 		if track != null and field != null and terrain != null and _route_camera_active() and track.curve.closed == (not JHCatalog.is_open_line(doc.route_id)):
 			_edit_line(doc)
 			return
@@ -3344,6 +3352,9 @@ func _rebuild_tunnels() -> void:
 		print("[tunnel] 自动生成 %d 座隧道 / %d 个洞门，总长 %.1f m，样式 %s" % [int(stats["tunnels"]), int(stats["portals"]), float(stats["total_length"]), str(stats["kinds"])])
 
 func _rebuild_track_node(doc: JHRailRouteDoc, p_track: TrackPath = null) -> void:
+	if doc.route_id == "blank":
+		track_nodes.root.hide()
+		return
 	var use_track: TrackPath = p_track if p_track != null else track
 	if use_track == null:
 		return
@@ -4243,8 +4254,29 @@ func _edit_line(doc: JHRailRouteDoc) -> void:
 		hud.set_route_info(_route_info())
 
 var _rail_links := {}
+# Vehicle stations are local to the visible edge, never the blank camera spline.
+var vehicle_edges := {}
+
+func vehicle_rail(rec: Dictionary) -> TrackPath:
+	if rec.has("rail_edge"): return vehicle_edges.get(rec.rail_edge)
+	return null if current_route_id == "blank" else track
+
+func closest_vehicle_rail(point: Vector3) -> TrackPath:
+	var best: TrackPath
+	var distance := INF
+	var rails := vehicle_edges.values()
+	if current_route_id != "blank": rails.append(track)
+	for rail: TrackPath in rails:
+		var at := Yard.station(rail,{"x":point.x,"z":point.z})
+		var pos := rail.sample_transform(at).origin
+		var d := Vector2(pos.x-point.x,pos.z-point.z).length_squared()
+		if d < distance:
+			distance = d
+			best = rail
+	return best
 
 func sync_rail_links(doc: JHRailRouteDoc) -> void:
+	vehicle_edges.clear()
 	var live := {}
 	if doc != null:
 		for edge in doc.rail_links:
@@ -4264,7 +4296,9 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 				tangents[i] = axis if axis.dot(tangents[i])>=0 else -axis
 				forks[i] = true
 			var key := [from,dest,tangents.duplicate(),forks,doc.bed_style,doc.sleeper_style,doc.sleeper_spacing_m,doc.mast_spacing_m,hash(doc.accessories),hash(doc.rail_paint),terrain_seed,hash(doc.terrain_params()),doc.ground.get("portal_kind","auto"),doc.ground.get("bridge_drop_m",5.0),field.tunnel_trigger_m,hash(field.water_offsets)]
+			var edge_id := "%d:%d" % [edge[0],edge[1]]
 			if _rail_links.has(key):
+				vehicle_edges[edge_id] = _rail_links[key].get_meta("line")
 				live[key] = _rail_links[key]
 				continue
 			var node := Node3D.new()
@@ -4300,6 +4334,8 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			if line.length < 0.5: continue
 			line.control_points = PackedVector3Array([from,dest])
 			line._build_samples()
+			line.set_meta("rail_edge",edge_id)
+			vehicle_edges[edge_id] = line
 			var works := preload("res://src/core/branch_works.gd").new()
 			works.bridge_drop = float(doc.ground.get("bridge_drop_m",5.0))
 			works.portal_kind = doc.ground.get("portal_kind","auto")
@@ -4349,6 +4385,9 @@ func sync_rail_links(doc: JHRailRouteDoc) -> void:
 			if not node.has_meta("constructed"):
 				node.get_meta("works").build(node,node.get_meta("line"),field)
 				node.set_meta("constructed",true)
+
+	if changed and doc != null and not doc.scenery.get("vehicles",[]).is_empty():
+		sync_static_vehicles(doc)
 
 func refresh_ground_coverage(doc: JHRailRouteDoc) -> void:
 	current_route_doc = doc
@@ -4489,9 +4528,15 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 		var records: Array = []
 		var keys: Array = []
 		var vehicles: Array = doc.scenery.get("vehicles",[])
-		Yard.reconcile(track,vehicles)
+		var active_rails := {}
+		for rec in vehicles:
+			var rail := vehicle_rail(rec)
+			if rail != null: active_rails[rail] = true
+		for rail in active_rails: Yard.reconcile(rail,vehicles)
 		for index in vehicles.size():
 			var rec = vehicles[index]
+			var rail := vehicle_rail(rec)
+			if rail == null: continue
 			var key := [rec.id,float(rec.x),float(rec.z),rec.reverse]
 			var identity := JSON.stringify([rec.get("body",{}),rec.get("formation",{}),rec.get("coach_options",{})])
 			key.append(identity)
@@ -4530,15 +4575,17 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 			car.set_meta("identity",identity)
 			car.set_meta("vehicle_id",String(rec.id))
 			car.set_meta("record_index",index)
-			var station := Yard.station(track,rec)
-			car.transform = track.sample_transform(station)
+			var station := Yard.station(rail,rec)
+			car.transform = rail.sample_transform(station)
 			car.set_meta("rail_s",station)
 			car.set_meta("half_length",Yard.size_of(rec)*.5)
 			if rec.reverse: car.rotate_object_local(Vector3.UP,PI)
 			_static_cars[key] = car
 			records.append(rec)
 			keys.append(key)
-		for group in Yard.groups(track,records):
+		var formations := []
+		for rail in active_rails: formations.append_array(Yard.groups(rail,records))
+		for group in formations:
 			var ids: Array=[]
 			var rows: Array=[]
 			var gangways: Array = []
@@ -4565,6 +4612,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 				var stage: Node = _static_cars[keys[row.i]].get_child(0)
 				for vehicle in stage.get_children():
 					if vehicle.has_method("set_tail_end"): vehicle.call("set_tail_end",signal_end)
+			if rows[0].has("rail_edge"): continue
 			_yard_sets.append({"front":group[0].s+group[0].length*.5,
 				"rear":group[-1].s-group[-1].length*.5,
 				"collectable":rows.all(func(row):return Yard.couplable(row)),"keys_list":ids,"rows":rows})

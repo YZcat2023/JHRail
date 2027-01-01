@@ -11,6 +11,9 @@ static var numbered:Dictionary={}
 
 ## 记录里的 id 可能带大小写或空格（旧线路存档），统一归一化后再查车长，
 ## 否则会返回 0 让点击命中、选组和删除全部失效。
+static func on_rail(rail:TrackPath,rec:Dictionary)->bool:
+    return rail != null and rec.get("rail_edge","")==rail.get_meta("rail_edge","")
+
 static func normalized_id(rec:Dictionary)->String:
     return str(rec.get("id","")).strip_edges().to_lower()
 
@@ -55,7 +58,7 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
             return {"error":"超出轨道端点"}
         var s:=rail.at_distance(target)
         for j in cars.size():
-            if indices.has(j):continue
+            if indices.has(j) or not on_rail(rail,cars[j]):continue
             var other:=size_of(cars[j])
             if other<=0:continue
             if absf(delta(rail,s,station(rail,cars[j])))<float(row.length)*.5+other*.5+GAP-.02:
@@ -114,8 +117,10 @@ static func station(rail:TrackPath,rec:Dictionary)->float:
     return s
 
 static func groups(rail:TrackPath,cars:Array)->Array:
+    if rail==null:return []
     var rows:=[]
     for i in cars.size():
+        if not on_rail(rail,cars[i]):continue
         rows.append({"i":i,"s":station(rail,cars[i]),"length":size_of(cars[i])})
     rows.sort_custom(func(a,b):return a.s>b.s)
     var out:=[]
@@ -139,7 +144,7 @@ static func pack(cars:Array,group:Array)->Array:
     var saved:=[]
     for row in group:
         var rec:Dictionary=cars[row.i].duplicate(true)
-        for key in ["rail_s","x","z"]:rec.erase(key)
+        for key in ["rail_s","rail_edge","x","z"]:rec.erase(key)
         saved.append(rec)
     return saved
 
@@ -155,6 +160,7 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
     var targets:=[]
     var occupied:=[]
     for rec in cars:
+        if not on_rail(rail,rec):continue
         var s:=station(rail,rec)
         var half:=size_of(rec)*.5
         occupied.append(Vector2(s,half))
@@ -188,6 +194,8 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
         var s:=rail.at_distance(middle+length*.5-float(offsets[i]))
         var center:=rail.sample_transform(s).origin
         rec.merge({"rail_s":s,"x":center.x,"z":center.z},true)
+        rec.erase("rail_edge")
+        if rail.has_meta("rail_edge"):rec.rail_edge=rail.get_meta("rail_edge")
         result.append(rec)
     # Existing stock owns the formation on either end of a snap.
     var merged:=cars.duplicate(true)
