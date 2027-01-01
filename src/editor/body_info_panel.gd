@@ -244,19 +244,26 @@ func open(host: Control, spec: VehicleSpec, source: Dictionary, count: int, occu
 	var service_current := Info.Express.service_level(shared)
 	var service := _choice(controls,"服务等级","service_level",service_options,service_options.find(service_current))
 	service.item_selected.connect(func(i):
+		preview.finish()
 		shared.service_level = service_options[i]
-		shared.right = Info.Express.SERVICE_TO_MARK[service_options[i]]
+		shared.erase("mark_explicit")
+		Info.Express.apply_service_marks(shared)
+		inputs.left.text = shared.left
+		inputs.right.text = shared.right
 		shared.band = Info.Express.SERVICE_TO_BAND[service_options[i]]
 		shared.erase("band_color")
 		shared.band_explicit = false
-		shared.mark_explicit = false
-		_refresh.call())
-	var grades := _choice(controls,"色带","band",Info.Express.GRADES,int(shown.band))
-	grades.disabled = service_policy=="green_only"
+		var resolved := Info.Express.service_board(shared,service_policy)
+		inputs.band.selected = resolved.band
+		_reset_color("band_color",Info.Express.preset(resolved))
+		_refresh()
+	)
+	var band := _choice(controls,"色带","band",Info.Express.BAND_NAMES,int(shown.band))
+	band.disabled = service_policy=="green_only"
 	if service_policy=="red_blue":
-		for i in range(2,grades.item_count): grades.set_item_disabled(i,true)
-	grades.item_selected.connect(func(i):
-		if grades.disabled or grades.is_item_disabled(i): return
+		for i in range(2,band.item_count): band.set_item_disabled(i,true)
+	band.item_selected.connect(func(i):
+		if band.disabled or band.is_item_disabled(i): return
 		shared.erase("band_color")
 		shared.band_explicit = true
 		shared.band = i
@@ -363,11 +370,16 @@ func _refresh() -> void:
 	debounce.stop()
 	for key in ["origin","dest","origin_en","dest_en","left","right","train","next"]:
 		shared[key] = inputs[key].text.strip_edges()
+	var pair: Array = Info.Express.SERVICE_TO_MARK[shared.service_level]
+	if [shared.left,shared.right]!=pair: shared.mark_explicit = true
+	else: shared.erase("mark_explicit")
 	shared.layout_id = inputs.layout_id.selected
 	shared.relay = inputs.relay.button_pressed
 	shared.bureau = inputs.bureau.text.strip_edges()
 	shared.mount = "flat" if inputs.mount.selected==1 else "raised"
 	message.text = Info.Express.validate(shared)
+	if shared.left.length() not in [1,2] or shared.left.length()!=shared.right.length():
+		message.text = "徽标左右请各填一个字或各填两个字"
 	if shared.bureau.is_empty(): message.text = "请填写所属局 / 段"
 	for ch in shared.bureau:
 		if not preload("res://src/ui/noto_sc.gd").FACE.has_char(ch.unicode_at(0)):

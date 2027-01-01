@@ -4,6 +4,41 @@ const BodyPanel = preload("res://src/editor/body_info_panel.gd")
 
 func _initialize(): call_deferred("_check")
 
+func _check_levels(host: Control) -> void:
+	var ui := BodyPanel.new()
+	var spec := VehicleRegistry.build("yz25t")
+	var saved := []
+	ui.board_store = "user://editor/levels_%d.json"%Time.get_ticks_usec()
+	ui.open(host,spec,{"id":spec.id,"formation":{"left":"直","right":"普客","service_level":"普客"}},1,{},func(v):saved.append(v))
+	assert([ui.inputs.left.text,ui.inputs.right.text]==["普","客"])
+	var band: OptionButton = ui.inputs.band
+	assert(band.item_count==4)
+	for i in 4: assert(band.get_item_text(i)==["蓝色","红色","湖蓝","绿色"][i])
+	var marks := {"特快":["特","快"],"快速":["快","速"],"临时旅客列车":["临","客"],
+		"普快":["普","快"],"普客":["普","客"],"通勤列车":["通","勤"],"直达特快":["直达","特快"]}
+	var menu: OptionButton = ui.inputs.service_level
+	assert(menu.item_count==marks.size())
+	for level in marks:
+		var index := Info.Express.SERVICE_LEVELS.find(level)
+		menu.select(index)
+		menu.item_selected.emit(index)
+		assert(ui.message.text.is_empty(),ui.message.text)
+		assert([ui.inputs.left.text,ui.inputs.right.text]==marks[level])
+		assert([ui.rendered_board.left,ui.rendered_board.right]==marks[level])
+		assert(band.selected==Info.Express.SERVICE_TO_BAND[level])
+		assert(ui.inputs.band_color.color.to_html(false)==Info.Express.COLORS[band.selected].substr(1))
+		assert(ui.preview.texture.get_image().get_pixel(4,167).to_html(false)==Info.Express.COLORS[band.selected].substr(1))
+	band.select(2)
+	band.item_selected.emit(2)
+	assert([ui.rendered_board.left,ui.rendered_board.right]==["直达","特快"])
+	ui._save()
+	assert(saved.size()==1 and saved[0].formation.service_level=="直达特快")
+	var recent := Info.last_board(ui.board_store)
+	assert(recent.service_level=="直达特快" and recent.band==2)
+	assert([recent.left,recent.right]==["直达","特快"])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ui.board_store))
+	print("PASS seven service marks, four independent band labels, saved level and colour")
+
 func _check_stacked(host: Control) -> void:
 	var spec := VehicleRegistry.build("yz25g")
 	var ui := BodyPanel.new()
@@ -48,6 +83,7 @@ func _check_stacked(host: Control) -> void:
 	assert(not saved[0].body.has("technical_proof"))
 	var reloaded := Info.last_board(ui.board_store)
 	assert(reloaded.layout_id==4 and reloaded.origin==f.origin and not reloaded.has("inspection"))
+	assert(reloaded.mark_explicit and [reloaded.left,reloaded.right]==["快","速"])
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(ui.board_store))
 	var car=load(spec.model_path).instantiate()
 	car.set_body_info(saved[0].body,f)
@@ -64,10 +100,12 @@ func _check():
 	var host := Control.new()
 	root.add_child(host)
 	host.size=Vector2(640,360)
+	_check_levels(host)
 	await _check_stacked(host)
 	var source := Info.DEFAULT.duplicate()
 	var shared := source.duplicate()
-	for pair in [["yz22",3],["yz25b",3],["yz25g",1],["yz25k",0],["yz25t",0],["rz25z",0]]:
+	# Unrestricted coaches use the green 普客 band, not the blue 特快 preset.
+	for pair in [["yz22",3],["yz25b",3],["yz25g",1],["yz25k",0],["yz25t",3],["rz25z",3]]:
 		var spec := VehicleRegistry.build(pair[0])
 		var policy := str(Info.rules(spec).get("service_policy",""))
 		var board := Info.Express.service_board(shared,policy)

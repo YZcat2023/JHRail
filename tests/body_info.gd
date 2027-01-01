@@ -184,7 +184,8 @@ func run():
 	car.set_body_info(other.raw.body,Info.DEFAULT)
 	assert(car.has_node("Markings/BoardFrame"))
 	assert(is_equal_approx(absf(car.get_node("Markings/DirectionBoard").position.x)-absf(flat),.008))
-	assert(is_equal_approx(car.get_node("Markings/DirectionBoard").position.y,1.9875))
+	var plate := car.get_node("Markings/DirectionBoard") as MeshInstance3D
+	assert(is_equal_approx(plate.position.y+plate.mesh.size.y*.5,2.03-.040))
 	assert(is_equal_approx(car.get_node("Markings/Speed").position.y,1.065))
 	assert(absf(car.get_node("Markings/Emblem").position.z)>12.75)
 	for bureau in Info.BUREAUS:
