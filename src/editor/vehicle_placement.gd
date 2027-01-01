@@ -6,6 +6,11 @@ const LIMIT:=.12
 const MAGNET:=9.0
 const STORE:="user://editor/vehicle_sets.json"
 static var lengths:Dictionary={}
+static var integral:Dictionary={}
+
+static func spacing(a:Dictionary,b:Dictionary)->float:
+    return 0. if integral.get(normalized_id(a),false) and integral.get(normalized_id(b),false) else GAP
+
 static var can_couple:Dictionary={}
 static var numbered:Dictionary={}
 
@@ -25,6 +30,7 @@ static func size_of(rec:Dictionary)->float:
         if spec==null or spec.used_fallback:return 0.
         if str(spec.id).strip_edges().to_lower()!=key:return 0.
         lengths[key]=spec.length_m
+        integral[key]=spec.raw.get("integral_coupling",false)
         numbered[key]=Info.rules(spec).get("order",false)
         can_couple[key]=spec.kind=="trailer" and (spec.raw.get("scene_trailer",false) or spec.raw.get("body_info",{}).get("legacy_coach",false))
     return float(lengths[key])
@@ -52,22 +58,27 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
     var center:=group_center(rail,cars,indices)
     var shift:=delta(rail,at,center)
     # Only the two outer couplers can snap. Use actual lengths for mixed consists.
+    var left_car:Dictionary={}
+    var right_car:Dictionary={}
     var left:=INF
     var right:=-INF
     for row in rows:
         var offset:=delta(rail,row.s,center)
+        if offset-float(row.length)*.5<left:left_car=cars[row.i]
+        if offset+float(row.length)*.5>right:right_car=cars[row.i]
         left=minf(left,offset-float(row.length)*.5)
         right=maxf(right,offset+float(row.length)*.5)
-    var occupied:Array[Vector2]=[]
+    var occupied:Array[Vector3]=[]
     var corrections:Array[float]=[]
     for j in cars.size():
         if indices.has(j) or not on_rail(rail,cars[j]):continue
         var half:=size_of(cars[j])*.5
         if half<=0:continue
         var other:=station(rail,cars[j])
-        occupied.append(Vector2(other,half))
         var d:=delta(rail,other,at)
-        var correction:=d-half-GAP-right if d>=0 else d+half+GAP-left
+        var pitch:=spacing(cars[j],right_car if d>=0 else left_car)
+        occupied.append(Vector3(other,half,pitch))
+        var correction:=d-half-pitch-right if d>=0 else d+half+pitch-left
         if absf(correction)<=MAGNET:corrections.append(correction)
     corrections.sort_custom(func(a,b):return absf(a)<absf(b))
     # Try the nearest valid snap before testing the unsnapped pointer position.
@@ -83,7 +94,7 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         var clear:=true
         for obstacle in occupied:
             var d:=delta(rail,obstacle.x,middle)
-            if d+obstacle.y+GAP>left+.015 and d-obstacle.y-GAP<right-.015:
+            if d+obstacle.y+obstacle.z>left+.015 and d-obstacle.y-obstacle.z<right-.015:
                 clear=false
                 break
         if not clear:continue
@@ -156,13 +167,13 @@ static func groups(rail:TrackPath,cars:Array)->Array:
         var connected:=false
         if not out.is_empty():
             var last:Dictionary=out.back().back()
-            connected=absf(last.s-row.s-(last.length+row.length)*.5-GAP)<LIMIT
+            connected=absf(last.s-row.s-(last.length+row.length)*.5-spacing(cars[last.i],cars[row.i]))<LIMIT
         if not connected:out.append([])
         out.back().append(row)
     if rail.curve.closed and out.size()>1:
         var front:Dictionary=out.front().front()
         var rear:Dictionary=out.back().back()
-        if absf(rail.length+rear.s-front.s-(front.length+rear.length)*.5-GAP)<LIMIT:
+        if absf(rail.length+rear.s-front.s-(front.length+rear.length)*.5-spacing(cars[rear.i],cars[front.i]))<LIMIT:
             var wrap:Array=out.pop_back()
             wrap.append_array(out[0])
             out[0]=wrap
@@ -202,31 +213,33 @@ static func pack(cars:Array,group:Array)->Array:
 
 static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
     if request.is_empty():return {"error":"请先选择车辆"}
-    var length:=-GAP
+    var length:=0.
     var offsets:=[]
     for rec in request:
         var span:=size_of(rec)
         if span<=0:return {"error":"车辆未安装："+str(rec.id)}
-        offsets.append(length+GAP+span*.5)
-        length+=GAP+span
+        if not offsets.is_empty(): length+=spacing(request[offsets.size()-1],rec)
+        offsets.append(length+span*.5)
+        length+=span
     var targets:=[]
     var occupied:=[]
     for rec in cars:
         if not on_rail(rail,rec):continue
         var s:=station(rail,rec)
         var half:=size_of(rec)*.5
-        occupied.append(Vector2(s,half))
         var d:=delta(rail,at,s)
+        var pitch:=spacing(rec,request[-1] if d>=0 else request[0])
+        occupied.append(Vector3(s,half,pitch))
         if absf(d)<half*.6:return {"error":"已选择此车组，点击车端外侧可加挂"}
         var diff:=absf(d)-half
         if diff>=-2. and diff<=length*.5+MAGNET:
-            targets.append([absf(diff),s+signf(d)*(half+GAP+length*.5)])
+            targets.append([absf(diff),s+signf(d)*(half+pitch+length*.5)])
     targets.sort_custom(func(a,b):return a[0]<b[0])
     var middle:=at if targets.is_empty() else float(targets[0][1])
     if length+GAP>rail.length or (not rail.curve.closed and (middle-length*.5<0 or middle+length*.5>rail.length)):
         return {"error":"超出轨道端点"}
     for existing in occupied:
-        if absf(delta(rail,middle,existing.x))<length*.5+existing.y+GAP-.015:
+        if absf(delta(rail,middle,existing.x))<length*.5+existing.y+existing.z-.015:
             return {"error":"车位不足，已取消放置"}
     var result:=[]
     var used:=numbers(cars)

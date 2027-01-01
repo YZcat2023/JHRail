@@ -1584,7 +1584,8 @@ func _couple_ready(front_con: Consist, front_head_s: float, front_v: float, rear
 	var rear_front := rear_head_s + rear_con.vehicles[0].length_m * 0.5
 	var gap := _wrapped_delta(rear_front, front_rear)
 	var closing := (front_v - rear_v) < -1e-5
-	return gap <= Consist.VEHICLE_GAP_M + 0.02 and (closing or gap <= Consist.VEHICLE_GAP_M - 0.06)
+	var target:=Consist.gap_between(front_con.vehicles.back(),rear_con.vehicles[0])
+	return gap <= target + 0.02 and (closing or gap <= target - 0.06)
 
 func _try_auto_couple_main(events: Array) -> void:
 	if sim == null or sim.consist == null or sim.consist.vehicles.is_empty():
@@ -1827,6 +1828,9 @@ func vehicle_cab_eye_local(idx: int) -> Vector3:
 	return VehicleInterior.cab_eye_local_for(spec)
 
 func set_interior_vehicle(idx: int) -> void:
+	if idx==0 and _primary_vehicle() and _primary_vehicle().raw.get("integrated_interior",false):
+		# The custom mesh already contains a complete interior and glazing.
+		idx=-1
 	if model_root != null:
 		model_root.visible = idx != 0
 	if _exterior_window_root != null and is_instance_valid(_exterior_window_root):

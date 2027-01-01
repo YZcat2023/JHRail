@@ -87,8 +87,15 @@ func total_length_m() -> float:
 		l += v.length_m
 	return l
 
+# Coupling pitch on some EMU drawings already includes the end connections.
+static func gap_between(a:VehicleSpec,b:VehicleSpec)->float:
+	return 0. if a.raw.get("integral_coupling",false) and b.raw.get("integral_coupling",false) else VEHICLE_GAP_M
+
 func total_length_with_gaps_m() -> float:
-	return total_length_m() + maxf(float(vehicles.size() - 1), 0.0) * VEHICLE_GAP_M
+	var total:=total_length_m()
+	for i in range(1,vehicles.size()):
+		total+=gap_between(vehicles[i-1],vehicles[i])
+	return total
 
 func placement_offsets() -> Array:
 	# 每辆车中心相对第一辆车中心的纵向偏移（向车尾为正）。
@@ -99,7 +106,7 @@ func placement_offsets() -> Array:
 			continue
 		var prev_v: VehicleSpec = vehicles[i - 1]
 		var cur_v: VehicleSpec = vehicles[i]
-		offsets.append(float(offsets[i - 1]) + prev_v.length_m * 0.5 + VEHICLE_GAP_M + cur_v.length_m * 0.5)
+		offsets.append(float(offsets[i - 1]) + prev_v.length_m * 0.5 + gap_between(prev_v,cur_v) + cur_v.length_m * 0.5)
 	return offsets
 
 func tail_behind_first_m() -> float:

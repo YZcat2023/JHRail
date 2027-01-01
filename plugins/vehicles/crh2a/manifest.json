@@ -1,0 +1,789 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "crh2a",
+  "name": "和谐号 CRH2A · 统型与非统型",
+  "vehicles": {
+    "crh2a_01": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 01 ZY（统型）",
+      "model_name": "CRH2A-2455 · 01 ZY",
+      "length_m": 25.7,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 51,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "lead.scn",
+      "interior_file": "lead.scn",
+      "scene_trailer": true,
+      "driving_cab": true,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "一等座",
+      "summary": "统型 ZY245501 · 一等座 51 席。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0,
+          2.635,
+          -8.29
+        ],
+        "orbit_anchor": [
+          0,
+          1.89,
+          -6.75
+        ]
+      }
+    },
+    "crh2a_02": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 02 ZE（统型）",
+      "model_name": "CRH2A-2455 · 02 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 90,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "245502.scn",
+      "interior_file": "245502.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245502 · 二等座 90 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_03": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 03 ZE（统型）",
+      "model_name": "CRH2A-2455 · 03 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 90,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "245503.scn",
+      "interior_file": "245503.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245503 · 二等座 90 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_04": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 04 ZE（统型）",
+      "model_name": "CRH2A-2455 · 04 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 75,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "245504.scn",
+      "interior_file": "245504.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245504 · 二等座 75 席 · 受电弓。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          6,
+          25
+        ]
+      }
+    },
+    "crh2a_05": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 05 ZEC（统型）",
+      "model_name": "CRH2A-2455 · 05 ZEC",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 63,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "245505.scn",
+      "interior_file": "245505.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "餐座合造",
+      "summary": "统型 ZEC245505 · 餐座合造 63 席。质量、阻力及制动力为仿真估值。",
+      "dining_places": 0,
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_06": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 06 ZE（统型）",
+      "model_name": "CRH2A-2455 · 06 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 90,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "245506.scn",
+      "interior_file": "245506.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245506 · 二等座 90 席 · 受电弓。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          6,
+          25
+        ]
+      }
+    },
+    "crh2a_07": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 07 ZE（统型）",
+      "model_name": "CRH2A-2455 · 07 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 90,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "245507.scn",
+      "interior_file": "245507.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245507 · 二等座 90 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_08": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2455 · 08 ZE（统型）",
+      "model_name": "CRH2A-2455 · 08 ZE",
+      "length_m": 25.7,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 64,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "245508.scn",
+      "interior_file": "245508.scn",
+      "scene_trailer": true,
+      "driving_cab": true,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "统型 ZE245508 · 二等座 64 席。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0,
+          2.635,
+          8.29
+        ],
+        "orbit_anchor": [
+          0,
+          1.89,
+          6.75
+        ]
+      }
+    },
+    "crh2a_2032_01": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 01 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 01 ZE",
+      "length_m": 25.7,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 64,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "203201.scn",
+      "interior_file": "203201.scn",
+      "scene_trailer": true,
+      "driving_cab": true,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203201 · 二等座 64 席。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0,
+          2.635,
+          -8.29
+        ],
+        "orbit_anchor": [
+          0,
+          1.89,
+          -6.75
+        ]
+      }
+    },
+    "crh2a_2032_02": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 02 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 02 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 100,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "203202.scn",
+      "interior_file": "203202.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203202 · 二等座 100 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_03": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 03 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 03 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 85,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "203203.scn",
+      "interior_file": "203203.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203203 · 二等座 85 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_04": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 04 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 04 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 100,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "203204.scn",
+      "interior_file": "203204.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203204 · 二等座 100 席 · 受电弓。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          6,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_05": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 05 ZEC（非统型）",
+      "model_name": "CRH2A-2032 · 05 ZEC",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 55,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "203205.scn",
+      "interior_file": "203205.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "餐座合造",
+      "summary": "非统型 ZEC203205 · 餐座合造 55 席。质量、阻力及制动力为仿真估值。",
+      "dining_places": 16,
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_06": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 06 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 06 ZE",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 100,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "203206.scn",
+      "interior_file": "203206.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203206 · 二等座 100 席 · 受电弓。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          6,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_07": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 07 ZY（非统型）",
+      "model_name": "CRH2A-2032 · 07 ZY",
+      "length_m": 25.0,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 51,
+      "max_speed_kmh": 250,
+      "mass_t": 55,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "powered",
+      "vehicle_class": "passenger",
+      "model_path": "203207.scn",
+      "interior_file": "203207.scn",
+      "scene_trailer": true,
+      "driving_cab": false,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "一等座",
+      "summary": "非统型 ZY203207 · 一等座 51 席。质量、阻力及制动力为仿真估值。",
+      "traction": {
+        "type": "emu",
+        "power_kw": 1200,
+        "max_traction_kn": 65
+      },
+      "camera": {
+        "eye_local": [
+          0.14,
+          2.68,
+          7.6
+        ],
+        "pick_bounds": [
+          -1.69,
+          0,
+          -12.5,
+          3.38,
+          4.15,
+          25
+        ]
+      }
+    },
+    "crh2a_2032_08": {
+      "role": "base",
+      "display_name": "和谐号 CRH2A-2032 · 08 ZE（非统型）",
+      "model_name": "CRH2A-2032 · 08 ZE",
+      "length_m": 25.7,
+      "width_m": 3.38,
+      "body_height_m": 3.7,
+      "seat_count": 55,
+      "max_speed_kmh": 250,
+      "mass_t": 48,
+      "brake_force_kn": 56,
+      "emergency_brake_kn": 82,
+      "resistance": {
+        "a": 700,
+        "b": 9,
+        "c": 0.88
+      },
+      "kind": "trailer",
+      "vehicle_class": "passenger",
+      "model_path": "203208.scn",
+      "interior_file": "203208.scn",
+      "scene_trailer": true,
+      "driving_cab": true,
+      "integral_coupling": true,
+      "integrated_interior": true,
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "二等座",
+      "summary": "非统型 ZE203208 · 二等座 55 席。质量、阻力及制动力为仿真估值。",
+      "camera": {
+        "eye_local": [
+          0,
+          2.635,
+          8.29
+        ],
+        "orbit_anchor": [
+          0,
+          1.89,
+          6.75
+        ]
+      }
+    }
+  }
+}

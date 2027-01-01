@@ -792,7 +792,7 @@ func coupler_gap_world_transform(gap_index: int) -> Transform3D:
 	var offsets: Array = train_node.sim.placement_offsets()
 	if gap_index >= offsets.size():
 		return Transform3D.IDENTITY
-	var behind := float(offsets[gap_index]) + _vehicle_length(gap_index) * 0.5 + Consist.VEHICLE_GAP_M * 0.5
+	var behind := float(offsets[gap_index]) + _vehicle_length(gap_index) * 0.5 + Consist.gap_between(train_node.sim.consist.vehicles[gap_index],train_node.sim.consist.vehicles[gap_index+1]) * 0.5
 	var s_gap := float(train_node.sim.s) - behind
 	var xf := track.sample_transform(s_gap)
 	xf.origin += xf.basis.y * COUPLER_HOVER_HEIGHT

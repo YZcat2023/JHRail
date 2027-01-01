@@ -75,7 +75,7 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 			# 第一辆车（主可动车辆）由 TrainNode 的 GLB / 回退模型显示。
 			continue
 		var v: VehicleSpec = consist.vehicles[i]
-		var node := _build_car(v) if v.kind == "trailer" else _build_powered_visual(v)
+		var node := _build_car(v) if v.kind == "trailer" or (v.raw.get("scene_trailer",false) and v.raw.get("integrated_interior",false)) else _build_powered_visual(v)
 		if node == null:
 			return
 		add_child(node)
@@ -98,6 +98,11 @@ func _link_air_lines() -> void:
 		for end in [-1,1]:
 			var index: int = int(it.index) + int(end)
 			var neighbour := get_vehicle_node(index)
+			if index==0 and not include_first and get_parent() is TrainNode:
+				var lead:Node3D=(get_parent() as TrainNode).loco_model
+				if lead and lead.has_method("link_end") and consist.vehicles[0].raw.get("integrated_interior",false):
+					neighbour=lead
+					lead.link_end(1,car,consist.vehicles[int(it.index)].length_m*.5)
 			if index < 0 or index >= consist.vehicles.size():
 				car.link_end(end,null)
 				continue
@@ -192,7 +197,11 @@ func _sync_wheels(it: Dictionary) -> void:
 		var n := w["node"] as Node3D
 		if n == null or not is_instance_valid(n):
 			continue
-		n.rotation.y = float(w["rest_y"]) - _roll_distance / maxf(float(w["radius"]), 0.05)
+		var angle:=_roll_distance / maxf(float(w["radius"]), 0.05)
+		if w.has("rest_z"):
+			n.rotation.z=float(w.rest_z)-angle
+		else:
+			n.rotation.y=float(w.rest_y)-angle
 
 func _collect_bogies(root: Node3D) -> Array:
 	var out: Array = []
@@ -207,7 +216,10 @@ func _collect_wheels(root: Node3D) -> Array:
 		var radius := float(n.get_meta("roll_radius", 0.0))
 		if radius <= 0.0:
 			continue
-		out.append({"node": n, "radius": radius, "rest_y": (n as Node3D).rotation.y})
+		if n.get_meta("roll_axis","y")=="z":
+			out.append({"node":n,"radius":radius,"rest_z":(n as Node3D).rotation.z})
+		else:
+			out.append({"node": n, "radius": radius, "rest_y": (n as Node3D).rotation.y})
 	return out
 
 func _local_transform_in(root: Node3D, n: Node3D) -> Transform3D:
