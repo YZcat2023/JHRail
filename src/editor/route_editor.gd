@@ -97,7 +97,7 @@ func setup(p_main) -> void:
 	_build_shell()
 	root.visible = false
 	if is_instance_valid(_marker_root): _marker_root.hide()
-	_origin_id = -1
+	_reset_rail_selection()
 	open_state = false
 	set_process(false)
 
@@ -148,7 +148,7 @@ func _finish_close() -> void:
 		main_ref.set_current_route_doc(doc)
 	root.visible = false
 	if is_instance_valid(_marker_root): _marker_root.hide()
-	_origin_id = -1
+	_reset_rail_selection()
 	open_state = false
 	set_process(false)
 	closed.emit()
@@ -337,7 +337,7 @@ func _update_tabs() -> void:
 
 func _on_tab_pressed(tab_id: String) -> void:
 	cancel_vehicle_drag()
-	_origin_id = -1
+	_reset_rail_selection()
 	_drag_point = -1
 	if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 		main_ref._finish_brush_stroke()
@@ -457,7 +457,7 @@ func _restore_stroke(redo: bool) -> void:
 			_preview_route(false)
 			main_ref.refresh_ground_paint()
 		if "rail_nodes" in keys or "rail_links" in keys or "rail_heights" in keys or "rail_datum" in keys:
-			_origin_id = -1
+			_reset_rail_selection()
 			main_ref.sync_rail_links(doc)
 		if "vegetation" in keys: main_ref._apply_vegetation_doc(doc,false)
 		if "grass_quality" in keys: main_ref._set_grass_preset(doc.grass_quality)
@@ -626,14 +626,14 @@ func _add_slider(parent: Node, label_text: String, min_v: float, max_v: float, s
 func _build_railway_panel(parent: VBoxContainer) -> void:
 	var stack := JHRailEditorKit.make_vbox(parent, 12)
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
+	var tools := _make_section(stack,"端点编辑","移动模式下直接拖动绿色端点。右键双击空地创建独立端点，再双击空地自动连接一次；先点端点，再点另一个端点或空地铺轨。已有两条轨段的端点会生成道岔。")
 	var flow := HFlowContainer.new()
 	tools.add_child(flow)
 	for pair in [["add","新增端点"],["move","移动端点"],["delete","删除端点"]]:
 		var key := String(pair[0])
 		_make_pill(flow,pair[1],rail_tool==key,func():
 			rail_tool = key
-			_origin_id = -1
+			_reset_rail_selection()
 			_rebuild_panel()
 		)
 	var grade := JHRailEditorKit.make_hbox(tools,6)
@@ -2712,6 +2712,7 @@ func _draw_endpoints() -> void:
 					markers.draw_line(cam.unproject_position(a),cam.unproject_position(b),Color(0.2,1,0.52,0.82),3,true)
 
 var _origin_id := -1
+var _pending_isolated := -1
 var _last_empty := -1000
 var _last_pixel := Vector2.ZERO
 var _marker_root: Node3D
@@ -2777,6 +2778,11 @@ func _sync_rail_markers() -> void:
 		var px:=cam.unproject_position(tip).distance_to(cam.unproject_position(tip+cam.global_basis.y*.88))
 		h.scale=Vector3.ONE*_marker_pixels(cam,id)/maxf(px,.001)
 
+func _reset_rail_selection() -> void:
+	_origin_id = -1
+	_pending_isolated = -1
+	_last_empty = -1000
+
 func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 	if event is InputEventMouseMotion and _drag_point==-1:
 		return false
@@ -2809,6 +2815,7 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 		if rail_tool=="add":
 			if nearest!=-1:
 				_last_empty = -1000
+				_pending_isolated = -1
 				if _origin_id==-1:
 					_origin_id = nearest
 				elif _origin_id==nearest:
@@ -2833,18 +2840,23 @@ func rail_input(event: InputEventMouse,cam: Camera3D) -> bool:
 			_last_empty = -1000
 			for id in doc.rail_ids():
 				if target.distance_to(doc.rail_pos(id))<1.0: return true
-			var degree := doc.rail_neighbors(_origin_id).size() if _origin_id!=-1 else -1
+			# Only a completed ground double-click can consume a fresh isolated endpoint.
+			var source := _origin_id
+			if source == -1 and doc.rail_nodes.has(_pending_isolated) and doc.rail_neighbors(_pending_isolated).is_empty():
+				source = _pending_isolated
+			var degree := doc.rail_neighbors(source).size() if source != -1 else -1
 			if degree>=3:
 				_set_status("该端点已有道岔，请另选端点")
 				return true
-			if degree==2 and target.distance_to(doc.rail_pos(_origin_id))<22:
+			if degree==2 and target.distance_to(doc.rail_pos(source))<22:
 				_set_status("道岔需预留至少 22 米，请选更远的位置")
 				return true
-			if _origin_id!=-1:
-				doc.begin_grade(_origin_id,main_ref.field if main_ref!=null else null)
-			doc.add_rail_node(target,_origin_id)
+			if source!=-1:
+				doc.begin_grade(source,main_ref.field if main_ref!=null else null)
+			var created := doc.add_rail_node(target,source)
+			_pending_isolated = created if source == -1 else -1
 			_origin_id = -1
-			_set_status("已创建独立端点" if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
+			_set_status("已创建独立端点，再双击空地可连接" if degree<0 else ("已创建道岔支线" if degree==2 else "已延伸铁路"))
 			_refresh_branches()
 		elif nearest!=-1:
 			if rail_tool=="delete":
