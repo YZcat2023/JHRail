@@ -14,7 +14,17 @@ const CARS := {
 	"blue-arrow": ["蓝箭",1.46,200,80,4800,240],
 	"china-star": ["中华之星",1.5,270,80,4800,240],
 	"cr200j": ["CR200J",1.4,160,80,5600,250],
+	"hxd3d": ["HXD3D",2.175,160,126,7200,420],
+	"hxd2": ["HXD2",1.30,120,200,10000,700],
+	"hxd3c": ["HXD3C",2.125,120,138,7200,520],
+	"cr450af": ["CR450AF",1.25,400,55,1400,75],
+	"crh3c": ["CRH3C",1.25,350,56,1250,70],
+	"crh380d": ["CRH380D",1.35,380,56,1250,70],
+	"df8b": ["东风8B型 DF8B",1.8,100,150,3680,480],
 }
+const DIESEL := ["df4","df8b"]
+const ELECTRIC_LOCO := ["hxd3d","hxd3c","hxd2"]
+const THREE_AXLE := ["df4","df8b","hxd3d","hxd3c"]
 const DIR := "res://plugins/vehicles/"
 
 func _initialize() -> void:
@@ -41,11 +51,20 @@ func triangle_count(scene:Node) -> int:
 func mount(bogie:Node3D, key:String, tag:String) -> void:
 	bogie.name = "bogey_"+tag
 	var span := float(CARS[key][1])
-	var slots := [-1,0,1] if key=="df4" else [-1,1]
+	var slots := [-1,0,1] if key in THREE_AXLE else [-1,1]
 	var hubs := {}
+	var offsets := {}
 	var parts := bogie.get_children()
+	# Some locomotive trucks have unequal axle spacing. Measure the actual
+	# tyre centres independently on each truck, including the mirrored end.
+	for mi:MeshInstance3D in parts:
+		if mi.mesh.surface_get_material(0).resource_name!="tyre" or key=="df4": continue
+		for v in mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var slot := clampi(roundi(v.x/span),-1,1)
+			offsets[slot] = offsets[slot].expand(v) if offsets.has(slot) else AABB(v,Vector3.ZERO)
 	for slot in slots:
-		var offset := Vector3(slot*span,0,0)
+		var offset:Vector3 = offsets[slot].get_center() if offsets.has(slot) else Vector3(slot*span,0,0)
+		offsets[slot] = offset
 		# The lead driver rotates the outermost wheel_* about Z. TrailerVisual
 		# uses only radius-tagged pivots, about Y. Both map to source +Z.
 		var lead := branch(bogie,"wheel_"+tag+str(slot+1),offset)
@@ -57,7 +76,9 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 	for mi:MeshInstance3D in parts:
 		var mat := mi.mesh.surface_get_material(0)
 		var steel := mat.resource_name == "steel"
-		if mat.resource_name not in ["tread","wheel","tyre","wheelDisc","brakeDisc","steel"]: continue
+		if mat.resource_name not in ["tread","wheel","tyre","wheelDisc","brakeDisc","steel","disc"]: continue
+		# HXD 'tread' is the fixed access step outside the wheelset.
+		if mat.resource_name=="tread" and key in ELECTRIC_LOCO: continue
 		var arrays := mi.mesh.surface_get_arrays(0)
 		var xyz:PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var idx:PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
@@ -77,7 +98,7 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 			var dst := ArrayMesh.new()
 			var split := SurfaceTool.new()
 			split.begin(Mesh.PRIMITIVE_TRIANGLES)
-			var shift := Vector3.ZERO if slot==99 else Vector3(slot*span,0,0)
+			var shift:Vector3 = Vector3.ZERO if slot==99 else offsets[slot]
 			for i in groups[slot]:
 				split.set_normal(arrays[Mesh.ARRAY_NORMAL][i])
 				split.add_vertex(xyz[i]-shift)
@@ -101,7 +122,9 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 
 func bake() -> void:
 	var src := OS.get_cmdline_user_args()[0]
+	var selected := OS.get_cmdline_user_args().slice(1)
 	for key:String in CARS:
+		if not selected.is_empty() and key not in selected: continue
 		var cfg:Array = CARS[key]
 		var id := key.replace("-","_").trim_suffix("_wagon")
 		var folder := DIR+id+"/"
@@ -128,17 +151,24 @@ func bake() -> void:
 			if mi.mesh.surface_get_material(0).resource_name=="lampHead":
 				var vs:PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 				for side in [-1,1]:
-					var box := AABB()
+					var boxes := {}
 					for v in vs:
-						if v.z*side<0 or absf(v.z)<.1 or v.x<0 or v.y>3.5: continue
-						box = AABB(v,Vector3.ZERO) if box==AABB() else box.expand(v)
-					if box!=AABB():
-						var lamp := branch(body,"light_m_"+str(side+1),box.get_center())
-						lamp.rotation.y = -PI/2
+						var point:Vector3 = xf*v
+						if point.z*side<=0 or point.x<0: continue
+						var tier := "l" if point.y>3.5 or (key=="china-star" and absf(point.z)<.4) else "m"
+						if key not in ELECTRIC_LOCO and key not in ["df8b","china-star","cr450af"]:
+							if tier=="l" or absf(point.z)<.1: continue
+						boxes[tier] = boxes[tier].expand(point) if boxes.has(tier) else AABB(point,Vector3.ZERO)
+					for tier:String in boxes:
+						var anchor:Vector3 = boxes[tier].get_center()
+						branch(body,"light_"+tier+"_"+str(side+1),anchor).rotation.y = -PI/2
 		body.rotation.y = PI/2
 		body.position.z = aabb.get_center().x
-		mount(body.get_node("bogie0"),key,"A")
-		mount(body.get_node("bogie1"),key,"B")
+		var bogeys := []
+		for i in range(4 if key=="hxd2" else 2):
+			var tag := "ABCD"[i]
+			mount(body.get_node("bogie"+str(i)),key,tag)
+			bogeys.append("bogey_"+tag)
 		assert(before==triangle_count(scene))
 		scene.name = id.to_upper()
 		own(scene,scene)
@@ -155,14 +185,15 @@ func bake() -> void:
 		var spec := {
 			"role":"base","model_name":cfg[0],"display_name":cfg[0],"model_path":file,
 			"kind":"powered" if powered else "trailer","scene_trailer":not powered,
-			"vehicle_class":"freight" if not powered else ("locomotive" if id=="df4" else "passenger"),
-			"cargo":"敞车" if not powered else ("内燃机车" if id=="df4" else "动车"),
+			"vehicle_class":"freight" if not powered else ("locomotive" if id in DIESEL or id in ELECTRIC_LOCO else "passenger"),
+			"cargo":"敞车" if not powered else ("内燃机车" if id in DIESEL else ("电力机车" if id in ELECTRIC_LOCO else "动车")),
 			"length_m":snappedf(aabb.size.x,.001),"mass_t":cfg[3],"max_speed_kmh":cfg[2],
-			"bogey":["bogey_A","bogey_B"],
+			"bogey":bogeys,
 		}
 		if powered:
-			spec.traction = {"type":"diesel" if id=="df4" else "electric","power_kw":cfg[4],"max_traction_kn":cfg[5]}
+			spec.traction = {"type":"diesel" if id in DIESEL else "electric","power_kw":cfg[4],"max_traction_kn":cfg[5]}
 		if id=="df4": spec.smoke = {"position":[0,4.74,-1.75],"type":"diesel","size":.2}
+		if id=="df8b": spec.smoke = {"position":[0,4.74,2.05],"type":"diesel","size":.2}
 		var manifest := {"schema":"jhrail.vehicle/1","id":id,"name":cfg[0],
 			"description":"Rail Island · 单车 LOD0，运行参数为模拟预设。","vehicles":{id:spec}}
 		var output := FileAccess.open(folder+"manifest.json",FileAccess.WRITE)

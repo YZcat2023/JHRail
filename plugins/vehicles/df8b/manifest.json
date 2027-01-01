@@ -1,0 +1,39 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "df8b",
+	"name": "东风8B型 DF8B",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"df8b": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "内燃机车",
+			"display_name": "东风8B型 DF8B",
+			"kind": "powered",
+			"length_m": 22.0,
+			"mass_t": 150,
+			"max_speed_kmh": 100,
+			"model_name": "东风8B型 DF8B",
+			"model_path": "res://plugins/vehicles/df8b/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"smoke": {
+				"position": [
+					0,
+					4.74,
+					2.05
+				],
+				"size": 0.2,
+				"type": "diesel"
+			},
+			"traction": {
+				"max_traction_kn": 480,
+				"power_kw": 3680,
+				"type": "diesel"
+			},
+			"vehicle_class": "locomotive"
+		}
+	}
+}

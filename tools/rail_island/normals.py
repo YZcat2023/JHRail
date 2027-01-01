@@ -144,7 +144,12 @@ def smooth(d, blocks, model):
             p, = d["meshes"][n["mesh"]]["primitives"]
             attrs = p["attributes"]
             arrays.append((attrs["POSITION"], attrs["NORMAL"]))
-            on_skin = parent["name"].startswith("proc-") and n["name"] in SKIN
+            surfaces = SKIN
+            if model == "cr450af":
+                surfaces = SKIN | {"silverShade", "frameSilver", "paneRim", "crownLamp"}
+            elif model in ("crh3c","crh380d"):
+                surfaces = SKIN | {"collar", "hatchSeam", "darkField", "border", "seamDark"}
+            on_skin = parent["name"].startswith("proc-") and n["name"] in surfaces
             skin.extend([on_skin]*(d["accessors"][attrs["POSITION"]]["count"]//3))
         if not arrays:
             continue

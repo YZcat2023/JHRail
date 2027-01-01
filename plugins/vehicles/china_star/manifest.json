@@ -12,7 +12,7 @@
 			"cargo": "动车",
 			"display_name": "中华之星",
 			"kind": "powered",
-			"length_m": 21.543,
+			"length_m": 21.54,
 			"mass_t": 80,
 			"max_speed_kmh": 270,
 			"model_name": "中华之星",

@@ -5,6 +5,27 @@ const PACK = preload("res://tools/rail_island/pack.gd")
 func _initialize() -> void:
 	call_deferred("run")
 
+func verify_nose(scene:Node3D) -> void:
+	# Count coincident corners across materials; a smooth triangle count
+	# alone cannot detect a discontinuity at a paint or windscreen edge.
+	var field := {}
+	var pairs := 0
+	for mi:MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
+		var mat := mi.mesh.surface_get_material(0)
+		if mat.resource_name not in ["body","blue","teal","screenGlass","surround","lampLens","grille","seam"]: continue
+		var arrays := mi.mesh.surface_get_arrays(0)
+		var pos:PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var ns:PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		for i in pos.size():
+			var p := pos[i]
+			if p.x<6.181 or p.y<.62: continue
+			if field.has(p):
+				assert(ns[i].dot(field[p])>.99999,str(p))
+				pairs += 1
+			field[p] = ns[i]
+	assert(pairs>200)
+	print("China Star matching nose normals=",pairs)
+
 func verify_shading(scene:Node3D) -> int:
 	var smooth := 0
 	for mi:MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
@@ -45,8 +66,9 @@ func run() -> void:
 		root.add_child(view)
 		view.setup(route,train,true)
 		var item:Dictionary = view._items[0]
-		var expected := 6 if id=="df4" else 4
-		assert(item.bogies.size()==2 and item.wheels.size()==expected)
+		var trucks := 4 if id=="hxd2" else 2
+		var expected := trucks*(3 if id in PACK.THREE_AXLE else 2)
+		assert(item.bogies.size()==trucks and item.wheels.size()==expected)
 		view.sync_to_track(500.)
 		view.sync_to_track(501.)
 		assert(absf(item.bogies[0].node.rotation.y)>.00001)
@@ -60,13 +82,22 @@ func run() -> void:
 		if spec.kind=="powered":
 			var lead := item.node as TrainNode
 			assert(lead.model_loaded and lead.model_info.dropped==0)
-			assert(lead._bogie_pivots.size()==2 and lead._wheel_rolls.size()==expected)
+			assert(lead._bogie_pivots.size()==trucks and lead._wheel_rolls.size()==expected)
 			lead._render_s = 1.
 			lead._update_wheel_roll()
 			for w in lead._wheel_rolls:
 				assert(absf(w.radius-item.wheels[0].radius)<.005)
 				assert(absf(w.node.rotation.z+1./w.radius)<.0001)
 			scene = lead.loco_model
+			if id=="china_star":
+				verify_nose(scene)
+				assert(scene.find_children("light_l_*","Node3D",true,false).size()==2)
+				assert(scene.find_children("light_m_*","Node3D",true,false).size()==2)
+				var lens := scene.find_child("lampLens",true,false) as MeshInstance3D
+				var glass := lens.mesh.surface_get_material(0) as StandardMaterial3D
+				print("Cover mode=",glass.transparency," alpha=",glass.albedo_color.a)
+				assert(glass.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA,BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS])
+				assert(glass.albedo_color.a>0.0 and glass.albedo_color.a<.5)
 			# A remote TrainNode does not parent its driving-only cab lamp.
 			if not lead.cab_lamp.get_parent(): lead.cab_lamp.free()
 		for player:AnimationPlayer in scene.find_children("*","AnimationPlayer",true,false):

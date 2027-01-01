@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "hxd3d",
+	"name": "HXD3D",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"hxd3d": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "电力机车",
+			"display_name": "HXD3D",
+			"kind": "powered",
+			"length_m": 22.989,
+			"mass_t": 126,
+			"max_speed_kmh": 160,
+			"model_name": "HXD3D",
+			"model_path": "res://plugins/vehicles/hxd3d/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 420,
+				"power_kw": 7200,
+				"type": "electric"
+			},
+			"vehicle_class": "locomotive"
+		}
+	}
+}

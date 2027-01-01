@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "crh380d",
+	"name": "CRH380D",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"crh380d": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "CRH380D",
+			"kind": "powered",
+			"length_m": 27.787,
+			"mass_t": 56,
+			"max_speed_kmh": 380,
+			"model_name": "CRH380D",
+			"model_path": "res://plugins/vehicles/crh380d/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 70,
+				"power_kw": 1250,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}

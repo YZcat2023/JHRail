@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "crh3c",
+	"name": "CRH3C",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"crh3c": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "CRH3C",
+			"kind": "powered",
+			"length_m": 25.681,
+			"mass_t": 56,
+			"max_speed_kmh": 350,
+			"model_name": "CRH3C",
+			"model_path": "res://plugins/vehicles/crh3c/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 70,
+				"power_kw": 1250,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}

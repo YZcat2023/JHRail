@@ -1,6 +1,6 @@
-"""python -B clean.py INPUT_GLB_DIR EMPTY_OUTPUT_DIR
-Remove artwork and smooth normals on the eleven supplied Rail Island GLBs.
-Keep original coordinates, material properties, hierarchy and animation samples.
+"""python -B clean.py INPUT_GLB_DIR EMPTY_OUTPUT_DIR [model ...]
+Strip artwork and smooth the supplied Rail Island GLBs. Rebuild the
+China Star nose and lamp assemblies separately from the moving rig.
 """
 import json
 import struct
@@ -24,6 +24,13 @@ ART = {
     "blue-arrow": "emblemGrey lettering logoRed numberRed",
     "china-star": "emblemBlue emblemRed marking numberRed plate",
     "cr200j": "crWhite emblem lettering nameInk",
+    "hxd3d": "white mark",
+    "hxd2": "cnWhite cnRed cnRedDull",
+    "hxd3c": "letter mark emblem",
+    "cr450af": "lettering legend gold markYellow",
+    "crh3c": "letterBlack lettering displayText",
+    "crh380d": "letterBlack letterWhite lettering displayText",
+    "df8b": "white maker notice plate",
 }
 # (original triangle count, removed triangle count, per-face selection).
 # Only apply to direct body children. Door bands use the same materials.
@@ -35,6 +42,10 @@ SHARED = {
         (x > 6.3) & (x < 7.71) & (y > 2.1) & (y < 2.7) & (abs(z) > 1.5)),
     ("crh6a", "insulatorRed"): (228, 4, lambda x, y, z: y < 2),
     ("blue-arrow", "navy"): (1616, 1166, lambda x, y, z: y > 1.72),
+    ("cr450af", "white"): (280, 132, lambda x, y, z: y > 1.9),
+    ("crh3c", "blue"): (544, 116, lambda x, y, z: (x < 0) & (y > 1.85)),
+    ("crh3c", "cabMask"): (198, 68, lambda x, y, z: x > 11.7),
+    ("crh380d", "blue"): (722, 152, lambda x, y, z: (x < 0) & (y > 1.85)),
 }
 
 
@@ -83,7 +94,10 @@ def clean(source, dest, key):
     shared = {name for model, name in SHARED if model == key}
     nodes, meshes, accessors, materials = set(), set(), set(), set()
     counts = {}
-    for ni in top["children"]:
+    sections = top.get("extras", {}).get("rig", {}).get("sections", [])
+    parents = {s["node"] for s in sections}
+    shells = [n for n in d["nodes"] if n["name"] in parents] if parents else [top]
+    for ni in [i for shell in shells for i in shell["children"]]:
         node = d["nodes"][ni]
         if "mesh" not in node:
             continue
@@ -103,7 +117,7 @@ def clean(source, dest, key):
             meshes.add(mi)
             accessors.update(attrs.values())
             materials.add(p["material"])
-            counts[name] = len(faces)
+            counts[name] = counts.get(name,0) + len(faces)
         else:
             expected, count, test = SHARED[key, name]
             mask = test(*faces.mean(axis=1).T)
@@ -143,14 +157,17 @@ def clean(source, dest, key):
             for k in ("input", "output"):
                 sampler[k] = am[sampler[k]]
     smooth(d, blocks, key)
+    if key == "china-star":
+        from china_star import rebuild
+        rebuild(d, blocks)
     write(dest, d, blocks)
     assert read(dest) == (d, blocks)
     print(key, sum(counts.values()), counts)
 
 
 if __name__ == "__main__":
-    src, dst = map(Path, sys.argv[1:])
+    src, dst = map(Path, sys.argv[1:3])
     dst.mkdir(exist_ok=True)
-    for model in ART:
+    for model in sys.argv[3:] or ART:
         file = "proc-vehicle-cr-" + model + ".glb"
         clean(src / file, dst / file, model)

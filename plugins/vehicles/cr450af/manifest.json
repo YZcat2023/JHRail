@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "cr450af",
+	"name": "CR450AF",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"cr450af": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "CR450AF",
+			"kind": "powered",
+			"length_m": 28.729,
+			"mass_t": 55,
+			"max_speed_kmh": 400,
+			"model_name": "CR450AF",
+			"model_path": "res://plugins/vehicles/cr450af/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 75,
+				"power_kw": 1400,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}

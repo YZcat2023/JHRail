@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "hxd3c",
+	"name": "HXD3C",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"hxd3c": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "电力机车",
+			"display_name": "HXD3C",
+			"kind": "powered",
+			"length_m": 20.846,
+			"mass_t": 138,
+			"max_speed_kmh": 120,
+			"model_name": "HXD3C",
+			"model_path": "res://plugins/vehicles/hxd3c/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 520,
+				"power_kw": 7200,
+				"type": "electric"
+			},
+			"vehicle_class": "locomotive"
+		}
+	}
+}
