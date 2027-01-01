@@ -1522,6 +1522,24 @@ var _transmission: ShaderMaterial
 var _window_rim: StandardMaterial3D
 var _halo: ShaderMaterial
 var _panes := {}
+var _ambient_contrast := -1.0
+
+# A garage camera can use a different environment from the route. Only read
+# the ambient fill here. Local lamps and shadows are resolved on the GPU.
+func _update_window_ambient() -> void:
+	var camera := get_viewport().get_camera_3d()
+	var env := camera.environment if camera and camera.environment else get_world_3d().environment
+	var fill := 0.0
+	if env and env.ambient_light_source!=Environment.AMBIENT_SOURCE_DISABLED:
+		var tint := env.ambient_light_color
+		if env.ambient_light_source==Environment.AMBIENT_SOURCE_BG and env.background_mode==Environment.BG_COLOR:
+			tint = env.background_color
+		fill = tint.srgb_to_linear().get_luminance() * env.ambient_light_energy
+	var contrast := 1.0 - smoothstep(0.015, 0.15, fill)
+	if is_equal_approx(contrast, _ambient_contrast): return
+	_ambient_contrast = contrast
+	_transmission.set_shader_parameter("ambient_contrast", contrast)
+	if _halo: _halo.set_shader_parameter("ambient_contrast", contrast)
 
 # The base glass still supplies tint, specular and reflection. Draw the filtered
 # transmission just behind it, once per batched glass surface, not per window.
@@ -2336,6 +2354,7 @@ func link_end(end: int,other: Node3D,half := 12.75) -> void:
 
 func _process(_delta: float) -> void:
 	if is_inside_tree() and not _route_clock and get_viewport()==get_tree().root: _bind_route_clock()
+	if night and _transmission and is_inside_tree(): _update_window_ambient()
 	advance_doors(_delta)
 	for s in hoses:
 		if roll_peers.has(s): _update_roll(s)

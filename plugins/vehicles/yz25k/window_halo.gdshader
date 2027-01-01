@@ -1,5 +1,7 @@
 shader_type spatial;
-render_mode blend_add, unshaded, depth_draw_never, cull_back, fog_disabled;
+render_mode blend_add, ambient_light_disabled, specular_disabled, depth_draw_never, cull_back, fog_disabled;
+
+#include "window_light.gdshaderinc"
 
 uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 
@@ -20,6 +22,10 @@ void fragment() {
 	float lod = 2.7 + haze + clamp(log2(float(textureSize(scene, 0).y) / 720.0), 0.0, 1.5);
 	vec3 glow = mix(textureLod(scene, SCREEN_UV, lod).rgb,
 	                textureLod(scene, SCREEN_UV, lod + 1.2).rgb, 0.45);
-	ALBEDO = glow;
-	ALPHA = 0.55 * smoothstep(0.0, 0.82, UV.x) * haze;
+	EMISSION = glow;
+	ALPHA = 0.55 * smoothstep(0.0, 0.82, UV.x) * haze * ambient_contrast;
+}
+
+void light() {
+	ALPHA *= window_contrast(NORMAL, LIGHT, LIGHT_COLOR, ATTENUATION);
 }
