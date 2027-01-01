@@ -23,7 +23,7 @@ const SHADOW_TIERS_MOBILE := {
 	"off": {"atlas": 2048, "soft": 0, "pos": 2048, "contact": false, "max_distance": 230.0},
 	"low": {"atlas": 1024, "soft": 0, "pos": 1024, "contact": false, "max_distance": 150.0},
 	"medium": {"atlas": 2048, "soft": 1, "pos": 2048, "contact": false, "max_distance": 220.0},
-	"high": {"atlas": 4096, "soft": 1, "pos": 4096, "contact": false, "max_distance": 260.0},
+	"high": {"atlas": 4096, "soft": 3, "pos": 4096, "contact": false, "max_distance": 220.0},
 }
 const QUALITY_AA_MODES := JHRailHome.QUALITY_AA_LABELS
 
@@ -1092,7 +1092,7 @@ func _apply_shadow_quality() -> void:
 				# 小图集下掠射光会让车侧自阴影露出斜纹。沿法线偏移并收窄过滤范围，
 				# 保留窗框、百叶的投影，不增加图集尺寸或采样档位。
 				weather.sun.shadow_normal_bias = 1.25
-				weather.sun.shadow_blur = 0.38
+				weather.sun.shadow_blur = 0.85 if q == "high" else 0.38
 	var vp := get_viewport()
 	if vp != null:
 		vp.positional_shadow_atlas_size = int(tier["pos"])

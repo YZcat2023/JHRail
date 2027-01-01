@@ -417,6 +417,17 @@ func _lighting() -> void:
 	_bulbs.emission = Color(LAMP)
 
 ## 当地钟点（含分秒）。黎明 05–07、黄昏 17–19：所有发光面、光源与雾共享同一连续相位。
+func apply_mobile_high_shadows() -> void:
+	# Keep the full hall in shadow; place the orbiting camera's subject
+	# (~24 m away) in the second cascade rather than the far half.
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_sun.directional_shadow_max_distance = 100.0
+	_sun.directional_shadow_split_1 = 0.12
+	_sun.directional_shadow_split_2 = 0.32
+	_sun.directional_shadow_split_3 = 0.56
+	_sun.directional_shadow_blend_splits = true
+	_sun.shadow_blur = 0.85
+
 func apply_mobile_quality(shadows: bool, glow: bool) -> void:
 	_env.glow_enabled = glow
 	_env.glow_intensity = 0.48

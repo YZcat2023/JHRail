@@ -58,6 +58,8 @@ func setup(home, catalog: Array[VehicleSpec]) -> void:
 	if home.main_ref != null and home.main_ref.mobile_render and OS.has_feature("jh_arm_asr"):
 		var driving := get_viewport()
 		view.apply_mobile_quality(driving, home.main_ref.shadow_quality != "off", home.main_ref.quality_post_glow)
+		if home.main_ref.shadow_quality == "high":
+			view.hall.apply_mobile_high_shadows()
 		view.present_on_main(driving)
 	_read_banners()
 	resized.connect(_layout)
