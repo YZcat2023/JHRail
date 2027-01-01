@@ -15,6 +15,15 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var desktop := args.has("--desktop")
 	var route := JHCatalog.route_by_id("blank" if args.has("--blank") else "xihe")
+	var default_arg := ""
+	for arg in args:
+		if String(arg).begins_with("--default-json="): default_arg = String(arg).substr(15)
+	if not default_arg.is_empty():
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(default_arg))
+		if parsed is Dictionary:
+			route = route.duplicate(true)
+			route["name"] = "DEFAULT"
+			route["control_points"] = parsed.get("control_points", [])
 	if route.is_empty() or (not desktop and not args.has("--mobile-render")) or DisplayServer.get_name() == "headless" or OS.has_feature("mobile"):
 		push_error("Use --mobile-render (phone profile) or --desktop (desktop profile) with a real renderer.")
 		quit(2)
@@ -49,7 +58,12 @@ func _bake(route: Dictionary, desktop: bool = false) -> Dictionary:
 	w.demo_house_density = -1.0 if desktop else 2.0
 	w.demo_fence = not desktop
 	w.track = TrackPath.new()
-	w.track.generate(route.seed)
+	if route.has("control_points") and (route.control_points as Array).size() >= 3:
+		var points := []
+		for p in route.control_points: points.append(Vector2(float(p[0]),float(p[1])))
+		w.track.from_control_points(points,TrackPath.BASE_Y,true,route.seed)
+	else:
+		w.track.generate(route.seed)
 	w.field = TerrainField.new()
 	w.field.build(w.track, w.terrain_seed)
 	w.traffic_count = 0
@@ -107,8 +121,8 @@ func _bake(route: Dictionary, desktop: bool = false) -> Dictionary:
 		var tile: Dictionary = terrain.tiles.build_tile(key)
 		for level in 3: tile.meshes[level] = terrain.tiles.mesh_for(tile,level)
 		baked[key] = {"node":null,"level":-1,"bounds":tile.bounds,"meshes":tile.meshes,"indices":[tile.indices[0]]}
-	var expected := Vector2(3000,160) if route.id=="xihe" else Vector2(100,100)
-	if baked.size()!=w.field.footprint.tiles.size() or w.field.footprint.bounds.size!=expected:
+	var expected := Vector2(3000,160) if not route.has("control_points") else Vector2(100,100)
+	if not route.has("control_points") and (baked.size()!=w.field.footprint.tiles.size() or w.field.footprint.bounds.size!=expected):
 		push_error("Incomplete ground bake")
 		return {}
 	print("[offline] ",expected," tiles=",baked.size()," grid=",terrain.tiles.histogram)
