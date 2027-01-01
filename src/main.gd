@@ -943,8 +943,17 @@ func open_blank_line(key: String) -> void:
 	if key.is_empty():
 		line.control_points = track.control_points_xz()
 	open_route_editor("railway")
+	_restore_editor_layers()
+
+func restore_editor_state(restored: JHRailRouteDoc) -> bool:
+	_apply_route_choice(restored.route_id, int(JHCatalog.route_by_id(restored.route_id).seed), restored)
+	if current_route_doc != restored: return false
+	_restore_editor_layers()
+	return true
+
+func _restore_editor_layers() -> void:
 	field.apply_terrain_params(current_route_doc.terrain_params())
-	if not key.is_empty() and current_route_doc.ground.coverage != JHRailRouteDoc.Footprint.starter():
+	if current_route_id == "blank" and current_route_doc.ground.coverage != JHRailRouteDoc.Footprint.starter():
 		refresh_ground_coverage(current_route_doc)
 	else:
 		refresh_route_water()

@@ -110,6 +110,7 @@ func open(tab_id: String = "", from_doc: JHRailRouteDoc = null) -> void:
 	if not root.visible:
 		water_selected = -1
 		_prepare_doc(from_doc)
+		_saved_state = doc.to_dict().duplicate(true)
 		_save_as.visible = doc.route_id == "blank"
 		_coordinate_error = false
 		selected_point = 0
@@ -132,16 +133,47 @@ func close_editor() -> void:
 	if doc != null:
 		if main_ref != null and main_ref.has_method("_finish_brush_stroke"):
 			main_ref._finish_brush_stroke()
-		if _coordinate_error:
-			_set_status("请修正经纬度后再保存。")
-			return
-		if doc.route_id == "blank" and doc.storage_id.is_empty():
-			_prompt_save_as(true)
-			return
-		if doc.save_to_disk().is_empty():
-			_set_status("保存失败，未退出编辑。")
+		if _coordinate_error or (doc.route_id == "blank" and doc.storage_id.is_empty()) or doc.to_dict() != _saved_state:
+			_confirm_exit()
 			return
 	_finish_close()
+
+var _saved_state: Dictionary
+var _exit_dialog: ConfirmationDialog
+
+func _confirm_exit() -> void:
+	if is_instance_valid(_exit_dialog) and _exit_dialog.visible: return
+	var dialog := ConfirmationDialog.new()
+	_exit_dialog = dialog
+	dialog.title = "返回线路列表"
+	dialog.dialog_text = "是否保存「%s」？" % doc.name
+	dialog.ok_button_text = "保存"
+	dialog.cancel_button_text = "继续编辑"
+	dialog.add_button("不保存", true, "discard")
+	root.add_child(dialog)
+	dialog.custom_action.connect(func(action: StringName):
+		if action != &"discard": return
+		dialog.hide()
+		var restored := JHRailRouteDoc.from_dict(_saved_state.duplicate(true))
+		restored.storage_id = doc.storage_id
+		if main_ref != null and main_ref.has_method("restore_editor_state"):
+			if not main_ref.restore_editor_state(restored):
+				_set_status("未能恢复线路，已保留当前编辑。")
+				return
+		doc = restored
+		_finish_close())
+	dialog.confirmed.connect(func():
+		if _coordinate_error:
+			_set_status("请修正经纬度后再保存。")
+		elif doc.route_id == "blank" and doc.storage_id.is_empty():
+			_prompt_save_as.call_deferred(true)
+		elif doc.save_to_disk().is_empty():
+			_set_status("保存失败，未退出编辑。")
+		else:
+			_finish_close())
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
 
 func _finish_close() -> void:
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
@@ -397,6 +429,7 @@ func _on_save_pressed() -> void:
 	_saved()
 
 func _saved() -> void:
+	_saved_state = doc.to_dict().duplicate(true)
 	_set_status("已保存：%s" % doc.name)
 	if main_ref != null and main_ref.has_method("set_current_route_doc"):
 		main_ref.set_current_route_doc(doc)

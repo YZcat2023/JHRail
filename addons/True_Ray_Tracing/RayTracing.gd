@@ -2030,8 +2030,12 @@ func _scan_step(job: Dictionary, budget_usec: int) -> bool:
 		n += 1
 		if budget_usec >= 0 and (n & 15) == 0 and Time.get_ticks_usec() - t0 > budget_usec:
 			return false
-		var node: Node = stack.pop_back()
-		if not is_instance_valid(node) or (node is Node3D and not node.visible):
+		# A route switch can free queued nodes between scan frames.
+		var candidate: Variant = stack.pop_back()
+		if not is_instance_valid(candidate):
+			continue
+		var node: Node = candidate
+		if node is Node3D and not node.visible:
 			continue
 		for child in node.get_children():
 			stack.append(child)

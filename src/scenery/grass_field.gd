@@ -446,7 +446,6 @@ func _rebuild_painted_grass() -> void:
 		return
 	if painted_zones.is_empty() or painted_groups.is_empty():
 		return
-	var height_ready := _height_tex != null
 	for g in painted_groups:
 		if not (g is Dictionary):
 			continue
@@ -603,7 +602,7 @@ func _painted_mask_image(group_id: String) -> Image:
 			continue
 		var wx3 := ox + (float(ix3) + 0.5) * sx
 		# Blank routes have an invisible reference spline, not a rail bed.
-		if field.track.seed_value != TrackPath.BLANK:
+		if field.track == null or field.track.seed_value != TrackPath.BLANK:
 			v *= smoothstep(GRASS_START_M * 0.55, GRASS_START_M + 1.4, field.distance_to_track(wx3, wz3))
 		if v > 0.0 and road_mask_query.is_valid():
 			v *= clampf(float(road_mask_query.call(wx3, wz3)), 0.0, 1.0)
@@ -935,6 +934,8 @@ func _rebuild_mask() -> void:
 	var oz := _mask_rect.position.y
 	var sx := _mask_rect.size.x * inv
 	var sz := _mask_rect.size.y / float(rows)
+	# Reserve a sampling fringe so linear filtering cannot spill onto ballast.
+	var grass_start := minf(GRASS_FULL_M - 0.01, GRASS_START_M + 0.5 * Vector2(sx,sz).length())
 	var cut_max_d := TerrainField.FLAT_RADIUS + TerrainField.CUT_RUN_PER_RISE * 14.0
 	# 1024² 像素逐点求距离，单线程要十几秒：按行带交给工作线程，各自写局部缓冲再拼回。
 	var pad_list: Array = pads
@@ -957,8 +958,8 @@ func _rebuild_mask() -> void:
 			for ix in n:
 				var x := ox + (float(ix) + 0.5) * sx
 				if not fld.in_bounds(x,z): continue
-				var d := INF if fld.track.seed_value == TrackPath.BLANK else fld.distance_to_track(x, z)
-				var m := smoothstep(GRASS_START_M, GRASS_FULL_M, d)
+				var d := fld.branch_distance(x,z) if fld.track != null and fld.track.seed_value == TrackPath.BLANK else fld.distance_to_track(x, z)
+				var m := smoothstep(grass_start, GRASS_FULL_M, d)
 				if m > 0.0 and query.is_valid():
 					m *= clampf(float(query.call(x, z)), 0.0, 1.0)
 				if m > 0.0 and not pad_list.is_empty():
