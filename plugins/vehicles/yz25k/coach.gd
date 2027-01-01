@@ -1517,6 +1517,17 @@ func advance_doors(delta: float) -> void:
 
 var _sun_height := 1.
 var _lighting := true
+
+# Garage leaves stay closed. Match the shell's per-instance light selection
+# on mobile, accounting for folding doors whose local origin is the hinge.
+func align_mobile_preview_lights() -> void:
+	for level in 3:
+		var shell := get_node("Exterior/LOD%d"%level) as MeshInstance3D
+		var bounds := shell.transform * shell.mesh.get_aabb()
+		for leaf: Node3D in leaves.values():
+			var panel := leaf.get_node("LOD%d"%level) as MeshInstance3D
+			panel.custom_aabb = (leaf.transform * panel.transform).affine_inverse() * bounds
+
 func set_sun_height(height: float) -> void:
 	_sun_height = height
 	if night==(_lighting and height<0.):

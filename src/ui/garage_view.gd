@@ -137,6 +137,10 @@ func _sync_cabins(force_update := false) -> void:
 	if not force_update and _cabin_clock_ready and dark==_cabin_night: return
 	if force_update:
 		_active_rotors.clear()
+		if OS.has_feature("mobile") or RenderingServer.get_current_rendering_method() in ["mobile","gl_compatibility"]:
+			if display_car: display_car.propagate_call("align_mobile_preview_lights")
+			for entry in _parked.values():
+				entry.car.propagate_call("align_mobile_preview_lights")
 		if display_car: _active_rotors.append_array(display_car.find_children("ACRotors","",true,false))
 		for entry in _parked.values():
 			_active_rotors.append_array(entry.car.find_children("ACRotors","",true,false))
