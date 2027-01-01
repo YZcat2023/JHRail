@@ -31,12 +31,12 @@ func bake() -> void:
 		var pivot := {}
 		for k in [1,2]:
 			var key := "BOGIE%d"%k
-			var base := Vector3(0,.486,row.pivots[key])
+			var base := Vector3(0,.4575,row.pivots[key])
 			pivot[key] = base
 			parents[key] = branch(car,"bogey_A" if k==1 else "bogey_B",base)
 			for j in [1,2]:
 				var name_w := "WHEELS%d%d"%[k,j]
-				var center := Vector3(0,.486,row.pivots[name_w])
+				var center := Vector3(0,.4575,row.pivots[name_w])
 				pivot[name_w] = center
 				var axle := branch(parents[key],"Axle%d"%j,center-base)
 				axle.rotation.z = PI*.5
@@ -64,7 +64,7 @@ func bake() -> void:
 				if key=="DoorL": car.set_meta("slide", -signf(copy.get_aabb().get_center().z))
 				for i in copy.mesh.get_surface_count():
 					var mat := copy.mesh.surface_get_material(i) as StandardMaterial3D
-					if not mat: continue
+					assert(mat and not mat.albedo_texture and not mat.normal_texture and not mat.emission_texture)
 					var tag := mat.resource_name
 					if not tag.is_empty():
 						if not materials.has(tag): materials[tag]=mat

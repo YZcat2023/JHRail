@@ -5,7 +5,7 @@ Coordinates during construction: metres above rail, cab at +Z. Output: -Z forwar
 from pathlib import Path
 from collections import defaultdict
 from functools import lru_cache
-import sys, json, math, struct
+import sys, json, math
 import numpy as np
 from PIL import Image
 import msts2glb as m
@@ -26,10 +26,10 @@ def unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-10)
 
 
-def source(src, number):
+def measurements(src, number):
+    """Only scalar dimensions leave this function. No source vertices, UVs or pixels."""
     shape = m.msts_shape.load(str(src / f'CRH1_{number}.s'))
-    level = shape.lod_controls[0].distance_levels[0]
-    parent = level.distance_level_header.hierarchy
+    parent = shape.lod_controls[0].distance_levels[0].distance_level_header.hierarchy
 
     @lru_cache(None)
     def world(i):
@@ -37,40 +37,32 @@ def source(src, number):
         mat[:, :3] = m.part_matrix(shape, i)
         return mat @ world(parent[i]) if parent[i] >= 0 else mat
 
-    pivots = {mat.name.upper(): world(i)[3,:3] for i, mat in enumerate(shape.matrices)}
-    xyz = np.array([[p.x,p.y,p.z,1.] for p in shape.points])
-    normal = np.array([[p.x,p.y,p.z] for p in shape.normals])
-    uv = np.array([[p.u,p.v] for p in shape.uv_points])
-    chunks = []
-    for so in level.sub_objects:
-        # Point indices can be shared by wheelsets with different parent transforms.
-        rows = np.zeros((len(so.vertices),8))
-        parts = np.full(len(rows), -1)
-        for vs in so.vertex_sets:
-            i = shape.vtx_states[vs.vtx_state].matrix_index
-            section = slice(vs.vtx_start_index, vs.vtx_start_index + vs.vtx_count)
-            verts = so.vertices[section]
-            parts[section] = i
-            rows[section,:3] = xyz[[v.point_index for v in verts]] @ world(i)[:,:3]
-            rows[section,3:6] = normal[[v.normal_index for v in verts]] @ np.linalg.inv(world(i)[:3,:3]).T
-            rows[section,6:] = uv[[v.vertex_uvs[0] if v.vertex_uvs else 0 for v in verts]]
-        for prim in so.primitives:
-            state = shape.prim_states[prim.prim_state_index]
-            tex = m.texture_for(shape, state).lower()
-            indices = np.array([[t.vertex1_index,t.vertex2_index,t.vertex3_index]
-                                for t in prim.indexed_trilist.vertex_idxs],dtype=int)
-            if not indices.size:
-                continue
-            assert np.all(parts[indices]==parts[indices[:,0:1]]) and np.min(parts[indices])>=0
-            for i in np.unique(parts[indices[:,0]]):
-                triangles = rows[indices[parts[indices[:,0]]==i]]
-                chunks.append((shape.matrices[i].name.upper(),tex,triangles))
-    return pivots, chunks
+    pivots = {mat.name.upper(): float(world(i)[3,2]) for i,mat in enumerate(shape.matrices)
+              if mat.name.upper().startswith(('BOGIE','WHEELS','CIPING','DINGGAI'))}
+    head = number in (1,8)
+    chart = next(f for f in shape.images if f.lower() in ('crh1_1.ace','crh1_2.ace','crh1_3.ace'))
+    alpha = m.msts_ace.load_ace(src / chart)[82 if head else 305,:,3]
+    runs = np.flatnonzero(np.diff(alpha < 250)).reshape(-1,2)
+    sense = -1 if head or number in (3,7) else 1
+
+    def coord(u):
+        return (506.9-u)/37.02 if head else sense*(u-518.1)/36.75
+
+    door = coord(378 if head else 654)
+    windows = []
+    for a,b in runs:
+        center = coord((a+b)/2)
+        if abs(center-door)<1 or center> (10.143 if head else 13.30) or center< -13.475:
+            continue
+        half = (b-a)/74 + .025
+        windows.append((float(center-half),float(center+half),False))
+    assert len(windows)==(10 if head else 11)
+    return pivots, door, sorted(windows+[(door-.69,door+.69,True)])
 
 
 class Model:
-    def __init__(self, number, textures, raw=False):
-        self.no, self.tex, self.raw = number, textures, raw
+    def __init__(self, number):
+        self.no = number
         self.groups = defaultdict(list)
         self.part = 'Shell'
 
@@ -143,16 +135,18 @@ class Model:
                 materials[mat] = len(gb.materials)
                 pbr = dict(metallicFactor=.25 if mat in (FRAME,ALLOY) else .04,roughnessFactor=.49)
                 item = dict(name=mat,pbrMetallicRoughness=pbr)
-                if mat in self.tex:
-                    pbr['baseColorTexture'] = dict(index=gb.texture(mat,self.tex[mat]))
-                    if self.raw and self.tex[mat][:,:,3].min()<255:
-                        item['alphaMode']='BLEND'
-                elif mat in (GLASS,FRONT):
+                if mat in (GLASS,FRONT):
                     pbr.update(baseColorFactor=[.055,.115,.146,.54 if mat==GLASS else .38],roughnessFactor=.15)
                     item['alphaMode']='BLEND'
                 else:
                     color = 'fff4d6' if mat==LAMP else mat
                     pbr['baseColorFactor']=[(v/255.)**2.2 for v in bytes.fromhex(color)]+[1.]
+                if mat in (WHITE,NAVY,BAND):
+                    pbr.update(roughnessFactor=.39,metallicFactor=.11)
+                if mat==ALLOY:
+                    pbr.update(roughnessFactor=.36,metallicFactor=.68)
+                if mat==LAMP:
+                    item["emissiveFactor"]=[.19,.17,.135]
                 gb.materials.append(item)
             total+=len(tri)
             data,idx = np.unique(tri.reshape(-1,8),axis=0,return_inverse=True)
@@ -163,22 +157,10 @@ class Model:
             index=gb.accessor(gb.view(idx.astype('<u4').tobytes(),34963),5125,idx.size,'SCALAR')
             gb.meshes[nodes[part]]['primitives'].append(dict(attributes=attrs,indices=index,material=materials[mat]))
         file.parent.mkdir(parents=True,exist_ok=True)
+        assert not gb.images and not gb.textures
         file.write_bytes(gb.finish(file.stem))
         return total
 
-
-def read_textures(folder):
-    return {p.name.lower():m.msts_ace.load_ace(p) for p in folder.glob('CRH1_*.ace')}
-
-
-def convert(number,src,dest,textures):
-    pivots,chunks = source(src,number)
-    model = Model(number,textures,True)
-    for part,mat,tri in chunks:
-        model.add(mat,tri,part)
-    count = model.write(dest/'转换原模'/f'CRH1_{number}.glb')
-    print('source',number,count,flush=True)
-    return model,pivots,chunks
 
 # Cross section from the unwarped end ring. The aperture chart is in
 # longitudinal and vertical metres; the side leans inward above the belt.
@@ -236,27 +218,8 @@ def aperture(model,side,a,b,low,high,level):
         model.grid(GLASS,[edge,center],n*f,smooth=False)
 
 
-def body(model,head,level):
+def body(model,head,level,door,spaces):
     lo,hi=(-13.475,10.143) if head else (-13.30,13.30)
-    texture=f'crh1_{1 if head else 2 if model.no==2 else 3}.ace'
-    # Read horizontal window runs from the transparency of the actual ACE chart.
-    row=82 if head else 305
-    alpha=model.tex[texture][row,:,3]<250
-    runs=np.flatnonzero(np.diff(alpha)).reshape(-1,2)
-    sense=-1 if head or model.no in (3,7) else 1
-    def coord(u):
-        return (506.9-u)/37.02 if head else sense*(u-518.1)/36.75
-    door=coord(378 if head else 654)
-    span=.69
-    spaces=[]
-    for a,b in runs:
-        c=coord((a+b)/2)
-        if abs(c-door)<1 or c<lo or c>hi: continue
-        w=(b-a)/37.0+.05
-        spaces.append((c-w/2,c+w/2,False))
-    spaces.append((door-span,door+span,True))
-    spaces.sort()
-    assert len(spaces)==(11 if head else 12), spaces
     for side in [-1,1]:
         def wall(a,b,bottom,top):
             for l,r,mat in [(.94,2.858,BAND),(2.858,3.061,BAND),(3.061,4.084,WHITE)]:
@@ -292,19 +255,22 @@ def body(model,head,level):
                 aperture(model,side,a,b,2.126,2.957,level)
             cursor=b
         wall(cursor,hi,.94,4.084)
+        # Door returns, threshold and inset destination display.
+        for end in (-1,1):
+            z = door+end*.69
+            yy = np.array(levels(1.25,3.32,level))
+            edge = np.stack([side*radius(yy), yy, yy*0+z],axis=1)
+            model.grid(RUBBER,[edge,edge-[side*.065,0,0]],[0,0,-end],smooth=False)
+        model.box(ALLOY,[side*1.535,1.245,door],[.20,.043,1.395])
+        flank(model,side,door-.59,door+.59,3.345,3.575,RUBBER,level,.008)
+        if level<2:
+            side_text(model,side,door,3.465,.134,f'{model.no:02d}', 'f5bd66')
         if head:
-            # Cab side light and original operator identity, projected from the two ACE strips.
-            for y0,y1,color,off in [(2.61,3.43,BAND,.006),(2.65,3.39,'294253',.010)]:
-                flank(model,side,hi+.71,hi+1.37,y0,y1,color,level,off)
-            for left,right,top,bottom in [(47,125,82,103),(538,636,43,62),(134,201,118,131)]:
-                # Keep the mark readable on the opposite flank.
-                v0=820 if side==1 else 0
-                corners=[coord(left),coord(right)]
-                yy,zz=np.meshgrid(np.linspace((183-bottom)/38.6,(183-top)/38.6,4),corners,indexing='ij')
-                uu,vv=np.meshgrid([left,right],np.linspace(bottom+v0,top+v0,4))
-                model.grid(texture,np.stack([side*(radius(yy)+.006),yy,zz],-1),
-                           [side,0,0],np.stack([uu,vv],-1)/1024.,smooth=False)
-
+            # Draw all marks as curved vector geometry; no decals or image maps.
+            side_text(model,side,-2.08,3.31,.329,'和谐号',BAND)
+            side_text(model,side,8.64,1.56,.133,'CRH1-070',BAND)
+        else:
+            side_text(model,side,-door,1.56,.127,f'CRH1-{model.no:02d}',BAND)
         # Actual bogie pockets: no opaque skirt across the axles.
         for a,b in [(lo,-12.17 if head else -12.08),(-7.60 if head else -7.20,7.08 if head else 7.20)]+([] if head else [(12.08,hi)]):
             flank(model,side,a,b,.238,.94,WHITE,level)
@@ -321,7 +287,7 @@ def body(model,head,level):
         for z in np.arange(lo+1,hi-1,2.15):
             if abs(z-door)<1.25: continue
             if level==0: model.box(ALLOY,[side*1.36,3.12,z],[.315,.034,2.14])
-    model.box(WHITE,[0,4.069,(lo+hi)/2],[.40,.03,hi-lo])
+    model.box('ced5da',[0,4.069,(lo+hi)/2],[.40,.03,hi-lo])
     model.box(LINER,[0,3.60,(lo+hi)/2],[2.9,.08,hi-lo])
     model.box('726e67',[0,1.21,(lo+hi)/2],[3.12,.116,hi-lo])
     model.box(FRAME,[0,.60,-.24 if head else 0],[2.69,.69,14.44])
@@ -335,101 +301,305 @@ def body(model,head,level):
             offset=(i+.5)*.28/[7,4,2][level]
             model.box(RUBBER if i%2==0 else FRAME,[0,2.32,z+e*offset],[1.52,2.40,.28/[7,4,2][level]])
     model.tube(FRAME,[-.47,.92,lo],[.47,.92,hi if not head else 12.18],.037,[12,8,5][level])
+    # Flush floor underside and cable/air trunk.
+    for a,b in [(lo,-7.52),(7.07,hi)]:
+        model.box(FRAME,[0,1.075,(a+b)/2],[3.06,.175,b-a])
     return door
 
 
-def cab(model,level):
-    # Re-loft cab using measured centreline stations and superelliptical sections.
-    ys=sorted(set([.94,1.13,1.29,1.55,1.70,1.84,2.09,2.52,3.,3.38,3.55,3.77,3.91,4.01,4.06,4.084]+
-                  ([] if level else [1.42,1.97,2.25,2.71,3.15,3.68,3.98,4.04])))
-    y=np.array(ys)[:,None]
-    w=radius(y)
-    tip=np.interp(y,*FRONT_LINE.T)
-    extent=tip-10.143
-    def coords(t):
-        t=np.array(t)[None,:]
-        k=np.interp(y[:,0],[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])[:,None]
-        x=w*t
-        z=10.143+extent*np.maximum(0,1-np.abs(t)**k)**(1/k)
-        return np.stack([x,y+x*0,z],axis=2)
-    ts=np.linspace(-1,1,[57,33,17][level])
-    pts=coords(np.sort(np.unique(np.r_[np.sin(ts*math.pi/2),-.54,.54])))
-    # Switch between projected front and side charts on the shoulders.
-    x,h,z=pts.transpose(2,0,1)
-    face=np.stack([782.85-110*x,830.8-98.5*h],axis=-1)/1024.
-    face=np.clip(face,[.569,.405],[.961,.765])
+
+# Single-line artwork in a 10 x 14 design grid. Stroke ribbons are projected
+# to the curved surface, not rendered to a font or copied from the ACE files.
+GLYPHS = {
+    'C':'9,3 8,1 6,0 3,0 1,2 0,5 0,9 1,12 3,14 6,14 8,13 9,11',
+    'R':'0,14 0,0 6,0 8,1 9,3 9,5 7,7 0,7;5,7 10,14',
+    'H':'0,0 0,14;9,0 9,14;0,7 9,7',
+    '-':'1,7 9,7',
+    '0':'4,0 7,0 9,3 9,11 7,14 3,14 1,11 1,3 3,0 4,0',
+    '1':'2,3 5,0 5,14;2,14 8,14',
+    '2':'1,3 3,0 7,0 9,2 9,5 1,14 9,14',
+    '3':'1,1 9,1 4,7 7,7 9,9 9,12 7,14 2,14 0,12',
+    '4':'7,14 7,0 0,10 10,10',
+    '5':'9,0 2,0 1,6 7,6 9,8 9,12 7,14 3,14 1,12',
+    '6':'8,1 6,0 3,1 1,5 1,12 3,14 7,14 9,12 9,8 7,6 3,6 1,8',
+    '7':'0,0 9,0 3,14',
+    '8':'3,0 7,0 9,2 9,5 7,7 3,7 1,5 1,2 3,0;3,7 1,9 1,12 3,14 7,14 9,12 9,9 7,7',
+    '和':'1,2 6,0;0,5 6,4;4,1 3,14;3,5 0,11;3,6 6,9;8,3 7,13;8,3 14,2 13,12 7,12',
+    '谐':'1,0 3,2;0,5 2,5 1,12 4,9;6,0 5,6 8,5;6,3 9,2;11,0 10,5 11,6 14,5;10,3 14,1;9,6 8,8;5,8 4,14;5,8 13,7 12,14;5,11 12,10;4,14 12,13',
+    '号':'4,1 3,5 11,5 12,0 4,1;0,8 14,7;5,8 3,11 11,10 10,13 8,14 6,13'
+}
+
+
+def strokes(model,word,height,place,color,normal):
+    wide = word=='和谐号'
+    pitch = height*(1.40 if wide else .855)
+    for i,ch in enumerate(word):
+        for curve in GLYPHS[ch].split(';'):
+            pts=np.array([list(map(float,p.split(','))) for p in curve.split()])
+            pts[:,0]-=7 if wide else 4.5
+            pts[:,1]=7-pts[:,1]
+            pts[:,0]+=pts[:,1]*(.23 if wide else .12)
+            pts=pts*(height/14)+[(i-(len(word)-1)*.5)*pitch,0]
+            for a,b in zip(pts,pts[1:]):
+                u=unit(b-a)
+                v=np.array([-u[1],u[0]])*height*(.055 if wide else .063)
+                ends=[a-u*height*.027,b+u*height*.027]
+                model.grid(color,[[place(*(p+v)),place(*(p-v))] for p in ends],
+                           normal,smooth=False)
+
+
+def side_text(m,side,z,y,h,word,color):
+    strokes(m,word,h,lambda u,v:[side*(radius(y+v)+.009),y+v,z-side*u],color,[side,0,0])
+
+
+def cab(m,lod):
+    # One continuous longitudinal loft. Columns run along lights, glass edges,
+    # cab side windows and the swept-back boundary of the navy face.
+    def section(y):
+        return np.interp(y,*FRONT_LINE.T)
+    def front(x,y):
+        k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
+        return 10.143+(section(y)-10.143)*max(0.,1-abs(x/radius(y))**k)**(1/k)
+    def width(y):
+        return min(.58+.15*(y-1.55),radius(y)*.72)
+    def flank_x(z,y):
+        k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
+        return radius(y)*max(0.,1-abs((z-10.143)/max(section(y)-10.143,.001))**k)**(1/k)
+    def xy(y):
+        r=radius(y)
+        w=width(y)
+        # Parameterise the front by width, the shoulder by azimuth, the
+        # rearward extension by Z so the cab quarter-light stays rectangular.
+        rows=[(x,y,front(x,y)) for x in np.linspace(0,w-.09,[7,5,3][lod])]
+        rows+=[(w-.052,y,front(w-.052,y)),(w,y,front(w,y))]
+        split=10.143+min(1.42,(front(w,y)-10.143)*.84)
+        start=math.asin(min(1,w/r))
+        stop=math.asin(min(1,flank_x(split,y)/r))
+        for a in np.linspace(start,stop,[11,7,4][lod])[1:-1]:
+            x=r*math.sin(a)
+            rows.append((x,y,front(x,y)))
+        for z in [split,10.143+(split-10.143)*.96,10.143+(split-10.143)*.54,10.143+(split-10.143)*.50,10.143]:
+            rows.append((flank_x(z,y),y,z))
+        return [(-x,h,z) for x,h,z in rows[:0:-1]]+rows
+    ys=[.94,1.12,1.29,1.43,1.55,1.70,1.845,1.88,2.045,2.085,2.145,2.19,
+        2.34,2.52,2.60,2.64,2.86,3.0,3.055,3.18,3.35,3.39,3.43,3.57,3.77,3.91,4.01,4.05,4.08]
+    if lod==0:
+        ys=sorted(set(ys+[1.21,1.61,2.25,2.72,3.28,3.68,3.85,3.97,4.034]))
+    pts=np.array([xy(y) for y in ys])
     a,b=np.gradient(pts,axis=(0,1))
-    normal=unit(np.cross(b,a))
-    ref=np.stack([x*.47,h*.28-.44,z-10.143],-1)
-    normal*=np.where(np.sum(normal*ref,axis=2,keepdims=True)<0,-1,1)
+    normals=unit(np.cross(b,a))
+    center=pts.shape[1]//2
     for i in range(len(ys)-1):
+        y=(ys[i]+ys[i+1])*.5
         for j in range(pts.shape[1]-1):
             k=np.s_[i:i+2,j:j+2]
-            mat='crh1_1.ace'
-            cx=abs(x[k].mean())
-            hy=h[k].mean()
-            if cx>1.46 or z[k].mean()<11.06 or hy>4.01: mat=WHITE
-            if cx<.90 and 2.09<hy<3.: mat=FRONT
-            if cx>1.48 and hy<2.09 and hy>1.84:mat=NAVY
-            model.grid(mat,pts[k],normal[k],face[k],smooth=False)
+            x=abs(pts[k][:,:,0].mean())
+            z=pts[k][:,:,2].mean()
+            edge=min(j,2*center-1-j)
+            mat=WHITE
+            if 1.55<y<4.01 and x<width(y):
+                mat='0e192c'
+                if 2.145<y<3.055 and x<width(y)-.052:mat=RUBBER
+                if 2.19<y<3. and x<width(y)-.09:mat=FRONT
+            elif 1.88<y<2.045 and z<12.46:mat=NAVY
+            if 2.6<y<3.43 and 1<=edge<=3:
+                mat=FRONT if 2.64<y<3.39 and edge==2 else RUBBER
+            m.grid(mat,pts[k],normals[k],smooth=False)
+    for row,f in [(pts[0],-1),(pts[-1],1)]:
+        m.grid(WHITE,[row,row*[1,1,0]+[0,0,10.143]],[0,f,0],smooth=False)
+    m.grid(FRAME,[pts[0],pts[0]*[.95,0,1]+[0,.85,0]],[0,-1,0])
+    m.box('34444f',[0,1.92,11.60],[2.30,.20,.50])
+    m.box(FRAME,[0,1.45,11.60],[1.59,.75,.31])
+    m.box('52606a',[0,1.75,10.58],[.54,.16,.54])
+    m.box('364654',[0,2.04,10.31],[.52,.76,.105])
+    m.box(LINER,[0,2.41,10.16],[2.97,2.25,.052])
+    m.box(FRAME,[0,.67,12.76],[2.08,.46,.61])
+    m.box(WHITE,[0,.425,12.79],[2.19,.205,.74])
+    m.box(RUBBER,[0,.365,13.173],[1.85,.087,.031])
+    if lod<2:
+        strokes(m,'和谐号',.208,lambda u,v:[u,1.84+v,front(u,1.84+v)+.016],WHITE,[0,.5,1])
+        for side in [-1,1]:
+            def mark(u,v):
+                z=11.105-side*u
+                return [side*(flank_x(z,2.327+v)+.016),2.327+v,z]
+            strokes(m,'CRH',.191,mark,NAVY,[side,0,0])
+            for k in range(3):
+                t=np.linspace(0,1,14)
+                u=.312+.065*k+.211*np.sin(t*2.52)-.104*t
+                v=.203-.326*t-.027*k
+                m.grid(NAVY,[[mark(x,y),mark(x+.049*math.sin(ti*math.pi),y)]
+                             for x,y,ti in zip(u,v,t)],[side,0,0],smooth=False)
+        for sign in [-1,1]:
+            curve=[]
+            for y in np.linspace(1.02,1.50,8):
+                x=sign*.578
+                curve.append([x,y,front(x,y)+.01])
+            for a,b in zip(curve,curve[1:]):m.tube(FRAME,a,b,.009,6)
+            for y in [1.08,1.12,1.16,1.20,1.24]:
+                x=sign*.858
+                m.tube(FRAME,[x-.083,y,front(x-.083,y)+.015],[x+.083,y,front(x+.083,y)+.015],.009,6)
+        m.tube(RUBBER,[0,2.11,13.10],[-.51,2.73,12.72],.018,8)
+        m.tube(RUBBER,[-.46,2.42,12.92],[-.57,2.97,12.555],.028,8)
+    for x,y in [(0,3.63),(-.147,3.63),(.147,3.63)]+[(s*(width(y)-.096),y) for s in [-1,1] for y in [1.69,1.83,1.97]]:
+        a=np.array([x,y,front(x,y)+.017])
+        d=unit(np.array([0,.61,1]))
+        m.tube(ALLOY,a-d*.048,a+d*.018,.066,14 if lod<2 else 7)
+        m.tube('972f2c' if y==1.97 else LAMP,a+d*.018,a+d*.025,.049,14 if lod<2 else 7)
+
+
+def truck(m,piv,k,lod):
+    prefix=f'BOGIE{k}'
+    z=piv[prefix]
+    dark='333a40'
+    steel='525b61'
+    rim='92999d'
+    steps=[20,12,7][lod]
+    m.part=prefix
     for side in (-1,1):
-        if level<2:
-            model.box(FRAME,[side*.91,1.52,12.04],[.33,.37,.56])
-    model.grid(FRAME,[pts[0],pts[0]*[1,1,0]+[0,0,10.143]],[0,-1,0],smooth=False)
-    model.box('34444f',[0,1.963,11.76],[2.40,.18,.51])
+        m.box(dark,[side*1.034,.73,z],[.244,.214,3.72])
+        if lod<2:
+            for end in (-1,1):
+                m.tube(steel,[side*.942,.765,z+end*.45],[side*1.172,.548,z+end*1.34],.095,steps)
+                m.tube(dark,[side*1.022,.781,z+.62*end],[side*1.022,1.059,z+.62*end],.195,steps)
+                for y in [.795,.902,1.026]:
+                    m.tube(steel,[side*1.022,y,z+.62*end],[side*1.022,y+.028,z+.62*end],.209,steps)
+                m.tube(steel,[side*1.219,.612,z+.032*end],[side*1.219,.901,z+.972*end],.044,steps)
+    for end in (-1,1):
+        m.box(dark,[0,.716,z+.624*end],[1.98,.175,.235])
+    for j in [1,2]:
+        key=f'WHEELS{k}{j}'
+        w=piv[key]
+        m.part=key
+        m.tube(steel,[-1.17,.4575,w],[1.17,.4575,w],.088,steps)
+        for sign in [-1,1]:
+            def lathe(color,x1,x2,r):
+                m.tube(color,[sign*x1,.4575,w],[sign*x2,.4575,w],r,steps*2)
+            lathe('44494d',.709,.852,.4575)
+            lathe(rim,.699,.727,.483)
+            if lod<2:
+                lathe('282d31',.853,.873,.392)
+                lathe(steel,.875,.904,.253)
+                lathe('747b7d',.905,.93,.155)
+                if not lod:
+                    for a in np.arange(0,2*math.pi,.7854):
+                        o=[0,.198*math.sin(a),.198*math.cos(a)]
+                        m.tube(rim,np.add([sign*.901,.4575,w],o),np.add([sign*.919,.4575,w],o),.019,7)
+        m.part=prefix
+        for side in [-1,1]:
+            m.box(steel,[side*1.104,.47,w],[.317,.297,.346])
+            m.tube(dark,[side*1.252,.4575,w],[side*1.326,.4575,w],.135,steps)
+            if lod<2:
+                m.tube(steel,[side*1.326,.4575,w],[side*1.342,.4575,w],.086,steps)
+                for sense in [-1,1]:
+                    x=side*1.134
+                    for y in np.linspace(.56,.778,6 if not lod else 3):
+                        m.tube(dark,[x,y,w+sense*.267],[x,y+.032,w+sense*.267],.088,steps//2+2)
+                m.tube('666e75',[side*1.24,.491,w],[side*1.24,.849,w+.382],.044,steps)
+                m.box(dark,[side*1.14,.383,w],[.232,.07,.496])
 
 
-def rebuild(number,tex,piv,chunks,level):
-    model=Model(number,tex)
-    head=number in (1,8)
-    door=body(model,head,level)
-    if head: cab(model,level)
-    for part,mat,t in chunks:
-        if part in ('MAIN','NEIBU','CHEPAI'): continue
-        if part=='ZUOWEI' and level>0: continue
-        if level==2 and (part.startswith(('WIPER','GOU','BOGIE','WHEELS')) or part in ('SHUAJIA','CIPING')):continue
-        if part.startswith(('WHEELS','BOGIE')):
-            t=t.copy()
-            t[:,:,1]-=.019
-        model.add(mat,t,part)
-    if level:
-        for sign in (-1,1):
-            for z in np.arange(-12.45,9.96 if head else 12.45,1.04 if level==1 else 2.08):
-                if abs(z-door)<1.05: continue
-                model.box('536c7f',[sign*.98,1.94,z],[1.0,.96,.10])
-    if level==2:
-        for k in [1,2]:
-            z=piv[f'BOGIE{k}'][2]
-            model.part=f'BOGIE{k}'
-            for side in [-1,1]:
-                model.box(FRAME,[side*1.07,.72,z],[.37,.36,3.71])
-            for j in [1,2]:
-                model.part=f'WHEELS{k}{j}'
-                z=piv[model.part][2]
-                for x in [-.77,.77]:
-                    model.tube(FRAME,[x-.094,.486,z],[x+.094,.486,z],.486,12)
-                model.tube(ALLOY,[-1.12,.486,z],[1.12,.486,z],.095,6)
-    return model
+def cabin(m,head,lod,door):
+    m.part='Cabin'
+    for z in np.arange(-12.46,9.96 if head else 12.53,1.015 if lod<2 else 2.03):
+        if abs(z-door)<1.14:continue
+        for side in [-1,1]:
+            for x in ([.705,1.218] if lod==0 else [.962]):
+                w=.495 if lod==0 else 1.01
+                x*=side
+                m.box('365769',[x,1.977,z],[w,.764,.108])
+                if lod<2:
+                    m.box('426379',[x,1.67,z+.204],[w,.104,.48])
+                    m.box('dae2df',[x,2.307,z+.005],[w*.84,.176,.136])
+                if not lod:
+                    m.box('646e73',[x,1.466,z+.203],[.177,.345,.202])
+                    m.box('2a3940',[x+side*.215,1.85,z+.182],[.042,.058,.44])
+
+
+def roof_and_ends(m,piv,head,lod):
+    m.part='Roof'
+    z=piv['DINGGAI']
+    m.box('abb7bf',[0,4.082,z],[1.86,.21,3.12])
+    # Transverse curved enclosure. Fan mouths sit in cut-outs in the top sheet.
+    for side in [-1,1]:
+        xs=np.linspace(.686,1.18,[9,5,3][lod])*side
+        ys=4.305-.326*(abs(xs)-.686)-.52*(abs(xs)-.686)**2
+        arc=np.stack([xs,ys,xs*0+z],1)
+        m.grid('b0bbc2',[arc-[0,0,1.61],arc+[0,0,1.61]],[side,.98,0])
+        for end in [-1,1]:
+            edge=arc+[0,0,end*1.61]
+            m.grid('93a2ad',[edge,edge*[1,0,1]+[0,3.988,0]],[0,0,end],smooth=False)
+    m.box('b0bbc2',[0,4.237,z],[1.374,.136,.64])
+    for side in [-1,1]:
+        m.box('b0bbc2',[0,4.212,z+1.498*side],[1.374,.186,.224])
+        m.box('b0bbc2',[.604*side,4.212,z],[.166,.186,2.78])
+        r=z+.853*side
+        m.box(FRAME,[0,4.182,r],[1.046,.048,1.068])
+        m.tube(RUBBER,[0,4.205,r],[0,4.223,r],.488,28)
+        if lod<2:
+            for j in range(7):
+                a=j*math.tau/7
+                c=np.array([0,4.234,r])
+                v=np.array([math.cos(a),0,math.sin(a)])
+                u=np.array([-v[2],0,v[0]])
+                m.grid(ALLOY,[[c+v*.056,c+v*.065+u*.057],[c+v*.402-u*.069,c+v*.423+u*.102]],[0,1,0],smooth=False)
+            m.tube(ALLOY,[0,4.222,r],[0,4.263,r],.085,14)
+            for x in np.linspace(-.50,.50,23 if not lod else 11):
+                m.box('a6b0b5',[x,4.296,r],[.014,.016,1.063])
+            for dz in np.linspace(-.49,.49,9 if not lod else 4):
+                m.box('a6b0b5',[0,4.28,r+dz],[1.055,.012,.013])
+    if 'CIPING' in piv:
+        m.part='Collector'
+        sense=np.sign(piv['CIPING'])
+        for side in [-1,1]:
+            for a in [9.54,10.61,12.52]:
+                x=.61*side
+                m.tube('593d2d',[x,4.07,sense*a],[x,4.373,sense*a],.072,10)
+                if lod<2:
+                    for y in np.linspace(4.117,4.325,5):
+                        m.tube('875745',[x,y,sense*a],[x,y+.026,sense*a],.112,10)
+            m.box(FRAME,[side*.59,4.39,sense*10.06],[.094,.092,1.34])
+            m.tube('a43426',[side*.495,4.394,sense*10.42],[side*.185,4.606,sense*8.76],.046,10)
+            m.tube('ad3729',[side*.185,4.606,sense*8.76],[side*.56,4.728,sense*10.66],.033,10)
+            m.box(FRAME,[0,4.796,sense*(10.66+side*.154)],[2.05,.041,.061])
+            m.tube(ALLOY,[side*.93,4.78,sense*10.66],[side*1.266,4.60,sense*10.66],.031,9)
+            m.tube(FRAME,[side*.56,4.71,sense*10.66],[side*.56,4.782,sense*10.66],.043,9)
+        m.tube(ALLOY,[-.67,4.43,sense*10.52],[.67,4.43,sense*10.52],.079,10)
+        m.tube('754631',[.61,4.38,sense*10.61],[.61,4.38,sense*12.52],.021,8)
+    m.part='Couplings'
+    for e in ([-1] if head else [-1,1]):
+        a=13.475 if head else 13.30
+        m.box(FRAME,[0,.985,e*(a+.171)],[.224,.162,.614])
+        m.box('31383d',[0,.985,e*(a+.452)],[.392,.252,.164])
+        for k in [-1,1]:
+            m.tube(FRAME,[k*.098,.94,e*a],[k*.098,.94,e*(a+.52)],.057,10)
+
+
+def rebuild(n,piv,door,spaces,lod):
+    m=Model(n)
+    head=n in (1,8)
+    body(m,head,lod,door,spaces)
+    if head: cab(m,lod)
+    cabin(m,head,lod,door)
+    roof_and_ends(m,piv,head,lod)
+    for k in [1,2]:truck(m,piv,k,lod)
+    return m
 
 
 def build(src,dest):
-    tex=read_textures(src)
-    for key,rgba in tex.items():
-        folder=dest/'贴图'
-        folder.mkdir(exist_ok=True,parents=True)
-        Image.fromarray(rgba).save(folder/(Path(key).stem+'.png'))
     report=[]
     for n in range(1,9):
-        raw,piv,chunks=convert(n,src,dest,tex)
-        data={'car':n,'length':27.3 if n in (1,8) else 26.9,'powered':n in (1,2,5,7,8),
-              'pivots':{key:float(value[2])*(1 if n==8 else -1) for key,value in piv.items()
-                        if key.startswith(('BOGIE','WHEELS'))},'triangles':[]}
-        for l in range(3):
-            model=rebuild(n,tex,piv,chunks,l)
-            count=model.write(dest/('重建模型' if not l else '远近细节')/f'CRH1_{n}_LOD{l}.glb')
-            data['triangles'].append(count)
-        print(data,flush=True)
-        report.append(data)
+        piv,door,spaces=measurements(src,n)
+        row={'car':n,'length':27.3 if n in (1,8) else 26.9,'powered':n in (1,2,5,7,8),
+             'pivots':{key:value*(1 if n==8 else -1) for key,value in piv.items()
+                       if key.startswith(('BOGIE','WHEELS'))},'triangles':[]}
+        for lod in range(3):
+            model=rebuild(n,piv,door,spaces,lod)
+            file=dest/('重建模型' if not lod else '远近细节')/f'CRH1_{n}_LOD{lod}.glb'
+            row['triangles'].append(model.write(file))
+        high,medium,low=row['triangles']
+        assert high>medium>low>0
+        print('CRH1',n,row['triangles'],flush=True)
+        report.append(row)
     (dest/'cars.json').write_text(json.dumps(report,indent=2),encoding='utf8')
 
 

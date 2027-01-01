@@ -83,9 +83,11 @@ def render(data,axis,car):
     return Image.fromarray(img)
 
 
-def main(folder):
+def main(folder,reference):
     rows=json.loads((folder/'cars.json').read_text())
     output=folder/'三视图'
+    comparison= folder/'对照分析-非成品'
+    comparison.mkdir(exist_ok=True)
     output.mkdir(exist_ok=True)
     summary=Image.new('RGB',(1640,8*272+120),'#f9fbfc')
     ds=ImageDraw.Draw(summary)
@@ -93,7 +95,7 @@ def main(folder):
     for row in rows:
         n=row['car']
         print('DRAW',n,flush=True)
-        src=read(folder/'转换原模'/f'CRH1_{n}.glb')
+        src=read(reference/'转换原模'/f'CRH1_{n}.glb')
         model=read(folder/'重建模型'/f'CRH1_{n}_LOD0.glb')
         for l in [1,2]:
             read(folder/'远近细节'/f'CRH1_{n}_LOD{l}.glb')
@@ -110,8 +112,8 @@ def main(folder):
         for label,canvas in [('MODEL',sheet),('50%-OVERLAY',overlay)]:
             draw=ImageDraw.Draw(canvas)
             draw.text((40,24),f'CRH1    /    {n:02d}       {label}       |       SIDE   +   ROOF   +   END      /      108 px per metre',font=ImageFont.load_default(size=44),fill='#0b3651')
-            canvas.save(output/f'{n:02d}_{label}.png')
+            canvas.save((output if label=='MODEL' else comparison)/f'{n:02d}_{label}.png')
     summary.save(folder/'CRH1_01-08.png')
 
 if __name__=='__main__':
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]),Path(sys.argv[2]))
