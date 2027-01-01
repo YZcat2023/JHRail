@@ -22,7 +22,14 @@ func _init() -> void:
 	clip_contents = true
 
 func set_points(p: Array[Vector2], sel: int = 0) -> void:
-	points = p.duplicate()
+	# The blank template has no base track. Only its user rail graph is editable.
+	_dragging = false
+	_hover_idx = -1
+	mouse_default_cursor_shape = Control.CURSOR_ARROW
+	if route_doc != null and route_doc.route_id == "blank":
+		points.clear()
+	else:
+		points = p.duplicate()
 	selected = clampi(sel, 0, maxi(points.size() - 1, 0))
 	queue_redraw()
 
@@ -49,6 +56,13 @@ func _catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> V
 
 var route_doc: JHRailRouteDoc
 
+func _draw_rail_links() -> void:
+	if route_doc != null:
+		for edge in route_doc.rail_links:
+			draw_line(world_to_local(route_doc.rail_pos(edge[0])),world_to_local(route_doc.rail_pos(edge[1])),Color(0.3,1,0.65),2,true)
+		for pt in route_doc.rail_nodes.values():
+			draw_circle(world_to_local(pt),4,Color(0.35,1,0.56))
+
 func _draw() -> void:
 	var m := _side_metrics()
 	var center: Vector2 = m["center"]
@@ -67,6 +81,7 @@ func _draw() -> void:
 	draw_line(center + Vector2(0, -450.0 * sc), center + Vector2(0, 450.0 * sc), Color(1, 1, 1, 0.07), 1.0, true)
 	draw_arc(center, 3.0, 0.0, TAU, 16, Color(1, 1, 1, 0.25), 1.0, true)
 	if points.size() < 2:
+		_draw_rail_links()
 		return
 	# 控制多边形细虚线
 	var n := points.size()
@@ -91,11 +106,7 @@ func _draw() -> void:
 	poly.append(world_to_local(points[0 if closed else -1]))
 	draw_polyline(poly, Color(0.03, 0.06, 0.10, 0.55), 5.0, true)
 	draw_polyline(poly, Color(0.93, 0.97, 1.0, 0.92), 2.2, true)
-	if route_doc != null:
-		for edge in route_doc.rail_links:
-			draw_line(world_to_local(route_doc.rail_pos(edge[0])),world_to_local(route_doc.rail_pos(edge[1])),Color(0.3,1,0.65),2,true)
-		for pt in route_doc.rail_nodes.values():
-			draw_circle(world_to_local(pt),4,Color(0.35,1,0.56))
+	_draw_rail_links()
 	# 手柄
 	for i in n:
 		var lp := world_to_local(points[i])
