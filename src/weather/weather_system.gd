@@ -168,9 +168,9 @@ func _build() -> void:
 		env.sky.sky_material = _mobile_cloud_cache.sky_material
 	else:
 		_build_desktop_sky()
-	# 环境光以天空辐射图为主、纯色补光为辅（sky_contribution 在 _apply 里按昼夜天气驱动）。
+	# 环境光只用中性色补光：天空不参加漫反射和环境光（_apply 里每帧钉成 0）。
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.8
+	env.ambient_light_sky_contribution = 0.0
 	# ACES：实测在 PhysicalSkyMaterial 上比 AgX 更能保住晴天天空的蓝色（AgX 在本项目亮度区间明显发灰）。
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
@@ -985,7 +985,9 @@ func _apply(redraw_clouds := false) -> void:
 	var fill := lerpf(0.24, 0.38, sqrt(day)) * (1.0 - cloud * 0.15)
 	fill += day * (overcast_k * 0.22 + precip_k * 0.12 + snow * 0.06)
 	env.ambient_light_energy = lerpf(0.095, fill, ground_day) + flash * 2.2
-	env.ambient_light_sky_contribution = ground_day * (lerpf(0.12, 0.58, day) - overcast_k * 0.28 * day) * (1.0 - blue_k * 0.55)
+	# 2027-01-01 用户要求：天空不参加漫反射和环境光，补光只由上面这条中性色决定，
+	# 蓝天不再往背光面和阴影里染色（阴影偏蓝就是因为这一项把天空辐射混进了环境光）。
+	env.ambient_light_sky_contribution = 0.0
 	env.tonemap_exposure = 1.0 + flash * 0.45
 	# 夜间收紧泛光，避免车灯的高亮体积散射被 bloom 抹满整屏（含车尾后方）。
 	env.glow_enabled = quality_glow
