@@ -1,0 +1,39 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "df4",
+	"name": "东风4型 DF4",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"df4": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "内燃机车",
+			"display_name": "东风4型 DF4",
+			"kind": "powered",
+			"length_m": 21.1,
+			"mass_t": 138,
+			"max_speed_kmh": 100,
+			"model_name": "东风4型 DF4",
+			"model_path": "res://plugins/vehicles/df4/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"smoke": {
+				"position": [
+					0,
+					4.74,
+					-1.75
+				],
+				"size": 0.2,
+				"type": "diesel"
+			},
+			"traction": {
+				"max_traction_kn": 420,
+				"power_kw": 2426,
+				"type": "diesel"
+			},
+			"vehicle_class": "locomotive"
+		}
+	}
+}

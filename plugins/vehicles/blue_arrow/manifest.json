@@ -1,0 +1,30 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "blue_arrow",
+	"name": "蓝箭",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"blue_arrow": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "蓝箭",
+			"kind": "powered",
+			"length_m": 20.43,
+			"mass_t": 80,
+			"max_speed_kmh": 200,
+			"model_name": "蓝箭",
+			"model_path": "res://plugins/vehicles/blue_arrow/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 240,
+				"power_kw": 4800,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}

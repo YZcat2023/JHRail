@@ -1,0 +1,25 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "c70",
+	"name": "C70 敞车",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"c70": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "敞车",
+			"display_name": "C70 敞车",
+			"kind": "trailer",
+			"length_m": 13.976,
+			"mass_t": 23.8,
+			"max_speed_kmh": 120,
+			"model_name": "C70 敞车",
+			"model_path": "res://plugins/vehicles/c70/lod0.scn",
+			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "freight"
+		}
+	}
+}
