@@ -107,14 +107,13 @@ def fair(knots):
     return at
 
 crown = fair([(0,0),(3800,0),(3950,1),(4100,8),(4300,19),(4600,33),(4800,42),
-              (4900,55),(4950,64),(5000,78),(5050,96),(5100,119),(5250,197),
-              (5350,249),(5450,297),(5550,336),(5700,392),(5800,430),(5850,459),
-              (5900,493),(5950,536),(5980,570),(5990,590),(6000,623)])
-beam = fair([(0,1.69),(3900,1.69),(4200,1.68),(4530,1.625),(4780,1.53),
-             (5000,1.411),(5200,1.312),(5420,1.215),(5630,1.111),(5780,.988),
-             (5860,.851),(5910,.715),(5950,.555),(5980,.364),(5990,.26),(6000,0)])
-keel = fair([(0,662),(5100,662),(5300,667),(5500,678),(5700,697),(5810,712),
-             (5900,689),(5950,676),(5980,661),(5990,652),(6000,623)])
+              (4900,52),(4950,63),(5000,81),(5100,126),(5240,197),
+              (5350,250),(5450,290),(5600,343),(5750,402),(5830,441),(5880,474),(5920,508)])
+beam = fair([(0,1.69),(3900,1.69),(4200,1.68),(4530,1.625),(4780,1.555),
+             (5000,1.493),(5200,1.421),(5420,1.336),(5630,1.236),(5750,1.119),
+             (5830,.992),(5880,.876),(5920,.761)])
+keel = fair([(0,662),(5100,662),(5300,667),(5500,678),(5700,697),(5810,707),
+             (5880,701),(5920,692)])
 def smooth(t):
     t = min(1,max(0,t))
     return t*t*(3-2*t)
@@ -122,29 +121,37 @@ def smooth(t):
 @lru_cache(None)
 def section(u):
     if not head: return 0,370,662,1.69,0.,0.
-    a,b,w = crown(u),keel(u),beam(u)
-    if u>5990:
-        k = sqrt(max(0,(6000-u)/10))
-        a,b,w = 623-33*k,623+29*k,.26*k
+    # The hatch has an arched crown, nearly upright sides and a short
+    # lower return. Shrink this whole section about one pole, including
+    # its underside, rather than collapsing two lobes on a flat floor.
+    a,b,w = crown(min(u,5880)),keel(min(u,5880)),beam(min(u,5880))
     f = smooth((u-3750)/1370)
-    g = smooth((u-5380)/617)
-    mid = a+(b-a)*(.56+.075*f+.045*g)
-    return a,mid,b,w, f,g
+    g = smooth((u-5510)/370)
+    mid = a+(b-a)*(.56+.104*f-.033*g)
+    if u>5880:
+        r=(u-5880)/120
+        k=sqrt(max(0,1-r))
+        def dome(y,slope):
+            return 618+k*((y-618)*(1+.5*r)+120*slope*r)
+        a,mid,b=dome(a,.74),dome(mid,.207),dome(b,-.128)
+        w=k*(w*(1+.5*r)-.318*r)
+    return a,mid,b,w,f,g
 
-# t is half-angle of the upper or lower section. Separate broad shoulders,
-# inset cab and lower cheek crease. Both halves meet with a vertical tangent.
 def point(u,t,side):
     a,m,b,w,f,g = section(u)
     if t<=1:
         q = sin(pi*t*.5)**2
         v = a+(m-a)*q
-        n = 5.4-3.85*f-.55*g
+        n = 5.4-2.84*f+.18*g
         x = w*sqrt(max(0,1-(1-q)**n))
-        x -= .098*f*(1-g)*exp(-((q-.40)/.235)**2)*sin(q*pi)**2
+        # Windscreen shoulders roll inward, then flare out above the
+        # bogie. The cheek ridge dies out ahead of the hatch perimeter.
+        x -= f*(1-g)*(.104+.055*smooth((u-4950)/380))*exp(-((q-.59)/.235)**2)*sin(q*pi)**2
     else:
         q = sin(pi*(t-1)*.5)**2
         v = m+(b-m)*q
-        x = w*(1-(.046+.021*f+.933*smooth((u-5750)/246))*(1-sqrt(max(0,1-q*q))))
+        turn=smooth((u-5760)/120)
+        x = w*(1-(.046+.035*f+.919*turn)*(1-sqrt(max(0,1-q**(2+1.45*turn)))))
     return np.array([x*side,Y(v),Z(u)])
 
 def angle(u,v):
@@ -161,7 +168,7 @@ def sample(u,t,s):
     a = point(d+.001,v,s)-point(d-.001,v,s)
     b = point(d,v+.00008,s)-point(d,v-.00008,s)
     n = unit(np.cross(b,a))*s
-    if t<1e-6: n[0]=0; n=unit(n)
+    if t<1e-6 or (head and u>=5880 and t>=2-1e-6): n[0]=0; n=unit(n)
     if head and u>=6000: n=np.array([0.,0.,-1.])
     return point(u,t,s),n
 
@@ -283,49 +290,99 @@ def flank(s):
         last=right
     band(s,np.linspace(last,4892 if head else 5938,8),start,end,D*2)
 
+# One conforming skin. Longitudinal rows travel around the corners of the
+# windscreen instead of running its top/bottom seals down the centreline.
+brow=fair([(0,5022),(.08,5011),(.15,4982),(.19,4955),(.23,4927),(.28,4904),(.36,4892)])
+divider=fair([(0,5155),(.08,5148),(.15,5127),(.19,5110),(.23,5079),(.28,5005),(.36,4892)])
+sill_line=fair([(0,5360),(.1,5348),(.19,5318),(.24,5283),(.29,5221),(.33,5124),(.352,5010),(.36,4892)])
+bib=fair([(0,5452),(.1,5444),(.19,5420),(.24,5388),(.29,5326),(.33,5212),(.352,5064),(.36,4892)])
+
+def nose_stations():
+    return np.unique([*np.linspace(5460,5880,[49,28,14][level]),5855,
+                      *(5880+120*np.sin(np.linspace(0,pi/2,[25,15,9][level])))])
+
 def hood(s):
-    # Windshield top light, black mask, wraparound glass and cobalt apron are
-    # contiguous strips of the loft; there is no opaque shell behind the glass.
-    upper=fair([(4892,153),(4900,126),(4920,108),(4950,97),(5000,86),(5030,89)])
-    base=fair([(4892,153),(4900,181),(4920,202),(4950,213),(5000,224),(5050,232),
-               (5150,244),(5250,253),(5300,255),(5358,253)])
-    apron=fair([(4892,153),(4900,181),(4920,202),(4950,214),(5000,233),(5100,258),
-                (5200,278),(5300,293),(5400,300),(5456,300)])
-    def border(u): return angle(u,upper(u)) if u<5030 else 0.
-    def roof(u): return angle(u,139+(u-4902)*.062) if u<5169 else 0.
-    def bottom(u): return angle(u,base(u))
-    def blue(u): return angle(u,max(apron(u),base(u)) if u<5358 else apron(u))
-    step=[6,13,27][level]
-    for left,right in [(4892,4902),(4902,5030),(5030,5169),(5169,5358),(5358,5456)]:
-        us=np.linspace(left,right,max(4,int((right-left)/step)+1))
-        if left<5030: band(s,us,fixed(0),border,D//2)
-        if left<5358:
-            if left<5169:
-                band(s,us,border,roof if left>=4902 else bottom,6,mat='mask' if left<5030 else 'lampglass',inner=left<5030)
-            if left>=4902:
-                skin('windscreen',us,roof,bottom,D//2,s)
-                skin('glass_in',us,roof,bottom,D//2,s,-.009,True)
-            if left>=4902:
-                for fn in (roof,bottom):
-                    tube('seal',[sample(u,fn(u),s)[0] for u in us],.018,8,False)
-        band(s,us,bottom if left<5358 else fixed(0),blue,5,mat='blue')
-        band(s,us,blue,fixed(2),2*D)
-    us=np.unique([*np.linspace(5456,5990,[65,34,15][level]),5800,5900,5950,5980,5995,5998,5999.5,6000])
-    skin('belt',us,fixed(0),fixed(2),D*2,s)
+    k=[4,2,1][level]
+    ts=np.unique([*np.linspace(0,.19,4*k+1),*np.linspace(.19,.36,4*k+1),
+                  .28,.33,.352,.358,*np.linspace(.36,1,4*k+1),*np.linspace(1,2,3*k+1)])
+    def at(u,t,depth=0):
+        p,n=sample(u,t,s)
+        return p+n*depth
+    def strip(mat,rows,lo,hi,count,lining=None):
+        q=np.array([[sample(u,t,s) for u in np.linspace(lo(t),hi(t),count+1)] for t in rows])
+        p,n=q[:,:,0],q[:,:,1]
+        uv=np.stack(((3000-p[:,:,2]/SZ)/6000,(854-p[:,:,1]/SY)/875),axis=-1)
+        grid(mat,p,n,uv)
+        if lining and level<2:
+            grid(lining,p-n*(.009 if lining=='glass_in' else .058),-n)
+    glass=ts[ts<=.36]
+    front_glass=glass[glass<=.225]
+    side_glass=glass[glass>=.225]
+    strip('belt',glass,fixed(4892),brow,2*k,'liner')
+    strip('lampglass',glass[glass<=.19],brow,divider,3*k)
+    strip('mask',glass[glass>=.19],brow,divider,3*k,'mask')
+    # Keep the central windscreen and the wraparound side panes as distinct
+    # pieces of glazing, with their posts following the curved shell at a
+    # constant lateral position instead of leaning across the front glass.
+    strip('windscreen',front_glass,divider,sill_line,5*k,'glass_in')
+    strip('glass',side_glass,divider,sill_line,4*k,'glass_in')
+    strip('blue',glass,sill_line,bib,2*k,'liner')
+    # Follow the same boundary mesh on the painted cheek, even at LOD2.
+    strip('belt',ts,lambda t:bib(min(t,.36)),fixed(5460),10*k,'liner')
+    for fn,r in [(brow,.014),(divider,.019),(sill_line,.016)]:
+        tube('seal',[at(fn(t),t) for t in glass],r,4+k,False)
+    def nearest_t(u,target_x):
+        probes=np.linspace(0,.36,145)
+        xs=np.array([abs(point(u,float(t),s)[0]) for t in probes])
+        return float(probes[int(np.argmin(np.abs(xs-target_x)))])
+    def edge_t(edge,target_x):
+        probes=np.linspace(0,.36,145)
+        xs=np.array([abs(point(edge(float(t)),float(t),s)[0]) for t in probes])
+        return float(probes[int(np.argmin(np.abs(xs-target_x)))])
+    def upright(target_x,top,bottom,r):
+        t0=edge_t(top,target_x)
+        t1=edge_t(bottom,target_x)
+        u0,u1=top(t0),bottom(t1)
+        path=[]
+        for u in np.linspace(u0,u1,5*k+1):
+            t=nearest_t(float(u),target_x)
+            path.append(at(float(u),t,.003))
+        tube('seal',path,r,4+k,False)
+    # One center divider and two side-window posts. The outer gasket follows
+    # the glazing edge; all bars sit flush on the surface.
+    if s==1:
+        tube('seal',[at(u,0,.003) for u in np.linspace(divider(0),sill_line(0),5*k+1)],.014,4+k,False)
+    upright(abs(point(5200,.225,s)[0]),divider,sill_line,.016)
+    upright(abs(point(5200,.36,s)[0]),brow,sill_line,.013)
     if level<2:
-        tube('seam',[sample(5886+15*sin(pi*t/2),t,s)[0] for t in np.linspace(0,2,40)],.005,6,False)
-        # Wiper stays directly on the sloping glass.
-        for x,y in [(5340,5177),(5315,5163)]:
-            tube('seal',[sample(u,angle(u,crown(u)+(253-crown(u))*(.64 if x==5340 else .49)),s)[0]+np.array([0,.018,0])
-                         for u in np.linspace(x,y,16)],.013,6)
+        # Upright paired blades park at the outer edges of the front pane.
+        def blade(f,offset=0,height=.021):
+            t=.169-.019*f+offset
+            return at(sill_line(t)+34-f*197,t,height)
+        tube('seal',[blade(f) for f in np.linspace(.21,1,4*k)],.011,8)
+        tube('mask',[blade(f,-.008*f,.039) for f in np.linspace(0,.73,4*k)],.012,8)
+        rod('seal',blade(0,height=-.008),blade(0,height=.055),.024,10)
+        rod('mask',blade(.73,-.008*.73,.039),blade(.73),.011,6)
+    us=nose_stations()
+    samples=np.array([[sample(u,t,s) for t in ts] for u in us])
+    p,n=samples[:,:,0],samples[:,:,1]
+    grid('belt',p,n,np.stack(((3000-p[:,:,2]/SZ)/6000,(854-p[:,:,1]/SY)/875),axis=-1))
+    tube('seam',[at(5880,t,.002) for t in ts],.006,5+k,False)
+    if level<2 and s==1:
+        tube('joint',[at(u,0,.001) for u in us[us>=5880]],.0025,5,False)
+        tube('joint',[at(u,2,.001) for u in us[us>=5880]],.0025,5,False)
 
 
 def baseplate():
     # Undertray blends away under the nose. Use actual edges of both flanks.
-    us=np.unique([*np.linspace(62,5810,145//(level+1)),*np.linspace(5810,5990,18),5995,5998,5999.5,6000])
-    if not head: us=np.linspace(62,5938,20)
+    us=np.unique([*np.linspace(62,5460,145//(level+1)),*nose_stations()]) if head else np.linspace(62,5938,20)
     p=np.array([[point(u,2,s) for s in (-1,1)] for u in us])
-    grid('under',p,(0,-1,0))
+    if head:
+        j=us.searchsorted(5855)
+        grid('under',p[:j+1],(0,-1,0))
+        grid('white',p[j:],(0,-1,0))
+    else:
+        grid('under',p,(0,-1,0))
     for sign in ([1] if head else [-1,1]):
         z=(L*.5-.257)*sign
         p=[point(62,t,1) for t in np.linspace(0,2,2*D+1)]
@@ -358,12 +415,12 @@ def sill(s):
     def bottom(u):
         return keel(u) if head else 662
     def lower(u,v,off=0):
-        x=abs(point(u,2,s)[0])
+        x=abs(point(min(u,5760),2,s)[0]) if head else abs(point(u,2,s)[0])
         t=(v-bottom(u))/(rail(u)-bottom(u))
         x-=t*(.115+.095*t)*smooth((rail(u)-710)/92)
         if head:
             x-=smooth((u-5430)/400)*sin(pi*t)*.115
-            x+=smooth((u-5430)/400)*.29*t
+            x+=smooth((u-5430)/400)*(.29*t-.117*smooth((u-5740)/115))
         return [s*(x+off),Y(v),Z(u+head*smooth((u-5560)/295)*(-50*sin(t*pi)+t*7))]
     vents=[(1435,1741),(1801,2107),(2708,2911),(3446,3752),(3794,4100),(4233,4539)]
     def patch(a,b,top,bot,mat='white',off=0):
@@ -422,11 +479,24 @@ def sill(s):
             rod('frame',a,a+[s*.006,0,0],.014)
         for aa,bb in [(62,460),(1364,4590)]:
             tube('seam',[lower(u,790) for u in np.linspace(aa,bb,32)],.004,6)
-    # Solid cheek return at front of the skirt.
     if head:
-        p=np.array([lower(5855,v) for v in np.linspace(keel(5855),822,16)])
-        q=p.copy();q[:,0]=0;q[:,2]-=.058
-        grid('white',np.stack((p,q),axis=1),(0,0,-1))
+        # Swept snowplough with a recessed waist, flared toe and two
+        # inspection plates. Both sides share one smooth centre tangent.
+        def pilot(f,t):
+            x,y,z=lower(5855,keel(5855)*(1-t)+822*t)
+            return np.array([x*f,y,z-(.072+.118*t)*(1-f*f)])
+        fs=np.linspace(0,1,[19,11,6][level])
+        p=np.array([[pilot(f,t) for t in np.linspace(0,1,[8,5,3][level])] for f in fs])
+        normals=unit(np.cross(np.gradient(p,axis=0),np.gradient(p,axis=1)))*s
+        normals[0,:,0]=0
+        grid('white',p,unit(normals))
+        grid('under',np.stack((p[:,-1],p[:,-1]+[0,0,.25]),axis=1),(0,-1,0))
+        if level<2:
+            path=[pilot(f,t) for f in (.39,.65) for t in (np.linspace(1,.74,6) if f==.39 else np.linspace(.74,1,6))]
+            tube('joint',path,.004,5,False)
+            for f in np.linspace(.435,.615,4):
+                bolt=pilot(f,.91)
+                rod('frame',bolt+[0,0,.006],bolt-[0,0,.005],.013,8)
     us=np.linspace(62,5855 if head else 5938,300//(level+1))
     p=np.array([lower(u,rail(u)) for u in us])
     grid('under',np.stack((p,p-[s*.134,0,0]),axis=1),(0,-1,0))
@@ -553,29 +623,35 @@ def markings(s):
             tube('silver',line,.011)
 
 def nose_equipment():
-    # Curved lettering on the nose, transverse direction reads from the front.
+    # A vertical lighting rack behind the raked common cover. The upper
+    # lip, sill and side returns meet the lens boundary, never its centre.
+    rear=Z(4920)
+    top_y,low_y=Y(89),Y(150)
+    box('mask',(0,(top_y+low_y)/2,rear), (1.19,top_y-low_y,.026))
     for side in (-1,1):
         def uv(u,f):
             return [(5+244*(1-side*f))/768,(150+87*(u-5480)/95)/256]
-        skin('insignia',np.linspace(5480,5575,16),fixed(0),fixed(.264),20,side,.003,uv=uv)
-        if level<2:
-            # Optical cavities beneath a separate translucent brow.
-            for i in range(3):
-                x=side*(.078+i*.156)
-                y=3.126-.027*(x/.42)**2
-                rod('mask',(x,y,-8.69),(x,y,-8.826),.079,18)
-                rod('silver',(x,y,-8.823),(x,y,-8.834),.067,18)
-                rod('headlamp',(x,y,-8.834),(x,y,-8.85),.046,18)
-            rail=[]
-            for u in np.linspace(5110,5280,28):
-                t=.185-.000054*(u-5110)
-                rail.append(sample(u,t,side)[0])
-            tube('mask',rail,.025,10)
-        # closing trim below the cheek, and a curving pilot rather than a broad slab
-        for j in range(3):
-            u=5632+35*j
-            x=abs(point(u,2,side)[0])-.187
-            rod('metal',(side*x,.231,Z(u)),(side*(x+.009),.231,Z(u)),.014)
+        skin('insignia',np.linspace(5480,5575,12),fixed(0),fixed(.151),12,side,.005,uv=uv)
+        for fn,y,sign in [(brow,top_y,-1),(divider,low_y,1)]:
+            edge=np.array([point(fn(t),t,side) for t in np.linspace(0,.19,[17,9,5][level])])
+            back=np.array([[side*.595*f,y,rear] for f in np.linspace(0,1,len(edge))])
+            panel=np.stack((edge,back),axis=1)
+            grid('mask',panel,(0,sign,0))
+            grid('seal',panel-[0,sign*.006,0],(0,-sign,0))
+        edge=[point(u,.19,side) for u in np.linspace(brow(.19),divider(.19),10)]
+        back=[[side*.595,y,rear] for y in np.linspace(top_y,low_y,10)]
+        grid('mask',np.stack((edge,back),axis=1),(-side,0,0))
+        # All six optical axes are horizontal. The rim is ahead of the
+        # bulb and the spun metal reflector flares out towards the glass.
+        k=[24,12,6][level]
+        for x in (.082,.246,.448):
+            c=np.array([x*side,3.174,Z(4942)])
+            ring=np.linspace(0,2*pi,k+1)
+            radial=np.stack((np.cos(ring),np.sin(ring),np.zeros_like(ring)),axis=-1)
+            bowl=np.array([c+r*radial+[0,0,z] for r,z in [(.04,.041),(.062,.021),(.076,0)]])
+            grid('silver',bowl,unit(-radial+[0,0,-1]))
+            grid('frame',np.stack((bowl[-1],c+.084*radial)),(0,0,-1))
+            rod('redlamp' if x>.3 else 'headlamp',c+[0,0,.049],c+[0,0,.017],.058,k)
     box('under',(0,1.78,-9.2),(1.68,.29,1.2))
     box('console',(0,2.31,-9.25),(1.42,.15,.52),.13)
     box('console',(0,2.12,-9.17),(1.37,.44,.42))
@@ -585,7 +661,6 @@ def nose_equipment():
         if level==0:
             for t in range(7):
                 box('metal',(x+.037*(t-3),2.398,-9.108),(.022,.014,.022))
-    box('mask',(0,3.104,-8.656),(1.036,.185,.096))
     box('seat',(0,1.96,-8.336),(.52,.124,.5))
     box('seat',(0,2.268,-8.08),(.52,.711,.105),.103)
     box('floor',(0,1.501,-7.737),(2.43,.14,3.55))

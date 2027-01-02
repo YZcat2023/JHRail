@@ -3,14 +3,14 @@ extends SceneTree
 const ART := "res://tools/crh2a/"
 const DIR := "res://plugins/vehicles/crh2a/"
 const PAINT := {
-	"early":"ffffff","middle":"ffffff","numbers":"ffffff","lampglass":"56647566",
+	"early":"ffffff","middle":"ffffff","numbers":"ffffff","lampglass":"63768c46","joint":"9ca0a6",
 	"orange":"db681c","wood":"be9264","linen":"dbcfb8","monitor":"173653",
-	"oxide":"723523","velvet":"ffffff","net":"ffffff","belt":"ffffff", "white":"f7f8fa", "blue":"07398f", "seal":"181c23",
-	"mask":"222832", "glass":"2a3845be", "glass_in":"71829150", "windscreen":"22334ac6",
+	"oxide":"723523","velvet":"ffffff","net":"ffffff","belt":"ffffff", "white":"f7f8fa", "blue":"094cb7", "seal":"181c23",
+	"mask":"222832", "glass":"2a3845be", "glass_in":"71829150", "windscreen":"122a459e",
 	"liner":"c6c7c9", "slots":"ffffff", "under":"1b2027", "frame":"373c41",
 	"metal":"77797d", "silver":"b3b2ae", "rubber":"242424", "seam":"565c65",
 	"insignia":"ffffff", "seat":"ffffff", "rest":"e4dfd8", "floor":"66656c",
-	"console":"343e4b", "led":"c9efff", "headlamp":"f4f2e3"}
+	"console":"343e4b", "led":"c9efff", "headlamp":"f4f2e3", "redlamp":"ed4049"}
 var paints := {}
 var meshes := {}
 var car:Node3D
@@ -18,6 +18,8 @@ var work:String
 
 func paint(key:String) -> StandardMaterial3D:
 	if paints.has(key): return paints[key]
+	if "heads" in OS.get_cmdline_user_args() and key in ["belt","early","insignia","slots","seat","velvet","net"]:
+		return load(DIR+key+".res")
 	var m := StandardMaterial3D.new()
 	m.resource_name = "CRH2A / "+key
 	m.albedo_color = Color(PAINT[key])
@@ -42,15 +44,18 @@ func paint(key:String) -> StandardMaterial3D:
 		m.set_meta("jhrail_vehicle_paint",true)
 	if key in ["glass","glass_in","windscreen","lampglass"]:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = .135
+		m.roughness = .12
 		m.metallic_specular = .75
 	if key in ["silver","metal"]:
 		m.metallic = .72
 		m.roughness = .32
-	if key in ["led","monitor","headlamp"]:
+	if key in ["led","monitor","headlamp","redlamp"]:
 		m.emission_enabled=true
 		m.emission=m.albedo_color
-		m.emission_energy_multiplier=.48 if key!="headlamp" else 2.35
+		m.emission_energy_multiplier=3.4 if key=="headlamp" else (2.4 if key=="redlamp" else .48)
+		if key in ["headlamp","redlamp"]:
+			m.emission_enabled=false
+			m.albedo_color=Color("720d17" if key=="redlamp" else "adb7bf")
 	if m.albedo_texture:
 		var saved:=ResourceSaver.save(m,DIR+key+".res",ResourceSaver.FLAG_COMPRESS)
 		assert(saved==OK)
@@ -144,7 +149,7 @@ func build(series:int,index:int)->void:
 			attach(axle,"wheel_"+code)
 	if head:
 		for j in [-1,1]:
-			var lamp:=put(car,Node3D.new(),"light_l_"+str(j),Vector3(j*.26,3.14,-9.25 if index==1 else 9.25))
+			var lamp:=put(car,Node3D.new(),"light_l_"+str(j),Vector3(j*.164,3.174,-9.24 if index==1 else 9.24))
 			if index==8: lamp.rotation.y=PI
 	if index in [4,6]:
 		var arm:=put(car,Node3D.new(),"Collector",Vector3(0,4.16,-9.4 if index==4 else 9.4))
@@ -173,7 +178,8 @@ func build(series:int,index:int)->void:
 
 func _init()->void:
 	work=OS.get_cmdline_user_args()[0]
+	var only_heads:=OS.get_cmdline_user_args().has("heads")
 	for series in [2455,2032]:
-		for index in (range(2,8) if "middle" in OS.get_cmdline_user_args() else range(1,9)):
+		for index in ([1,8] if only_heads else (range(2,8) if "middle" in OS.get_cmdline_user_args() else range(1,9))):
 			build(series,index)
 	quit()
