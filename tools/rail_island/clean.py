@@ -13,6 +13,7 @@ from normals import smooth
 
 # Numbers here are source mesh fingerprints, NOT general rules for other files.
 ART = {
+    "qj": "plateText",
     "cr400af": "legend lettering orange",
     "crh380a": "lettering mark",
     "crh380am": "lettering mark",
@@ -101,6 +102,8 @@ def clean(source, dest, key):
     sections = top.get("extras", {}).get("rig", {}).get("sections", [])
     parents = {s["node"] for s in sections}
     shells = [n for n in d["nodes"] if n["name"] in parents] if parents else [top]
+    if key == "qj":
+        shells = [next(n for n in d["nodes"] if n["name"] == "body")]
     for ni in [i for shell in shells for i in shell["children"]]:
         node = d["nodes"][ni]
         if "mesh" not in node:
@@ -167,6 +170,14 @@ def clean(source, dest, key):
     if key == "qj":
         from qj_detail import rebuild as rebuild_qj
         rebuild_qj(d, blocks)
+        # Rename before importing so the paths within running stay valid.
+        # The running clip drives the linkage; the vehicle controller rolls the axles.
+        for n in d["nodes"]:
+            if n["name"] in ("bogie0", "bogie2"):
+                n["name"] = "bogey_A" if n["name"] == "bogie0" else "bogey_B"
+            elif n["name"].startswith("wheelset-"):
+                axle = n["name"].split("-")[1]
+                n["name"] = "wheel_"+axle
     write(dest, d, blocks)
     assert read(dest) == (d, blocks)
     print(key, sum(counts.values()), counts)

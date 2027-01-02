@@ -3,6 +3,7 @@ extends SceneTree
 ## Model name, source half-wheelbase, simulation limits (km/h, t, kW, kN).
 ## The latter are gameplay presets for a single unit, not a complete train.
 const CARS := {
+	"qj": ["前进型 QJ",1.6,80,133,2200,320],
 	"cr400af": ["CR400AF",1.25,350,56,1250,70],
 	"crh380a": ["CRH380A",1.25,350,55,1200,70],
 	"crh380am": ["CRH380AM",1.25,350,55,1200,70],
@@ -120,6 +121,28 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 				roller.set_meta("roll_radius",maxf(radius,float(roller.get_meta("roll_radius",0.))))
 		mi.free()
 
+func fit_steam(scene: Node3D, body: Node3D) -> void:
+	# The original distance-driven valve gear is retained. Wheelset roll is
+	# applied by TrainNode on all seven named axles from each tread radius.
+	var player := scene.find_children("*","AnimationPlayer",true,false)[0] as AnimationPlayer
+	var clip := player.get_animation("running")
+	for i in range(clip.get_track_count()-1,-1,-1):
+		var path := String(clip.track_get_path(i))
+		if path.contains("/wheel_") and clip.track_get_type(i)==Animation.TYPE_ROTATION_3D:
+			clip.remove_track(i)
+	for node:Node in scene.find_children("wheel_*","Node3D",true,false):
+		# GLTFDocument may suffix repeated mesh names across the seven axles.
+		var tread: MeshInstance3D
+		for part in node.get_children():
+			if part is MeshInstance3D and part.mesh.surface_get_material(0).resource_name == "tread":
+				tread = part
+				break
+		assert(tread != null)
+		var box := tread.get_aabb()
+		assert(is_equal_approx(box.size.x, box.size.y))
+		node.set_meta("roll_axis", "z")
+		node.set_meta("roll_radius", box.size.y * .5)
+
 # Keep all three index buffers on the same surface: the garage copies meshes,
 # not node visibility ranges. This also keeps the seven animated pivots unique.
 func pack_qj_detail(scene: Node3D) -> bool:
@@ -162,9 +185,9 @@ func pack_qj_detail(scene: Node3D) -> bool:
 		discard.append_array(levels.slice(1))
 		groups += 1
 	for part in discard: part.free()
-	assert(groups == 51 and scene.find_children("Detail*", "MeshInstance3D", true, false).is_empty())
+	assert(groups == 59 and scene.find_children("Detail*", "MeshInstance3D", true, false).is_empty())
 	print("QJ index LOD: ", counts)
-	return groups == 51 and counts.x > counts.y and counts.y > counts.z
+	return groups == 59 and counts.x > counts.y and counts.y > counts.z
 
 func bake() -> void:
 	var src := OS.get_cmdline_user_args()[0]
@@ -199,7 +222,7 @@ func bake() -> void:
 				node = node.get_parent()
 			aabb = aabb.merge(xf*mi.get_aabb())
 			mi.set_meta("lod_level",0)
-			if mi.mesh.surface_get_material(0).resource_name=="lampHead":
+			if mi.mesh.surface_get_material(0).resource_name=="lampHead" and key!="qj":
 				var vs:PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 				for side in [-1,1]:
 					var boxes := {}
@@ -215,10 +238,11 @@ func bake() -> void:
 						branch(body,"light_"+tier+"_"+str(side+1),anchor).rotation.y = -PI/2
 		body.rotation.y = PI/2
 		body.position.z = aabb.get_center().x
+		if key=="qj": fit_steam(scene,body)
 		var bogeys := []
 		for i in range(4 if key=="hxd2" else 2):
 			var tag := "ABCD"[i]
-			mount(body.get_node("bogie"+str(i)),key,tag)
+			if key!="qj": mount(body.get_node("bogie"+str(i)),key,tag)
 			bogeys.append("bogey_"+tag)
 		assert(before==triangle_count(scene))
 		scene.name = id.to_upper()
@@ -243,10 +267,19 @@ func bake() -> void:
 		}
 		if powered:
 			spec.traction = {"type":"diesel" if id in DIESEL else "electric","power_kw":cfg[4],"max_traction_kn":cfg[5]}
+		if id=="qj":
+			spec.integral_coupling = true
+			spec.vehicle_class = "locomotive"
+			spec.cargo = "蒸汽机车"
+			spec.traction.type = "steam"
+			spec.smoke = {"position":[0,4.79,-5.455],"type":"steam","size":.3}
+			spec.animations = [{"clip":"running","driver":"distance","metres_per_cycle":TAU*.75,"autoplay":false}]
 		if id=="df4": spec.smoke = {"position":[0,4.74,-1.75],"type":"diesel","size":.2}
 		if id=="df8b": spec.smoke = {"position":[0,4.74,2.05],"type":"diesel","size":.2}
 		var manifest := {"schema":"jhrail.vehicle/1","id":id,"name":cfg[0],
 			"description":"Rail Island · 单车 LOD0，运行参数为模拟预设。","vehicles":{id:spec}}
+		if id=="qj":
+			manifest.description = "Rail Island · 前进型机车轮对、扶手及灯组三级 LOD，运行参数为模拟预设。"
 		var output := FileAccess.open(folder+"manifest.json",FileAccess.WRITE)
 		if not output:
 			push_error("Cannot register "+id)

@@ -207,6 +207,27 @@ def wheelset(number, level, original_steel):
 
 
 
+def rod_eyes(name, rod, steel, level):
+    # Keep shanks and linkage transforms. Rotate the bearing shoulders about
+    # the existing crank centres in each rod's own moving coordinate system.
+    axis = Z if name.endswith('right') else -Z
+    radial = circle((48, 24, 12)[level])
+    if name.startswith('main-'):
+        assert (len(rod), len(steel)) == (46, 16)
+        eye = lathe(0*X, axis, radial, [(.955,0), (.955,.12), (1.011,.12), (1.017,.114), (1.017,0)])
+        cap = lathe(0*X, axis, radial, [(1.016,.054), (1.021,.054), (1.021,0)])
+        return dict(rod=np.concatenate([rod[:6],eye,rod[34:]]), steel=np.concatenate([cap,steel[4:]]))
+    assert (len(rod), len(steel)) == (164, 16)
+    eyes, caps = [rod[:24]], []
+    for i in range(5):
+        center = i*1.6*X
+        r = .15 if i in (0,4) else .13
+        eyes.append(lathe(center, axis, radial, [(.889,0), (.889,r), (.946,r), (.953,r-.007), (.953,0)]))
+        if i != 2:
+            caps.append(lathe(center, axis, radial, [(.952,r*.45), (.958,r*.45), (.961,r*.42), (.961,0)]))
+    return dict(rod=np.concatenate(eyes), steel=np.concatenate(caps))
+
+
 def rebuild(d, blocks):
     """Emit three meshes per moving part. The packer folds them into index LODs."""
     nodes = d['nodes']
@@ -267,6 +288,9 @@ def rebuild(d, blocks):
         elif name.startswith('wheelset-'):
             steel = read(children['steel'])
             bake(parent, children, [wheelset(int(name.split('-')[1]), i, steel) for i in range(3)])
+        elif name.startswith(('coupling-rod-', 'main-rod-')):
+            rod, steel = read(children['rod']), read(children['steel'])
+            bake(parent, children, [rod_eyes(name, rod, steel, i) for i in range(3)])
         elif name in ('bogie0','bogie2'):
             # The stationary inner backing rings were independently faceted.
             r = .452 if name == 'bogie0' else .552
@@ -277,4 +301,3 @@ def rebuild(d, blocks):
                     strip(.009*Y+.678*s*Z+r*ring, .009*Y+.678*s*Z+(r-.062)*ring, -s*Z)
                     for s in (-1,1)])))
             bake(parent, children, levels)
-
