@@ -331,29 +331,11 @@ def hood(s):
     strip('belt',ts,lambda t:bib(min(t,.36)),fixed(5460),10*k,'liner')
     for fn,r in [(brow,.014),(divider,.019),(sill_line,.016)]:
         tube('seal',[at(fn(t),t) for t in glass],r,4+k,False)
-    def nearest_t(u,target_x):
-        probes=np.linspace(0,.36,145)
-        xs=np.array([abs(point(u,float(t),s)[0]) for t in probes])
-        return float(probes[int(np.argmin(np.abs(xs-target_x)))])
-    def edge_t(edge,target_x):
-        probes=np.linspace(0,.36,145)
-        xs=np.array([abs(point(edge(float(t)),float(t),s)[0]) for t in probes])
-        return float(probes[int(np.argmin(np.abs(xs-target_x)))])
-    def upright(target_x,top,bottom,r):
-        t0=edge_t(top,target_x)
-        t1=edge_t(bottom,target_x)
-        u0,u1=top(t0),bottom(t1)
-        path=[]
-        for u in np.linspace(u0,u1,5*k+1):
-            t=nearest_t(float(u),target_x)
-            path.append(at(float(u),t,.003))
-        tube('seal',path,r,4+k,False)
-    # One center divider and two side-window posts. The outer gasket follows
-    # the glazing edge; all bars sit flush on the surface.
+    # Keep one center divider on the main pane. The outer gaskets already
+    # follow the curved glass edge; extra interior posts are not present on
+    # the reference vehicle and create false diagonal bars in front view.
     if s==1:
         tube('seal',[at(u,0,.003) for u in np.linspace(divider(0),sill_line(0),5*k+1)],.014,4+k,False)
-    upright(abs(point(5200,.225,s)[0]),divider,sill_line,.016)
-    upright(abs(point(5200,.36,s)[0]),brow,sill_line,.013)
     if level<2:
         # Upright paired blades park at the outer edges of the front pane.
         def blade(f,offset=0,height=.021):
@@ -437,6 +419,11 @@ def sill(s):
         return np.array(pts)
     if s<0:
         vents=[(1450,1780),(2725,2925),(4200,4510)]
+    if head:
+        # The lead car nose has a continuous lower fairing. The generic
+        # coach cooling banks created tall framed slabs in the red-marked
+        # area, which are absent on the real CRH2A nose.
+        vents=[]
     if not head:
         vents=([(1460,1760),(1830,2130),(3770,4070),(4140,4440)] if motor else [(2090,2360),(3340,3640)])
         if car==5: vents=[(1530,1880),(2530,2880),(3580,3930)]
@@ -463,7 +450,7 @@ def sill(s):
             grid('frame',np.stack((edge,back),axis=1),n)
         last=b
     patch(last,5855 if head else 5938,bottom,rail)
-    if level==0:
+    if level==0 and not head:
         if not head:
             for a,b in [(351,416),(2945,3020),(3130,3186),(4565,4623),(5650,5720)]:
                 if any(max(a,start)<min(b,stop) for start,stop in vents): continue
