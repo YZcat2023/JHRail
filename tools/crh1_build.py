@@ -41,6 +41,11 @@ def measurements(src, number):
     head = number in (1,8)
     chart = next(f for f in shape.images if f.lower() in ('crh1_1.ace','crh1_2.ace','crh1_3.ace'))
     alpha = m.msts_ace.load_ace(src / chart)[82 if head else 305,:,3]
+    return pivots, *side_layout(alpha,number)
+
+
+def side_layout(alpha,number):
+    head = number in (1,8)
     runs = np.flatnonzero(np.diff(alpha < 250)).reshape(-1,2)
     sense = -1 if head or number in (3,7) else 1
 
@@ -56,7 +61,7 @@ def measurements(src, number):
         half = (b-a)/74 + .025
         windows.append((float(center-half),float(center+half),False))
     assert len(windows)==(10 if head else 11)
-    return pivots, door, sorted(windows+[(door-.69,door+.69,True)])
+    return door, sorted(windows+[(door-.69,door+.69,True)])
 
 
 class Model:
@@ -138,10 +143,20 @@ class Model:
                     pbr.update(baseColorFactor=[.017,.039,.057,.66 if mat==GLASS else .78],roughnessFactor=.15)
                     item['alphaMode']='BLEND'
                 else:
-                    color = 'fff4d6' if mat==LAMP else mat
+                    color = 'fff4d6' if mat==LAMP else WHITE if mat==SLOTS else mat
                     pbr['baseColorFactor']=[(v/255.)**2.2 for v in bytes.fromhex(color)]+[1.]
-                if mat in (WHITE,NAVY,BAND):
+                if mat==SLOTS:
+                    # Flat perforations on the rounded lower access panels.
+                    y,x = np.ogrid[:256,:320]
+                    slit = (x>=13)&(x<307)&(y>=16)&(y<240)&(((y-16)%43)<10)
+                    rgba = np.full((256,320,4),255,dtype=np.uint8)
+                    rgba[slit,3] = 0
+                    pbr['baseColorTexture'] = {'index':gb.texture('PilotSlots.png',rgba)}
+                    item.update(alphaMode='MASK',alphaCutoff=.5)
+                if mat in (WHITE,NAVY,BAND,SLOTS):
                     pbr.update(roughnessFactor=.39,metallicFactor=.11)
+                if mat=='bdcbd1':
+                    pbr.update(roughnessFactor=.19,metallicFactor=.78)
                 if mat==ALLOY:
                     pbr.update(roughnessFactor=.36,metallicFactor=.68)
                 if mat==LAMP:
@@ -156,7 +171,7 @@ class Model:
             index=gb.accessor(gb.view(idx.astype('<u4').tobytes(),34963),5125,idx.size,'SCALAR')
             gb.meshes[nodes[part]]['primitives'].append(dict(attributes=attrs,indices=index,material=materials[mat]))
         file.parent.mkdir(parents=True,exist_ok=True)
-        assert not gb.images and not gb.textures
+        assert len(gb.images)==len(gb.textures)==int(SLOTS in materials)
         file.write_bytes(gb.finish(file.stem))
         return total
 
@@ -168,10 +183,6 @@ PROFILE = np.array([[.238,1.37],[.46,1.44],[.68,1.50],[.90,1.55],[1.12,1.60],
                     [2.43,1.672],[2.69,1.661],[2.95,1.639],[3.21,1.601],
                     [3.45,1.54],[3.66,1.46],[3.82,1.36],[3.94,1.22],
                     [4.01,1.05],[4.06,.85],[4.08,.63],[4.084,.20]])
-FRONT_LINE = np.array([[.94,13.41],[1.13,13.475],[1.29,13.46],[1.55,13.37],
-                       [1.70,13.29],[2.99,12.51],[3.15,12.39],[3.57,12.03],
-                       [3.77,11.80],[3.91,11.57],[4.01,11.34],[4.05,11.09],
-                       [4.08,10.62],[4.084,10.143]])
 
 
 def radius(y):
@@ -368,111 +379,194 @@ def side_text(m,side,z,y,h,word,color,depth=.009):
     strokes(m,word,h,lambda u,v:[side*(radius(y+v)+depth),y+v,z+side*u],color,[side,0,0])
 
 
-def cab(m,lod):
-    # One continuous longitudinal loft. Columns run along lights, glass edges,
-    # cab side windows and the swept-back boundary of the navy face.
-    def section(y):
-        return np.interp(y,*FRONT_LINE.T)
-    def front(x,y):
-        k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
-        return 10.143+(section(y)-10.143)*max(0.,1-abs(x/radius(y))**k)**(1/k)
-    def width(y):
-        return min(.774+.144*(y-1.55),radius(y)*.92)
-    def flank_x(z,y):
-        k=np.interp(y,[.94,1.7,2.5,3.5,4.084],[4.7,4.3,4.1,3.7,2.8])
-        return radius(y)*max(0.,1-abs((z-10.143)/max(section(y)-10.143,.001))**k)**(1/k)
-    def xy(y):
-        r=radius(y)
-        w=width(y)
-        # Parameterise the front by width, the shoulder by azimuth, the
-        # rearward extension by Z so the cab quarter-light stays rectangular.
-        rows=[(x,y,front(x,y)) for x in np.linspace(0,w-.09,[7,5,3][lod])]
-        rows+=[(w-.052,y,front(w-.052,y)),(w,y,front(w,y))]
-        split=10.143+min(1.46,(front(w,y)-10.143)*.94)
-        start=math.asin(min(1,w/r))
-        stop=math.asin(min(1,flank_x(split,y)/r))
-        for a in np.linspace(start,stop,[11,7,4][lod])[1:-1]:
-            x=r*math.sin(a)
-            rows.append((x,y,front(x,y)))
-        # Give the cab side light radiused corners by moving boundary columns.
-        def inset(lo,hi,r):
-            dy=min(r,max(0.,lo+r-y,y-hi+r))
-            return r-math.sqrt(max(0.,r*r-dy*dy))
-        r0=inset(2.576,3.392,.117)
-        r1=inset(2.62,3.348,.073)
-        scale=(split-10.143)/1.46
-        for dz in [1.46,1.373-r0,1.329-r1,.713+r1,.669+r0,0.]:
-            z=10.143+dz*scale
-            rows.append((flank_x(z,y),y,z))
-        return [(-x,h,z) for x,h,z in rows[:0:-1]]+rows
-    ys=[.94,1.12,1.29,1.43,1.55,1.70,1.845,1.88,2.045,2.085,2.145,2.19,
-        2.34,2.52,2.60,2.64,2.86,3.0,3.055,3.18,3.35,3.39,3.43,3.57,3.77,3.91,4.01,4.05,4.08]
-    ys=sorted(set(ys+[2.576,2.59,2.62,2.65,2.693,3.275,3.314,3.348,3.374,3.392,3.235,3.29,2.276,2.224,1.39]))
+# Height above rail, forward station. Reference points are in metres.
+# Keep the centre broad; the shoulders, not the entire face, turn back.
+NOSE = np.array([
+    [.689,13.188],[.72,13.339],[.765,13.418],[.82,13.458],[.94,13.473],
+    [1.06,13.475],[1.25,13.452],[1.46,13.39],[1.66,13.307],
+    [1.83,13.218],[2.45,12.847],[2.64,12.72],[3.54,12.062],
+    [3.74,11.88],[3.90,11.681],[4.,11.434],[4.05,11.19],[4.08,10.76]])
+MASK = '0e192c'
+RETURN = '434950'
+CHANNEL = '131921'
+SLOTS = 'PilotSlots'
+
+
+def nose_station(y):
+    # Cubic Hermite interpolation with zero slope at the tip.
+    h,z = NOSE.T
+    sec = np.diff(z)/np.diff(h)
+    a,b = sec[:-1],sec[1:]
+    slopes = np.r_[sec[0],np.where(a*b>0, 2*a*b/(a+b), 0.),sec[-1]]
+    i = np.clip(np.searchsorted(h,y)-1,0,len(h)-2)
+    dy = h[i+1]-h[i]
+    t = (y-h[i])/dy
+    return (z[i]+(z[i+1]-z[i])*t*t*(3-2*t)
+            +dy*t*(1-t)*((1-t)*slopes[i]-t*slopes[i+1]))
+
+
+def mask_width(y):
+    return np.minimum(np.interp(y,[.689,.83,1.21,1.66,2.45,3.54,4.08],
+                               [.764,.80,.809,.853,.953,1.067,1.098]),radius(y)*.937)
+
+
+def face_z(x,y):
+    return nose_station(y)-.027*x*x
+
+
+def nose_grid(lod):
+    # 0..1 spans half the mask, 1..2 the tangent cheek, >2 the straight
+    # return to the saloon. Fixed stations delimit the openings and the cuts.
+    mask = np.r_[np.linspace(0,.244,[5,3,2][lod]),
+                 np.linspace(.244,.707,[6,4,2][lod])[1:],.721,.939,.969,.982,.993]
+    shoulder = np.unique(np.r_[.004,.204,.478,.505,.809,.815,1.,
+                              np.linspace(.06,.77,[11,5,2][lod]),[.88,.94][:2-lod]])
+    u = np.r_[mask,1+shoulder,2.1,2.2,2.3,2.4,2.5]
+    ys = [.689,.72,.765,.777,.789,.82,.94,1.,1.255,1.46,1.653,1.665,
+          1.818,1.831,1.848,1.86,1.88,2.045,2.425,2.438,2.465,2.59,
+          2.612,2.646,2.658,2.73,3.431,3.49,3.54,3.555,3.596,3.69,
+          3.704,3.824,3.838,3.90,3.94,4.,4.01,4.05,4.08]
+    ys += levels(.94,4.084,lod)[:-1]
+    if lod<2:
+        ys += [.737,.855,1.125,1.34,1.565,1.747,2.2,2.635,2.681,3.466,3.526,3.77,3.97,4.034]
     if lod==0:
-        ys=sorted(set(ys+[1.21,1.61,2.25,2.72,3.28,3.68,3.85,3.97,4.034]))
-    pts=np.array([xy(y) for y in ys])
-    a,b=np.gradient(pts,axis=(0,1))
-    normals=unit(np.cross(b,a))
-    center=pts.shape[1]//2
-    # The first and last points meet the straight sides tangentially.
-    for i,y in enumerate(ys):
-        for col,side in [(0,-1),(-1,1)]:
-            normals[i,col]=unit(np.array([side,(radius(y-.04)-radius(y+.04))/.08,0.]))
-    for i in range(len(ys)-1):
-        y=(ys[i]+ys[i+1])*.5
-        for j in range(pts.shape[1]-1):
-            k=np.s_[i:i+2,j:j+2]
-            x=abs(pts[k][:,:,0].mean())
-            z=pts[k][:,:,2].mean()
-            edge=min(j,2*center-1-j)
-            mat=WHITE
-            if 1.39<y<4.01 and abs(j+.5-center)<[8,6,4][lod]:
-                mat='0e192c'
-                if 2.224<y<3.29 and abs(j+.5-center)<[7,5,3][lod]:mat=RUBBER
-                if 2.276<y<3.235 and abs(j+.5-center)<[6,4,2][lod]:mat=FRONT
-            if 2.576<y<3.392 and 1<=edge<=3:
-                mat=FRONT if 2.62<y<3.348 and edge==2 else RUBBER
-            m.grid(mat,pts[k],normals[k],smooth=False)
-            if mat==FRONT:
-                m.grid(mat,pts[k]-.004*normals[k],-normals[k],smooth=False)
-    # Each tapered stripe is a surface ribbon sampled along the shoulder.
-    for side in (-1,1):
-        ribbon=[]
-        for q in np.linspace(0,1,[28,16,9][lod]):
-            z=10.143+2.583*q
-            row=[]
-            for y in (1.88,1.88+.165*(1-q**1.38)):
-                row.append([side*(flank_x(z,y)+.009),y,z])
-            ribbon.append(row)
-        m.grid(NAVY,ribbon,[side,0,.45])
-    row=pts[-1]
-    m.grid(WHITE,[row,row*[1,1,0]+[0,0,10.143]],[0,1,0],smooth=False)
-    # The chin rolls down into a recessed bottom, ending at the wheel pocket.
-    rim=pts[0]
-    inner=rim.copy()
-    inner[:,2]=10.143
-    m.grid(FRAME,[rim,inner],[0,-1,0],smooth=False)
-    for y,half,tip,rear in [(.856,1.505,13.372,11.43),(.76,1.476,13.305,11.53),
-                            (.684,1.45,13.211,11.60),(.618,1.387,13.078,11.67)]:
-        p=pts[0].copy()
-        p[:,0]*=half/radius(.94)
-        p[:,1]=y
-        p[:,2]=rear+(tip-rear)*(p[:,2]-pts[0,2,2])/(section(.94)-pts[0,2,2])
-        # Avoid stretching the aft boundary of the upper ring across the bogie.
-        if y==.856:
-            rim=rim[2:-2]
-        p=p[2:-2]
-        m.grid(WHITE,[rim,p],np.stack([p[:,0],p[:,1]*0-1,p[:,2]-11.65],1))
-        m.grid(FRAME,[[rim[0],rim[-1]],[p[0],p[-1]]],[0,-1,-1])
-        rim=p
-    m.grid(FRAME,[rim,rim*[1,1,0]+[0,0,11.67]],[0,-1,0],smooth=False)
-    # Swept snowguard: a slightly flared lower lip and a rounded plan profile.
+        ys += [.703,.753,.806,.90,1.06,1.19,1.385,1.615,2.32,2.52,2.625,
+               2.67,2.86,3.08,3.27,3.45,3.51,3.55,3.65,3.87,3.923,4.066]
+    ys = np.unique(ys)
+    t = np.clip(u-1,0,1)
+    # The lamp sill joint sweeps down onto the sides, above the coupler lid.
+    drop = .105*np.minimum(t/.815,1)**1.9*np.clip((1-t)/.185,0,1)
+    y = ys[:,None]-np.interp(ys,[.689,1.255,1.818,1.831,2.425],[0,0,1,1,0])[:,None]*drop
+    # Terminate the belt in the skin instead of floating a ribbon over it.
+    progress = np.clip((u-1.505)/.495,0,1)
+    y[ys==2.045] -= .1645*(1-progress)**1.25*(u>=1.505)
+    assert (np.diff(y,axis=0)>0).all()
+    r = radius(y) - np.interp(y,[.689,.72,.765,.82,.94],[.122,.065,.028,.010,0])
+    w = mask_width(y)
+    z0 = face_z(w,y)
+    join = 10.143
+    zs = join + np.minimum(1.26,(z0-join)*.855) + np.interp(y,[.689,.82,.94],[.205,.07,0])
+    h = (r-w)*.66
+    s = 1-t
+    x = w*s**3+3*(w+h)*t*s*s+r*t*t*(3-2*t)
+    z = z0*s**3+3*(z0-.054*w*h)*t*s*s+3*(zs+.56*(z0-zs))*s*t*t+zs*t**3
+    x = np.where(u<=1,w*u,x)
+    z = np.where(u<=1,face_z(x,y),z)
+    # The side light and windshield retain their original glass material.
+    def inset(lo,hi,rad):
+        dy = np.clip(np.maximum(lo+rad-ys,ys-hi+rad),0,rad)
+        return rad-np.sqrt(np.maximum(rad**2-dy**2,0))
+    outer = inset(2.612,3.555,.118)
+    inner = inset(2.658,3.49,.072)
+    z[:,-5:] = join+(zs[:,-1:]-join)*np.stack([1.025-outer,.978-inner,.446+inner,.399+outer,ys*0],1)/1.26
+    pts = np.stack([x,y,z],-1)
+    # Arc-length derivatives prevent pinching at the narrow panel edges.
+    tangent = np.array([np.gradient(row,np.r_[0.,np.cumsum(np.linalg.norm(np.diff(row,axis=0),axis=1))],axis=0)
+                        for row in pts])
+    tangent[:,0] = [1,0,0]
+    normals = unit(np.cross(tangent,np.gradient(pts,y[:,0],axis=0)))
+    normals[:,-1] = unit(np.stack([ys*0+1,(radius(ys-.04)-radius(ys+.04))/.08,ys*0],1))
+    return u,ys,pts,normals
+
+
+def cab_panels(m,lod):
+    u,ys,pts,normals = nose_grid(lod)
+    a,b = np.meshgrid((u[1:]+u[:-1])*.5,(ys[1:]+ys[:-1])*.5)
+    skin = np.full(a.shape,WHITE,dtype=object)
+    skin[(a<1)&(b>1.665)&(b<4.01)] = MASK
+    skin[(a<.969)&(b>2.59)&(b<3.596)] = RUBBER
+    skin[(a<.939)&(b>2.646)&(b<3.54)] = FRONT
+    skin[(a>2.1)&(a<2.4)&(b>2.612)&(b<3.555)] = RUBBER
+    skin[(a>2.2)&(a<2.3)&(b>2.658)&(b<3.49)] = FRONT
+    skin[(a>1.505)&(b>1.88)&(b<2.045)] = NAVY
+    # Cut through the outer skin. The sill, wraparound ends, bottom lip,
+    # coupler door top and its two vertical edges meet at open T-junctions.
+    cuts = ((a<1.815)&(b>.777)&(b<.789) |
+            (a<1.815)&(b>1.818)&(b<1.831) |
+            (a>1.809)&(a<1.815)&(b>.777)&(b<1.831) |
+            (a<1.004)&(b>1.653)&(b<1.665) |
+            (a>.993)&(a<1.004)&(b>.777)&(b<1.665))
+    side_trim = (a>.707)&(a<.982)&(b>1.848)&(b<2.438)
+    top_trim = (a<.244)&(b>3.69)&(b<3.838)
+    skin[side_trim|top_trim] = '657179'
+    bays = ((a>.721)&(a<.969)&(b>1.86)&(b<2.425)) | ((a<.244)&(b>3.704)&(b<3.824))
+    vents = (a>1.204)&(a<1.478)&(b>1.)&(b<1.255)
+    assert not np.any(cuts&(bays|vents))
+    depth = np.where(cuts,.043,np.where(bays,.094,np.where(vents,.055,0.)))
+    uv = np.stack(np.meshgrid((u-1.204)/.274,(1.255-ys)/.255),-1)
+    wheel_open = (a>2)&(b<.94)
+    for sign in (-1,1):
+        mirror = [sign,1,1]
+        p,n = pts*mirror,normals*mirror
+        for i,j in zip(*np.where(~wheel_open)):
+            k = np.s_[i:i+2,j:j+2]
+            q,ns = p[k],n[k]
+            d = depth[i,j]
+            if not d:
+                mat = skin[i,j]
+                m.grid(mat,q,ns,smooth=False)
+                if mat==FRONT:
+                    m.grid(mat,q-.004*ns,-ns,smooth=False)
+                continue
+            if vents[i,j]:
+                m.grid(SLOTS,q,ns,uv[k],smooth=False)
+            # No outer quad at the cut. Fold both edges into the car and
+            # install the backing 43 mm behind the true gap, along the normal.
+            floor = q-d*ns
+            m.grid(CHANNEL if cuts[i,j] else '202831',floor,ns,smooth=False)
+            for axis,step in [(0,-1),(0,1),(1,-1),(1,1)]:
+                ii,jj = (i+step,j) if axis==0 else (i,j+step)
+                if jj<0 or depth[ii,jj]==d: continue
+                edge = q.take(int(step>0),axis=axis)
+                inner = floor.take(int(step>0),axis=axis)
+                inward = q.mean((0,1))-edge.mean(0)
+                m.grid(RETURN if cuts[i,j] else RUBBER,[edge,inner],inward)
+        cap = p[-1]
+        roof = cap*[.2/radius(4.08),0,0]+[0,4.084,10.143]
+        m.grid(WHITE,[cap,roof],[0,1,0],smooth=False)
+        sill = p[0,u<=2]
+        m.grid(FRAME,[sill,sill*[1,1,0]+[0,0,sill[-1,2]]],[0,-1,0],smooth=False)
+        end = p[ys<=.94,u.tolist().index(2.)]
+        m.grid(FRAME,[end,end*[0,1,1]],[0,0,-1])
+        rail = p[ys==.94][0,u>=2]
+        m.grid(FRAME,[rail,rail*[0,1,1]],[0,-1,0],smooth=False)
+
+
+def cab_optics(m,lod):
+    # Each physical opening accepts a recessed set of optics. The upper
+    # red marker and both white reflectors sit in the same narrow housing.
+    angles = np.linspace(0,math.tau,[24,14,8][lod]+1)[:,None]
+    for y in [1.972,2.127,2.29,3.761]:
+        top = y>3
+        scale = .045 if top else (.073 if y==2.29 else .062)
+        positions = [-.148,0,.148] if top else [-.845*mask_width(y),.845*mask_width(y)]
+        for x in positions:
+            c = np.array([x,y,face_z(x,y)])
+            normal = unit(np.array([.054*x,(nose_station(y-.002)-nose_station(y+.002))/.004,1.]))
+            across = unit(np.cross([0.,1.,0.],normal))
+            radial = across*np.cos(angles)+np.cross(normal,across)*np.sin(angles)
+            def ring(r,d):
+                return c+scale*r*radial-normal*d
+            m.grid(FRAME,[ring(1.04,.099),ring(1.04,.016)],radial,smooth=False)
+            m.grid(ALLOY,[ring(1.04,.016),ring(.897,.014)],normal)
+            if y==2.29:
+                m.grid('ac2032',[ring(.897,.014),ring(.71,.011),ring(0.,.010)],normal)
+            else:
+                bowl = [ring(.897,.014),ring(.76,.028),ring(.46,.04),ring(.30,.043)]
+                m.grid('bdcbd1',bowl,normal)
+                m.grid('eee7ce',[ring(.30,.043),ring(.26,.032),ring(0.,.03)],normal)
+
+
+def cab(m,lod):
+    cab_panels(m,lod)
+    cab_optics(m,lod)
+    # Separate pilot with a swept-back shoulder and a flared bottom lip.
     skirt=[]
-    for y,half,tip,rear in [(.245,1.252,13.177,12.495),(.31,1.24,13.166,12.521),
-                            (.58,1.178,13.12,12.621),(.837,1.134,13.076,12.705)]:
-        a=np.linspace(-math.pi*.5,math.pi*.5,[37,21,11][lod])
-        x=half*np.sin(a)
-        z=rear+(tip-rear)*np.maximum(0.,1-(x/half)**6)**.32
+    for y,half,tip,rear in [(.245,1.273,13.18,11.645),(.31,1.258,13.157,11.67),
+                            (.56,1.203,13.05,11.75),(.744,1.17,13.01,11.80)]:
+        angle=np.linspace(-math.pi*.5,math.pi*.5,[37,21,11][lod])
+        x=half*np.sin(angle)
+        z=rear+(tip-rear)*np.maximum(0.,1-np.abs(x/half)**5)**.32
         skirt.append(np.stack([x,x*0+y,z],1))
     skirt=np.array(skirt)
     m.grid(WHITE,skirt,[0,0,1])
@@ -488,51 +582,29 @@ def cab(m,lod):
     m.box('46545b',[0,2.41,10.16],[2.97,2.25,.052])
     m.box('49555c',[0,3.58,10.87],[2.26,.074,1.42])
     if lod<2:
-        strokes(m,'和谐号',.202,lambda u,v:[-u,1.796+v,front(u,1.796+v)+.016],WHITE,[0,.5,1])
+        strokes(m,'和谐号',.215,lambda u,v:[-u,2.14+v,face_z(u,2.14+v)+.005],
+                WHITE,[0,.6,1])
         for side in [-1,1]:
             def mark(u,v):
-                z=11.053+side*u
-                return [side*(flank_x(z,2.334+v)+.014),2.334+v,z]
-            strokes(m,'CRH',.293,lambda x,y:mark(x+.335,y),NAVY,[side,0,0])
+                z=10.82+side*u
+                return [side*(radius(2.335+v)+.009),2.335+v,z]
+            strokes(m,'CRH',.266,lambda x,y:mark(x-.153,y),BAND,[side,0,0])
             for k in range(4):
-                t=np.linspace(0,1,18)
-                # The four swept ribbons finish clear of the C on both sides.
-                u=-.172-.091*k+.048*(1-t)**2+(.075-.016*k)*t**2
-                v=.196-.041*k-(.251-.008*k)*t
-                m.grid(NAVY,[[mark(x,y),mark(x-.064*math.sin(ti*math.pi)**.62,y)]
+                t=np.linspace(0,1,18 if not lod else 8)
+                u=.206+.065*k+(.092-.012*k)*np.sin(t*math.pi)
+                v=.148-.296*t+.018*k*(1-2*t)
+                m.grid(NAVY,[[mark(x,y),mark(x-.042*math.sin(ti*math.pi)**.62,y)]
                             for x,y,ti in zip(u,v,t)],[side,0,0],smooth=False)
-        for sign in [-1,1]:
-            curve=[]
-            for y in np.linspace(.949,1.39,8):
-                x=sign*.746
-                curve.append([x,y,front(x,y)+.01])
-            for a,b in zip(curve,curve[1:]):m.tube(FRAME,a,b,.009,6)
-            for y in [.954,.986,1.018,1.05,1.082]:
-                x=sign*1.038
-                m.tube(FRAME,[x-.083,y,front(x-.083,y)+.015],[x+.083,y,front(x+.083,y)+.015],.009,6)
-            # Fit the lamp recess and nose access lines directly to the loft.
-            for x1,x2,y1,y2 in [(.72,1.374,1.526,1.43),(1.374,1.31,1.43,.949),
-                                (.59,.64,1.575,2.092),(.802,.87,1.575,2.092),
-                                (.59,.802,1.575,1.575),(.64,.87,2.092,2.092)]:
-                path=[]
-                for q in np.linspace(0,1,10 if not lod else 4):
-                    x=sign*(x1+(x2-x1)*q)
-                    y=y1+(y2-y1)*q
-                    path.append([x,y,front(x,y)+.014])
-                for a,b in zip(path,path[1:]):m.tube(FRAME,a,b,.009,5)
-        for y in [.957,1.39,2.095,3.765]:
-            w=.746 if y<=1.39 else width(y)
-            line=[[x,y,front(x,y)+.014] for x in np.linspace(-w,w,14)]
-            for a,b in zip(line,line[1:]):m.tube(FRAME,a,b,.009,6)
-        def wipe(x,y):
-            return [x,y,front(x,y)+.062]
-        m.tube(RUBBER,wipe(0,2.118),wipe(-.49,2.723),.018,8)
-        m.tube(RUBBER,wipe(-.46,2.302),wipe(-.513,3.194),.024,8)
-    for x,y in [(0,3.526),(-.147,3.526),(.147,3.526)]+[(s*(width(y)-.104),y) for s in [-1,1] for y in [1.667,1.831,1.995]]:
-        a=np.array([x,y,front(x,y)+.017])
-        d=unit(np.array([0,.61,1]))
-        m.tube(ALLOY,a-d*.048,a+d*.018,.066,14 if lod<2 else 7)
-        m.tube('972f2c' if y==1.995 else LAMP,a+d*.018,a+d*.025,.049,14 if lod<2 else 7)
+        # Only physical wiper links, blade and the release handle project.
+        def wipe(x,y,d):
+            return [x,y,face_z(x,y)+d]
+        m.tube(RUBBER,wipe(0,2.474,.036),wipe(.671,3.146,.044),.015,8)
+        m.tube(RUBBER,wipe(-.053,2.474,.036),wipe(.657,3.177,.044),.009,8)
+        m.tube(RUBBER,wipe(.642,2.666,.026),wipe(.718,3.408,.027),.019,8)
+        m.tube(FRAME,wipe(.67,3.15,.024),wipe(.67,3.15,.058),.028,10)
+        m.tube(RUBBER,wipe(0,2.474,-.006),wipe(0,2.474,.065),.042,12)
+        m.box(RUBBER,[0,.839,13.464],[.195,.048,.033])
+        m.tube(FRAME,[0,.843,13.465],[0,.704,13.598],.016,9)
 
 
 def truck(m,piv,k,lod):
@@ -691,5 +763,23 @@ def build(src,dest):
     (dest/'cars.json').write_text(json.dumps(report,indent=2),encoding='utf8')
 
 
+def build_heads(chart,dest):
+    """Rebuild only the cab shells from a decoded CRH1_1 side chart."""
+    from PIL import Image
+    with Image.open(chart) as img:
+        assert img.mode=='RGBA' and img.width==1024
+        alpha=np.array(img)[82,:,3]
+    door,spaces=side_layout(alpha,1)
+    for n in (1,8):
+        model=Model(n)
+        body(model,True,0,door,spaces)
+        cab(model,0)
+        model.groups={key:value for key,value in model.groups.items() if key[0]=='Shell'}
+        print('CRH1 Shell',n,model.write(dest/f'CRH1_{n}_LOD0.glb'))
+
+
 if __name__=='__main__':
-    build(Path(sys.argv[1]),Path(sys.argv[2]))
+    if sys.argv[1:2]==['--heads-only']:
+        build_heads(Path(sys.argv[2]),Path(sys.argv[3]))
+    else:
+        build(Path(sys.argv[1]),Path(sys.argv[2]))

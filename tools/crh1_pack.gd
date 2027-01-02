@@ -64,7 +64,8 @@ func bake() -> void:
 				if key=="DoorL": car.set_meta("slide", -signf(copy.get_aabb().get_center().z))
 				for i in copy.mesh.get_surface_count():
 					var mat := copy.mesh.surface_get_material(i) as StandardMaterial3D
-					assert(mat and not mat.albedo_texture and not mat.normal_texture and not mat.emission_texture)
+					assert(mat and not mat.normal_texture and not mat.emission_texture)
+					assert((mat.albedo_texture!=null)==(mat.resource_name=="PilotSlots"))
 					var tag := mat.resource_name
 					if not tag.is_empty():
 						if not materials.has(tag): materials[tag]=mat
@@ -103,7 +104,7 @@ func bake() -> void:
 		car.free()
 		var spec := {"role":"base","kind":"powered" if row.powered else "trailer","vehicle_class":"passenger",
 			"display_name":"和谐号 CRH1 · %02d 车"%n,"model_name":"CRH1-%02d"%n,
-			"cargo":"动车" if row.powered else "拖车","model_path":file,"scene_trailer":not row.powered,
+			"cargo":"动车" if row.powered else "拖车","model_path":file,"scene_trailer":not row.powered or n in [1,8],
 			"mass_t":58 if row.powered else 57,"length_m":row.length,"max_speed_kmh":200,"bogey":["bogey_A","bogey_B"]}
 		if row.powered: spec.traction = {"type":"electric","power_kw":1060,"max_traction_kn":65}
 		vehicles[id] = spec

@@ -16,7 +16,7 @@
 			"model_name": "CRH1-01",
 			"model_path": "res://plugins/vehicles/crh1/crh1_1.scn",
 			"role": "base",
-			"scene_trailer": false,
+			"scene_trailer": true,
 			"traction": {
 				"max_traction_kn": 65,
 				"power_kw": 1060,
@@ -155,7 +155,7 @@
 			"model_name": "CRH1-08",
 			"model_path": "res://plugins/vehicles/crh1/crh1_8.scn",
 			"role": "base",
-			"scene_trailer": false,
+			"scene_trailer": true,
 			"traction": {
 				"max_traction_kn": 65,
 				"power_kw": 1060,
