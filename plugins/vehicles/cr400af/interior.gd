@@ -173,8 +173,9 @@ func _glaze(car: Node3D) -> void:
 	preload('apertures.gd').install(car)
 	if RenderingServer.get_current_rendering_method()=='forward_plus' and not OS.has_feature('mobile'):
 		_transmission = ShaderMaterial.new()
-		_transmission.shader = preload('res://plugins/vehicles/yz25k/window_transmission.gdshader')
+		_transmission.shader = preload('res://plugins/vehicles/cr400af/window_transmission.gdshader')
 		_transmission.render_priority = -2
+		_transmission.set_shader_parameter("glass_filter",Vector3(.53,.61,.69))
 	for node: MeshInstance3D in car.find_children('*','MeshInstance3D',true,false):
 		var key := String(node.name)
 		if not (key.begins_with('glass') or key in ['screenGlass','cabGlass']): continue
@@ -183,7 +184,7 @@ func _glaze(car: Node3D) -> void:
 			var mat := StandardMaterial3D.new()
 			mat.resource_name = 'AF cab safety glass' if cab else 'AF smoked saloon glass'
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mat.albedo_color = Color(.052,.100,.137,.53) if cab else Color(.052,.105,.146,.60)
+			mat.albedo_color = Color(.052,.100,.137,.53) if cab else Color(.040,.077,.109,.69)
 			mat.roughness = .087
 			mat.metallic_specular = .72
 			mat.clearcoat_enabled = true

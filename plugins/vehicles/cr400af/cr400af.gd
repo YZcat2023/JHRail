@@ -58,6 +58,7 @@ func _fit_details() -> void:
 	preload("optics.gd").install(self)
 	preload("interior.gd").install(self)
 	preload("roof.gd").install(self)
+	preload("bogie.gd").install(self)
 
 func set_exterior_lamp(index: int, enabled: bool) -> void:
 	var optics := get_node("FrontLampOptics") as MeshInstance3D

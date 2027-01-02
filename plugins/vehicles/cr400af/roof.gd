@@ -107,7 +107,10 @@ static func _intake(deck: SurfaceBatch,well: SurfaceBatch,blades: SurfaceBatch,s
 
 static func _replace(node: MeshInstance3D) -> ArrayMesh:
 	var a := node.mesh.surface_get_arrays(0)
-	var xf: Transform3D = node.get_parent().transform*node.transform
+	# The glTF proc node is a 90-degree source-axis conversion. Filter against
+	# the source mesh coordinates used by the roof stations, then keep that
+	# node transform on the rebuilt mesh instance.
+	var xf: Transform3D = node.transform
 	var actual_name := String(node.get_meta("original_name",node.name))
 	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 	var ids: PackedInt32Array = a[Mesh.ARRAY_INDEX]
@@ -115,10 +118,9 @@ static func _replace(node: MeshInstance3D) -> ArrayMesh:
 	for i in range(0,ids.size(),3):
 		var p := xf*((v[ids[i]]+v[ids[i+1]]+v[ids[i+2]])/3)
 		if actual_name=="roofG":
-			if p.y>3.98 and absf(p.x)<.67 and p.z>10.137 and p.z<13.137: continue
-			if p.y>3.4664 and p.y<3.621 and p.z>10.137 and p.z<12.137: continue
+			if p.y>3.98 and absf(p.x)<.71 and p.z>10.137 and p.z<13.137: continue
 		elif actual_name=="grille":
-			if p.y>3.98: continue
+			if p.y>3.98 and absf(p.x)<.64 and p.z>10.66 and p.z<12.87: continue
 		else:
 			if p.y>3.46 and p.y<3.63 and absf(p.x)>1.43 and p.z>10.4 and p.z<11.54: continue
 		keep.append_array(ids.slice(i,i+3))
