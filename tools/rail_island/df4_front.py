@@ -78,10 +78,10 @@ def optics(origin, glass, r, sag, depth):
     # Spherical segment, not a hemisphere. Both faces are concentric.
     # Analytic normals allow a coarser crown. Internal parts behind
     # frosted glass do not need the rim tessellation.
-    count = [5,3,2][lod]
-    segments = [32,20,12][lod] if glass=='head' else [24,16,10][lod]
-    dish_segments = [16,10,7][lod] if glass=='head' else [12,8,6][lod]
-    core_segments = [8,6,5][lod]
+    count = [4,3,2][lod]
+    segments = [24,16,10][lod] if glass=='head' else [20,14,9][lod]
+    dish_segments = [8,6,5][lod]
+    core_segments = [6,5,4][lod]
     R = (r*r+sag*sag)/(2*sag)
     wall = .005 if r<.1 else .010
     a = lin(0,np.arcsin(r/R),count+1)[:,None,None]
@@ -91,7 +91,6 @@ def optics(origin, glass, r, sag, depth):
     outer = center+R*n
     inner = center+(R-wall)*n
     grid(glass,outer,None,n)
-    grid(glass,inner,None,-n)
     grid(glass,[outer[-1],inner[-1]],X,unit(n[-1]-X*np.cos(a[-1])))
     # Only the roof lamp has an exposed seal.
     if glass=='head':
@@ -99,15 +98,14 @@ def optics(origin, glass, r, sag, depth):
     else:
         # One pale rolled retainer, 8 mm across. The return laps the metal
         # face even in the troughs of the corrugations. No second dark band.
-        lathe('nickel',origin,[(r-.001,-.009),(r-.001,-.002),(r+.0005,-.0006),
-                               (r+.0055,-.0004),(r+.007,-.0025),(r+.007,-.009)],count=segments)
+        lathe('nickel',origin,[(r-.001,-.009),(r+.0005,-.0006),(r+.007,-.0025),(r+.007,-.009)],count=segments)
     # Concave mirrored dish, recessed socket and separate opal bulb.
-    s = lin(.20,1.055,[4,3,2][lod])
+    s = lin(.20,1.055,[3,2,2][lod])
     lathe('silver', origin,
           list(zip(r*s,-depth+(.72*depth)*s*s)),count=dish_segments)
-    lathe('socket',origin,[(0,-.68*depth),(.125*r,-.68*depth),(.23*r,-depth)],count=core_segments)
+    lathe('socket',origin,[(0,-.68*depth),(.23*r,-depth)],count=core_segments)
     lathe('bulb',origin,
-          [(0,-.53*depth),(.062*r,-.55*depth),(.097*r,-.62*depth),(.108*r,-.72*depth)],count=core_segments)
+          [(0,-.53*depth),(.108*r,-.72*depth)],count=core_segments)
 
 
 
@@ -115,11 +113,11 @@ def marker_panel(center, radius):
     # One continuous pressed sheet, two holes. All dimensions in metres.
     # Sample the vertical flutes in one phase across both holes. The frame
     # overlaps the plate by 3 mm and its return is below the deepest trough.
-    flutes = 15
+    flutes = 9
     pitch = .508/flutes
     depth = [.00185, .00105, 0.][lod]
     freq = 2*PI/pitch
-    stations = lin(-.254, .254, [6,4,1][lod]*flutes+1)
+    stations = lin(-.254, .254, [2,2,1][lod]*flutes+1)
     seat = radius+.001
 
     def strip(z, low, high):
@@ -134,7 +132,7 @@ def marker_panel(center, radius):
         strip(np.r_[left,stations[(stations>left)&(stations<l)],l],-.126,.126)
         # Interleave exact circular stations near the tangencies. The hole
         # stays behind the rolled rim as the press profile simplifies at range.
-        arc = axis + seat*np.cos(lin(0,PI,[14,8,6][lod]+1))
+        arc = axis + seat*np.cos(lin(0,PI,[10,8,6][lod]+1))
         z = np.unique(np.round(np.r_[arc,stations[(stations>l)&(stations<h)]],8))
         cut = np.sqrt(np.maximum(0,seat**2-(z-axis)**2))
         cut[[0,-1]] = 0
@@ -146,13 +144,13 @@ def marker_panel(center, radius):
 
 def lamps():
     o = 10.145*X+4.155*Y
-    lathe('roof',o,[(.228,-.008),(.234,-.024),(.25,-.725),(.10,-1.195)],1,count=[32,20,12][lod])
+    lathe('roof',o,[(.228,-.008),(.234,-.024),(.25,-.725),(.10,-1.195)],1,count=[10,8,6][lod])
     # Raise the far end of the barrel into the existing roof fairing.
     barrel = batches['roof'][-1]
     barrel[:,:,1] += np.interp(barrel[:,:,0],[8.95,9.42,10.121],[.185,.045,0])
     barrel[:,:,3] += np.where(barrel[:,:,0]<9.42,.298,.064)*barrel[:,:,4]
     barrel[:,:,3:] = unit(barrel[:,:,3:])
-    lathe('seal',o,[(.217,-.032),(.219,.001),(.223,.004),(.228,.002),(.231,-.026)],count=[32,20,12][lod])
+    lathe('seal',o,[(.217,-.032),(.219,.001),(.223,.004),(.228,.002),(.231,-.026)],count=[20,14,10][lod])
     optics(o,'head',.217,.048,.102)
     marker_radius = .086
     for side in [-1,1]:
@@ -163,10 +161,9 @@ def lamps():
                 uv = outline(.264-inset,.1375-inset,.036-inset*.65)
                 rings.append(c+x*X+uv[:,:1]*Z+uv[:,1:]*Y)
             grid(mat,rings,X,None,True)
-        frame('paint',[(.009,-.007),(.008,-.018),(.012,-.418)])
+        frame('paint',[(.008,-.007),(.012,-.418)])
         # The fluted plate is set slightly behind the narrow folded border.
-        frame('polish',[(.014,-.009),(.013,.001),(.010,.004),(.005,.005),
-                        (.001,.002),(0,-.009),(.004,-.018)])
+        frame('polish',[(.014,-.008),(.006,.003),(.004,-.018)])
         marker_panel(c,marker_radius)
         for slot in [-1,1]:
             lamp = c+Z*side*slot*.127
@@ -174,7 +171,7 @@ def lamps():
         if lod==0:
             for z in [-.222,.222]:
                 for y in [-.099,.099]:
-                    lathe('steel',c+Z*z+Y*y,[(0,-.003),(.005,-.004),(.006,-.007)],count=6)
+                    lathe('steel',c+Z*z+Y*y,[(0,-.003),(.005,-.004),(.006,-.007)],count=4)
 
 
 # The cab is parameterised by distance around the lower sill. Upper and
