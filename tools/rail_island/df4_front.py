@@ -192,6 +192,13 @@ station = np.r_[0,np.linalg.norm(np.diff(sill,axis=0),axis=1).cumsum()]
 
 
 def cab(side):
+    # The red-marked side-window jambs must stay plumb. Blend their shell
+    # correction into nearby wall samples so the glazing, seal and body remain
+    # one continuous surface instead of pinching at a single vertex column.
+    windows = [(.168,1.201,2.968,3.671,.097),(1.35,1.68,2.973,3.665,.069),
+               (1.79,2.32,2.986,3.615,.049),(2.51,2.85,2.977,3.39,.058)]
+    # These two rear jambs are the red-marked upright edges on the side view.
+    vertical_edges = {hi:(bt,tp,(bt+tp)*.5) for lo,hi,bt,tp,_radius in windows[2:]}
     du = 1.e-4
     def shell_x(u,y):
         sill_x = np.interp(u,station,sill[:,0])
@@ -199,29 +206,37 @@ def cab(side):
         eave_y = np.interp(u,station,eave[:,1])
         blend = (y-2.95)/(eave_y-2.95)
         return sill_x + (eave_x-sill_x)*blend
+    def smooth01(value):
+        value = np.clip(value,0.,1.)
+        return value*value*(3.-2.*value)
+    def wall_x(u,y):
+        u,y = np.broadcast_arrays(u,y)
+        x = shell_x(u,y)
+        for edge,(bt,tp,anchor_y) in vertical_edges.items():
+            across = 1.-smooth01(np.abs(u-edge)/.12)
+            below = np.where(y<bt,smooth01((y-(bt-.08))/.08),1.)
+            above = np.where(y>tp,1.-smooth01((y-tp)/.08),1.)
+            target = shell_x(edge,anchor_y)
+            x += across*below*above*(target-shell_x(edge,y))
+        return x
     def wall_normal(u,y):
         u,y = np.broadcast_arrays(u,y)
-        lo = np.maximum(0.,u-du)
-        hi = np.minimum(station[-1],u+du)
-        dx = (shell_x(hi,y)-shell_x(lo,y))/np.maximum(1.e-9,hi-lo)
-        dz = (np.interp(hi,station,sill[:,1])-np.interp(lo,station,sill[:,1]))/np.maximum(1.e-9,hi-lo)
-        sill_x = np.interp(u,station,sill[:,0])
-        eave_x = np.interp(u,station,eave[:,0])
-        eave_y = np.interp(u,station,eave[:,1])
-        dy = (eave_x-sill_x)/(eave_y-2.95)
+        ulo = np.maximum(0.,u-du)
+        uhi = np.minimum(station[-1],u+du)
+        dx = (wall_x(uhi,y)-wall_x(ulo,y))/np.maximum(1.e-9,uhi-ulo)
+        dz = (np.interp(uhi,station,sill[:,1])-np.interp(ulo,station,sill[:,1]))/np.maximum(1.e-9,uhi-ulo)
+        dy = (wall_x(u,y+du)-wall_x(u,y-du))/(2.*du)
         return unit(np.stack([dz,-dz*dy,-side*dx],axis=-1))
 
     def wall(u,y,d=0):
         u,y,d = np.broadcast_arrays(u,y,d)
         n = wall_normal(u,y)
-        x = shell_x(u,y)
+        x = wall_x(u,y)
         z = np.interp(u,station,sill[:,1])
         return ((x+d*n[...,0])[...,None]*X + (y+d*n[...,1])[...,None]*Y
                 + (side*z+d*n[...,2])[...,None]*Z)
     # Four independent apertures: windshield, wraparound quarter, sliding
     # light and door. Sweep both skins, jamb and seal with identical samples.
-    windows = [(.168,1.201,2.968,3.671,.097),(1.35,1.68,2.973,3.665,.069),
-               (1.79,2.32,2.986,3.615,.049),(2.51,2.85,2.977,3.39,.058)]
     edges = [0,1.278,1.737,2.43,station[-1]]
     for j,(lo,hi,bt,tp,r) in enumerate(windows):
         l,h = edges[j:j+2]
