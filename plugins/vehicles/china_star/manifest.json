@@ -22,14 +22,14 @@
 				"eye_local": [
 					-0.680000245571136,
 					2.88199996948242,
-					-5.83500003814697
+					-5.83499956130981
 				]
 			},
 			"cargo": "动车",
 			"display_name": "中华之星",
 			"integrated_interior": true,
 			"kind": "powered",
-			"length_m": 21.54,
+			"length_m": 21.756,
 			"mass_t": 80,
 			"max_speed_kmh": 270,
 			"model_name": "中华之星",

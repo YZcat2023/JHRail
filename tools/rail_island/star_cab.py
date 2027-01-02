@@ -66,6 +66,13 @@ class Assembly:
         attrs = self.d['meshes'][node['mesh']]['primitives'][0]['attributes']
         return np.hstack([np.frombuffer(self.b[attrs[k]],'<f4').reshape(-1,3) for k in ('POSITION','NORMAL')])
 
+    def remove(self, names):
+        names = set(names)
+        remove = {i for i,n in enumerate(self.nodes) if n.get('name') in names}
+        for node in self.nodes:
+            if 'children' in node:
+                node['children'] = [i for i in node['children'] if i not in remove]
+
     def textures(self, images):
         self.d['images'], self.d['textures'] = [], []
         self.d['samplers'] = [dict(wrapS=w,wrapT=w,magFilter=9729,minFilter=9987) for w in (10497,33071)]
@@ -166,7 +173,8 @@ def shell(f, surfaces):
             pwidth=data.shape[1]; p = data.reshape(-1,3,pwidth)
             c = p[:,:,:3].mean(1)
             flank = (c[:,0]>5.38)&(c[:,0]<6.67)&(c[:,1]>2.18)&(c[:,1]<3.24)&(abs(c[:,2])>1.25)
-            data = p[~flank].reshape(-1,pwidth)
+            end_cap = np.all(np.abs(p[:,:,:3][:,:,0]+10.6) < .0002,axis=1)
+            data = p[~(flank | end_cap)].reshape(-1,pwidth)
         if name=='louvreDark':
             x,y,z = data[:,:3].T
             panel = np.floor((x+7.96)/1.212)
@@ -278,6 +286,79 @@ def collector(f):
     clip['samplers'].append(dict(input=sampler['input'],output=idx,interpolation='LINEAR'))
 
 
+def rounded_door(f):
+    """Rebuild the end vestibule as a narrow flexible gangway, as photographed."""
+    f.remove(('bellows','diaphragm','clearPane','rubber','endDoor','underframe','knuckle'))
+    angles = np.linspace(0,np.pi/2,9)
+    loops = []
+    specs = [
+        (-10.79,.67,3.31,.69,.25),
+        (-10.69,.72,3.27,.65,.24),
+        (-10.77,.77,3.22,.61,.22),
+        (-10.65,.82,3.16,.58,.20),
+    ]
+    for x,low,high,width,radius in specs:
+        ring = []
+        for cy,cz,start in [
+            (high-radius,width-radius,0),
+            (high-radius,-width+radius,np.pi/2),
+            (low+radius,-width+radius,np.pi),
+            (low+radius,width-radius,3*np.pi/2),
+        ]:
+            t = start+angles
+            ring.extend(np.column_stack((np.full(len(t),x),
+                                         cy+radius*np.sin(t),
+                                         cz+radius*np.cos(t))))
+        loops.append(np.asarray(ring))
+
+    bands = []
+    for i,(outer,inner) in enumerate(zip(loops[:-1],loops[1:])):
+        # Rounded-rectangle points are ordered clockwise from the end view.
+        a,b = outer,inner
+        center = np.array([2.0,0.0])
+        for j in range(len(a)):
+            k = (j+1)%len(a)
+            faces = [(a[j],b[j],b[k]),(a[j],b[k],a[k])]
+            for face in faces:
+                tri = np.asarray(face)
+                normal = unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
+                if normal[0] > 0:
+                    tri = tri[::-1]
+                    normal *= -1
+                # Soft rubber changes direction across its folded depth.
+                radial = unit(np.array([0.,tri[:,1].mean()-center[0],
+                                         tri[:,2].mean()]))
+                normal = unit(normal*.74+radial*.66)
+                bands.extend(np.column_stack((tri,np.tile(normal,(3,1)))))
+        f.mesh(f.root,'GangwayFold'+str(i),np.asarray(bands), 'GangwayRubber' if i%2==0 else 'GangwayRib')
+        bands.clear()
+
+    # The target has a plain opaque vestibule leaf. Its lower turquoise
+    # kick panel is continuous with the lower end livery; there is no window.
+    def quad(name, corners, material):
+        p = np.asarray(corners,float)
+        tris = []
+        for ids in ((0,1,2),(0,2,3)):
+            tri = p[list(ids)]
+            normal = unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
+            if normal[0] > 0:
+                tri = tri[::-1]
+                normal *= -1
+            tris.append(np.column_stack((tri,np.tile(normal,(3,1)))))
+        f.mesh(f.root,name,np.vstack(tris),material)
+    quad('VestibuleDoor',[
+        [-10.625,.82,-.575],[-10.625,.82,.575],
+        [-10.625,3.16,.575],[-10.625,3.16,-.575]],'EndDoorPanel')
+    quad('VestibuleKick',[
+        [-10.632,.82,-.575],[-10.632,.82,.575],
+        [-10.632,1.015,.575],[-10.632,1.015,-.575]],'EndDoorKick')
+    # A narrow sliding seam and low door pull replace the incorrect glazed
+    # rectangle while leaving the broad, quiet door plane from the photo.
+    quad('VestibuleSlideSeam',[
+        [-10.632,.99,.43],[-10.632,.99,.435],
+        [-10.632,3.0,.435],[-10.632,3.0,.43]],'DoorEdge')
+
+
 def end_fittings(f):
     parts = defaultdict(list)
 
@@ -303,33 +384,40 @@ def end_fittings(f):
         tube(mat,[a,b],r,count)
 
     out,up,across = np.array([-1.,0,0]),np.array([0,1.,0]),np.array([0,0,1.])
-    # Each end has two vertically staggered sockets and compact ceramic
-    # terminal housings directly above them, matching the supplied end view.
     def cable(points):
         t = np.linspace(0,1,25)
         weights = np.stack([(1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3],1)
         tube('EndRubber',weights @ points,.012,12)
 
-    # Keep both housings in the same material batch. Reusing a mesh node
-    # for successive boxes replaces its buffers instead of appending them.
-    for side in (-1,1):
-        def box(center,size,mat):
-            c=np.asarray(center,float);h=np.asarray(size,float)/2
-            corners=np.array([[c[0]+sx*h[0],c[1]+sy*h[1],c[2]+sz*h[2]]
-                for sx,sy,sz in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),
-                                 (-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]])
-            faces=[(0,3,2,1),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
-            out=[]
-            for face in faces:
-                n=unit(np.cross(corners[face[1]]-corners[face[0]],corners[face[2]]-corners[face[0]])).reshape(3)
-                for ix in ((0,1,2),(0,2,3)):
-                    for k in np.array(face)[list(ix)]:
-                        out.append(np.r_[corners[k],n])
-            parts[mat].append(np.array(out))
-        box([-10.628,2.035,side*1.210],[.068,.178,.117],'EndCeramic')
-        box([-10.631,1.944,side*1.210],[.050,.018,.074],'EndRing')
-        for z,y in [(1.142,1.746),(.930,1.546)]:
-            wall = np.array([-10.592,y,side*z])
+    def box(center,size,mat):
+        c=np.asarray(center,float);h=np.asarray(size,float)/2
+        corners=np.array([[c[0]+sx*h[0],c[1]+sy*h[1],c[2]+sz*h[2]]
+            for sx,sy,sz in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),
+                             (-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]])
+        faces=[(0,3,2,1),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+        out=[]
+        for face in faces:
+            n=unit(np.cross(corners[face[1]]-corners[face[0]],corners[face[2]]-corners[face[0]])).reshape(3)
+            for ix in ((0,1,2),(0,2,3)):
+                for k in np.array(face)[list(ix)]:
+                    out.append(np.r_[corners[k],n])
+        parts[mat].append(np.array(out))
+
+    # The photographed end is deliberately asymmetric: one high insulator
+    # and two offset sockets on the equipment side; one small socket opposite.
+    box([-10.636,2.680,1.105],[.095,.526,.245],'EndRing')
+    for lo,hi,radius in [(2.40,2.51,.074),(2.51,2.88,.052),(2.88,2.98,.080)]:
+        rod('EndCeramic',[-10.661,lo,1.105],[-10.661,hi,1.105],radius,16)
+    rod('EndRing',[-10.652,2.47,1.105],[-10.652,2.92,1.105],.017,12)
+    box([-10.638,2.384,1.105],[.128,.070,.325],'EndRing')
+    box([-10.638,2.991,1.105],[.128,.070,.325],'EndRing')
+    layouts = {
+        -1:[(1.56,-1.06)],
+        1:[(1.62,.78),(1.12,1.04)],
+    }
+    for side,positions in layouts.items():
+        for index,(y,z) in enumerate(positions):
+            wall = np.array([-10.592,y,z])
             for start,end,r,mat in [(0,.019,.094,'EndRing'),(.019,.034,.079,'EndRubber'),
                     (.034,.106,.077,'EndSocket'),(.106,.114,.078,'EndRing'),(.114,.144,.072,'EndSocket')]:
                 rod(mat,wall+out*start,wall+out*end,r,20)
@@ -353,20 +441,44 @@ def end_fittings(f):
                 centers.extend(leg[:: -sign])
             tube('EndSocket',centers,.006,10)
 
-        # Lower lead turns just at the colour break and rises to the housing.
-        # The upper lead returns separately behind the outboard end surround.
-        def point(z,y,depth=.044):
-            return [-10.6-depth,y,side*z]
-        cable([point(.93,1.496),point(1.105,1.285),point(1.39,1.657),point(1.21,1.953)])
-        cable([point(1.15,1.695,.064),point(1.17,1.637,.064),
-               point(1.250,1.565,.064),point(1.340,1.587,.064)])
-    # Brake pipe and stowed flexible end below the gangway.
-    rod('EndRing',[-10.56,.86,0],[8.29,.86,0],.024)
-    tube('EndRubber',[[-10.55,.86,0],[-10.71,.86,0],[-10.78,.82,0],
-         [-10.80,.70,0],[-10.79,.52,0],[-10.75,.44,0],[-10.68,.434,0]],.025)
-    rod('EndRing',[-10.71,.434,.04],[-10.64,.434,-.04],.042,16)
+    # Short service leads follow the two distinct device groups; no loop
+    # crosses the face and no pipe runs through the locomotive body.
+    cable([[-10.646,1.62,.78],[-10.65,1.86,.80],[-10.65,2.10,.94],[-10.64,2.37,1.05]])
+    cable([[-10.648,1.12,1.04],[-10.66,1.34,.98],[-10.65,1.53,.81],[-10.65,1.62,.78]])
+    cable([[-10.648,1.56,-1.06],[-10.67,1.68,-1.10],
+           [-10.69,1.70,-1.18],[-10.67,1.65,-1.24]])
+
+    # Lower end skin stays turquoise. Put the small dark coupler box off
+    # centre as in the photo, above the retained central knuckle casting.
+    box([-10.697,.765,.73],[.194,.560,.820],'EndEquipmentBox')
+    box([-10.804,.765,.73],[.026,.494,.744],'EndEquipmentFace')
+    box([-10.69,.735,.10],[.165,.380,.315],'EndRing')
+    rod('EndRing',[-10.77,.735,.10],[-10.99,.735,.10],.092,20)
+    rod('EndSocket',[-10.99,.735,.10],[-11.055,.735,.10],.056,20)
+    rod('EndRing',[-11.057,.735,.10],[-11.066,.735,.10],.068,20)
     for mat,groups in parts.items():
         f.mesh(f.root,'Rear'+mat,np.vstack(groups),mat)
+    # The source underbody carries a coplanar dark end cap over the turquoise
+    # end skin. Keep the longitudinal underfloor and remove only that cap.
+    under = f.geometry('under').reshape(-1,3,6)
+    end_cap = np.all(np.abs(under[:,:,0]+10.6)<.0002,axis=1)
+    f.mesh(f.root,'under',under[~end_cap].reshape(-1,6))
+    # The cap's cutback leaves a flat lower gap in the source shell. Extend
+    # the turquoise end sheet down to the rounded bottom edge instead.
+    profile = [(1.08,1.5984),(.94,1.5975),(.70,1.5880),
+               (.45,1.5300),(.28,1.4300),(.20,1.3550)]
+    tris = []
+    for (y0,z0),(y1,z1) in zip(profile[:-1],profile[1:]):
+        for side in (-1,1):
+            a=np.array([-10.602,y0,side*z0])
+            b=np.array([-10.602,y0,-side*z0])
+            c=np.array([-10.602,y1,-side*z1])
+            d=np.array([-10.602,y1,side*z1])
+            for tri in (np.array([a,b,c]),np.array([a,c,d])):
+                n=unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
+                if n[0] > 0: tri=tri[::-1]
+                tris.append(np.column_stack((tri,np.tile([-1.,0,0],(3,1)))))
+    f.mesh(f.root,'RearLowerSkin',np.vstack(tris),'teal')
 
 
 def smoothstep(t):
@@ -512,13 +624,18 @@ def fit_cab(doc,blocks):
         ('PantoSteel','39474b',.33,.78),('PantoAlloy','a6afb0',.28,.76),
         ('PantoCeramic','c9cec4',.26,.15),('PantoBushing','293337',.52,.06),
         ('EndSocket','bb261a',.28,.23),('EndRing','92928c',.30,.76),
-        ('EndRubber','202322',.66,.03),('EndCeramic','cdd2ce',.30,.2)]:
+        ('EndRubber','202322',.66,.03),('EndCeramic','cdd2ce',.30,.2),
+        ('GangwayRubber','141617',.70,.02),('GangwayRib','252728',.60,.03),
+        ('EndDoorPanel','606a6d',.63,.06),('EndDoorKick','08778b',.52,.18),
+        ('DoorEdge','555d60',.46,.35),('EndEquipmentBox','202322',.73,.04),
+        ('EndEquipmentFace','111415',.78,.02)]:
         rgb = np.frombuffer(bytes.fromhex(code),dtype=np.uint8).astype(float)/255
         linear = np.where(rgb<.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
         f.material(dict(name=name,pbrMetallicRoughness=dict(
             baseColorFactor=linear.tolist()+[1.],roughnessFactor=rough,metallicFactor=metal)))
     with np.load(HERE/'star_surfaces.npz') as surfaces:
         shell(f,surfaces)
+        rounded_door(f)
         logo(f,surfaces['body'])
         collector(f)
         end_fittings(f)

@@ -121,7 +121,7 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 				roller.set_meta("roll_radius",maxf(radius,float(roller.get_meta("roll_radius",0.))))
 		mi.free()
 
-const CAB_EYE := Vector3(5.755,2.882,-.68)
+const CAB_EYE := Vector3(5.647,2.882,-.68)
 const CAB_LAYER := 1 << 16
 
 func fit_star(body: Node3D) -> void:
