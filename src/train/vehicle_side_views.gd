@@ -146,17 +146,31 @@ static func build_meshes(v: VehicleSpec, stage: Node3D, garage := false) -> AABB
 		if body == null:
 			return AABB()
 		preload("body_info.gd").apply_to(body,v)
+		if garage and body.has_method("set_nose_coupled"):
+			# Preserve the independent leaves, per-car light state and cabin script.
+			stage.add_child(body)
+			return preload("vehicle_edits.gd").bounds(body)
 		if garage and v.raw.get("scene_trailer",false):
 			# Keep the plugin's LOD ranges, pivots, decals and material passes intact.
 			stage.add_child(body)
 			var bounds3 := AABB()
-			for item in body.find_children("LOD0","MeshInstance3D",true,false):
+			var has_bounds := false
+			for item: MeshInstance3D in body.find_children("*","MeshInstance3D",true,false):
+				# Railway-island assets mark baked meshes by level; older scene
+				# trailers use the node name. Include only explicitly marked LOD0.
+				if item.has_meta("lod_level"):
+					if int(item.get_meta("lod_level")) != 0:
+						continue
+				elif item.name != "LOD0":
+					continue
 				var transform3: Transform3D = item.transform
 				var parent: Node = item.get_parent()
 				while parent != body:
 					transform3 = parent.transform * transform3
 					parent = parent.get_parent()
-				bounds3 = bounds3.merge(transform3 * item.get_aabb())
+				var mesh_bounds := transform3 * item.get_aabb()
+				bounds3 = mesh_bounds if not has_bounds else bounds3.merge(mesh_bounds)
+				has_bounds = true
 			return bounds3
 		_collect(body, Transform3D.IDENTITY, stage, boxes, ss1)
 		body.free()

@@ -24,6 +24,7 @@ func run()->void:
             car._process(.1)
             for hose in car.hoses.values():hose._process(.1)
     assert(a.axles.size()==12 and a.rotors.size()==27 and a.leaves.size()==12)
+	assert(a.leaves.filter(func(n): return n.name.begins_with("LeafR") and n.rotation.y > 0.0).size() == 0)
     assert(b.leaves[0].rotation.y>1.54)
     assert(a.pulleys.size()==3 and b.pulleys.is_empty())
     b.rotation.y=.03

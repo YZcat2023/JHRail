@@ -64,8 +64,7 @@ func bake() -> void:
 				if key=="DoorL": car.set_meta("slide", -signf(copy.get_aabb().get_center().z))
 				for i in copy.mesh.get_surface_count():
 					var mat := copy.mesh.surface_get_material(i) as StandardMaterial3D
-					assert(mat and not mat.normal_texture and not mat.emission_texture)
-					assert((mat.albedo_texture!=null)==(mat.resource_name=="PilotSlots"))
+					preload("res://tools/crh1_head_refinement.gd").prepare_material(mat)
 					var tag := mat.resource_name
 					if not tag.is_empty():
 						if not materials.has(tag): materials[tag]=mat

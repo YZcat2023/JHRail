@@ -261,6 +261,8 @@ static func _accepts_material(mat: Material, style: Dictionary) -> bool:
 	if mat == null or not (mat is BaseMaterial3D):
 		return false
 	var bm := mat as BaseMaterial3D
+	if bm.has_meta("jhrail_no_vehicle_bump"):
+		return false
 	if bm.has_meta(META_APPLIED):
 		return false
 	if bm.normal_texture != null:

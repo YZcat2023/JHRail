@@ -101,9 +101,9 @@ def optics(origin, glass, r, sag, depth):
     grid(glass,[outer[-1],inner[-1]],X,unit(n[-1]-X*np.cos(a[-1])))
     # Only the roof lamp has an exposed seal.
     if glass=='head':
-        lathe('seal',origin,[(.178,-.060),(.182,-.035),(.184,-.008),
-                             (.195,.006),(.226,.006),(.242,-.012),
-                             (.242,-.043),(.232,-.060),(.178,-.060)],count=segments)
+        lathe('roofBezel',origin,[(.178,-.060),(.182,-.035),(.184,-.008),
+                                  (.195,.006),(.226,.006),(.242,-.012),
+                                  (.242,-.043),(.232,-.060),(.178,-.060)],count=segments)
     else:
         # One pale rolled retainer, 8 mm across. The return laps the metal
         # face even in the troughs of the corrugations. No second dark band.
@@ -192,14 +192,32 @@ station = np.r_[0,np.linalg.norm(np.diff(sill,axis=0),axis=1).cumsum()]
 
 
 def cab(side):
+    du = 1.e-4
+    def shell_x(u,y):
+        sill_x = np.interp(u,station,sill[:,0])
+        eave_x = np.interp(u,station,eave[:,0])
+        eave_y = np.interp(u,station,eave[:,1])
+        blend = (y-2.95)/(eave_y-2.95)
+        return sill_x + (eave_x-sill_x)*blend
+    def wall_normal(u,y):
+        u,y = np.broadcast_arrays(u,y)
+        lo = np.maximum(0.,u-du)
+        hi = np.minimum(station[-1],u+du)
+        dx = (shell_x(hi,y)-shell_x(lo,y))/np.maximum(1.e-9,hi-lo)
+        dz = (np.interp(hi,station,sill[:,1])-np.interp(lo,station,sill[:,1]))/np.maximum(1.e-9,hi-lo)
+        sill_x = np.interp(u,station,sill[:,0])
+        eave_x = np.interp(u,station,eave[:,0])
+        eave_y = np.interp(u,station,eave[:,1])
+        dy = (eave_x-sill_x)/(eave_y-2.95)
+        return unit(np.stack([dz,-dz*dy,-side*dx],axis=-1))
+
     def wall(u,y,d=0):
         u,y,d = np.broadcast_arrays(u,y,d)
-        def at(arr):return np.interp(u,station,arr)
-        x,z = at(sill[:,0]),at(sill[:,1])
-        x += (at(eave[:,0])-x)*(y-2.95)/(at(eave[:,1])-2.95)
-        dx,dz = np.gradient(sill,axis=0).T
-        a = at(np.r_[0,np.arctan2(-dx[1:],dz[1:])])
-        return (x+d*np.cos(a))[...,None]*X+y[...,None]*Y+side*(z+d*np.sin(a))[...,None]*Z
+        n = wall_normal(u,y)
+        x = shell_x(u,y)
+        z = np.interp(u,station,sill[:,1])
+        return ((x+d*n[...,0])[...,None]*X + (y+d*n[...,1])[...,None]*Y
+                + (side*z+d*n[...,2])[...,None]*Z)
     # Four independent apertures: windshield, wraparound quarter, sliding
     # light and door. Sweep both skins, jamb and seal with identical samples.
     windows = [(.168,1.201,2.968,3.671,.097),(1.35,1.68,2.973,3.665,.069),
@@ -212,10 +230,10 @@ def cab(side):
         u = np.r_[lo+r-r*np.cos(a),lin(lo+r,hi-r,10)[1:-1],hi-r+r*np.sin(a)]
         u = np.unique(np.r_[u,station[(station>lo)&(station<hi)]])
         dy = r-np.sqrt(np.maximum(0,r*r-np.maximum(0,np.maximum(lo+r-u,u-hi+r))**2))
-        facing = X if j==0 else (X+side*Z if j==1 else side*Z)
         def skin(us,lower,upper):
             for mat,off,sgn in [('paint',0,1),('lining',-.038,-1)]:
-                grid(mat,[wall(us,lower,off),wall(us,upper,off)],facing*sgn)
+                edge_normals = np.stack([wall_normal(us,lower),wall_normal(us,upper)])
+                grid(mat,[wall(us,lower,off),wall(us,upper,off)],side*Z,edge_normals*sgn)
         for left,right in [(l,lo),(hi,h)]:
             us = np.r_[left,station[(station>left)&(station<right)],right]
             skin(us,2.95,np.interp(us,station,eave[:,1]))
@@ -224,12 +242,14 @@ def cab(side):
         # Keep the side window slightly open like the reference.
         glass_top = tp-dy if j!=2 else tp-.099
         for off,sgn in [(-.009,1),(-.017,-1)]:
-            grid('window',[wall(u,bt+dy,off),wall(u,glass_top,off)],sgn*facing)
+            glass_normals = np.stack([wall_normal(u,bt+dy),wall_normal(u,glass_top)])
+            grid('window',[wall(u,bt+dy,off),wall(u,glass_top,off)],side*Z*sgn,glass_normals*sgn)
         bot = np.stack([u,bt+dy],axis=1)
         top = np.stack([u,tp-dy],axis=1)[::-1]
         loop = np.vstack([bot,top,bot[0]])
         perimeter = wall(*loop.T,-.006)
         grid('lining',[wall(*loop.T,-.045),wall(*loop.T,0)],wall((hi+lo)/2,(bt+tp)/2)-perimeter,wrap=True)
+        facing = wall_normal(loop[:,0],loop[:,1])
         tube('seal',perimeter,.017 if j<2 else .013,facing)
         if j==2:
             tube('steel',wall(u,glass_top,-.012),.008,Y)

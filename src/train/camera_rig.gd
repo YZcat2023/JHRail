@@ -862,6 +862,8 @@ func pick_coupler_gap(screen_pos: Vector2) -> int:
 # ---------------- 姿态 ----------------
 
 func _train_frame() -> Transform3D:
+	if mode == Mode.CAB and train_node != null:
+		return train_node.vehicle_world_transform(0)
 	return train_node.global_transform if train_node != null else Transform3D.IDENTITY
 
 func _tail_behind() -> float:
@@ -909,6 +911,16 @@ func _apply_interior_pose() -> void:
 	cam.fov = interior_fov
 	_apply_look(eye, eye + dir)
 
+func _cab_pose(tf: Transform3D) -> void:
+	var spec := train_node._primary_vehicle()
+	if spec != null and spec.eye_local_overridden and spec.raw.get("camera",{}).get("driver_seat",false):
+		_pos = tf * spec.eye_local
+		_look = _pos - tf.basis.z * 12.0 - tf.basis.y * 1.3
+		return
+	# Legacy vehicles without a fitted cab keep the forward exterior view.
+	_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (_vehicle_length(0) * 0.5 + 0.42)
+	_look = tf.origin + tf.basis.y * 2.20 - tf.basis.x * 0.48 - tf.basis.z * 58.0
+
 func _snap() -> void:
 	if cam == null or train_node == null or track == null:
 		return
@@ -935,10 +947,7 @@ func _snap() -> void:
 		_pos = pl[0]
 		_look = pl[1]
 	elif mode == Mode.CAB:
-		# 车头前端的“司机室前窗”机位：GLB 车体没有可用的驾驶室内饰，旧机位落在空心车壳里，
-		# 会看到车厢内壁挡住视野。放到机车鼻端前方 0.4 m、略高于车鼻，得到干净的前向线路视野。
-		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (_vehicle_length(0) * 0.5 + 0.42)
-		_look = tf.origin + tf.basis.y * 2.20 - tf.basis.x * 0.48 - tf.basis.z * 58.0
+		_cab_pose(tf)
 	else:
 		_lineside_s = fposmod(train_node.sim.s + _lineside_ahead(), track.length)
 		var fr := track.sample_transform(_lineside_s)
@@ -1019,8 +1028,7 @@ func update(dt: float) -> void:
 			_pos.y = maxf(_pos.y, tf.origin.y + 3.4)
 		_apply_look(_pos, _look)
 	elif mode == Mode.CAB:
-		_pos = tf.origin + tf.basis.y * CAB_EYE_HEIGHT - tf.basis.x * 0.48 - tf.basis.z * (_vehicle_length(0) * 0.5 + 0.42)
-		_look = tf.origin + tf.basis.y * 2.20 - tf.basis.x * 0.48 - tf.basis.z * 58.0
+		_cab_pose(tf)
 		_apply_look(_pos, _look)
 	else:
 		var rel := wrapf(_lineside_s - train_node.sim.s, -track.length * 0.5, track.length * 0.5)

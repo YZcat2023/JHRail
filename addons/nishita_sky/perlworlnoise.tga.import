@@ -1,0 +1,31 @@
+[remap]
+
+importer="3d_texture"
+type="CompressedTexture3D"
+uid="uid://dbfbysid168mx"
+path.bptc="res://.godot/imported/perlworlnoise.tga-eb4cb147ad8f6d3d664ecfbd9e341977.bptc.ctex3d"
+path.astc="res://.godot/imported/perlworlnoise.tga-eb4cb147ad8f6d3d664ecfbd9e341977.astc.ctex3d"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
+
+[deps]
+
+source_file="res://addons/nishita_sky/perlworlnoise.tga"
+dest_files=["res://.godot/imported/perlworlnoise.tga-eb4cb147ad8f6d3d664ecfbd9e341977.bptc.ctex3d", "res://.godot/imported/perlworlnoise.tga-eb4cb147ad8f6d3d664ecfbd9e341977.astc.ctex3d"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=true
+compress/high_quality_mode=0
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+slices/horizontal=128
+slices/vertical=1

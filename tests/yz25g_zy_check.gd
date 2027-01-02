@@ -16,7 +16,7 @@ func _check() -> void:
 	for entry in manager._collect_entries():
 		if entry.dir==spec.manifest_path.get_base_dir():
 			print("Manager: ",entry.name)
-			found = entry.enabled and entry.name.contains("ZY")
+			found = entry.enabled and entry.name.contains("YZ25G（折页门）")
 	assert(found)
 	manager.free()
 	for c in [plug,zy]:

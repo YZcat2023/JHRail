@@ -43,6 +43,24 @@
 				"type": "steam"
 			},
 			"vehicle_class": "locomotive"
+		},
+		"qj_tender": {
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "煤、水",
+			"display_name": "前进型 · 六轴煤水车",
+			"integral_coupling": true,
+			"kind": "trailer",
+			"length_m": 11.6,
+			"mass_t": 80,
+			"max_speed_kmh": 80,
+			"model_name": "QJ 煤水车",
+			"model_path": "res://plugins/vehicles/qj/tender.scn",
+			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "freight"
 		}
 	}
 }

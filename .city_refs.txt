@@ -1,0 +1,608 @@
+src\city\city_batch.gd:1: class_name CityBatch
+src\city\city_batch.gd:131: func commit(parent: Node3D, prefix: String = "CityMesh") -> int:
+src\city\city_building_factory.gd:1: class_name CityBuildingFactory
+src\city\city_building_factory.gd:4: ## 屋顶水箱/楼梯间/蓝铁皮棚，以及挂在立面上的参数化随机招牌（CitySignFactory）。
+src\city\city_building_factory.gd:9: static func _lbox(batch: CityBatch, key: String, mat: Material, xf: Dictionary, uc: float, vc: float, yc: float, su: float, sv: float, sh: float, color: Color, uv_scale: float = 0.28, extra_basis: Basis = Basis.IDENTITY, rot_y: float = 0.0) -> void:
+src\city\city_building_factory.gd:10: var w := CityLayout.to_world(xf, uc, vc)
+src\city\city_building_factory.gd:11: var basis := CityLayout.basis_yaw(xf) * extra_basis
+src\city\city_building_factory.gd:16: static func build_shop(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, spec: Dictionary, rng: RandomNumberGenerator, sign_parent: Node3D, stats: Dictionary) -> void:
+src\city\city_building_factory.gd:24: var front_abs := float(spec.get("front", CitySystem.SIDEWALK_OUT + 0.18))
+src\city\city_building_factory.gd:48: batch.box(wall_key, wall_mat, CityLayout.to_world3(xf, uc, vc, (body_y0 + body_y1) * 0.5), Vector3(bw, body_y1 - body_y0, depth), CityLayout.basis_yaw(xf), wall_col, wall_uv)
+src\city\city_building_factory.gd:51: var back := CityLayout.to_world3(xf, uc, v_back, base_y)
+src\city\city_building_factory.gd:52: var facing := CityLayout.basis_yaw(xf) * Basis(Vector3.UP, PI if side < 0 else 0.0)
+src\city\city_building_factory.gd:111: batch.beam("metal", metal, CityLayout.to_world3(xf, pu, v_front - side * 0.06, base_y + 2.60), CityLayout.to_world3(xf, pu, v_front - side * 1.22, base_y + 2.66), 0.035, 0.035, Color(0.26, 0.26, 0.26))
+src\city\city_building_factory.gd:113: # ---- 招牌：参数化随机生成（CitySignFactory）
+src\city\city_building_factory.gd:120: var sres := CitySignFactory.build(sign_w, sign_h, rng)
+src\city\city_building_factory.gd:122: var toward := CityLayout.perp3(xf) * (-side)
+src\city\city_building_factory.gd:125: snode.transform = Transform3D(basis, CityLayout.to_world3(xf, sign_u, v_front - side * 0.19, sign_cy))
+src\city\city_building_factory.gd:158: batch.beam("metal", metal, CityLayout.to_world3(xf, bu, v_front - side * 0.80, fy + 0.16), CityLayout.to_world3(xf, bu, v_front - side * 0.80, fy + 1.02), 0.035, 0.035, Color(0.28, 0.28, 0.28))
+src\city\city_building_factory.gd:181: batch.beam("metal", metal, CityLayout.to_world3(xf, uc + float(su) * bw * 0.28, vc + side * 0.75, roof_y), CityLayout.to_world3(xf, uc + float(su) * bw * 0.28, vc + side * 1.3, roof_y + 2.25), 0.05, 0.05, Color(0.26, 0.26, 0.26))
+src\city\city_building_factory.gd:191: var vres := CitySignFactory.build_vertical(0.64, vh, rng)
+src\city\city_building_factory.gd:193: var vface := CityLayout.dir3(xf) * (1.0 if left_edge else -1.0)
+src\city\city_building_factory.gd:195: vnode.transform = Transform3D(Basis.looking_at(-vface, Vector3.UP), CityLayout.to_world3(xf, vu, v_front - side * 0.52, base_y + ground_h + 0.3 + vh * 0.5 + rng.randf_range(0.4, 1.4)))
+src\city\city_clutter_factory.gd:1: class_name CityClutterFactory
+src\city\city_clutter_factory.gd:158: static func build(batch: CityBatch, mats: Dictionary, base: Vector3, yaw: float, kind: String, rng: RandomNumberGenerator, stats: Dictionary, lod: int = 0) -> void:
+src\city\city_clutter_factory.gd:162: static func build_xf(batch: CityBatch, mats: Dictionary, xf: Transform3D, kind: String, rng: RandomNumberGenerator, stats: Dictionary, lod: int = 0) -> void:
+src\city\city_clutter_factory.gd:168: static func build_lod(batch_lod0: CityBatch, batch_lod1: CityBatch, mats: Dictionary, xf: Transform3D, kind: String, rng: RandomNumberGenerator, stats: Dictionary) -> void:
+src\city\city_clutter_factory.gd:178: static func _dispatch(batch: CityBatch, mats: Dictionary, xf: Transform3D, kind: String, rng: RandomNumberGenerator, stats: Dictionary, lod: int) -> void:
+src\city\city_clutter_factory.gd:226: static func _q(batch: CityBatch, key: String, mat: Material, xf: Transform3D, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_clutter_factory.gd:229: static func _qd(batch: CityBatch, key: String, mat: Material, xf: Transform3D, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_clutter_factory.gd:237: static func _tri(batch: CityBatch, key: String, mat: Material, xf: Transform3D, p0: Vector3, p1: Vector3, p2: Vector3, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_clutter_factory.gd:240: static func _boxc(batch: CityBatch, key: String, mat: Material, xf: Transform3D, center: Vector3, size: Vector3, basis: Basis, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_clutter_factory.gd:256: static func _beamc(batch: CityBatch, key: String, mat: Material, xf: Transform3D, a: Vector3, b: Vector3, w: float, h: float, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.3, floor_h: float = 0.32) -> void:
+src\city\city_clutter_factory.gd:269: static func _tube(batch: CityBatch, key: String, mat: Material, xf: Transform3D, a: Vector3, b: Vector3, r0: float, r1: float, col: Color, seed: float, segs: int = 6, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.3, floor_h: float = 0.32, cap_a: bool = false, cap_b: bool = false, rings: int = 1) -> void:
+src\city\city_clutter_factory.gd:297: static func _cap(batch: CityBatch, key: String, mat: Material, xf: Transform3D, c: Vector3, u: Vector3, v: Vector3, r: float, segs: int, up: bool, col: Color, seed: float, wear: float, rust: float, dirt: float, floor_h: float) -> void:
+src\city\city_clutter_factory.gd:311: static func _lathe(batch: CityBatch, key: String, mat: Material, xf: Transform3D, profile: Array, sides: int, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32, cap_bottom: bool = true, cap_top: bool = true) -> void:
+src\city\city_clutter_factory.gd:336: static func _fan_y(batch: CityBatch, key: String, mat: Material, xf: Transform3D, pr: Vector2, sides: int, up: bool, col: Color, seed: float, wear: float, rust: float, dirt: float, floor_h: float) -> void:
+src\city\city_clutter_factory.gd:355: static func _disc_y(batch: CityBatch, key: String, mat: Material, xf: Transform3D, c: Vector3, r: float, col: Color, seed: float, segs: int = 8, wear: float = 0.2, rust: float = 0.0, dirt: float = 0.2, floor_h: float = 0.0) -> void:
+src\city\city_clutter_factory.gd:364: static func _ring_xy(batch: CityBatch, key: String, mat: Material, xf: Transform3D, center: Vector3, ro: float, ri: float, hw: float, col: Color, seed: float, segs: int = 16, wear: float = 0.2, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.0) -> void:
+src\city\city_clutter_factory.gd:383: static func _arc_strip(batch: CityBatch, key: String, mat: Material, xf: Transform3D, center: Vector3, r: float, half_w: float, a0: float, a1: float, segs: int, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.3, floor_h: float = 0.0) -> void:
+src\city\city_clutter_factory.gd:397: static func _stool(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:415: static func _stool_one(batch: CityBatch, mat: Material, key: String, xf: Transform3D, seed: float, col: Color, lod: int) -> void:
+src\city\city_clutter_factory.gd:496: static func _umbrella(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, stats: Dictionary, lod: int) -> void:
+src\city\city_clutter_factory.gd:573: static func _bike_wheel(batch: CityBatch, mat_rubber: Material, mat_metal: Material, xf: Transform3D, c: Vector3, seed: float, lod: int) -> void:
+src\city\city_clutter_factory.gd:602: static func _frame_tube(batch: CityBatch, metal: Material, xf: Transform3D, a: Vector3, b: Vector3, r: float, col: Color, seed: float, lod: int) -> void:
+src\city\city_clutter_factory.gd:607: static func _bicycle(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:746: static func _saddle(batch: CityBatch, rubber: Material, xf: Transform3D, seed: float) -> void:
+src\city\city_clutter_factory.gd:767: static func _chain_case(batch: CityBatch, metal: Material, xf: Transform3D, col: Color, seed: float) -> void:
+src\city\city_clutter_factory.gd:813: static func _maza(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:889: static func _honeycomb_face(batch: CityBatch, key: String, mat: Material, xf: Transform3D, cy: float, rr: float, seed: float, segs: int = 8) -> void:
+src\city\city_clutter_factory.gd:902: static func _coal_stove(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:1001: static func _bollard(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:1046: static func _vat(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:1091: static func _straw_stack(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_clutter_factory.gd:1183: static func _trash_bin(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, lod: int) -> void:
+src\city\city_construction_factory.gd:1: class_name CityConstructionFactory
+src\city\city_construction_factory.gd:11: static func _lb(batch: CityBatch, key: String, mat: Material, xf: Dictionary, uc: float, vc: float, yc: float, su: float, sv: float, sh: float, color: Color, rot_y: float = 0.0, uv_scale: float = 1.0) -> void:
+src\city\city_construction_factory.gd:12: var w := CityLayout.to_world(xf, uc, vc)
+src\city\city_construction_factory.gd:13: var basis := CityLayout.basis_yaw(xf)
+src\city\city_construction_factory.gd:18: static func _heap(batch: CityBatch, key: String, mat: Material, xf: Dictionary, uc: float, vc: float, base_y: float, radius: float, height: float, col: Color, segs: int = 8) -> void:
+src\city\city_construction_factory.gd:19: var apex := CityLayout.to_world3(xf, uc + radius * 0.12, vc - radius * 0.08, base_y + height)
+src\city\city_construction_factory.gd:25: var p0 := CityLayout.to_world3(xf, uc + cos(a0) * r0, vc + sin(a0) * r0, base_y)
+src\city\city_construction_factory.gd:26: var p1 := CityLayout.to_world3(xf, uc + cos(a1) * r1, vc + sin(a1) * r1, base_y)
+src\city\city_construction_factory.gd:29: static func _fence_panel(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, ua: float, ub: float, v_const: float, along_u: bool, rng: RandomNumberGenerator, stats: Dictionary, lean: float = 0.0) -> void:
+src\city\city_construction_factory.gd:42: pa2 = CityLayout.to_world(xf, a0, v_const)
+src\city\city_construction_factory.gd:43: pb2 = CityLayout.to_world(xf, a1, v_const)
+src\city\city_construction_factory.gd:45: pa2 = CityLayout.to_world(xf, v_const, a0)
+src\city\city_construction_factory.gd:46: pb2 = CityLayout.to_world(xf, v_const, a1)
+src\city\city_construction_factory.gd:79: static func _worker(batch: CityBatch, mats: Dictionary, xf: Dictionary, u: float, v: float, ground_y: float, rng: RandomNumberGenerator) -> void:
+src\city\city_construction_factory.gd:93: batch.box("plain", plain, Vector3(CityLayout.to_world(xf, u + off.x, v + off.z).x, ground_y + leg_h * 0.5, CityLayout.to_world(xf, u + off.x, v + off.z).y), Vector3(0.15, leg_h, 0.20), CityLayout.basis_yaw(xf) * Basis(Vector3.UP, yaw), pants)
+src\city\city_construction_factory.gd:99: var w2 := CityLayout.to_world(xf, u + off2.x, v + off2.z)
+src\city\city_construction_factory.gd:100: batch.box("plain", plain, Vector3(w2.x, ground_y + leg_h + body_h * 0.55, w2.y), Vector3(0.11, 0.50, 0.15), CityLayout.basis_yaw(xf) * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -0.25 * float(sx)), shirt.darkened(0.08))
+src\city\city_construction_factory.gd:120: tm.font = CitySignFactory._font("SimHei")
+src\city\city_construction_factory.gd:138: static func build_site(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, site: Dictionary, rng: RandomNumberGenerator, sign_parent: Node3D, stats: Dictionary) -> void:
+src\city\city_construction_factory.gd:142: var v_in := float(site.get("v_inner", CitySystem.SIDEWALK_OUT + 0.16))
+src\city\city_construction_factory.gd:176: var p0 := CityLayout.to_world(xf, ua, vb)
+src\city\city_construction_factory.gd:177: var p1 := CityLayout.to_world(xf, ub, vb)
+src\city\city_construction_factory.gd:178: var p2 := CityLayout.to_world(xf, ub, va)
+src\city\city_construction_factory.gd:179: var p3 := CityLayout.to_world(xf, ua, va)
+src\city\city_construction_factory.gd:199: var gp := CityLayout.to_world(xf, gu2, fence_v)
+src\city\city_construction_factory.gd:205: var pa2 := CityLayout.to_world(xf, g_a, fence_v)
+src\city\city_construction_factory.gd:206: var pb2 := CityLayout.to_world(xf, g_b, fence_v)
+src\city\city_construction_factory.gd:224: var toward := CityLayout.perp3(xf) * (-side)
+src\city\city_construction_factory.gd:225: bnode.transform = Transform3D(Basis.looking_at(-toward, Vector3.UP), CityLayout.to_world3(xf, gate_u - gate_half - 2.6, fence_v - side * 0.10, CityLayout.height_at_local(field, xf, gate_u - 2.6, fence_v) + 1.35))
+src\city\city_construction_factory.gd:230: var lv := side * (CityPavingBuilder.SIDEWALK_IN + 0.25)
+src\city\city_construction_factory.gd:232: var face_dir: Vector3 = CityLayout.dir3(xf) * sign_choice
+src\city\city_construction_factory.gd:233: var ly: float = CityLayout.height_at_local(field, xf, lu, lv)
+src\city\city_construction_factory.gd:234: lnode.transform = Transform3D(Basis.looking_at(-face_dir, Vector3.UP), CityLayout.to_world3(xf, lu, lv, ly + 0.85))
+src\city\city_construction_factory.gd:240: return CityLayout.height_at_local(field, xf, uu, vv) + 0.06
+src\city\city_construction_factory.gd:271: batch.beam("metal", metal, CityLayout.to_world3(xf, pu + ox, pv + oz, gy + ph), CityLayout.to_world3(xf, pu + ox + rng.randf_range(-0.04, 0.04), pv + oz + rng.randf_range(-0.04, 0.04), gy + ph + rlen), 0.032, 0.032, Color(0.34, 0.17, 0.10))
+src\city\city_construction_factory.gd:352: static func _build_excavator(batch: CityBatch, mats: Dictionary, xf: Dictionary, eu: float, ev: float, ey: float, eyaw: float, rng: RandomNumberGenerator) -> void:
+src\city\city_construction_factory.gd:359: var base_yaw := CityLayout.basis_yaw(xf) * Basis(Vector3.UP, eyaw)
+src\city\city_construction_factory.gd:360: var origin := CityLayout.to_world3(xf, eu, ev, ey)
+src\city\city_construction_factory.gd:387: static func _build_crane(batch: CityBatch, mats: Dictionary, xf: Dictionary, mu: float, mv: float, gy: float, mast_h: float, jib_len: float, jib_dir: float, rng: RandomNumberGenerator) -> void:
+src\city\city_construction_factory.gd:393: var yaw_b := CityLayout.basis_yaw(xf)
+src\city\city_construction_factory.gd:394: var origin := CityLayout.to_world3(xf, mu, mv, gy)
+src\city\city_layout.gd:1: class_name CityLayout
+src\city\city_paving_builder.gd:1: class_name CityPavingBuilder
+src\city\city_paving_builder.gd:22: static func _ground_quad(batch: CityBatch, key: String, mat: Material, field: TerrainField, xf: Dictionary, ua: float, ub: float, va: float, vb: float, y_off: float, color: Color, uv_scale: float) -> void:
+src\city\city_paving_builder.gd:24: var p0 := CityLayout.to_world3(xf, ua, vb, field.height_at(CityLayout.to_world(xf, ua, vb).x, CityLayout.to_world(xf, ua, vb).y) + y_off)
+src\city\city_paving_builder.gd:25: var p1 := CityLayout.to_world3(xf, ub, vb, field.height_at(CityLayout.to_world(xf, ub, vb).x, CityLayout.to_world(xf, ub, vb).y) + y_off)
+src\city\city_paving_builder.gd:26: var p2 := CityLayout.to_world3(xf, ub, va, field.height_at(CityLayout.to_world(xf, ub, va).x, CityLayout.to_world(xf, ub, va).y) + y_off)
+src\city\city_paving_builder.gd:27: var p3 := CityLayout.to_world3(xf, ua, va, field.height_at(CityLayout.to_world(xf, ua, va).x, CityLayout.to_world(xf, ua, va).y) + y_off)
+src\city\city_paving_builder.gd:31: static func build_streets(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, u0: float, u1: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
+src\city\city_paving_builder.gd:101: var hc := CityLayout.height_at_local(field, xf, uc, kv_c)
+src\city\city_paving_builder.gd:102: var wc := CityLayout.to_world(xf, uc, kv_c)
+src\city\city_paving_builder.gd:108: batch.box("curb", curb_mat, Vector3(wc.x, hc + KERB_TOP * 0.5 - 0.02 + lift, wc.y), Vector3(kseg, KERB_TOP + 0.06, KERB_W), CityLayout.basis_yaw(xf), kerb_col, 0.6)
+src\city\city_paving_builder.gd:119: var hc := CityLayout.height_at_local(field, xf, uc, vc)
+src\city\city_paving_builder.gd:120: var wc2 := CityLayout.to_world(xf, uc, vc)
+src\city\city_paving_builder.gd:190: var pc := CityLayout.to_world(xf, pu, pv)
+src\city\city_paving_builder.gd:197: var lw := CityLayout.to_world(xf, lu, lv)
+src\city\city_paving_builder.gd:203: var c := CityLayout.to_world3(xf, lu, lv, yb + hh)
+src\city\city_paving_builder.gd:207: var p0 := CityLayout.to_world3(xf, lu + cos(a0) * rad, lv + sin(a0) * rad, yb)
+src\city\city_paving_builder.gd:208: var p1 := CityLayout.to_world3(xf, lu + cos(a1) * rad, lv + sin(a1) * rad, yb)
+src\city\city_paving_builder.gd:213: static func _emit_tile_piece(batch: CityBatch, paving_mat: Material, xf: Dictionary, uc: float, vc: float, size_u: float, size_v: float, hc: float, style: int, flip_u: bool, flip_v: bool, col_top: Color, side_col: Color, rng: RandomNumberGenerator, y_off: float, tilt: float) -> void:
+src\city\city_paving_builder.gd:231: var w := CityLayout.to_world(xf, uc + ru, vc + rv)
+src\city\city_sign_factory.gd:1: class_name CitySignFactory
+src\city\city_sign_factory.gd:6: const PANEL_SHADER := preload("res://src/city/city_sign_panel.gdshader")
+src\city\city_sign_factory.gd:89: m.resource_name = "CitySign_FrameMetal"
+src\city\city_sign_factory.gd:99: m.resource_name = "CitySign_BracketIron"
+src\city\city_system.gd:1: class_name CitySystem
+src\city\city_system.gd:8: const SIDEWALK_OUT := CityPavingBuilder.SIDEWALK_OUT
+src\city\city_system.gd:24: var city_root: Node3D
+src\city\city_system.gd:55: id = "city_%d_%d" % [int(round(x0)), int(round(z0))]
+src\city\city_system.gd:84: if city_root != null and is_instance_valid(city_root):
+src\city\city_system.gd:85: city_root.queue_free()
+src\city\city_system.gd:86: city_root = null
+src\city\city_system.gd:96: if city_root != null and is_instance_valid(city_root):
+src\city\city_system.gd:97: city_root.queue_free()
+src\city\city_system.gd:98: city_root = null
+src\city\city_system.gd:150: var w := CityLayout.to_world(xf, uc + l.x, vc + l.y)
+src\city\city_system.gd:185: var xf := CityLayout.make_frame(center, along_x)
+src\city\city_system.gd:242: var wcen := CityLayout.to_world(xf, uc, vc)
+src\city\city_system.gd:384: plain.resource_name = "City_PaintedPlain"
+src\city\city_system.gd:393: metal.resource_name = "City_MetalPainted"
+src\city\city_system.gd:402: glass.resource_name = "City_Glass"
+src\city\city_system.gd:424: fol.shader = preload("res://src/city/street_canopy.gdshader")
+src\city\city_system.gd:440: mats["clutter"] = CityClutterFactory.create_materials()
+src\city\city_system.gd:441: mats["utility"] = CityUtilityFactory.create_materials()
+src\city\city_system.gd:457: CityUtilityFactory.apply_weather(um, wet, frost)
+src\city\city_system.gd:472: CityUtilityFactory.apply_night(um, _night_darkness)
+src\city\city_system.gd:484: city_root = Node3D.new()
+src\city\city_system.gd:485: city_root.name = "CityGeometry"
+src\city\city_system.gd:486: add_child(city_root)
+src\city\city_system.gd:510: var batch := CityBatch.new()
+src\city\city_system.gd:513: city_root.add_child(area_root)
+src\city\city_system.gd:519: CityPavingBuilder.build_streets(batch, materials, field, xf, u0, u1, rng, {
+src\city\city_system.gd:524: CityBuildingFactory.build_shop(batch, materials, field, xf, b as Dictionary, rng, sign_holder, stats)
+src\city\city_system.gd:526: CityConstructionFactory.build_site(batch, materials, field, xf, site as Dictionary, rng, sign_holder, stats)
+src\city\city_system.gd:528: var clutter0 := CityBatch.new()
+src\city\city_system.gd:529: var clutter1 := CityBatch.new()
+src\city\city_system.gd:568: print("[city] 区域 %d | 商铺 %d | 招牌 %d（竖 %d）| 地砖 %d（缺 %d 翘 %d 裂 %d 沉 %d）| 工地 %d（围挡 %d 桩 %d 工人 %d 挖机 %d 塔吊 %d）| 树 %d 杆 %d 灯 %d | 杂物 %d | 用时 %d ms" % [
+src\city\city_system.gd:573: print("[city/utility] 混凝土杆 %d（柱上变压器 %d / 杆挂灯 %d）| 路灯 钠灯 %d（双挑 %d） / 玉兰 %d / 灯笼 %d | 夜间光点 %d" % [
+src\city\city_system.gd:596: if av - hv < CityPavingBuilder.SIDEWALK_IN - 0.06:
+src\city\city_system.gd:598: if av + hv > CityPavingBuilder.SIDEWALK_OUT + 0.14:
+src\city\city_system.gd:619: func _try_place_clutter(b0: CityBatch, b1: CityBatch, cmats: Dictionary, xf: Dictionary, field: TerrainField, pivot: Vector3, fb: Basis, plan: Dictionary, placed: Array, stats: Dictionary, rng: RandomNumberGenerator, kind: String, u: float, v: float, yaw: float, hu: float, hv: float) -> bool:
+src\city\city_system.gd:624: var w := CityLayout.to_world(xf, u, v)
+src\city\city_system.gd:626: var xf_obj := Transform3D(fb * Basis(Vector3.UP, yaw), Vector3(w.x - pivot.x, gy + CityPavingBuilder.TILE_Y - pivot.y, w.y - pivot.z))
+src\city\city_system.gd:627: CityClutterFactory.build_lod(b0, b1, cmats, xf_obj, kind, rng, stats)
+src\city\city_system.gd:632: func _build_clutter(b0: CityBatch, b1: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> Vector3:
+src\city\city_system.gd:635: var cw := CityLayout.to_world(xf, (u0 + u1) * 0.5, 0.0)
+src\city\city_system.gd:636: var pivot := Vector3(cw.x, field.height_at(cw.x, cw.y) + CityPavingBuilder.TILE_Y, cw.y)
+src\city\city_system.gd:641: var fb := CityLayout.basis_yaw(xf)
+src\city\city_system.gd:701: func _commit_clutter(b0: CityBatch, b1: CityBatch, pivot: Vector3, area_root: Node3D, prefix: String) -> void:
+src\city\city_system.gd:712: CityClutterFactory.apply_lod_ranges(mi, 0 if i < before + n0 else 1)
+src\city\city_system.gd:714: func _build_furniture(batch: CityBatch, mats: Dictionary, field: TerrainField, xf: Dictionary, plan: Dictionary, rng: RandomNumberGenerator, stats: Dictionary) -> void:
+src\city\city_system.gd:719: var tile_top := CityPavingBuilder.TILE_Y
+src\city\city_system.gd:722: var yaw := CityLayout.basis_yaw(xf)
+src\city\city_system.gd:727: var w := CityLayout.to_world(xf, u, v)
+src\city\city_system.gd:737: Vector3(CityLayout.to_world(xf, u - pit, v + pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u - pit, v + pit).y),
+src\city\city_system.gd:738: Vector3(CityLayout.to_world(xf, u + pit, v + pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u + pit, v + pit).y),
+src\city\city_system.gd:739: Vector3(CityLayout.to_world(xf, u + pit, v - pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u + pit, v - pit).y),
+src\city\city_system.gd:740: Vector3(CityLayout.to_world(xf, u - pit, v - pit).x, gy + tile_top + 0.006, CityLayout.to_world(xf, u - pit, v - pit).y),
+src\city\city_system.gd:760: var out := CityUtilityFactory.build_utility_pole(batch, umats, pxf, rng.randf_range(0.0, 90.0), rng, opts, stats)
+src\city\city_system.gd:771: var lights := CityUtilityFactory.build_street_lamp(batch, umats, lxf, style, rng, stats, {"road_sign": -signf(v), "rural": false})
+src\city\city_system.gd:784: CityUtilityFactory.build_wire(batch, umats, aa[k] as Vector3, bb[k] as Vector3, sag, 0.028 if k < 3 else 0.020, 7)
+src\city\city_utility_factory.gd:1: class_name CityUtilityFactory
+src\city\city_utility_factory.gd:99: static func _q(batch: CityBatch, key: String, mat: Material, xf: Transform3D, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_utility_factory.gd:102: static func _boxc(batch: CityBatch, key: String, mat: Material, xf: Transform3D, center: Vector3, size: Vector3, basis: Basis, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32) -> void:
+src\city\city_utility_factory.gd:118: static func _tube(batch: CityBatch, key: String, mat: Material, xf: Transform3D, a: Vector3, b: Vector3, r0: float, r1: float, col: Color, seed: float, segs: int = 6, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.3, floor_h: float = 0.32, cap_a: bool = false, cap_b: bool = false) -> void:
+src\city\city_utility_factory.gd:138: static func _cap(batch: CityBatch, key: String, mat: Material, xf: Transform3D, c: Vector3, u: Vector3, v: Vector3, r: float, segs: int, up: bool, col: Color, seed: float, wear: float, rust: float, dirt: float, floor_h: float) -> void:
+src\city\city_utility_factory.gd:154: static func _lathe(batch: CityBatch, key: String, mat: Material, xf: Transform3D, profile: Array, sides: int, col: Color, seed: float, wear: float = 0.25, rust: float = 0.0, dirt: float = 0.35, floor_h: float = 0.32, cap_bottom: bool = false, cap_top: bool = false) -> void:
+src\city\city_utility_factory.gd:190: static func _fan_y(batch: CityBatch, key: String, mat: Material, xf: Transform3D, pr: Vector2, sides: int, up: bool, col: Color, seed: float, wear: float, rust: float, dirt: float, floor_h: float) -> void:
+src\city\city_utility_factory.gd:212: static func build_wire(batch: CityBatch, mats: Dictionary, a: Vector3, b: Vector3, sag: float, thickness: float = 0.027, segments: int = 7) -> int:
+src\city\city_utility_factory.gd:225: static func _insulator(batch: CityBatch, mats: Dictionary, xf: Transform3D, pos: Vector3, scale_k: float, brown: bool, seed: float) -> Vector3:
+src\city\city_utility_factory.gd:241: static func build_utility_pole(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Dictionary:
+src\city\city_utility_factory.gd:332: static func _cobra_head(batch: CityBatch, mats: Dictionary, xf: Transform3D, center_local: Vector3, dir_sign: float, scale_k: float, seed: float, warm_white: bool) -> void:
+src\city\city_utility_factory.gd:351: static func _lamp_base(batch: CityBatch, mats: Dictionary, xf: Transform3D, col: Color, seed: float, base_r: float, plinth_r: float) -> void:
+src\city\city_utility_factory.gd:356: static func _steel_pole(batch: CityBatch, mats: Dictionary, xf: Transform3D, height: float, base_r: float, top_r: float, col: Color, seed: float, has_plinth: bool = true) -> void:
+src\city\city_utility_factory.gd:370: static func _curved_arm(batch: CityBatch, mats: Dictionary, xf: Transform3D, pts: Array, r0: float, r1: float, col: Color, seed: float) -> void:
+src\city\city_utility_factory.gd:377: static func _globe(batch: CityBatch, mats: Dictionary, xf: Transform3D, center: Vector3, radius: float, seed: float) -> void:
+src\city\city_utility_factory.gd:389: static func _build_sodium_single(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
+src\city\city_utility_factory.gd:416: static func _build_sodium_double(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
+src\city\city_utility_factory.gd:446: static func _build_yulan(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
+src\city\city_utility_factory.gd:476: static func _build_lantern(batch: CityBatch, mats: Dictionary, xf: Transform3D, seed: float, rng: RandomNumberGenerator, opts: Dictionary, stats: Dictionary) -> Array:
+src\city\city_utility_factory.gd:524: static func build_street_lamp(batch: CityBatch, mats: Dictionary, xf: Transform3D, style: String, rng: RandomNumberGenerator, stats: Dictionary, opts: Dictionary = {}) -> Array:
+src\core\mobile_route.gd:75: w._ensure_city_system()
+src\core\motion_blur.gd:142: var velocity := _texture(0, buffers.get_velocity_layer(view), _nearest)
+src\core\motion_blur.gd:146: _dispatch(0, grid, params, [velocity, color, _texture(3, source), _texture(4, tiles)])
+src\core\motion_blur.gd:150: _dispatch(1, groups, params, [velocity, depth, target, _texture(3, input, _linear), _texture(4, tiles, _nearest)])
+src\core\motion_blur.gd:153: _dispatch(2, groups, params, [velocity, depth, color, _texture(3, source, _linear), _texture(4, history)])
+src\editor\city_area_canvas.gd:1: class_name JHRailCityAreaCanvas
+src\editor\city_area_canvas.gd:10: const MIN_SIDE := CitySystem.MIN_AREA_SIDE
+src\editor\city_area_canvas.gd:112: var label := "区域 %d · %.0f×%.0f m · %s" % [i + 1, r.size.x, r.size.y, String(CitySystem.AREA_STYLE_NAMES.get(String(a.get("style", "auto")), "自动"))]
+src\editor\city_area_canvas.gd:169: var nid := "city_%d" % (areas.size() + 1)
+src\editor\route_doc.gd:62: var city := {"areas": [], "version": 0}
+src\editor\route_doc.gd:344: "city": _city_doc_dict(), "accessories": accessories.duplicate(true),
+src\editor\route_doc.gd:398: var ci: Dictionary = d.get("city", {}) if d.get("city", {}) is Dictionary else {}
+src\editor\route_doc.gd:399: doc.city = {"areas": [], "version": int(ci.get("version", 0))}
+src\editor\route_doc.gd:403: var na := CitySystem.normalize_area(raw)
+src\editor\route_doc.gd:405: (doc.city["areas"] as Array).append(CitySystem.to_doc_area(na))
+src\editor\route_doc.gd:429: func _city_doc_dict() -> Dictionary:
+src\editor\route_doc.gd:431: var raw_areas = city.get("areas", [])
+src\editor\route_doc.gd:434: var na := CitySystem.normalize_area(raw)
+src\editor\route_doc.gd:436: out.append(CitySystem.to_doc_area(na))
+src\editor\route_doc.gd:437: return {"areas": out, "version": int(city.get("version", 0))}
+src\editor\route_doc.gd:439: func city_areas() -> Array:
+src\editor\route_doc.gd:441: var raw_areas = city.get("areas", [])
+src\editor\route_doc.gd:444: var na := CitySystem.normalize_area(raw)
+src\editor\route_doc.gd:449: func set_city_areas(areas: Array) -> void:
+src\editor\route_doc.gd:452: var na := CitySystem.normalize_area(raw)
+src\editor\route_doc.gd:454: out.append(CitySystem.to_doc_area(na))
+src\editor\route_doc.gd:455: city["areas"] = out
+src\editor\route_doc.gd:456: city["version"] = int(city.get("version", 0)) + 1
+src\editor\route_editor.gd:16: {"id": "city", "name": "城市", "icon": "city"},
+src\editor\route_editor.gd:26: "city": "在平面图上按住左键拖出矩形区域：只在框内随机生成 1990s–2000s 旧城商铺街 / 建筑工地（参数化招牌、虚构店名与 000 号段）；框外不生成。",
+src\editor\route_editor.gd:75: var _city_dirty := false
+src\editor\route_editor.gd:76: var _city_last_ms := 0
+src\editor\route_editor.gd:77: var _city_change_ms := 0
+src\editor\route_editor.gd:80: var city_canvas: JHRailCityAreaCanvas
+src\editor\route_editor.gd:81: var _city_side_host: VBoxContainer
+src\editor\route_editor.gd:82: var selected_city := -1
+src\editor\route_editor.gd:333: if _city_dirty:
+src\editor\route_editor.gd:334: _city_change_ms = now
+src\editor\route_editor.gd:354: if _city_dirty and now_ms - _city_change_ms >= 420 and now_ms - _city_last_ms >= 220:
+src\editor\route_editor.gd:355: _city_dirty = false
+src\editor\route_editor.gd:356: _city_last_ms = now_ms
+src\editor\route_editor.gd:357: _preview_city()
+src\editor\route_editor.gd:380: city_canvas = null
+src\editor\route_editor.gd:381: _city_side_host = null
+src\editor\route_editor.gd:402: "city": _build_city_panel(panel_content)
+src\editor\route_editor.gd:1718: func _city_area_list() -> Array:
+src\editor\route_editor.gd:1721: var raw = doc.city.get("areas", [])
+src\editor\route_editor.gd:1724: doc.city["areas"] = raw
+src\editor\route_editor.gd:1727: func _build_city_panel(parent: VBoxContainer) -> void:
+src\editor\route_editor.gd:1729: var areas := _city_area_list()
+src\editor\route_editor.gd:1730: selected_city = clampi(selected_city, -1, areas.size() - 1)
+src\editor\route_editor.gd:1731: city_canvas = JHRailCityAreaCanvas.new()
+src\editor\route_editor.gd:1732: city_canvas.fonts = fonts
+src\editor\route_editor.gd:1733: city_canvas.custom_minimum_size = Vector2(0, 240)
+src\editor\route_editor.gd:1734: city_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+src\editor\route_editor.gd:1735: city_canvas.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+src\editor\route_editor.gd:1736: city_canvas.set_data(areas, doc.control_points, selected_city)
+src\editor\route_editor.gd:1737: city_canvas.selection_changed.connect(_on_city_select)
+src\editor\route_editor.gd:1738: city_canvas.areas_changed.connect(_on_city_areas_changed)
+src\editor\route_editor.gd:1739: stack.add_child(city_canvas)
+src\editor\route_editor.gd:1740: _city_side_host = JHRailEditorKit.make_vbox(stack, 10)
+src\editor\route_editor.gd:1741: _fill_city_side()
+src\editor\route_editor.gd:1743: func _fill_city_side() -> void:
+src\editor\route_editor.gd:1744: if _city_side_host == null or not is_instance_valid(_city_side_host):
+src\editor\route_editor.gd:1746: for c in _city_side_host.get_children():
+src\editor\route_editor.gd:1747: _city_side_host.remove_child(c)
+src\editor\route_editor.gd:1749: var right := _city_side_host
+src\editor\route_editor.gd:1750: var areas := _city_area_list()
+src\editor\route_editor.gd:1762: var st_name := String(CitySystem.AREA_STYLE_NAMES.get(String(a.get("style", "auto")), "自动"))
+src\editor\route_editor.gd:1763: var lbl := JHRailEditorKit.make_label(fonts, "区域 %d · %.0f×%.0f m · %s" % [i + 1, w, d, st_name], 12, JHRailEditorKit.COL_TEXT, i == selected_city, true, true)
+src\editor\route_editor.gd:1767: var sel_btn := _make_pill(row, "已选中" if i == selected_city else "选中", i == selected_city, func(): _on_city_select(idx))
+src\editor\route_editor.gd:1771: if selected_city >= 0 and selected_city < areas.size():
+src\editor\route_editor.gd:1772: var cur: Dictionary = areas[selected_city] as Dictionary
+src\editor\route_editor.gd:1774: for sid in CitySystem.AREA_STYLES:
+src\editor\route_editor.gd:1775: style_opts.append({"id": String(sid), "name": String(CitySystem.AREA_STYLE_NAMES.get(String(sid), String(sid)))})
+src\editor\route_editor.gd:1778: _make_dropdown(row2, style_opts, String(cur.get("style", "auto")), func(value: String): _on_city_style(value), 200)
+src\editor\route_editor.gd:1779: _add_slider(sel_sec, "建筑密度", 0.4, 1.6, 0.05, float(cur.get("density", 1.0)), "%.2f ×", func(v: float): _on_city_density(v))
+src\editor\route_editor.gd:1781: var del_btn := _make_pill(btn_row, "删除区域", false, func(): _on_city_delete())
+src\editor\route_editor.gd:1787: var apply_btn := _make_pill(act_sec, "立即生成 / 应用", true, func(): _preview_city())
+src\editor\route_editor.gd:1790: func _sync_city_to_doc() -> void:
+src\editor\route_editor.gd:1793: doc.set_city_areas(_city_area_list())
+src\editor\route_editor.gd:1794: if city_canvas != null and is_instance_valid(city_canvas):
+src\editor\route_editor.gd:1795: city_canvas.set_data(_city_area_list(), doc.control_points, selected_city)
+src\editor\route_editor.gd:1797: func _on_city_select(idx: int) -> void:
+src\editor\route_editor.gd:1798: selected_city = clampi(idx, -1, _city_area_list().size() - 1)
+src\editor\route_editor.gd:1799: if city_canvas != null and is_instance_valid(city_canvas):
+src\editor\route_editor.gd:1800: city_canvas.select(selected_city)
+src\editor\route_editor.gd:1801: _fill_city_side()
+src\editor\route_editor.gd:1803: func _on_city_areas_changed() -> void:
+src\editor\route_editor.gd:1804: _sync_city_to_doc()
+src\editor\route_editor.gd:1805: selected_city = clampi(selected_city, -1, _city_area_list().size() - 1)
+src\editor\route_editor.gd:1806: if city_canvas != null and is_instance_valid(city_canvas):
+src\editor\route_editor.gd:1807: city_canvas.set_data(_city_area_list(), doc.control_points, selected_city)
+src\editor\route_editor.gd:1808: _fill_city_side()
+src\editor\route_editor.gd:1809: _preview_city()
+src\editor\route_editor.gd:1811: func _on_city_style(style_id: String) -> void:
+src\editor\route_editor.gd:1812: var areas := _city_area_list()
+src\editor\route_editor.gd:1813: if selected_city < 0 or selected_city >= areas.size():
+src\editor\route_editor.gd:1815: (areas[selected_city] as Dictionary)["style"] = style_id if CitySystem.AREA_STYLES.has(style_id) else "auto"
+src\editor\route_editor.gd:1816: _sync_city_to_doc()
+src\editor\route_editor.gd:1817: _fill_city_side()
+src\editor\route_editor.gd:1818: _preview_city()
+src\editor\route_editor.gd:1820: func _on_city_density(v: float) -> void:
+src\editor\route_editor.gd:1821: var areas := _city_area_list()
+src\editor\route_editor.gd:1822: if selected_city < 0 or selected_city >= areas.size():
+src\editor\route_editor.gd:1824: (areas[selected_city] as Dictionary)["density"] = clampf(v, 0.4, 1.6)
+src\editor\route_editor.gd:1825: _city_dirty = true
+src\editor\route_editor.gd:1826: _city_change_ms = Time.get_ticks_msec()
+src\editor\route_editor.gd:1829: func _on_city_delete() -> void:
+src\editor\route_editor.gd:1830: var areas := _city_area_list()
+src\editor\route_editor.gd:1831: if selected_city < 0 or selected_city >= areas.size():
+src\editor\route_editor.gd:1833: areas.remove_at(selected_city)
+src\editor\route_editor.gd:1834: selected_city = clampi(selected_city, -1, areas.size() - 1)
+src\editor\route_editor.gd:1835: _sync_city_to_doc()
+src\editor\route_editor.gd:1836: _fill_city_side()
+src\editor\route_editor.gd:1837: _preview_city()
+src\editor\route_editor.gd:1839: func _preview_city() -> void:
+src\editor\route_editor.gd:1840: if main_ref != null and main_ref.has_method("apply_editor_city"):
+src\editor\route_editor.gd:1841: main_ref.apply_editor_city(doc)
+src\editor\route_editor.gd:1842: _set_status("随机城市已应用：%d 个区域（只在框内生成）" % _city_area_list().size())
+src\pedestrians\pedestrian_system.gd:13: const SIDEWALK_Y_OFFSET := CityPavingBuilder.TILE_Y + 0.017
+src\pedestrians\pedestrian_system.gd:17: const W_CITY_OLD := {"migrant": 0.33, "traveler": 0.27, "office": 0.18}
+src\pedestrians\pedestrian_system.gd:18: const W_CITY_SHOP := {"migrant": 0.26, "traveler": 0.28, "office": 0.22}
+src\pedestrians\pedestrian_system.gd:19: const W_CITY_SITE := {"migrant": 0.38, "traveler": 0.05}
+src\pedestrians\pedestrian_system.gd:46: var city_system: CitySystem
+src\pedestrians\pedestrian_system.gd:74: func setup(p_field: TerrainField, p_city: CitySystem, p_scenery: SceneryGenerator, p_seed: int = 1, p_count: int = DEFAULT_AGENTS) -> void:
+src\pedestrians\pedestrian_system.gd:76: city_system = p_city
+src\pedestrians\pedestrian_system.gd:181: _collect_city_candidates()
+src\pedestrians\pedestrian_system.gd:215: func _collect_city_candidates() -> void:
+src\pedestrians\pedestrian_system.gd:216: if city_system == null or not is_instance_valid(city_system) or field == null:
+src\pedestrians\pedestrian_system.gd:218: for raw_plan in city_system._plans:
+src\pedestrians\pedestrian_system.gd:233: var street_w: Dictionary = W_CITY_SITE if style == "construction" else W_CITY_OLD
+src\pedestrians\pedestrian_system.gd:234: var v_walk := (CityPavingBuilder.SIDEWALK_IN + CityPavingBuilder.SIDEWALK_OUT) * 0.5
+src\pedestrians\pedestrian_system.gd:241: var a := CityLayout.to_world3(xf, ua, v, 0.0)
+src\pedestrians\pedestrian_system.gd:242: var b := CityLayout.to_world3(xf, ub, v, 0.0)
+src\pedestrians\pedestrian_system.gd:244: _add_route(a, b, SIDEWALK_Y_OFFSET, cap, street_w, "city_sidewalk", 0.52)
+src\pedestrians\pedestrian_system.gd:254: var bv := side * (CitySystem.BUILDING_FRONT - 0.72)
+src\pedestrians\pedestrian_system.gd:255: var w := CityLayout.to_world(xf, bu, bv)
+src\pedestrians\pedestrian_system.gd:259: var facing := CityLayout.perp3(xf) * (-side)
+src\pedestrians\pedestrian_system.gd:260: _add_stand(Vector3(w.x, gy, w.y), facing, W_CITY_SHOP, "city_storefront")
+src\pedestrians\pedestrian_system.gd:271: var sv := side * (CitySystem.BUILDING_FRONT - 0.66)
+src\pedestrians\pedestrian_system.gd:273: var w := CityLayout.to_world(xf, float(uu) + _rng.randf_range(-0.25, 0.25), sv)
+src\pedestrians\pedestrian_system.gd:277: var facing := CityLayout.perp3(xf) * side
+src\pedestrians\pedestrian_system.gd:278: _add_stand(Vector3(w.x, gy, w.y), facing, W_CITY_SITE, "city_site_gate")
+src\scenery\house_yards.gd:107: var mats := CityClutterFactory.create_materials()
+src\scenery\house_yards.gd:108: var b0 := CityBatch.new()
+src\scenery\house_yards.gd:109: var b1 := CityBatch.new()
+src\scenery\house_yards.gd:128: CityClutterFactory.build_lod(b0, b1, mats, xf, String(sp["kind"]), rng, stats)
+src\scenery\house_yards.gd:136: CityClutterFactory.apply_lod_ranges(mi, 0 if i < before + n0 else 1, 58.0, 360.0)
+src\scenery\rural_utility_system.gd:37: materials = CityUtilityFactory.create_materials()
+src\scenery\rural_utility_system.gd:52: materials = CityUtilityFactory.create_materials()
+src\scenery\rural_utility_system.gd:53: CityUtilityFactory.apply_weather(materials, wet, frost)
+src\scenery\rural_utility_system.gd:58: materials = CityUtilityFactory.create_materials()
+src\scenery\rural_utility_system.gd:59: CityUtilityFactory.apply_night(materials, _night_darkness)
+src\scenery\rural_utility_system.gd:66: func build(track: TrackPath, field: TerrainField, network, city_system, farmland, scenery, seed: int) -> Dictionary:
+src\scenery\rural_utility_system.gd:81: var batch := CityBatch.new()
+src\scenery\rural_utility_system.gd:120: var side := _choose_edge_side(ei, network, field, city_system, farmland, pads, s_start, s_end, offset)
+src\scenery\rural_utility_system.gd:133: if _valid_spot(spot.x, spot.y, 0.8, field, network, city_system, farmland, pads, ei, 9.5):
+src\scenery\rural_utility_system.gd:144: var out := CityUtilityFactory.build_utility_pole(batch, materials, pxf, rng.randf_range(0.0, 100.0), rng, opts, stats)
+src\scenery\rural_utility_system.gd:162: CityUtilityFactory.build_wire(batch, materials, aa[k] as Vector3, bb[k] as Vector3, sag, 0.027 if k < 3 else 0.020, 7)
+src\scenery\rural_utility_system.gd:177: if _valid_spot(lspot.x, lspot.y, 0.7, field, network, city_system, farmland, pads, ei, 8.5):
+src\scenery\rural_utility_system.gd:193: var lts := CityUtilityFactory.build_street_lamp(batch, materials, lxf, style, rng, stats, {"road_sign": -lamp_side, "rural": true})
+src\scenery\rural_utility_system.gd:204: CityUtilityFactory.apply_night(materials, _night_darkness)
+src\scenery\rural_utility_system.gd:234: func _choose_edge_side(ei: int, network, field: TerrainField, city_system, farmland, pads: Array, s_start: float, s_end: float, offset: float) -> float:
+src\scenery\rural_utility_system.gd:250: if _valid_spot(sp.x, sp.y, 0.5, field, network, city_system, farmland, pads, ei, 9.0):
+src\scenery\rural_utility_system.gd:260: func _valid_spot(x: float, z: float, clearance: float, field: TerrainField, network, city_system, farmland, pads: Array, skip_ei: int, track_clear: float) -> bool:
+src\scenery\rural_utility_system.gd:265: if city_system != null and is_instance_valid(city_system) and city_system.contains(x, z, 2.0 + clearance):
+src\train\train_node.gd:1163: _smoke_process.initial_velocity_min = 1.2 + 1.8 * sz
+src\train\train_node.gd:1164: _smoke_process.initial_velocity_max = 2.2 + 2.6 * sz
+src\train\train_node.gd:1350: var tail_velocity := float(sim.v) * float(sim.travel_sign)
+src\train\train_node.gd:1371: "velocity": tail_velocity,
+src\train\train_node.gd:1389: "tail_velocity_mps": tail_velocity,
+src\train\train_node.gd:1412: var vel := float(cut.get("velocity", 0.0))
+src\train\train_node.gd:1414: cut["velocity"] = 0.0
+src\train\train_node.gd:1418: cut["velocity"] = 0.0
+src\train\train_node.gd:1430: cut["velocity"] = dir * next_speed
+src\train\train_node.gd:1465: var cut_v := float(cut.get("velocity", 0.0))
+src\train\train_node.gd:1478: var tail_v := float(cut.get("velocity", 0.0))
+src\train\train_node.gd:1545: var front_v := float(front.get("velocity", 0.0))
+src\train\train_node.gd:1546: var rear_v := float(rear.get("velocity", 0.0))
+src\train\train_node.gd:1567: front["velocity"] = merged_v
+src\ui\plugin_manager_window.gd:1256: if _contains_any(hay, ["建筑", "楼", "站房", "站台", "房", "city", "building", "station", "flat", "hut", "house", "塔"]):
+src\weather\leaf_flight.gd:25: var velocity := PropMeshFactory._wind_dir * speed * (1.0 + 0.12 * sin(clock * 0.73))
+src\weather\leaf_flight.gd:31: history[i] = velocity * STEP * i
+src\weather\leaf_flight.gd:35: travel += velocity * delta
+src\weather\leaf_flight.gd:38: var at_tick := travel - velocity * remainder
+src\weather\rain_impacts.gd:77: var _r_velocity := PackedVector3Array()
+src\weather\rain_impacts.gd:193: _r_velocity.resize(MAX_RING)
+src\weather\rain_impacts.gd:592: func _spawn_ring(pos: Vector3, normal: Vector3, size: float, life: float, velocity := Vector3.ZERO) -> void:
+src\weather\rain_impacts.gd:601: _r_velocity[i] = velocity
+src\weather\rain_impacts.gd:800: _r_pos[i] += _r_velocity[i] * dt
+src\weather\rain_impacts.gd:804: _r_velocity[i] = _r_velocity[last]
+src\weather\weather_system.gd:452: _update_train_velocity(dt)
+src\weather\weather_system.gd:578: func _update_train_velocity(dt: float) -> void:
+src\weather\weather_system.gd:851: sky_mat.mie_eccentricity = 0.8
+src\weather\weather_system.gd:1058: mat.set_shader_parameter("train_velocity", train_vel)
+src\main.gd:94: var city_system: CitySystem
+src\main.gd:467: _prepare_city_from_saved_route()
+src\main.gd:568: pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+src\main.gd:722: if city_system != null and is_instance_valid(city_system) and city_system.blocks_scenery(x, z, clearance):
+src\main.gd:732: if city_system != null and is_instance_valid(city_system):
+src\main.gd:733: m *= city_system.grass_mask_at(x, z)
+src\main.gd:815: rural_utilities.build(track, field, road_system.network, city_system, farmland, scenery, scenery_seed)
+src\main.gd:830: if city_system != null and is_instance_valid(city_system):
+src\main.gd:831: city_system.update_night(darkness, cp)
+src\main.gd:1003: for old in [road_system, slope_protection, rural_utilities, tunnels, city_system]:
+src\main.gd:1006: city_system = null
+src\main.gd:1019: _prepare_city_from_saved_route()
+src\main.gd:1062: pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+src\main.gd:2008: print("[train] 解挂: 连接口 %d | 前部 %d 辆继续运行, 后部 %d 辆%s (head_s=%.1f, v_tail=%.1f km/h, 长 %.1f m)" % [gap, int(res.get("front_vehicles", 0)), int(res.get("detached_vehicles", 0)), ("惯性溜行" if was_moving else "留在原地"), train_sim.s, absf(float(res.get("tail_velocity_mps", 0.0))) * 3.6, train_sim.train_length_m])
+src\main.gd:2231: if city_system != null and is_instance_valid(city_system):
+src\main.gd:2232: city_system.update_weather(w, fr)
+src\main.gd:2803: pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+src\main.gd:2812: apply_editor_city(doc)
+src\main.gd:2983: func _ensure_city_system() -> void:
+src\main.gd:2984: if city_system != null and is_instance_valid(city_system):
+src\main.gd:2986: city_system = CitySystem.new()
+src\main.gd:2987: city_system.name = "City"
+src\main.gd:2988: add_child(city_system)
+src\main.gd:2992: if city_system != null and is_instance_valid(city_system):
+src\main.gd:2993: merged.append_array(city_system.pads)
+src\main.gd:3015: func _city_build_and_wet() -> void:
+src\main.gd:3016: if city_system == null or not is_instance_valid(city_system) or field == null:
+src\main.gd:3018: if city_system.area_rects.is_empty():
+src\main.gd:3019: city_system.clear_geometry()
+src\main.gd:3021: city_system.build(field)
+src\main.gd:3027: func _prepare_city_from_saved_route() -> void:
+src\main.gd:3029: if is_instance_valid(city_system):
+src\main.gd:3030: city_system.queue_free()
+src\main.gd:3031: city_system = null
+src\main.gd:3034: _ensure_city_system()
+src\main.gd:3039: areas = current_route_doc.city_areas()
+src\main.gd:3045: areas = saved.city_areas()
+src\main.gd:3047: city_system.plan(areas, field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
+src\main.gd:3049: _city_build_and_wet()
+src\main.gd:3051: ## 编辑器「城市」页实时预览 / 保存后重建：只在 doc.city 划定的矩形区域内生成随机城市。
+src\main.gd:3052: func apply_editor_city(doc: JHRailRouteDoc) -> void:
+src\main.gd:3057: _ensure_city_system()
+src\main.gd:3060: city_system.plan(doc.city_areas(), field, road_system.network if road_system != null and is_instance_valid(road_system) else null)
+src\main.gd:3062: _city_build_and_wet()
+src\main.gd:3066: var st := city_system.get_stats()
+src\main.gd:3262: pedestrians.setup(field, city_system, scenery, _pedestrian_seed(), PedestrianSystem.DEFAULT_AGENTS)
+src\main.gd:3340: ["no_city", "city"],
+src\main.gd:3391: if city_system != null:
+src\main.gd:3392: city_system.visible = not (hide_all or off == "city")
+tests\city_tests.gd:2: ## 随机城市系统无头测试：godot_console.exe --headless --path . --script res://tests/city_tests.gd
+tests\city_tests.gd:16: print("==== JHRail city system tests ====")
+tests\city_tests.gd:23: _test_city_generation(ctx)
+tests\city_tests.gd:28: print("\n==== city tests: passed=%d failed=%d ====" % [passed, failed])
+tests\city_tests.gd:56: func _area(c: Vector2, w: float, d: float, seed_v: int, style: String = "auto", id: String = "test_city") -> Dictionary:
+tests\city_tests.gd:59: func _city_for_tree(center: Vector2) -> CitySystem:
+tests\city_tests.gd:62: var cs := CitySystem.new()
+tests\city_tests.gd:72: print("\n[city/utility] 2000s–2010s 电线杆与路灯工厂")
+tests\city_tests.gd:73: var mats := CityUtilityFactory.create_materials()
+tests\city_tests.gd:77: CityUtilityFactory.apply_night(mats, 0.0)
+tests\city_tests.gd:79: CityUtilityFactory.apply_night(mats, 1.0)
+tests\city_tests.gd:81: CityUtilityFactory.apply_weather(mats, 1.0, 0.0)
+tests\city_tests.gd:83: var batch := CityBatch.new()
+tests\city_tests.gd:88: var out := CityUtilityFactory.build_utility_pole(batch, mats, Transform3D.IDENTITY, 3.0, rng, pole_opts, stats)
+tests\city_tests.gd:93: var anchors_b := CityUtilityFactory.build_utility_pole(batch, mats, Transform3D(Basis.IDENTITY, Vector3(30.0, 0.0, 0.0)), 4.0, rng, {}, stats)["anchors"] as Array
+tests\city_tests.gd:94: var wire_n := CityUtilityFactory.build_wire(batch, mats, out["anchors"][0] as Vector3, anchors_b[0] as Vector3, 0.7)
+tests\city_tests.gd:99: lights.append_array(CityUtilityFactory.build_street_lamp(batch, mats, Transform3D(Basis.IDENTITY, Vector3(float(i) * 4.0, 0.0, 0.0)), style, rng, stats))
+tests\city_tests.gd:129: print("\n[city/paving] 旧城压模方砖图集与材质")
+tests\city_tests.gd:163: print("\n[city/signs] 2000 年代参数化随机招牌")
+tests\city_tests.gd:164: ok(not FileAccess.file_exists("res://assets/textures/city/signs_2000s_atlas.png"), "不存在预烘焙招牌图集（招牌必须运行时参数化生成）")
+tests\city_tests.gd:167: var ra := CitySignFactory.build(5.2, 0.9, rng_a)
+tests\city_tests.gd:168: var rb := CitySignFactory.build(5.2, 0.9, rng_b)
+tests\city_tests.gd:179: var res := CitySignFactory.build(rng.randf_range(2.4, 6.2), rng.randf_range(0.78, 1.05), rng)
+tests\city_tests.gd:190: for bad in CitySignFactory.BANNED_TERMS:
+tests\city_tests.gd:209: var vres := CitySignFactory.build_vertical(0.64, 2.8, vrng)
+tests\city_tests.gd:215: for p in CitySignFactory.PREFIXES:
+tests\city_tests.gd:216: for t in CitySignFactory.TRADES:
+tests\city_tests.gd:218: for bad in CitySignFactory.BANNED_TERMS:
+tests\city_tests.gd:224: print("\n[city/area] 区域规范化与边界")
+tests\city_tests.gd:225: ok(CitySystem.normalize_area({"x0": 0, "z0": 0, "x1": 10, "z1": 10}).is_empty(), "小于 18 m 的区域被忽略")
+tests\city_tests.gd:226: var a := CitySystem.normalize_area({"x0": 80, "z0": 60, "x1": -20, "z1": -10, "style": "weird", "seed": 0, "id": "α"})
+tests\city_tests.gd:229: var b := CitySystem.normalize_area({"x0": -9999, "z0": -9999, "x1": 9999, "z1": 9999})
+tests\city_tests.gd:232: func _test_city_generation(ctx: Dictionary) -> void:
+tests\city_tests.gd:233: print("\n[city/generate] 区域城市生成内容与严格边界")
+tests\city_tests.gd:239: var cs := CitySystem.new()
+tests\city_tests.gd:284: print("\n[city/reseed] 同种子确定性与重掷")
+tests\city_tests.gd:288: var cs1 := CitySystem.new(); get_root().add_child(cs1)
+tests\city_tests.gd:293: var cs2 := CitySystem.new(); get_root().add_child(cs2)
+tests\city_tests.gd:300: var cs3 := CitySystem.new(); get_root().add_child(cs3)
+tests\city_tests.gd:310: print("\n[city/construction] 建筑工地风格")
+tests\city_tests.gd:314: var cs := CitySystem.new(); get_root().add_child(cs)
+tests\city_tests.gd:330: print("\n[city/mask] 草地与野外景物避让")
+tests\city_tests.gd:332: var cs := CitySystem.new(); get_root().add_child(cs)
+tests\city_tests.gd:345: print("\n[city/road] 避开既有公路与铁路")
+tests\city_tests.gd:349: var cs := CitySystem.new(); get_root().add_child(cs)
+tests\city_tests.gd:362: var w := CityLayout.to_world(xf, uc + float(corner.x) * (float(b["u1"]) - float(b["u0"])), vc + float(corner.y) * float(b["depth"]))
+tests\clutter_tests.gd:20: _test_city_clutter()
+tests\clutter_tests.gd:42: var mats := CityClutterFactory.create_materials()
+tests\clutter_tests.gd:51: ok(CityClutterFactory.KINDS.size() == 9, "共 9 类 2000s 城乡杂物")
+tests\clutter_tests.gd:55: var mats := CityClutterFactory.create_materials()
+tests\clutter_tests.gd:56: for kind in CityClutterFactory.KINDS:
+tests\clutter_tests.gd:61: var b0 := CityBatch.new()
+tests\clutter_tests.gd:62: var b1 := CityBatch.new()
+tests\clutter_tests.gd:63: CityClutterFactory.build_lod(b0, b1, mats, Transform3D.IDENTITY, kind, rng, stats)
+tests\clutter_tests.gd:82: CityClutterFactory.apply_lod_ranges(mi, 0)
+tests\clutter_tests.gd:86: CityClutterFactory.apply_lod_ranges(mi, 1)
+tests\clutter_tests.gd:89: ok(is_equal_approx(l0.visibility_range_end, CityClutterFactory.LOD0_END) and l0.visibility_range_fade_mode == GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF and l0.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "%s LOD0 近景 88m 内可见且投影" % kind)
+tests\clutter_tests.gd:90: ok(is_equal_approx(l1.visibility_range_begin, CityClutterFactory.LOD1_BEGIN) and is_equal_approx(l1.visibility_range_end, CityClutterFactory.LOD1_END) and l1.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s LOD1 72–420m 可见且关闭投影" % kind)
+tests\clutter_tests.gd:94: var ba := CityBatch.new(); var bb := CityBatch.new()
+tests\clutter_tests.gd:95: CityClutterFactory.build_lod(ba, bb, mats, Transform3D.IDENTITY, kind, rng2, {})
+tests\clutter_tests.gd:148: func _test_city_clutter() -> void:
+tests\clutter_tests.gd:149: print("\n[clutter/city] 城市人行道接入、边界、确定性与工地抑制")
+tests\clutter_tests.gd:154: var cs := CitySystem.new(); get_root().add_child(cs)
+tests\clutter_tests.gd:155: cs.plan([_area(center, "auto", "clutter_city")], field, net)
+tests\clutter_tests.gd:158: print("    city stats: ", st)
+tests\clutter_tests.gd:162: for kind in CityClutterFactory.KINDS:
+tests\clutter_tests.gd:177: var cs2 := CitySystem.new(); get_root().add_child(cs2)
+tests\clutter_tests.gd:178: cs2.plan([_area(center, "auto", "clutter_city")], field, net)
+tests\clutter_tests.gd:182: for kind in CityClutterFactory.KINDS:
+tests\clutter_tests.gd:188: var cs3 := CitySystem.new(); get_root().add_child(cs3)
+tests\edge_finish_test.gd:4: var batch := preload("res://src/city/city_batch.gd").new()
+tests\edge_finish_test.gd:11: func _check_shape(batch: CityBatch, size: Vector3) -> bool:
+tests\edge_finish_test.gd:45: var shapes := CityBatch.new()
+tests\editor_tests.gd:78: doc.set_city_areas([{"id": "city_a", "x0": -30.0, "z0": -20.0, "x1": 70.0, "z1": 60.0, "style": "construction", "density": 1.2, "variant": 4321}])
+tests\editor_tests.gd:79: ok(doc.city_areas().size() == 1 and int((doc.city_areas()[0] as Dictionary)["seed"]) == 4321, "城市区域写入文档并可规范化读出（变体号 → 内部种子）")
+tests\editor_tests.gd:82: ok(doc.city_areas().size() == 1 and String((doc.city_areas()[0] as Dictionary)["style"]) == "construction" and int((doc.city_areas()[0] as Dictionary)["seed"]) == 4321, "城市区域经文档往返保持（位置/风格/密度/变体号）")
+tests\editor_tests.gd:385: for tab in ["ground", "scenery", "vegetation", "signal", "water", "city", "environment"]:
+tests\editor_tests.gd:432: ed._on_tab_pressed("city")
+tests\editor_tests.gd:434: ok(ed.active_tab == "city" and ed.city_canvas != null, "城市书签生成城市区域画布")
+tests\editor_tests.gd:435: var wa: Vector2 = ed.city_canvas.world_to_local(Vector2(-60.0, -40.0))
+tests\editor_tests.gd:436: var wb: Vector2 = ed.city_canvas.world_to_local(Vector2(40.0, 50.0))
+tests\editor_tests.gd:441: ed.city_canvas._gui_input(press)
+tests\editor_tests.gd:444: ed.city_canvas._gui_input(move)
+tests\editor_tests.gd:449: ed.city_canvas._gui_input(rel)
+tests\editor_tests.gd:451: ok(ed.doc.city["areas"].size() == 1, "在画布上拖出矩形后写入 1 个城市区域")
+tests\editor_tests.gd:452: var area0: Dictionary = ed.doc.city["areas"][0] as Dictionary
+tests\editor_tests.gd:456: ed.selected_city = 0
+tests\editor_tests.gd:457: ed._on_city_style("construction")
+tests\editor_tests.gd:458: ok(String((ed.doc.city["areas"][0] as Dictionary)["style"]) == "construction", "城市风格可改为建筑工地（整片工地）")
+tests\editor_tests.gd:459: var v_before := int((ed.doc.city["areas"][0] as Dictionary)["variant"])
+tests\editor_tests.gd:460: ed.selected_city = 0
+tests\editor_tests.gd:461: ed._on_city_density(1.1)
+tests\editor_tests.gd:462: ok(int((ed.doc.city["areas"][0] as Dictionary)["variant"]) == v_before, "调节密度保持区域变体不变")
+tests\editor_tests.gd:463: ed._on_city_delete()
+tests\editor_tests.gd:464: ok(ed.doc.city["areas"].is_empty(), "可删除选中城市区域")
+tests\pedestrian_tests.gd:62: for weights in [PedestrianSystem.W_CITY_OLD, PedestrianSystem.W_CITY_SHOP, PedestrianSystem.W_CITY_SITE, PedestrianSystem.W_STATION, PedestrianSystem.W_STATION_YARD, PedestrianSystem.W_STATION_WORK, PedestrianSystem.W_LANDMARK]:
+tests\pedestrian_tests.gd:147: var cs := CitySystem.new()
+tests\pedestrian_tests.gd:149: var area := {"id": "ped_city", "x0": center.x - 48.0, "z0": center.y - 32.0, "x1": center.x + 48.0, "z1": center.y + 32.0, "seed": 424242, "style": "auto", "density": 1.0}
+tests\pedestrian_tests.gd:164: ok(int(srcs.get("city_sidewalk", 0)) >= 2 and int(srcs.get("city_storefront", 0)) >= 1, "城市人行道与店前刷新点存在 (%s)" % str(srcs))
+tests\pedestrian_tests.gd:172: var city_spawn_ok := false
+tests\pedestrian_tests.gd:174: if String((a as Dictionary).get("source", "")).begins_with("city_"):
+tests\pedestrian_tests.gd:175: city_spawn_ok = true
+tests\pedestrian_tests.gd:176: ok(city_spawn_ok, "旧城镜头下刷出 city_* 来源的行人")
+tests\run_tests.gd:56: ok(motion_sh.code.contains("uniform vec3 train_velocity") and motion_sh.code.contains("VELOCITY.xz - train_velocity.xz"), "雨滴粒子把相对车速写入 CUSTOM，供雨丝沿相对速度倾斜")
+tests\run_tests.gd:79: var got_vel: Variant = pm.get_shader_parameter("train_velocity")
+tests\ui_tests.gd:1603: ok(absf(float(cut.get("velocity", 0.0))) < 0.001, "停稳解挂的后部车列初速度为 0")
+tests\ui_tests.gd:1663: ok(absf(float(moving_cut.get("velocity", 0.0)) - 5.0) < 0.01, "行进中解挂的后部车列继承原车速 (%.2f m/s)" % float(moving_cut.get("velocity", 0.0)))
+tests\ui_tests.gd:1689: var coast_v0 := float(coast_cut.get("velocity", 0.0))
+tests\ui_tests.gd:1696: var coast_v1 := float(coast_cut.get("velocity", 0.0))
+tests\ui_tests.gd:1705: while float(coast_cut.get("velocity", 0.0)) > 0.0 and stop_steps < 500:
+tests\ui_tests.gd:1708: ok(float(coast_cut.get("velocity", 0.0)) == 0.0, "惯性溜行车列在自然阻力下最终停稳 (累计 %d s)" % stop_steps)
+tests\ui_tests.gd:1730: ok(node.detached_cuts.size() == 2 and int(node.detached_cuts[1]["vehicles"]) == 1 and float(node.detached_cuts[1]["velocity"]) < -1.0, "第 2 节单独成为向后溜行的车列")
+tools\_edge_lip_probe.gd:2: ## 单栋临街商铺近景探针：用 CityBuildingFactory 直接产一栋楼，拍檐口/女儿墙的近景截图。
+tools\_edge_lip_probe.gd:68: var cs := CitySystem.new()
+tools\_edge_lip_probe.gd:73: var batch := CityBatch.new()
+tools\_edge_lip_probe.gd:78: var xf := CityLayout.make_frame(Vector2(0, 0), true)
+tools\_edge_lip_probe.gd:84: CityBuildingFactory.build_shop(batch, mats, null, xf, spec, rng, sign_parent, stats)
+tools\api_probe.gd:21: print("particle_props=", pm_names.filter(func(n): return n.begins_with("turbulence") or n.begins_with("emission_box") or n.begins_with("initial_velocity") or n.begins_with("gravity")))
+tools\city_capture.gd:7: var out_dir := "res://captures/city"
+tools\city_capture.gd:28: print("[citycap] ", name, " -> ", path, " cam=", cam_pos, " look=", look)
+tools\city_capture.gd:60: while (main.city_system == null or main.road_system == null or main.scenery == null or main.farmland == null) and guard < 1500:
+tools\city_capture.gd:72: cam.name = "CityCaptureCamera"
+tools\city_capture.gd:84: print("[citycap] areaA center=", ca, " rect=", ra, " | areaB center=", cb, " rect=", rb)
+tools\city_capture.gd:86: doc.set_city_areas([
+tools\city_capture.gd:91: main.apply_editor_city(doc)
+tools\city_capture.gd:92: print("[citycap] apply_editor_city ms=", Time.get_ticks_msec() - t0, " stats=", main.city_system.get_stats())
+tools\city_capture.gd:97: print("[citycap] ground y: A=", gy_a, " B=", gy_b)
+tools\city_capture.gd:128: var st: Dictionary = main.city_system.get_stats()
+tools\city_capture.gd:129: var f := FileAccess.open(out_dir.path_join("city_capture_stats.json"), FileAccess.WRITE)
+tools\city_capture.gd:133: print("[citycap] DONE")
+tools\clutter_preview.gd:84: var probe_mats := CityClutterFactory.create_materials()
+tools\clutter_preview.gd:85: for kind in CityClutterFactory.KINDS:
+tools\clutter_preview.gd:88: var pb := CityBatch.new()
+tools\clutter_preview.gd:91: CityClutterFactory.build(pb, probe_mats, Vector3.ZERO, 0.0, kind, prng, pstats, lod)
+tools\clutter_preview.gd:103: var batch := CityBatch.new()
+tools\clutter_preview.gd:104: var mats := CityClutterFactory.create_materials()
+tools\clutter_preview.gd:128: CityClutterFactory.build(batch, mats, it[1] as Vector3, float(it[2]), String(it[0]), rng, stats)
+tools\pedestrian_capture.gd:214: while (main.city_system == null or main.road_system == null or main.scenery == null or main.farmland == null or main.pedestrians == null) and guard < 1800:
+tools\pedestrian_capture.gd:238: print("[pedcap] centers city=", ca, " station=", station_center, " site=", site_center, " bld=", bld_center)
+tools\pedestrian_capture.gd:264: doc.set_city_areas([
+tools\pedestrian_capture.gd:269: main.apply_editor_city(doc)
+tools\pedestrian_capture.gd:270: print("[pedcap] apply_editor_city ms=", Time.get_ticks_msec() - t0, " city=", main.city_system.get_stats())
+tools\pedestrian_capture.gd:276: await _snap("01_city_sidewalk_context", Vector3(ca.x - 13.0, gy_c + 1.55, ca.y + 3.75), Vector3(ca.x + 6.0, gy_c + 1.05, ca.y + 4.65), 50.0, 24)
+tools\pedestrian_capture.gd:277: await _snap_agent("02_city_sidewalk_closeup", "city_", Vector3(ca.x, gy_c, ca.y), false)
+tools\pedestrian_capture.gd:278: var used_city_pos := Vector3(INF, INF, INF)
+tools\pedestrian_capture.gd:281: if String(aa0.get("source", "")).begins_with("city_"):
+tools\pedestrian_capture.gd:282: used_city_pos = _agent_pos(aa0)
+tools\pedestrian_capture.gd:284: await _snap_agent("03_city_storefront_closeup", "city_storefront", Vector3(ca.x, gy_c, ca.y), false, 16, used_city_pos, true, 1.15)
+tools\pedestrian_capture.gd:289: await _snap_agent("05_construction_worker_closeup", "city_site_gate", Vector3(site_center.x, gy_s, site_center.y), false)
+tools\pedestrian_capture.gd:328: await _snap("11_rain_city_sidewalk_context", Vector3(ca.x - 13.0, gy_c + 1.55, ca.y + 3.75), Vector3(ca.x + 6.0, gy_c + 1.05, ca.y + 4.65), 50.0, 34)
+tools\pedestrian_capture.gd:329: await _snap_agent("12_rain_pedestrian_closeup", "city_", Vector3(ca.x, gy_c, ca.y), false)
+tools\pedestrian_capture.gd:332: "centers": {"city": [ca.x, ca.y], "station": [station_center.x, station_center.y], "site": [site_center.x, site_center.y], "buildings": [bld_center.x, bld_center.y]},
+tools\pedestrian_capture.gd:333: "manual": manual, "city_stats": main.city_system.get_stats(), "pedestrian_stats": main.pedestrians.get_stats(),
+tools\utility_capture.gd:76: CityUtilityFactory.apply_night(mats, darkness)
+tools\utility_capture.gd:101: mats = CityUtilityFactory.create_materials()
+tools\utility_capture.gd:102: var batch := CityBatch.new()
+tools\utility_capture.gd:108: CityUtilityFactory.build_utility_pole(batch, mats, pole_xf, 2.0, rng, {"transformer": true}, stats)
+tools\utility_capture.gd:109: CityUtilityFactory.build_utility_pole(batch, mats, Transform3D(Basis.IDENTITY, Vector3(-1.0, 0.0, -5.0)), 4.0, rng, {}, stats)
+tools\utility_capture.gd:114: lights.append_array(CityUtilityFactory.build_street_lamp(batch, mats, xf, String(styles[i]), rng, stats, {"road_sign": -1.0, "rural": false}))
+tools\utility_capture.gd:120: CityUtilityFactory.apply_night(mats, 0.0)
+tools\utility_capture.gd:163: while (main.city_system == null or main.road_system == null or main.scenery == null or main.farmland == null or main.rural_utilities == null) and guard < 1800:
+tools\utility_capture.gd:185: doc.set_city_areas([{"id": "cap_utility", "x0": ra.position.x, "z0": ra.position.y, "x1": ra.end.x, "z1": ra.end.y, "style": "old_town", "density": 1.0, "variant": 20261217}])
+tools\utility_capture.gd:186: main.apply_editor_city(doc)
+tools\utility_capture.gd:189: print("[utilitycap] city spots: poles=", main.city_system.utility_pole_spots.size(), " lamps=", main.city_system.utility_lamp_spots.size())
+tools\utility_capture.gd:191: await _snap("06_city_street_day", Vector3(ca.x - 24.0, gy + 2.8, ca.y + 1.6), Vector3(ca.x + 6.0, gy + 3.9, ca.y - 0.6), 60.0, 16)
+tools\utility_capture.gd:192: await _snap("07_city_poles_lamps_closeup_day", Vector3(ca.x - 7.0, gy + 2.4, ca.y + 2.6), Vector3(ca.x + 3.0, gy + 5.6, ca.y - 3.8), 62.0, 12)
+tools\utility_capture.gd:195: await _snap("08_city_street_night", Vector3(ca.x - 24.0, gy + 2.8, ca.y + 1.6), Vector3(ca.x + 6.0, gy + 3.9, ca.y - 0.6), 60.0, 22)
+tools\utility_capture.gd:196: await _snap("09_city_poles_lamps_closeup_night", Vector3(ca.x - 7.0, gy + 2.4, ca.y + 2.6), Vector3(ca.x + 3.0, gy + 5.6, ca.y - 3.8), 62.0, 18)

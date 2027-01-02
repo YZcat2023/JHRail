@@ -13,17 +13,18 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	var desktop := args.has("--desktop")
 	var route := JHCatalog.route_by_id("jinghu_2000")
-	if route.is_empty() or not args.has("--mobile-render") or DisplayServer.get_name() == "headless" or OS.has_feature("mobile"):
-		push_error("Use the desktop mobile renderer with --mobile-render.")
+	if route.is_empty() or (not desktop and not args.has("--mobile-render")) or DisplayServer.get_name() == "headless" or OS.has_feature("mobile"):
+		push_error("Use --mobile-render (phone profile) or --desktop (desktop profile) with a real renderer.")
 		quit(2)
 		return
 	var started := Time.get_ticks_msec()
-	var data := _bake(route)
+	var data := _bake(route, desktop)
 	if failed or data.is_empty():
 		quit(1)
 		return
-	var path := "res://assets/mobile_routes/%s.res" % route.id
+	var path := "res://assets/mobile_routes/%s%s.res" % [route.id, "" if not desktop else "_pc"]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	var package := Resource.new()
 	package.set_meta("route", data)
@@ -32,20 +33,22 @@ func _run() -> void:
 		push_error("Cannot save %s: %s" % [path, error_string(result)])
 		quit(1)
 		return
-	print("[route-bake] %s: %d chunks, %d materials, %d ms" % [path, data.chunks.size(), used.size(), Time.get_ticks_msec()-started])
+	print("[route-bake] %s: %d chunks, %d materials, %d ms, profile=%s" % [path, data.chunks.size(), used.size(), Time.get_ticks_msec()-started, "desktop" if desktop else "mobile"])
 	quit()
 
-func _bake(route: Dictionary) -> Dictionary:
+func _bake(route: Dictionary, desktop: bool = false) -> Dictionary:
 	# Use the game's generators, not the live player's preferences, mods or save.
 	SurfaceNormalManager.configure({})
 	var w := preload("res://src/main.gd").new()
 	w.current_route_id = route.id
 	w.track_seed = route.seed
 	w.terrain_seed = route.seed + 17
-	w.mobile_render = true
-	w.demo_no_farmland = true
-	w.demo_house_density = 2.0
-	w.demo_fence = true
+	# 手机档与桌面档必须各烘各的：bind_scenery 会拿这些值和烘焙记录逐项比对，
+	# 一旦不一致就整套现场重建（用户 2026-12-28：桌面读手机成品，景物重算 21.8 s）。
+	w.mobile_render = not desktop
+	w.demo_no_farmland = not desktop
+	w.demo_house_density = -1.0 if desktop else 2.0
+	w.demo_fence = not desktop
 	w.track = TrackPath.new()
 	w.track.generate(route.seed)
 	w.field = TerrainField.new()
@@ -105,7 +108,7 @@ func _bake(route: Dictionary) -> Dictionary:
 	utilities.build(w.track, w.field, roads.network, null, null, gen, seed_value)
 
 	var d := {
-		"version": 1, "id": route.id,
+		"version": 1, "id": route.id, "profile": "desktop" if desktop else "mobile",
 		"track": _state(w.track), "field": _state(w.field, ["track"]),
 		"rail": _pack(w.track_nodes.root), "finish": w.track_nodes.materials, "stats": w.track_nodes.stats,
 		"tunnels": _pack(w.tunnels),

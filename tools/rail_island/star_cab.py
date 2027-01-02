@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+import star_details
+
 HERE = Path(__file__).parent
 
 
@@ -116,6 +118,7 @@ def window_returns(pillar, seal, glass):
         inside = gap < .0051
         assert inside.sum() == len(pane) and step[~inside].max() < .0041
         target = np.where(inside[:, None, None], inner, outer)
+        target[inside,:,2] -= .021*side
         a, b = edges.transpose(1, 0, 2)
         c, d = target.transpose(1, 0, 2)
         tris = np.stack((b, a, c, b, c, d), axis=1).reshape(-1, 3, 3)
@@ -161,12 +164,12 @@ def shell(f, surfaces):
             data[rail,2] = np.sign(data[rail,2])*1.39
         if name == 'slot':
             # This mesh also holds the door and nose slots; replace just
-            # the two diamond-shaped latches beside the cab windows.
+            # the two misplaced latches with the cover-mounted fasteners.
             original = f.geometry(name).reshape(-1, 3, 6)
             x, y, z = original[:, :, :3].mean(1).T
             latch = (abs(x-6.15) < .04) & (abs(y-2.82) < .04) & (abs(z) > 1.4)
             assert latch.sum() == 4
-            data = np.vstack((original[~latch].reshape(-1, 6), window_latch(wall)))
+            data = original[~latch].reshape(-1, 6)
         if name == 'seamSoft':
             # The source polygon has unrelated seam marks immediately
             # behind the side window. The supplied side view has one clean,
@@ -187,17 +190,8 @@ def shell(f, surfaces):
             panel = np.floor((x+7.96)/1.212)
             data[:,6] = np.clip((x+7.914-panel*1.212)/1.12,0,1)
             data[:,7] = 1-(y-y.min())/(y.max()-y.min())
-        if name=='steel':
-            data = remove_old_feet(data)
-        f.mesh(parent,name,data)
-    # Clear the four old support posts. Other HV insulators remain in place.
-    f.mesh(f.root,'insulator',remove_old_feet(f.geometry('insulator')))
-
-
-def remove_old_feet(data):
-    tri = data.reshape(-1,3,6)
-    x = tri[:,:,0].mean(1)
-    return tri[(x < -7.5)|(x > -6.1)].reshape(-1,6)
+        if name!='steel':
+            f.mesh(parent,name,data)
 
 
 def logo(f, body):
@@ -536,7 +530,7 @@ def skirt_band(f):
     joint = np.isclose(rim[:,0],4.18) & np.isclose(abs(rim[:,2]),rear[0,2])
     rim[joint,2] = np.sign(rim[joint,2])*front[0,2]
     f.mesh(f.root,'teal',rim)
-    painted = np.vstack((side,mirror,teal[middle])).reshape(-1,6)
+    painted = star_details.door_details(f,np.vstack((side,mirror,teal[middle])))
     uv = np.column_stack(((painted[:,0]+5.10)/8, (1.42-painted[:,1])/1.25))
     # U follows the train, V runs down. Supply the actual tangent frame:
     # the runtime GLB loader's default tangent can point down the side.
@@ -695,37 +689,6 @@ def window_fit(data):
     return data
 
 
-def window_latch(wall):
-    """Small round fastener on the skin instead of the source diamond."""
-    tri = wall.reshape(-1,3,6)
-    x,y,z = tri[:,:,:3].mean(1).T
-    tri = tri[(x>5.55)&(x<6.66)&(z>1.2)&(y>2.15)&(y<3.26)].astype(float)
-    m = (tri[:,1:,:2]-tri[:,:1,:2])
-    good = abs(np.linalg.det(m))>1.e-10
-    tri,inv = tri[good],np.linalg.inv(m[good])
-
-    def seat(xy,depth):
-        q = np.einsum('ijk,jkl->ijl',xy[:,None,:]-tri[None,:,0,:2],inv)
-        bary = np.concatenate((1-q.sum(2,keepdims=True),q),2)
-        j = bary.min(2).argmax(1)
-        w = bary[np.arange(len(xy)),j]
-        assert w.min()>-.001,xy[w.min(1).argmin()]
-        p = np.einsum('ij,ijk->ik',w,tri[j])
-        p[:,3:] = unit(p[:,3:])
-        p[:,2] += depth
-        return p
-
-    angles = np.linspace(0,np.pi*2,21)
-    circle = np.column_stack((np.cos(angles),np.sin(angles)))
-    center = np.array([6.128,2.822])
-    p = seat(center+circle*.010,.001)
-    q = seat(center+circle*.007,.003)
-    rim = np.stack((p[:-1],p[1:],q[1:],p[:-1],q[1:],q[:-1]),1)
-    cap = np.stack((q[:-1],q[1:],np.tile(seat(center[None],.003),(20,1))),1)
-    patch = np.vstack((rim.reshape(-1,3,6),cap))
-    return np.vstack((patch,patch[:,::-1]*[1,1,-1,1,1,-1])).reshape(-1,6)
-
-
 def fit_cab(doc,blocks):
     f = Assembly(doc,blocks)
     for name,code,rough,metal in [
@@ -749,6 +712,10 @@ def fit_cab(doc,blocks):
         collector(f)
         coupler_pocket(f, skirt_band(f))
         end_fittings(f)
+        star_details.paint_joint(f)
+        star_details.side_window(f)
+        star_details.markings(f)
+        star_details.roof(f)
         f.textures([('DJJ2_perforation',surfaces['perforation'].tobytes()),
                     ('RoofSlots',slots()),('StarLogo',(HERE/'china_star.png').read_bytes()),
                     ('SkirtRecessNormal',skirt_normals())])

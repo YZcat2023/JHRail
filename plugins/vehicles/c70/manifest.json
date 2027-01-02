@@ -1,5 +1,5 @@
 {
-	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"description": "C70 敞车，含分级细节与独立蓝色涂装变体。",
 	"id": "c70",
 	"name": "C70 敞车",
 	"schema": "jhrail.vehicle/1",
@@ -18,6 +18,20 @@
 			"model_name": "C70 敞车",
 			"model_path": "res://plugins/vehicles/c70/lod0.scn",
 			"role": "base",
+			"scene_trailer": true,
+			"vehicle_class": "freight"
+		},
+		"c70_blue": {
+			"base": "c70",
+			"cargo": "敞车",
+			"display_name": "C70 敞车（蓝色）",
+			"kind": "trailer",
+			"length_m": 13.976,
+			"mass_t": 23.8,
+			"max_speed_kmh": 120,
+			"model_name": "C70 敞车 · 蓝色",
+			"model_path": "res://plugins/vehicles/c70/blue.scn",
+			"role": "variant",
 			"scene_trailer": true,
 			"vehicle_class": "freight"
 		}

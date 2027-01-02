@@ -22,6 +22,9 @@ var _count: Label
 var _empty: Label
 var _list_scroll := ScrollContainer.new()
 var _toggle: JHRailHomeWidgets.GlassButton
+var _filter_row: HBoxContainer
+var _list: VBoxContainer
+var _notice_serial := 0
 var _coach_settings: JHRailHomeWidgets.GlassButton
 var _specs := HBoxContainer.new()
 var _caption: Label
@@ -114,29 +117,53 @@ func _build_sidebar() -> void:
 	search.text_submitted.connect(func(_value: String): search.release_focus())
 	column.add_child(search)
 
-	var filters := HBoxContainer.new()
-	filters.add_theme_constant_override("separation", 8)
-	column.add_child(filters)
+	_filter_row = HBoxContainer.new()
+	_filter_row.add_theme_constant_override("separation", 8)
+	column.add_child(_filter_row)
+	_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_list_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	column.add_child(_list_scroll)
+	_list = VBoxContainer.new()
+	_list.name = "VehicleList"
+	_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 10)
+	_list_scroll.add_child(_list)
+	_empty = _text("暂无匹配车辆", 15, SOFT)
+	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_empty.custom_minimum_size.y = 74
+	_list.add_child(_empty)
 	# 分类页签按图鉴里真实存在的车种生成，避免留下点了永远空白的「客车 / 货车」页签。
+	_rebuild_catalog_rows()
+	var clear := _button("清除筛选", 120, 44, _clear_filters)
+	clear.name = "ClearFilters"
+	column.add_child(clear)
+
+## 重建分类页签与车辆行；热刷新重扫插件后按新清单重建，旧按钮全部释放。
+func _rebuild_catalog_rows() -> void:
+	_catalog.sort_custom(_gallery_before)
+	for child in _filter_row.get_children():
+		_filter_row.remove_child(child)
+		child.queue_free()
+	_filters.clear()
 	var kinds := ["全部"]
 	for spec in _catalog:
 		var kind := _kind(spec)
 		if kind not in kinds:
 			kinds.append(kind)
+	if _category not in kinds:
+		_category = "全部"
 	for category in kinds:
 		var b := _button(category, 0, 44, _on_category.bind(category))
 		b.name = "Filter_" + category
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
-		filters.add_child(b)
+		_filter_row.add_child(b)
 		_filters[category] = b
-	_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_list_scroll.size_flags_vertical = SIZE_EXPAND_FILL
-	column.add_child(_list_scroll)
-	var list := VBoxContainer.new()
-	list.name = "VehicleList"
-	list.size_flags_horizontal = SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 10)
-	_list_scroll.add_child(list)
+	_rows.clear()
+	for child in _list.get_children():
+		if child == _empty:
+			continue
+		_list.remove_child(child)
+		child.queue_free()
 	for spec in _catalog:
 		var row := _button(_title(spec), 0, 76, _select.bind(spec))
 		row.name = "VehicleRow_" + spec.id.validate_node_name()
@@ -152,15 +179,10 @@ func _build_sidebar() -> void:
 		row.row.add_child(_text(spec.region, 12, SOFT))
 		row.content.add_theme_constant_override("margin_right", 26)
 		row.tooltip_text = _title(spec) + "  ·  " + spec.cargo
-		list.add_child(row)
+		_list.add_child(row)
 		_rows[spec] = row
-	_empty = _text("暂无匹配车辆", 15, SOFT)
-	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_empty.custom_minimum_size.y = 74
-	list.add_child(_empty)
-	var clear := _button("清除筛选", 120, 44, _clear_filters)
-	clear.name = "ClearFilters"
-	column.add_child(clear)
+	# 空状态提示永远排在最后一行。
+	_list.move_child(_empty, _list.get_child_count() - 1)
 
 func _build_controls() -> void:
 	var bar := HBoxContainer.new()
@@ -226,9 +248,43 @@ func _input(event: InputEvent) -> void:
 			return
 	elif event.keycode == KEY_G and not _editor.visible and not search.has_focus() and not event.is_command_or_control_pressed():
 		view.toggle_time()
+	elif event.keycode == KEY_Q and not _editor.visible and not has_node("CoachOptions") \
+			and not search.has_focus() and not event.is_command_or_control_pressed():
+		_reload_all()
 	else:
 		return
 	get_viewport().set_input_as_handled()
+
+## 开发者热刷新（Q）：重扫 plugins/vehicles 与 user://plugins，重建展车和两侧工位。
+## 保留当前选中的车型、镜头角度与缩放；工作区里已保存的插件改动会一并读入。
+func _reload_all() -> void:
+	if _editor.visible or has_node("CoachOptions"):
+		return
+	search.release_focus()
+	var keep_id := String(selected.id) if selected != null else ""
+	_catalog = VehicleRegistry.catalog()
+	view.refresh_catalog(_catalog)
+	selected = null
+	_rebuild_catalog_rows()
+	var keep: VehicleSpec = null
+	for spec in _catalog:
+		if String(spec.id) == keep_id:
+			keep = spec
+			break
+	_filter()
+	if keep != null and keep != selected:
+		_select(keep)
+	if _notice.text == "":
+		_notice_flash("已重新加载 %d 款车辆" % _catalog.size())
+
+## 提示短暂显示后自动清空，不盖住后续的加载失败提示。
+func _notice_flash(text: String) -> void:
+	_notice_serial += 1
+	var serial := _notice_serial
+	_notice.text = text
+	await get_tree().create_timer(1.8).timeout
+	if is_instance_valid(self) and serial == _notice_serial:
+		_notice.text = ""
 
 func _read_banners() -> void:
 	_banners.clear()

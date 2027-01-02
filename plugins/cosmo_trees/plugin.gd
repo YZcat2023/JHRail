@@ -75,6 +75,7 @@ func _register_tree(id: String, preset_path: String, tree_seed: int, weight: flo
 		"scale": scale_range,
 		"shadow": true,
 		"deciduous": deciduous,
+		"leaf_form": "fine" if id.begins_with("cosmo_ash") else ("oval" if deciduous else "none"),
 	})
 
 func _mesh(id: String, preset_path: String, tree_seed: int, deciduous: bool, lod: String) -> Mesh:

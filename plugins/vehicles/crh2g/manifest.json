@@ -1,0 +1,40 @@
+{
+	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+	"id": "crh2g",
+	"name": "CRH2G",
+	"schema": "jhrail.vehicle/1",
+	"vehicles": {
+		"crh2g": {
+			"animations": [
+				{
+					"autoplay": false,
+					"clip": "doors-left"
+				},
+				{
+					"autoplay": false,
+					"clip": "doors-right"
+				}
+			],
+			"bogey": [
+				"bogey_A",
+				"bogey_B"
+			],
+			"cargo": "动车",
+			"display_name": "CRH2G",
+			"kind": "powered",
+			"length_m": 25.7,
+			"mass_t": 56,
+			"max_speed_kmh": 250,
+			"model_name": "CRH2G",
+			"model_path": "res://plugins/vehicles/crh2g/lod0.scn",
+			"role": "base",
+			"scene_trailer": false,
+			"traction": {
+				"max_traction_kn": 70,
+				"power_kw": 1200,
+				"type": "electric"
+			},
+			"vehicle_class": "passenger"
+		}
+	}
+}

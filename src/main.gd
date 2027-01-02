@@ -4649,12 +4649,25 @@ func _take_parked_group(group: Dictionary) -> void:
 		_static_cars.erase(key)
 	_yard_sets.erase(group)
 
+# A parked powered unit is not ordinary collectible rolling stock. Only
+# admit it when both exposed noses can actually mate, in decreasing s order.
+func _yard_nose_gap(group: Dictionary) -> float:
+	var tail: VehicleSpec = train_sim.consist.vehicles.back()
+	if not tail.raw.has("nose_reach_m") or not tail.raw.get("yard_reverse",false): return -1.0
+	if group.get("rows",[]).is_empty(): return -1.0
+	var first: Dictionary = group.rows[0]
+	var id := Yard.normalized_id(first)
+	if first.get("reverse",false) or not Yard.nose_reaches.has(id): return -1.0
+	return float(tail.raw.nose_reach_m)+float(Yard.nose_reaches[id])
+
 func _collect_yard_set(events:Array) -> bool:
 	var tail := train_sim.s - train_sim.consist.tail_behind_first_m()
 	for group in _yard_sets:
-		if not group.collectable: continue
+		var reach := _yard_nose_gap(group)
+		if not group.collectable and reach<0: continue
+		var pitch := reach if reach>=0 else Consist.VEHICLE_GAP_M
 		var gap := Yard.delta(track,tail,group.front)
-		if gap > Consist.VEHICLE_GAP_M+.05 or gap < Consist.VEHICLE_GAP_M-maxf(.12,train_sim.v/50.): continue
+		if gap > pitch+.05 or gap < pitch-maxf(.12,train_sim.v/50.): continue
 		var consist := Consist.new()
 		for row in group.rows:
 			var spec := VehicleRegistry.build(row.id)
@@ -4678,7 +4691,9 @@ func _yard_limit(start:float, finish:float)->float:
 	for group in _yard_sets:
 		var gap := Yard.delta(track,group.rear,end_s) if forward else Yard.delta(track,end_s,group.front)
 		if gap < -.001:continue
-		permitted=minf(permitted,maxf(0.,gap-Consist.VEHICLE_GAP_M))
+		var reach := -1.0 if forward else _yard_nose_gap(group)
+		var pitch := reach if reach>=0 else Consist.VEHICLE_GAP_M
+		permitted=minf(permitted,maxf(0.,gap-pitch))
 	return start+signf(step_distance)*permitted
 
 func _resolve_yard_motion(previous:float,events:Array)->void:
@@ -4796,6 +4811,10 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 					signal_end = -1 if records[row.i].reverse else 1
 				var stage: Node = _static_cars[keys[row.i]].get_child(0)
 				for vehicle in stage.get_children():
+					if vehicle.has_method("set_nose_coupled"):
+						var first: int = pos if records[row.i].reverse else pos-1
+						var paired: bool = first>=0 and first+1<group.size() and Yard.nose_join(records[group[first].i],records[group[first+1].i])
+						vehicle.call("set_nose_coupled",paired)
 					if vehicle.has_method("set_tail_end"): vehicle.call("set_tail_end",signal_end)
 			var yard := _edge_sets if rows[0].has("rail_edge") else _yard_sets
 			yard.append({"front":group[0].s+group[0].length*.5,

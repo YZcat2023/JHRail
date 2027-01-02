@@ -56,8 +56,8 @@ def build(f):
                 # nose (~14 mm) parallel to the skin, then a short return.
                 count = 21 if y0<2.8 else 20
                 pitch = (x1-x0-.038)/count
-                cross = np.array([(-.40,-.0445),(-.36,-.0394),(.08,-.013),
-                                  (.37,-.0115),(.42,-.0145)])
+                cross = np.array([(-.48,-.054),(-.42,-.048),(.12,-.016),
+                                  (.39,-.013),(.48,-.017)])
                 for i in range(count):
                     x=x0+.019+(i+.5)*pitch
                     end=max(0,.041-min(x-x0,x1-x))
@@ -114,7 +114,7 @@ def build(f):
             for l,h in openings:
                 panel('paint',left,l,bt,tp)
                 fan=l>3.5
-                low,high=(1.808,2.658) if bt<2 else ((2.947,3.475) if fan else (2.943,3.465))
+                low,high=(1.685,2.658) if bt<2 else ((2.947,3.475) if fan else (2.943,3.465))
                 if l<0<h: low,high=3.0,3.47
                 aperture(l,h,low,high,bt,tp,fan)
                 left=h

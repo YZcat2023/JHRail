@@ -43,7 +43,7 @@
           "name_cn": "毛白杨",
           "latin": "Populus × tomentosa",
           "form": "tree",
-          "archetype": "broad_fastigiate",
+          "archetype": "broad_poplar",
           "gbif": {
             "key": 3040195,
             "cn_occurrences": 455,
@@ -152,6 +152,7 @@
         },
         {
           "id": "hanliu",
+          "hidden": true,
           "name_cn": "旱柳",
           "latin": "Salix matsudana",
           "form": "tree",
@@ -691,6 +692,7 @@
         },
         {
           "id": "lianqiao",
+          "hidden": true,
           "name_cn": "连翘",
           "latin": "Forsythia suspensa (Thunb.) Vahl",
           "form": "shrub",

@@ -1,0 +1,36 @@
+{
+  "schema": "jhrail.vehicle/1",
+  "id": "ss9",
+  "name": "韶山9型电力机车 · 0076 / 0006",
+  "description": "SS9-0006 重制车体、分色涂装和司机室，SS9-0076 保留原模型。采用源 ENG 运行参数。",
+  "vehicles": {
+    "ss9_0076": {
+      "role": "base",
+      "show_in_catalog": true,
+      "display_name": "韶山9型电力机车 SS9-0076",
+      "model_name": "SS9-0076",
+      "model_path": "res://plugins/vehicles/ss9/ss9_0076.tscn",
+      "kind": "powered",
+      "vehicle_class": "locomotive",
+      "cargo": "电力机车",
+      "length_m": 22.1,
+      "mass_t": 126,
+      "max_speed_kmh": 170,
+      "bogey": ["bogey_A", "bogey_B"],
+      "traction": {"type": "electric", "power_kw": 4800, "max_traction_kn": 390},
+      "animations": [{"type": "clip", "clip": "Lift", "driver": "pantograph", "loop": false}]
+    },
+    "ss9_0006": {
+      "role": "variant",
+      "base": "ss9_0076",
+      "show_in_catalog": true,
+      "display_name": "韶山9型电力机车 SS9-0006",
+      "model_name": "SS9-0006",
+      "model_path": "res://plugins/vehicles/ss9/ss9_0006.tscn",
+      "length_m": 21.6,
+      "integrated_interior": true,
+      "camera": {"driver_seat": true, "eye_local": [-0.69, 3.04, -8.83]},
+      "cab_lights": "CabFixtures"
+    }
+  }
+}

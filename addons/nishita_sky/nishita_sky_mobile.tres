@@ -1,0 +1,53 @@
+[gd_resource type="ShaderMaterial" load_steps=7 format=3]
+
+[ext_resource type="Shader" path="res://addons/nishita_sky/nishita_sky.gdshader" id="1_sh"]
+[ext_resource type="Texture2D" path="res://addons/nishita_sky/earth_albedo.webp" id="2_earth"]
+[ext_resource type="Texture2D" path="res://addons/nishita_sky/moon_albedo.webp" id="3_moon"]
+[ext_resource type="Texture3D" path="res://addons/nishita_sky/perlworlnoise.tga" id="4_perl"]
+[ext_resource type="Texture3D" path="res://addons/nishita_sky/worlnoise.bmp" id="5_worl"]
+[ext_resource type="Texture2D" path="res://addons/nishita_sky/weather.bmp" id="6_weather"]
+
+[resource]
+shader = ExtResource("1_sh")
+shader_parameter/precomputed_sun_visible = 1.0
+shader_parameter/precomputed_sun_enabled = 1.0
+shader_parameter/precomputed_sun_dir = Vector3(0.3, 0.5, 0.2)
+shader_parameter/precomputed_sun_color = Color(1, 1, 1, 1)
+shader_parameter/precomputed_Atmosphere_sun = Color(1, 1, 1, 1)
+shader_parameter/precomputed_Atmosphere_ambient = Color(0.26, 0.5, 0.76, 1)
+shader_parameter/precomputed_Atmosphere_ground = Color(0.6, 0.6, 0.6, 1)
+shader_parameter/precomputed_sun_size = 0.0410152
+shader_parameter/precomputed_sun_energy = 1.0
+shader_parameter/precomputed_background_intensity = 100000.0
+shader_parameter/rayleigh_color = Vector3(0.258929, 0.580357, 1)
+shader_parameter/rayleigh = 1.0
+shader_parameter/mie_color = Vector3(1, 1, 1)
+shader_parameter/mie = 1.0
+shader_parameter/mie_eccentricity = 0.76
+shader_parameter/atmosphere_samples_max = 12
+shader_parameter/atmosphere_samples_min = 8
+shader_parameter/atmosphere_samples_horizon_bias = 0.5
+shader_parameter/atmosphere_sun_samples = 8
+shader_parameter/atmosphere_light_samples = 4
+shader_parameter/turbidity = 1.0
+shader_parameter/ground_color = Color(1, 1, 1, 1)
+shader_parameter/intensity = 10.0
+shader_parameter/sun_brightness = 10000.0
+shader_parameter/ground_brightness = 1.0
+shader_parameter/night_sky_brightness = 100000.0
+shader_parameter/clouds = true
+shader_parameter/cloud_samples_horizon = 12
+shader_parameter/cloud_samples_sky = 24
+shader_parameter/_density = 0.097
+shader_parameter/cloud_coverage = 0.25
+shader_parameter/_time_scale = 1.0
+shader_parameter/cloud_bottom = 1500.0
+shader_parameter/cloud_top = 4000.0
+shader_parameter/cloud_brightness = 1.0
+shader_parameter/cloud_ambient_brightness = 0.5
+shader_parameter/moon_size_mult = 30.0
+shader_parameter/ground_texture = ExtResource("2_earth")
+shader_parameter/moon_texture = ExtResource("3_moon")
+shader_parameter/perlworlnoise = ExtResource("4_perl")
+shader_parameter/worlnoise = ExtResource("5_worl")
+shader_parameter/weathermap = ExtResource("6_weather")

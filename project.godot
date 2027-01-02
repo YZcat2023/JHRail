@@ -1,27 +1,29 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
+
 config/name="JHRail"
-config/icon="res://assets/branding/jhrail_icon_512.png"
 run/main_scene="res://main.tscn"
 run/main_scene.android="res://src/ui/android_boot.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 boot_splash/bg_color=Color(1, 1, 1, 1)
 boot_splash/image="res://assets/branding/jhrail_logo_boot.png"
-boot_splash/fullsize=true
-boot_splash/show_image=true
-
-[autoload]
-; 2026-12-27 用户要求关闭全局倒角描边：MultiMesh 支路每次启动报 59 条 buffer 尺寸错误，且倒角层对多实例物件不可靠。
-; EdgeFinish="*res://src/core/edge_finish.gd"
+config/icon="res://assets/branding/jhrail_icon_512.png"
 
 [audio]
 
-; 2026-12-28 联机语音：AudioStreamMicrophone / AudioEffectCapture 需要显式开启输入。
 driver/enable_input=true
 
 [display]
-window/frame_pacing/android/swappy_mode.jh_auto_pacing=2
+
 window/size/viewport_width=1600
 window/size/viewport_height=900
 window/size/window_width_override=1600
@@ -29,22 +31,25 @@ window/size/window_height_override=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
+window/frame_pacing/android/swappy_mode.jh_auto_pacing=2
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/treegen/plugin.cfg")
 
 [rendering]
-occlusion_culling/use_occlusion_culling.jh_rail_cells=true
-renderer/rendering_method="forward_plus"
-renderer/rendering_method.mobile="mobile"
+
 textures/vram_compression/import_etc2_astc=true
-textures/default_filters/anisotropic_filtering_level=3
-lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/contact_shadow/enabled=true
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=4
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality=4
-lights_and_shadows/contact_shadow/enabled=true
+textures/default_filters/anisotropic_filtering_level=3
 anti_aliasing/quality/msaa_3d=2
-environment/volumetric_fog/volume_size=64
 environment/volumetric_fog/volume_depth=48
+occlusion_culling/use_occlusion_culling.jh_rail_cells=true
 
 [shader_globals]
+
 rain_wave_data={
 "type": "sampler2D",
 "value": ""
@@ -61,6 +66,3 @@ foliage_weather={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
-
-[editor_plugins]
-enabled=PackedStringArray("res://addons/treegen/plugin.cfg")

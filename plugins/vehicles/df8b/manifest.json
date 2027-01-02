@@ -5,6 +5,11 @@
 	"schema": "jhrail.vehicle/1",
 	"vehicles": {
 		"df8b": {
+			"body_info": {
+				"digits": 4,
+				"min": 1,
+				"max": 9999
+			},
 			"bogey": [
 				"bogey_A",
 				"bogey_B"
@@ -16,7 +21,7 @@
 			"mass_t": 150,
 			"max_speed_kmh": 100,
 			"model_name": "东风8B型 DF8B",
-			"model_path": "res://plugins/vehicles/df8b/lod0.scn",
+			"model_path": "res://plugins/vehicles/df8b/df8b.tscn",
 			"role": "base",
 			"scene_trailer": false,
 			"smoke": {

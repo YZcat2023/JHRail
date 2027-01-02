@@ -55,12 +55,13 @@ from fontTools.pens.svgPathPen import SVGPathPen
 
 font=TTFont(out.parents[1]/'assets/fonts/NotoSansSC.ttf')
 glyphs=font.getGlyphSet()
-def label(txt,x,y,w,h):
+fleet=font.getGlyphSet(location={"wght":610})
+def label(txt,x,y,w,h,face=glyphs):
     drawn=[]
     cursor=0
     for c in txt:
-        g=glyphs[font.getBestCmap()[ord(c)]]
-        pen=SVGPathPen(glyphs)
+        g=face[font.getBestCmap()[ord(c)]]
+        pen=SVGPathPen(face)
         g.draw(pen)
         drawn.append(f'<path transform="translate({cursor} 0)" d="{pen.getCommands()}"/>')
         cursor+=g.width
@@ -73,7 +74,7 @@ for j,series in enumerate((2455,2032)):
         x,y=j*256,8+(i-1)*49
         ids += [label(title,x+5,y+3,78,19),label('First Class' if first else ('Dining Car' if i==5 else 'Second Class'),x+5,y+26,78,10),
                 label(f'{code} {series}0{i}',x+90,y,151,36)]
-    ids.append(label(f'CRH2A-{series}',j*256+6,412,236,46))
+    ids.append(label(f'CRH2A-{series}',j*256+6,412,236,46,fleet))
 (out/'numbers.svg').write_text('\n'.join(ids+['</svg>']),encoding='utf8')
 shell = ['''<svg xmlns="http://www.w3.org/2000/svg" width="6144" height="896" viewBox="0 0 6000 875">
 <rect width="6000" height="875" fill="#f7f8fa"/>

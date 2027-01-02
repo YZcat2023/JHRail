@@ -40,6 +40,7 @@ func _run() -> void:
 	_check(not elm.is_empty(), "华北榆树目录")
 	_check(not poplar.is_empty(), "华北毛白杨目录")
 	_check(String(elm.get("archetype", "")) == "broad_elm", "榆树使用独立树形")
+	_check(String(poplar.get("archetype", "")) == "broad_poplar", "毛白杨使用独立舒展树形")
 	_check(String(elm.get("flower", {}).get("kind", "")) == "cluster", "榆树簇生小花")
 	_check(String(elm.get("fruit", {}).get("kind", "")) == "samaras", "榆树翅果物候")
 	_check(String(poplar.get("flower", {}).get("kind", "")) == "catkin", "杨树柔荑花序")
@@ -55,6 +56,7 @@ func _run() -> void:
 	var poplar_mesh := _build_species(flora, poplar)
 	_check(elm_mesh != null and elm_mesh.get_surface_count() >= 3, "榆树含树体/花/翅果表面")
 	_check(poplar_mesh != null and poplar_mesh.get_surface_count() >= 2, "杨树含树体/柔荑花序表面")
+	_check(poplar_mesh == null or maxf(poplar_mesh.get_aabb().size.x, poplar_mesh.get_aabb().size.z) > 5.0, "毛白杨树冠不再挤成狭窄枝束")
 	if elm_mesh != null:
 		_check(_season_value(flora, elm_mesh, "flora_cluster", 3, "bloom_visible") == 1.0, "榆树3月开花")
 		_check(_season_value(flora, elm_mesh, "samaras", 3, "bloom_visible") == 0.0, "榆树3月尚无翅果")

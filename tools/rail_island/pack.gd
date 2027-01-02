@@ -3,6 +3,7 @@ extends SceneTree
 ## Model name, source half-wheelbase, simulation limits (km/h, t, kW, kN).
 ## The latter are gameplay presets for a single unit, not a complete train.
 const CARS := {
+	"crh2g": ["CRH2G",1.25,250,56,1200,70],
 	"qj": ["前进型 QJ",1.6,80,133,2200,320],
 	"cr400af": ["CR400AF",1.25,350,56,1250,70],
 	"crh380a": ["CRH380A",1.25,350,55,1200,70],
@@ -174,6 +175,20 @@ void light() {
 				mat.next_pass = transmission
 			else:
 				mat.set_meta("jhrail_rain_beads",false)
+		elif mat.resource_name in ["StarSerial", "StarPlate"]:
+			var art := "star_serial" if mat.resource_name == "StarSerial" else "star_plate"
+			var src := FileAccess.get_file_as_string("res://tools/rail_island/"+art+".svg")
+			var image := Image.new()
+			var err := image.load_svg_from_string(src)
+			assert(err == OK)
+			image.fix_alpha_edges()
+			image.generate_mipmaps()
+			mat.albedo_texture = ImageTexture.create_from_image(image)
+			mat.texture_repeat = false
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			if mat.resource_name == "StarSerial":
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				mat.alpha_scissor_threshold = .42
 		elif mat.resource_name == "SkirtEnamel":
 			# Extend only the horizontal recess above the wheel wells.
 			# Runtime GLB import leaves the texture repeating without mips.
@@ -330,6 +345,8 @@ func bake() -> void:
 				node = node.get_parent()
 			aabb = aabb.merge(xf*mi.get_aabb())
 			mi.set_meta("lod_level",0)
+			if key=="crh2g":
+				mi.mesh.surface_get_material(0).set_meta("jhrail_no_vehicle_bump",true)
 			if mi.mesh.surface_get_material(0).resource_name=="lampHead" and key!="qj":
 				var vs:PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 				for side in [-1,1]:
@@ -348,6 +365,9 @@ func bake() -> void:
 		body.position.z = aabb.get_center().x
 		var eye := body.transform * CAB_EYE
 		if key=="china-star": fit_star(body)
+		if key=="crh2g":
+			for side in [-1,1]:
+				branch(body,"light_m_"+str(side+1),Vector3(11.02,2.079,side*.576)).rotation.y = -PI/2
 		if key=="qj": fit_steam(scene,body)
 		var bogeys := []
 		for i in range(4 if key=="hxd2" else 2):
@@ -389,12 +409,19 @@ func bake() -> void:
 			spec.traction.type = "steam"
 			spec.smoke = {"position":[0,4.79,-5.455],"type":"steam","size":.3}
 			spec.animations = [{"clip":"running","driver":"distance","metres_per_cycle":TAU*.75,"autoplay":false}]
+		if id=="crh2g":
+			spec.animations = [{"clip":"doors-left","autoplay":false},{"clip":"doors-right","autoplay":false}]
 		if id=="df4": spec.smoke = {"position":[0,4.74,-1.75],"type":"diesel","size":.2}
 		if id=="df8b": spec.smoke = {"position":[0,4.74,2.05],"type":"diesel","size":.2}
 		var manifest := {"schema":"jhrail.vehicle/1","id":id,"name":cfg[0],
 			"description":"Rail Island · 单车 LOD0，运行参数为模拟预设。","vehicles":{id:spec}}
 		if id=="qj":
 			manifest.description = "Rail Island · 前进型机车轮对、扶手及灯组三级 LOD，运行参数为模拟预设。"
+			manifest.vehicles.qj_tender = {
+				"role":"base","display_name":"前进型 · 六轴煤水车","model_name":"QJ 煤水车",
+				"model_path":folder+"tender.scn","kind":"trailer","scene_trailer":true,
+				"vehicle_class":"freight","cargo":"煤、水","length_m":11.6,"mass_t":80,
+				"max_speed_kmh":80,"bogey":["bogey_A","bogey_B"],"integral_coupling":true}
 		var output := FileAccess.open(folder+"manifest.json",FileAccess.WRITE)
 		if not output:
 			push_error("Cannot register "+id)

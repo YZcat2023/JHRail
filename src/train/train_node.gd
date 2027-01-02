@@ -233,6 +233,11 @@ func _count_mesh_tris(mi: MeshInstance3D) -> int:
 	var t := 0
 	if mi.mesh == null:
 		return 0
+	if mi.mesh is PrimitiveMesh:
+		# PrimitiveMesh exposes its one surface as arrays, not ArrayMesh lengths.
+		var arrays := (mi.mesh as PrimitiveMesh).get_mesh_arrays()
+		var ids = arrays[Mesh.ARRAY_INDEX]
+		return int((ids.size() if ids != null and not ids.is_empty() else arrays[Mesh.ARRAY_VERTEX].size()) / 3)
 	for s in mi.mesh.get_surface_count():
 		var idx_len: int = int(mi.mesh.surface_get_array_index_len(s))
 		var arr_len: int = int(mi.mesh.surface_get_array_len(s))
@@ -376,6 +381,8 @@ func _load_model(bake_source := false) -> void:
 	var shell_length := TARGET_LOCO_LENGTH if scene_path == LOCO_SCENE_PATH else target_length
 	var sc := shell_length / maxf(raw_len, 0.001)
 	model_root.rotation = Vector3(0.0, PI * 0.5, 0.0) if along_x else Vector3.ZERO
+	if primary and primary.raw.has("nose_reach_m") and primary.raw.get("yard_reverse",false):
+		model_root.rotation.y += PI
 	model_root.scale = Vector3.ONE * sc
 	var center := hull.position + hull.size * 0.5
 	# 保留烘焙资产的公共原点；近模、远模和投影代理统一从轮缘基准移至踏面基准。
@@ -559,6 +566,8 @@ func switch_lamp(index: int, enabled: bool) -> void:
 		else:
 			cab_lamp.visible = enabled
 	elif index < 3:
+		if loco_model != null and loco_model.has_method(&"set_exterior_lamp"):
+			loco_model.call(&"set_exterior_lamp", index, enabled)
 		for light in lamp_groups[index]:
 			light.visible = enabled
 		for lens in _white_lenses:
@@ -647,7 +656,10 @@ func _add_lights() -> void:
 			var tier := nm.substr(6, 1).to_lower()
 			# 车头朝 -Z：灯节点本地前向（-basis.z）在车体坐标里指向 +Z 的，是车尾灯组，不是前照灯。
 			var tr := _node_transform_in_train(n as Node3D)
-			if (-tr.basis.z).normalized().z > 0.0:
+			var front := Vector3.FORWARD
+			if loco_model.has_method("set_nose_coupled"):
+				front = -model_root.transform.basis.z
+			if (-tr.basis.z).dot(front) < 0.0:
 				_add_tail_for_node(n as Node3D, tier)
 				continue
 			_add_spot_for_node(n as Node3D, tier)
@@ -1154,6 +1166,9 @@ func _update_wheel_roll() -> void:
 	if _wheel_rolls.is_empty() or sim == null:
 		return
 	var dist := _render_s
+	var spec := _primary_vehicle()
+	if spec and spec.raw.has("nose_reach_m") and spec.raw.get("yard_reverse",false):
+		dist = -dist
 	for w in _wheel_rolls:
 		var n := w["node"] as Node3D
 		if not is_instance_valid(n):
@@ -1375,7 +1390,14 @@ func blow_horn() -> bool:
 func is_horn_playing() -> bool:
 	return horn_player != null and horn_player.playing
 
+func set_sun_height(height: float) -> void:
+	if loco_model and loco_model.has_method("set_sun_height"):
+		loco_model.call("set_sun_height",height)
+
 func _process(delta: float) -> void:
+	if loco_model and loco_model.has_method("set_sun_height") and get_tree().current_scene:
+		var weather := get_tree().current_scene.get_node_or_null("Weather") as WeatherSystem
+		if weather and weather.model: set_sun_height(weather.model.sun_direction(weather.model.time_hours).y)
 	_sync_collectors(delta)
 	if _ss1_far != null:
 		_update_mobile_ss1()
@@ -1799,12 +1821,14 @@ func vehicle_display_name(idx: int) -> String:
 func vehicle_world_transform(idx: int) -> Transform3D:
 	if sim == null or idx < 0 or idx >= sim.consist.vehicles.size():
 		return global_transform
-	if idx == 0:
-		return global_transform
-	if trailer_visual == null:
-		return global_transform
-	var node := trailer_visual.get_vehicle_node(idx)
-	return node.global_transform if node != null else global_transform
+	var frame := global_transform
+	if idx>0 and trailer_visual:
+		var node := trailer_visual.get_vehicle_node(idx)
+		if node: frame = node.global_transform
+	var spec := sim.consist.vehicles[idx]
+	if spec.raw.has("nose_reach_m") and spec.raw.get("yard_reverse",false):
+		frame = frame.rotated_local(Vector3.UP,PI)
+	return frame
 
 ## 车辆本地坐标下的近似拾取包围盒（原点在车体中心轨面，+y 向上，车头朝 -z）。
 func vehicle_pick_bounds(idx: int) -> AABB:

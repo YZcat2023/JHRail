@@ -42,6 +42,8 @@ func trim(body: Node3D) -> void:
 func finish(key: String, body: Node3D) -> Material:
 	if key in ["paint","roof","stripe","pilot"]:
 		return body.get_node(key).mesh.surface_get_material(0)
+	if key=="roofBezel":
+		return body.get_node("roof").mesh.surface_get_material(0)
 	var glass := {
 		# Colour, physical thickness, transmission diffusion, surface roughness, flow.
 		"head":["262a2d",.010,1.10,.23,.035], "clear":["fffaf3",.005,6.75,.405,.095],

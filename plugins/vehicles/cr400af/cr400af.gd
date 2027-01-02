@@ -1,177 +1,188 @@
 extends Node3D
-## UV-project the editable SVG art onto the original side skins.
+## The red wing, belt and window band already exist on the body and both doors.
+## Only project the transparent legends; never repaint the shell from a side view.
 const ART := "res://plugins/vehicles/cr400af/art/"
-const SIDE_HALF := 13.767
-const HEIGHT := 4.15
-const SVG_NUMBER_X := 16500.0
-const SVG_NUMBER_Y := 3020.0
-const SVG_NUMBER_SCALE := 3.0
-const SVG_NUMBER_STEP := 72.0
-const NUMBER_SOURCE_X := [7.0, 115.0, 199.0, 293.0, 392.0, 485.0, 592.0, 684.0, 773.0, 880.0]
-const NUMBER_SOURCE_Y := [17.0, 14.0, 17.0, 20.0, 18.0, 20.0, 0.0, 18.0, 20.0, 0.0]
-
-var _body_number := "0207"
-var _svg_meshes: Array[MeshInstance3D] = []
-var _svg_materials: Array[StandardMaterial3D] = []
+# Atlas crop (px), longitudinal centre Z, height above rail, printed width (m).
+const MARKS := {
+	"CR": [Rect2i(32, 34, 1322, 202), 11.84, 2.305, 2.08],
+	"Fuxing": [Rect2i(32, 277, 1452, 267), 4.06, 3.02, 2.28],
+	"Speed": [Rect2i(40, 831, 730, 150), 4.10, 0.88, 0.75],
+	"Class": [Rect2i(48, 607, 752, 137), 9.10, 1.32, 1.19],
+	"Series": [Rect2i(1054, 618, 599, 145), -5.26, 1.26, 0.91],
+}
+const POSITION := Rect2i(844, 611, 108, 132) # fixed coach suffix 01
+const OFFSET := 0.0015
+static var _legends: Image
+static var _digits: Image
+var _labels := {}
+var _number := ""
 
 func _ready() -> void:
-	_install_svg_surfaces()
-	_refresh_svg()
+	_install_front_coupler()
+	_fit_details()
+	if _labels.is_empty():
+		set_body_info({"number": "0207"}, {})
 
-func set_body_info(body_data: Dictionary, _formation: Dictionary) -> void:
-	var requested := str(body_data.get("number", _body_number)).strip_edges()
-	if requested.length() == 4 and requested.is_valid_int():
-		_body_number = requested
-	if _svg_meshes.is_empty():
-		_install_svg_surfaces()
-	_refresh_svg()
-
-func _read_svg(name: String) -> String:
-	var file := FileAccess.open(ART + name, FileAccess.READ)
-	return file.get_as_text() if file else ""
-
-func _paths(source: String) -> Array[String]:
-	var result: Array[String] = []
-	for line in source.split("\n"):
-		var clean := line.strip_edges()
-		if clean.begins_with("<path "):
-			result.append(clean)
-	return result
-
-func _compose_svg() -> String:
-	var legend := _read_svg("legends.svg")
-	var shell := _read_svg("shell.svg")
-	var numbers := _read_svg("numbers.svg")
-	if legend.is_empty() or shell.is_empty() or numbers.is_empty():
-		push_error("CR400AF SVG 源稿缺失")
-		return ""
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="640" viewBox="0 0 27534 4200">\n'
-	for line in _paths(shell):
-		svg += line + "\n"
-	for line in _paths(legend):
-		svg += line + "\n"
-	var number_paths := {}
-	for line in _paths(numbers):
-		var id_pos := line.find('id="n')
-		if id_pos < 0:
-			continue
-		var digit := line.substr(id_pos + 6, 1)
-		number_paths[digit] = line
-	for i in _body_number.length():
-		var digit := _body_number.substr(i, 1)
-		if not number_paths.has(digit):
-			continue
-		var sy := float(NUMBER_SOURCE_Y[int(digit)])
-		var dx := SVG_NUMBER_X + float(i) * SVG_NUMBER_STEP
-		var dy := SVG_NUMBER_Y
-		var path_data: String = number_paths[digit]
-		var transform := ' transform="translate(%f %f) scale(%f) translate(-%f -%f)"' % [dx, dy, SVG_NUMBER_SCALE, float(NUMBER_SOURCE_X[int(digit)]), sy]
-		path_data = path_data.insert(path_data.find(" d="), transform)
-		svg += path_data + "\n"
-	svg += "</svg>"
-	return svg
-
-func _install_svg_surfaces() -> void:
-	if not _svg_meshes.is_empty():
+# The garage collects meshes before _ready; driving can also change an existing number.
+func set_body_info(body: Dictionary, _formation: Dictionary) -> void:
+	_install_front_coupler()
+	_fit_details()
+	var number := str(body.get("number", "0207")).strip_edges()
+	if number == _number and not _labels.is_empty():
 		return
-	for source: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
-		var has_silver := false
-		if source.mesh == null:
-			continue
-		for surface in source.mesh.get_surface_count():
-			var source_material := source.get_active_material(surface)
-			if source_material:
-				has_silver = has_silver or source_material.resource_name == "silver"
-		if not has_silver:
-			continue
-		var projected := _project_mesh(source)
-		if projected == null:
-			continue
-		var overlay := MeshInstance3D.new()
-		overlay.name = "SVG_" + source.name
-		overlay.mesh = projected
-		overlay.transform = source.transform
-		overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var parent := source.get_parent()
-		parent.add_child(overlay)
-		_svg_meshes.append(overlay)
-		var paint := StandardMaterial3D.new()
-		paint.resource_name = "CR400AF SVG livery"
-		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		paint.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
-		paint.roughness = 0.67
-		paint.metallic = 0.10
-		paint.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-		for surface in projected.get_surface_count():
-			projected.surface_set_material(surface, paint)
-		_svg_materials.append(paint)
-
-func _project_mesh(source_instance: MeshInstance3D) -> ArrayMesh:
-	var source := source_instance.mesh
-	var projected := ArrayMesh.new()
-	var root_transform := Transform3D.IDENTITY
-	var cursor: Node = source_instance
-	while cursor != self and cursor is Node3D:
-		root_transform = (cursor as Node3D).transform * root_transform
-		cursor = cursor.get_parent()
-	for surface in source.get_surface_count():
-		var source_material := source_instance.get_active_material(surface)
-		if source_material == null or source_material.resource_name != "silver":
-			continue
-		var arrays := source.surface_get_arrays(surface)
-		var source_vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		if source_vertices.is_empty():
-			continue
-		var source_normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var source_indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		if source_indices.is_empty():
-			source_indices = PackedInt32Array(range(source_vertices.size()))
-		var vertices := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var uv := PackedVector2Array()
-		var indices := PackedInt32Array()
-		for tri in range(0, source_indices.size(), 3):
-			var ia := source_indices[tri]
-			var ib := source_indices[tri + 1]
-			var ic := source_indices[tri + 2]
-			var world_a: Vector3 = root_transform * source_vertices[ia]
-			var world_b: Vector3 = root_transform * source_vertices[ib]
-			var world_c: Vector3 = root_transform * source_vertices[ic]
-			var face := (world_b - world_a).cross(world_c - world_a).normalized()
-			if absf(face.x) < 0.55:
+	if number.length() != 4 or not number.is_valid_int() or number[0] in ["+", "-"]:
+		push_error("CR400AF 车号须为四位数字")
+		return
+	if _labels.is_empty():
+		if _legends == null:
+			_legends = _atlas("legends.svg")
+		if _digits == null:
+			_digits = _atlas("numbers.svg")
+		if _legends == null or _digits == null:
+			return
+		for key in MARKS:
+			var source := find_child("band" if key == "CR" else "silver", true, false) as MeshInstance3D
+			var material := _project(source, key)
+			if material == null:
+				push_error("CR400AF 标识定位失败：" + key)
 				continue
-			for vi in [ia, ib, ic]:
-				var point: Vector3 = source_vertices[vi]
-				var root_point: Vector3 = root_transform * point
-				var normal: Vector3 = source_normals[vi] if source_normals.size() == source_vertices.size() else face
-				var root_normal := root_transform.basis * normal
-				point += source_instance.transform.basis.inverse().transposed() * root_normal.normalized() * 0.008
-				vertices.append(point)
-				normals.append(normal)
-				uv.append(Vector2((root_point.z + SIDE_HALF) / (SIDE_HALF * 2.0), (HEIGHT - root_point.y) / HEIGHT))
-			indices.append(vertices.size() - 3)
-			indices.append(vertices.size() - 2)
-			indices.append(vertices.size() - 1)
-		if vertices.is_empty():
-			continue
-		var out := []
-		out.resize(Mesh.ARRAY_MAX)
-		out[Mesh.ARRAY_VERTEX] = vertices
-		out[Mesh.ARRAY_NORMAL] = normals
-		out[Mesh.ARRAY_TEX_UV] = uv
-		out[Mesh.ARRAY_INDEX] = indices
-		projected.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
-	return projected if projected.get_surface_count() > 0 else null
+			_labels[key] = material
+			if key not in ["Class", "Series"]:
+				_set_ink(material, _legends.get_region(MARKS[key][0]))
+	_number = number
+	for key in ["Class", "Series"]:
+		if _labels.has(key):
+			_set_ink(_labels[key], _numbered_label(key))
 
-func _refresh_svg() -> void:
-	if _svg_materials.is_empty():
-		return
-	var image := Image.new()
-	var err := image.load_svg_from_string(_compose_svg(), 1.0)
-	if err != OK or image.is_empty():
-		push_error("CR400AF SVG 贴图解析失败")
-		return
-	var texture := ImageTexture.create_from_image(image)
-	for material in _svg_materials:
-		material.albedo_texture = texture
+func _fit_details() -> void:
+	preload("optics.gd").install(self)
+	preload("interior.gd").install(self)
+	preload("roof.gd").install(self)
+
+func set_exterior_lamp(index: int, enabled: bool) -> void:
+	var optics := get_node("FrontLampOptics") as MeshInstance3D
+	var material := optics.get_surface_override_material(0) as ShaderMaterial
+	material.set_shader_parameter(preload("optics.gd").CHANNELS[index], enabled)
+
+# The two nose leaves close over the stowed head unless another cab mates here.
+func _install_front_coupler() -> void:
+	if not has_node("FrontCouplerPocket"):
+		preload("coupler.gd").fit(self)
+		preload("fairing.gd").install(self)
+
+func set_nose_coupled(coupled: bool) -> void:
+	_install_front_coupler()
+	preload("coupler.gd").pose(get_node("FrontCouplerPocket"), coupled)
+
+func set_sun_height(height: float) -> void:
+	var cabin := get_node_or_null("AFInterior")
+	if cabin: cabin.set_sun_height(height)
+
+static func _atlas(file: String) -> Image:
+	var atlas := Image.new()
+	if atlas.load_svg_from_string(FileAccess.get_file_as_string(ART + file)) != OK:
+		push_error("CR400AF 无法读取 " + file)
+		return null
+	return atlas
+
+# Each glyph is already transformed into a 96 x 176 slot in numbers.svg.
+# Preserve the narrow 1 and rotated 9, and align both rows to their own cap height.
+func _numbered_label(key: String) -> Image:
+	var prefix: Rect2i = MARKS[key][0]
+	var coach := key == "Class"
+	var step := 67 if coach else 74
+	var start := prefix.size.x + (34 if coach else 4)
+	var end := start + 4 * step
+	var label := Image.create(end + (POSITION.size.x if coach else 2), prefix.size.y, false, Image.FORMAT_RGBA8)
+	label.blit_rect(_legends, prefix, Vector2i.ZERO)
+	for i in 4:
+		var glyph := _digits.get_region(Rect2i(int(_number[i]) * 96 + 14, 14, 68, 148))
+		glyph.resize(57 if coach else 63, 124 if coach else 136, Image.INTERPOLATE_BILINEAR)
+		label.blit_rect(glyph, Rect2i(Vector2i.ZERO, glyph.get_size()), Vector2i(start + i * step, 9 if coach else 4))
+	if coach:
+		label.blit_rect(_legends, POSITION, Vector2i(end, 4))
+	return label
+
+func _set_ink(material: StandardMaterial3D, image: Image) -> void:
+	image.fix_alpha_edges()
+	image.generate_mipmaps()
+	material.albedo_texture = ImageTexture.create_from_image(image)
+
+func _project(source: MeshInstance3D, key: String) -> StandardMaterial3D:
+	if source == null:
+		return null
+	var mark: Array = MARKS[key]
+	var centre := Vector2(mark[1], mark[2])
+	var size := Vector2(mark[3], 0.0)
+	var crop: Rect2i = mark[0]
+	size.y = size.x * crop.size.y / crop.size.x
+	if key == "Class":
+		size.y = 0.14
+	elif key == "Series":
+		size.y = 0.15
+	var xf := source.transform
+	var parent := source.get_parent()
+	while parent != self:
+		xf = parent.transform * xf
+		parent = parent.get_parent()
+	var arrays := source.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var area := Rect2(centre - size * 0.5, size)
+	# Clamp-to-edge still smears ink from smaller mip levels outside the artwork.
+	# Trim only the decal copy, keeping its interpolation on the original facets.
+	var limits := [
+		Plane(Vector3.BACK, area.end.x), Plane(Vector3.FORWARD, -area.position.x),
+		Plane(Vector3.UP, area.end.y), Plane(Vector3.DOWN, -area.position.y),
+	]
+	for idx in range(0, indices.size(), 3):
+		var a := xf * points[indices[idx]]
+		var b := xf * points[indices[idx + 1]]
+		var c := xf * points[indices[idx + 2]]
+		var rect := Rect2(Vector2(a.z, a.y), Vector2.ZERO).expand(Vector2(b.z, b.y)).expand(Vector2(c.z, c.y))
+		if not area.intersects(rect) or absf(a.x) < 1.45:
+			continue
+		var side := signf(a.x)
+		var normal := (c - a).cross(b - a).normalized()
+		if absf(normal.x) < 0.9:
+			continue
+		# Godot uses clockwise front faces. Both sides must read left-to-right.
+		if normal.x * side < 0:
+			normal = -normal
+			var swap := b
+			b = c
+			c = swap
+		var polygon := PackedVector3Array([a, b, c])
+		for plane in limits:
+			polygon = Geometry3D.clip_polygon(polygon, plane)
+			if polygon.size() < 3:
+				break
+		for i in range(1, polygon.size() - 1):
+			for point: Vector3 in [polygon[0], polygon[i], polygon[i + 1]]:
+				verts.append(point + Vector3.RIGHT * side * OFFSET)
+				normals.append(normal)
+				uvs.append(Vector2(0.5, 0.5) + Vector2((centre.x - point.z) * side, centre.y - point.y) / size)
+	if verts.is_empty():
+		return null
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = verts
+	data[Mesh.ARRAY_NORMAL] = normals
+	data[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	var ink := StandardMaterial3D.new()
+	ink.resource_name = "CR400AF SVG " + key
+	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ink.texture_repeat = false
+	ink.roughness = 0.58
+	mesh.surface_set_material(0, ink)
+	var decal := MeshInstance3D.new()
+	decal.name = "SVG_" + key
+	decal.mesh = mesh
+	decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(decal)
+	return ink

@@ -84,7 +84,21 @@ func setup(p_track: TrackPath, p_consist: Consist, p_include_first: bool = false
 	_link_air_lines()
 	_update_tail_signal()
 
+func _sync_noses() -> void:
+	for i in consist.vehicles.size():
+		var spec: VehicleSpec = consist.vehicles[i]
+		if not spec.raw.has("nose_reach_m"): continue
+		var instance := get_vehicle_node(i)
+		if i==0 and not include_first: instance = get_parent() as Node3D
+		var body: Node3D = instance.loco_model if instance is TrainNode else instance
+		if body == null or not body.has_method("set_nose_coupled"): continue
+		var first := i if spec.raw.get("yard_reverse",false) else i-1
+		var joined := first>=0 and first+1<consist.vehicles.size() \
+			and Consist.nose_pair(consist.vehicles[first],consist.vehicles[first+1])
+		body.call("set_nose_coupled",joined)
+
 func _update_tail_signal() -> void:
+	_sync_noses()
 	for item in _items:
 		var coach: Node3D = item.node
 		if coach.has_method("set_tail_end"):
@@ -172,6 +186,8 @@ func sync_to_track(head_s: float) -> void:
 		node.global_transform = track.sample_transform(s)
 		_sync_bogies(it, s)
 		_sync_wheels(it)
+		if node is TrainNode:
+			node.sync_driven_clips(_roll_distance, INF)
 
 func _heading_of(b: Basis) -> float:
 	var f := -b.z
@@ -193,11 +209,13 @@ func _sync_bogies(it: Dictionary, s: float) -> void:
 		n.rotation.y = float(b["rest_y"]) + delta
 
 func _sync_wheels(it: Dictionary) -> void:
+	var spec: VehicleSpec = consist.vehicles[int(it.index)]
+	var sign_z := -1.0 if spec.raw.has("nose_reach_m") and spec.raw.get("yard_reverse",false) else 1.0
 	for w in it.get("wheels", []):
 		var n := w["node"] as Node3D
 		if n == null or not is_instance_valid(n):
 			continue
-		var angle:=_roll_distance / maxf(float(w["radius"]), 0.05)
+		var angle:=sign_z*_roll_distance / maxf(float(w["radius"]), 0.05)
 		if w.has("rest_z"):
 			n.rotation.z=float(w.rest_z)-angle
 		else:
@@ -382,7 +400,7 @@ func set_interior_active(vehicle_index: int) -> void:
 		if node == null:
 			continue
 		var active := int(it.get("index", -1)) == vehicle_index
-		if node.has_method("link_end"): continue
+		if node.has_method("link_end") or consist.vehicles[int(it.index)].raw.get("integrated_interior",false): continue
 		var ext := node.get_node_or_null("Exterior") as Node3D
 		if ext != null:
 			ext.visible = not active

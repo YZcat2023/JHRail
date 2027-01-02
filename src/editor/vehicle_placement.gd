@@ -7,8 +7,13 @@ const MAGNET:=9.0
 const STORE:="user://editor/vehicle_sets.json"
 static var lengths:Dictionary={}
 static var integral:Dictionary={}
+static var nose_reaches:Dictionary={}
+
+static func nose_join(a:Dictionary,b:Dictionary)->bool:
+    return bool(a.get("reverse",false)) and not bool(b.get("reverse",false)) and nose_reaches.has(normalized_id(a)) and nose_reaches.has(normalized_id(b))
 
 static func spacing(a:Dictionary,b:Dictionary)->float:
+    if nose_join(a,b):return float(nose_reaches[normalized_id(a)])+float(nose_reaches[normalized_id(b)])
     return 0. if integral.get(normalized_id(a),false) and integral.get(normalized_id(b),false) else GAP
 
 static var can_couple:Dictionary={}
@@ -30,6 +35,7 @@ static func size_of(rec:Dictionary)->float:
         if spec==null or spec.used_fallback:return 0.
         if str(spec.id).strip_edges().to_lower()!=key:return 0.
         lengths[key]=spec.length_m
+        if spec.raw.has("nose_reach_m"):nose_reaches[key]=spec.raw.nose_reach_m
         integral[key]=spec.raw.get("integral_coupling",false)
         numbered[key]=Info.rules(spec).get("order",false)
         can_couple[key]=spec.kind=="trailer" and (spec.raw.get("scene_trailer",false) or spec.raw.get("body_info",{}).get("legacy_coach",false))
@@ -76,7 +82,7 @@ static func move_set(rail:TrackPath,cars:Array,indices:Array,at:float)->Dictiona
         if half<=0:continue
         var other:=station(rail,cars[j])
         var d:=delta(rail,other,at)
-        var pitch:=spacing(cars[j],right_car if d>=0 else left_car)
+        var pitch:=spacing(cars[j],right_car) if d>=0 else spacing(left_car,cars[j])
         occupied.append(Vector3(other,half,pitch))
         var correction:=d-half-pitch-right if d>=0 else d+half+pitch-left
         if absf(correction)<=MAGNET:corrections.append(correction)
@@ -228,7 +234,7 @@ static func place(rail:TrackPath,cars:Array,request:Array,at:float)->Dictionary:
         var s:=station(rail,rec)
         var half:=size_of(rec)*.5
         var d:=delta(rail,at,s)
-        var pitch:=spacing(rec,request[-1] if d>=0 else request[0])
+        var pitch:=spacing(request[-1],rec) if d>=0 else spacing(rec,request[0])
         occupied.append(Vector3(s,half,pitch))
         if absf(d)<half*.6:return {"error":"已选择此车组，点击车端外侧可加挂"}
         var diff:=absf(d)-half

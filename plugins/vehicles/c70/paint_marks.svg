@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="384" viewBox="0 0 1024 384">
+  <!-- Stencilled C70 glyphs are real vector paths; no SVG text elements. -->
+  <g transform="translate(-100 0) scale(3.2 2.1)" fill="none" stroke="#f2f2ed" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M126 46H76L48 74V142L76 170H126"/>
+    <path d="M151 48H211L169 170"/>
+    <path d="M258 48H291L307 64V154L291 170H258L242 154V64Z"/>
+  </g>
+  <g fill="none" stroke="#f2f2ed" stroke-width="8" stroke-linecap="square">
+    <path d="M180 328H600"/>
+    <circle cx="845" cy="282" r="36"/>
+    <path d="M845 246V318M809 282H881"/>
+  </g>
+</svg>

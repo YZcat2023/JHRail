@@ -17,6 +17,7 @@ var zoom := 1.0
 var _lengths := Vector3.ZERO
 var _inset := Vector2.ZERO
 var _parked := {}
+var _bays: Array[Node3D] = []
 
 signal mode_changed
 signal clock_changed(text: String)
@@ -240,6 +241,7 @@ func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 		bay.name = "BayLeft" if side < 0 else "BayRight"
 		bay.position.x = Hall.SPACING * side
 		hall.add_child(bay)
+		_bays.append(bay)
 		if pool.is_empty() or rng.randf() < 0.4:
 			continue
 		var spec: VehicleSpec = pool.pop_at(rng.randi_range(0, pool.size() - 1))
@@ -253,6 +255,30 @@ func _park_neighbours(catalog: Array[VehicleSpec]) -> void:
 		_parked[spec] = {"car": car, "bounds": box}
 		_lengths[side + 1] = box.size.z * 0.5
 
+## 开发者热刷新：重扫插件后重建展车与两侧工位。镜头角度、缩放和自由视角保持不动，
+## 只清掉旧车辆节点，避免旧网格与旧贴图继续留在场景里。
+func refresh_catalog(catalog: Array[VehicleSpec]) -> void:
+	if display_car != null:
+		hall.remove_child(display_car)
+		display_car.queue_free()
+		display_car = null
+	for bay in _bays:
+		if is_instance_valid(bay):
+			hall.remove_child(bay)
+			bay.queue_free()
+	_bays.clear()
+	_parked.clear()
+	_visit.clear()
+	_lengths = Vector3.ZERO
+	_serial_rng.randomize()
+	bounds = EMPTY_BOUNDS
+	_orbit_box = EMPTY_BOUNDS
+	rig.solids.clear()
+	_cars.clear()
+	_park_neighbours(catalog)
+	hall.floor_paint.set_shader_parameter("lengths", _lengths)
+	_redraw()
+
 func present(spec: VehicleSpec) -> bool:
 	if display_car != null:
 		hall.remove_child(display_car)
@@ -262,7 +288,7 @@ func present(spec: VehicleSpec) -> bool:
 	if spec != null:
 		var car: Node3D
 		var box: AABB
-		if _parked.has(spec) and spec.id != "yz22" and not spec.raw.get("scene_trailer",false):
+		if _parked.has(spec) and spec.id != "yz22" and not spec.raw.get("scene_trailer",false) and not spec.raw.get("integrated_interior",false):
 			# 同款车只复制静态节点，共享网格和灯罩材质，不重复导入 GLB。
 			car = _parked[spec].car.duplicate(0)
 			box = _parked[spec].bounds

@@ -15,6 +15,8 @@ var _half:=0.
 var _cab:=0
 static var _hose_mesh:Dictionary={}
 var _links:Dictionary={}
+const GRIME_FACTORY=preload("res://src/core/prop_mesh_factory.gd")
+var _weathering_amount:=0.0
 
 func _ready()->void:
 	_half=float(get_meta("half"))
@@ -29,6 +31,7 @@ func _ready()->void:
 	for part in find_children("*","MeshInstance3D",true,false):
 		if part.has_meta("lod_level"):
 			_layers[int(part.get_meta("lod_level"))].append(part)
+	_apply_weathering()
 	for lamp:OmniLight3D in find_children("*","OmniLight3D",true,false):
 		_lamps.append(lamp)
 		lamp.visible=_night
@@ -37,6 +40,32 @@ func _ready()->void:
 	_select(0)
 	# TrainNode normalizes visibility after instantiation. Reapply the LOD once.
 	_restore_level.call_deferred()
+
+func _apply_weathering()->void:
+	# Materials and meshes are shared by all CRH2 cars; keep the variation on
+	# each mesh instance so adjacent vehicles can carry different service grime.
+	var rng:=RandomNumberGenerator.new()
+	rng.randomize()
+	var amount:=rng.randf_range(.12,1.0)
+	var pattern:=rng.randf()
+	_weathering_amount=amount
+	for part:MeshInstance3D in _layers[0]+_layers[1]+_layers[2]:
+		var painted:=false
+		if part.mesh:
+			for surface in part.mesh.get_surface_count():
+				var material:=part.get_active_material(surface) as StandardMaterial3D
+				if material and material.has_meta("jhrail_vehicle_paint"):
+					GRIME_FACTORY.attach_grime(material,true)
+					var coat:=material.next_pass as ShaderMaterial
+					if coat and coat.shader.resource_path=="res://src/weather/environment_grime.gdshader":
+						coat.set_shader_parameter("grime_strength",.46)
+						coat.set_shader_parameter("local_weathering",true)
+						coat.set_shader_parameter("coach_finish",Vector4(1.28,0.,0.,0.))
+						coat.set_shader_parameter("local_extent",Vector4(-12.85,0.,25.7,4.5))
+					painted=true
+		if painted:
+			part.set_instance_shader_parameter("vehicle_weathering",amount)
+			part.set_instance_shader_parameter("coach_pattern",pattern)
 
 func _restore_level()->void:
 	var current:=_level

@@ -13,6 +13,11 @@ var _numbered := 0
 
 func set_formation(value: Dictionary) -> Consist:
 	formation = Info.formation(value)
+	for member in vehicles:
+		var fixed := str(Info.rules(member).get("fixed_bureau",""))
+		if not fixed.is_empty():
+			formation.bureau = fixed
+			break
 	_numbered = 0
 	for car in vehicles:
 		Info.assign_shared(car.raw,formation)
@@ -43,6 +48,11 @@ func add(v: VehicleSpec) -> Consist:
 	if v.raw.get("body_info",{}).get("legacy_coach",false) and not v.raw.has("coach_options"):
 		var settings := preload("res://assets/yz22_rebuilt/settings.gd")
 		v.raw.coach_options = settings.randomize_record(settings.saved())
+	var fixed := str(Info.rules(v).get("fixed_bureau",""))
+	if not fixed.is_empty():
+		var shared := Info.formation(formation)
+		shared.bureau = fixed
+		set_formation(shared)
 	if not formation.is_empty(): Info.assign_shared(v.raw,formation)
 	if v.raw.has("body_info") and not v.raw.has("body") and not Info.rules(v).get("legacy_coach",false):
 		var used := {}
@@ -87,8 +97,15 @@ func total_length_m() -> float:
 		l += v.length_m
 	return l
 
+# Only facing nose ends of compatible cabs engage the retractable coupler.
+# Track order is decreasing s; travel direction does not change the join.
+static func nose_pair(a: VehicleSpec, b: VehicleSpec) -> bool:
+	return a.raw.has("nose_reach_m") and b.raw.has("nose_reach_m") \
+		and bool(a.raw.get("yard_reverse",false)) and not bool(b.raw.get("yard_reverse",false))
+
 # Coupling pitch on some EMU drawings already includes the end connections.
 static func gap_between(a:VehicleSpec,b:VehicleSpec)->float:
+	if nose_pair(a,b): return float(a.raw.nose_reach_m)+float(b.raw.nose_reach_m)
 	return 0. if a.raw.get("integral_coupling",false) and b.raw.get("integral_coupling",false) else VEHICLE_GAP_M
 
 func total_length_with_gaps_m() -> float:

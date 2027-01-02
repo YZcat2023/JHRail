@@ -13,6 +13,7 @@ from normals import smooth
 
 # Numbers here are source mesh fingerprints, NOT general rules for other files.
 ART = {
+    "crh2g": "ink lettering",
     "qj": "plateText",
     "cr400af": "legend lettering orange",
     "crh380a": "lettering mark",

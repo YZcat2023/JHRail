@@ -50,8 +50,8 @@
     "yz25g_zy": {
       "role": "variant",
       "base": "yz25g",
-      "display_name": "25G型硬座客车 YZ25G（ZY）折页门",
-      "model_name": "YZ25G (ZY)",
+      "display_name": "25G型硬座客车 YZ25G（折页门）",
+      "model_name": "YZ25G（折页门）",
       "model_path": "res://plugins/vehicles/yz25k/yz25g_zy.tscn",
       "show_in_catalog": true
     },
@@ -122,6 +122,7 @@
       "show_in_catalog": true,
       "body_info": {
         "digits": 5,
+        "fixed_bureau": "成局成段",
         "min": 40000,
         "max": 49999,
         "service_policy": "red_blue"
@@ -137,6 +138,7 @@
       "body_info": {
         "digits": 6,
         "min": 300000,
+        "fixed_bureau": "",
         "max": 399999
       }
     }
