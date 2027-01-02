@@ -35,6 +35,10 @@ ART = {
 # (original triangle count, removed triangle count, per-face selection).
 # Only apply to direct body children. Door bands use the same materials.
 SHARED = {
+    # QJ: front board artwork and both cab numbers share the handrail paint.
+    ("qj", "white"): (780, 286, lambda x, y, z:
+        ((x > 7.57) & (abs(z) < .99)) |
+        ((x < -6.4) & (x > -7.6) & (y > 2.17) & (y < 2.43) & (abs(z) > 1.56))),
     ("cr400af", "white"): (482, 32, lambda x, y, z: (x < -10) & (y > 2)),
     ("crh380am", "blue"): (432, 68, lambda x, y, z: y > 2),
     ("crh5a", "blue"): (388, 152, lambda x, y, z: y > 2),
