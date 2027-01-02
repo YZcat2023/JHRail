@@ -17,6 +17,11 @@
       "max_speed_kmh": 350,
       "model_name": "CR400AF",
       "model_path": "lod0_bogie.scn",
+      "body_info": {
+        "digits": 4,
+        "max": 9999,
+        "min": 0
+      },
       "role": "base",
       "scene_trailer": false,
       "traction": {

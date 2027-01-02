@@ -292,6 +292,8 @@ func _load_model(bake_source := false) -> void:
 	model_root.name = "LocoModelRoot"
 	add_child(model_root)
 	model_root.add_child(loco_model)
+	if primary != null:
+		preload("res://src/train/body_info.gd").apply_to(loco_model, primary)
 	var entries: Array = []
 	_collect_meshes_aabb(loco_model, Transform3D.IDENTITY, entries)
 	if entries.is_empty():
@@ -540,6 +542,7 @@ func _add_tail_for_node(n: Node3D, tier: String) -> OmniLight3D:
 	return tl
 
 var cab_lamp := OmniLight3D.new()
+var _cab_fixtures: Node3D
 var lamp_groups := [[],[],[]]
 var lamp_state := [false, false, false, false, false]
 var marker_lenses: Array = []
@@ -551,7 +554,10 @@ func switch_lamp(index: int, enabled: bool) -> void:
 		return
 	lamp_state[index] = enabled
 	if index == 4:
-		cab_lamp.visible = enabled
+		if _cab_fixtures != null:
+			_cab_fixtures.visible = enabled
+		else:
+			cab_lamp.visible = enabled
 	elif index < 3:
 		for light in lamp_groups[index]:
 			light.visible = enabled
@@ -665,6 +671,9 @@ func _add_lights() -> void:
 			lamp.light_color = Color('ffebcd')
 			add_child(lamp)
 			lamp_groups[group].append(lamp)
+	var vehicle := _primary_vehicle()
+	if model_loaded and vehicle != null and vehicle.raw.has("cab_lights"):
+		_cab_fixtures = model_root.find_child(String(vehicle.raw.cab_lights),true,false) as Node3D
 	cab_lamp.position = Vector3(0,3.4,-half+3.4)
 	cab_lamp.omni_range = 3.3
 	cab_lamp.light_energy = 1.6
@@ -1097,7 +1106,15 @@ func _register_clip_animation(cfg: Dictionary) -> void:
 		"name": String(cfg.get("name", clip_name)), "player": player, "clip": play_clip,
 		"speed": float(cfg.get("speed_scale", 1.0)), "autoplay": bool(cfg.get("autoplay", true)),
 	}
+	rec.driver = String(cfg.get("driver", ""))
+	rec.metres_per_cycle = float(cfg.get("metres_per_cycle", 0.0))
+	rec.phase = -1.0
 	_clip_anims.append(rec)
+	if rec.driver in ["distance", "pantograph"]:
+		player.play(play_clip)
+		player.pause()
+		sync_driven_clips(_render_s, INF)
+		return
 	if bool(rec["autoplay"]):
 		player.speed_scale = float(rec["speed"])
 		player.play(play_clip)
@@ -1165,7 +1182,24 @@ func get_wiper_state() -> Dictionary:
 		}
 	return fallback
 
+func sync_driven_clips(distance: float, delta: float) -> void:
+	for rec in _clip_anims:
+		var phase: float
+		if rec.driver == "distance" and rec.metres_per_cycle > 0.0:
+			phase = fposmod(distance / float(rec.metres_per_cycle), 1.0)
+		elif rec.driver == "pantograph" and sim != null:
+			var target := 1.0 if sim.pantograph_up else 0.0
+			phase = move_toward(rec.phase, target, delta / (2.4 if target > 0.0 else 1.6))
+		else:
+			continue
+		if rec.phase == phase:
+			continue
+		rec.phase = phase
+		var player := rec.player as AnimationPlayer
+		player.seek(phase * player.current_animation_length, true)
+
 func _update_plugin_animations(delta: float) -> void:
+	sync_driven_clips(_render_s, delta)
 	_anim_time += delta
 	for a in _simple_anims:
 		var n := a["node"] as Node3D
