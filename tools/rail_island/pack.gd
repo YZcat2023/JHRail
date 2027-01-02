@@ -120,6 +120,52 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 				roller.set_meta("roll_radius",maxf(radius,float(roller.get_meta("roll_radius",0.))))
 		mi.free()
 
+# Keep all three index buffers on the same surface: the garage copies meshes,
+# not node visibility ranges. This also keeps the seven animated pivots unique.
+func pack_qj_detail(scene: Node3D) -> bool:
+	var groups := 0
+	var discard := []
+	var counts := Vector3i.ZERO
+	for near: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		if String(near.name).begins_with("Detail"): continue
+		var mat := near.mesh.surface_get_material(0)
+		var levels := [near]
+		for other in near.get_parent().get_children():
+			if other is MeshInstance3D and String(other.name).begins_with("Detail") and other.mesh.surface_get_material(0) == mat:
+				levels.append(other)
+		if levels.size() == 1:
+			counts += Vector3i.ONE * int(near.mesh.get_faces().size()/3)
+			continue
+		assert(levels.size()==3 and levels[1].name.begins_with("Detail1") and levels[2].name.begins_with("Detail2"))
+		var vertices := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var indices := []
+		for level in 3:
+			var arrays: Array = levels[level].mesh.surface_get_arrays(0)
+			var offset := vertices.size()
+			vertices.append_array(arrays[Mesh.ARRAY_VERTEX])
+			normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+			var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			if idx.is_empty(): idx = PackedInt32Array(range(vertices.size()-offset))
+			for i in idx.size(): idx[i] += offset
+			indices.append(idx)
+			counts[level] += int(idx.size()/3)
+		var mesh := ArrayMesh.new()
+		var combined := []
+		combined.resize(Mesh.ARRAY_MAX)
+		combined[Mesh.ARRAY_VERTEX] = vertices
+		combined[Mesh.ARRAY_NORMAL] = normals
+		combined[Mesh.ARRAY_INDEX] = indices[0]
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, combined, [], {0.035:indices[1], 0.105:indices[2]})
+		mesh.surface_set_material(0, mat)
+		near.mesh = mesh
+		discard.append_array(levels.slice(1))
+		groups += 1
+	for part in discard: part.free()
+	assert(groups == 51 and scene.find_children("Detail*", "MeshInstance3D", true, false).is_empty())
+	print("QJ index LOD: ", counts)
+	return groups == 51 and counts.x > counts.y and counts.y > counts.z
+
 func bake() -> void:
 	var src := OS.get_cmdline_user_args()[0]
 	var selected := OS.get_cmdline_user_args().slice(1)
@@ -137,6 +183,11 @@ func bake() -> void:
 			quit(1)
 			return
 		var scene := doc.generate_scene(data)
+		if key == "qj" and not pack_qj_detail(scene):
+			push_error("Incomplete QJ detail meshes")
+			scene.free()
+			quit(1)
+			return
 		var before := triangle_count(scene)
 		var body := scene.get_child(0) as Node3D
 		var aabb := AABB()

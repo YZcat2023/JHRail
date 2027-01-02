@@ -136,3 +136,145 @@ def lamps(level):
                                             (7.485,.056), (7.479,.052)]))
         marks.append(lathe(base, X, ring, [(7.479,.052), (7.484,.04), (7.487,0)]))
     return shell, rim, liner, np.concatenate(lens), np.concatenate(bezels), *marks
+
+
+def web(radius, axis, k):
+    """Eight elliptical apertures; join each bore to its own 45 degree sector."""
+    inner, outer, width = {.75:(.255,.63,.10499), .46:(.207,.3404,.04399),
+                           .56:(.224,.4256,.05593)}[radius]
+    half, mid = (outer-inner)/2, (inner+outer)/2
+    steps = k//8
+    t = np.linspace(0, tau, 4*steps+1)
+    result = []
+    for i in range(8):
+        a = (i+.5)*pi/4
+        u, v = polar([a, a+pi/2])
+        hole = np.outer(mid-half*np.cos(t), u) + np.outer(width*np.sin(t), v)
+        toward = np.outer(np.cos(t)/half, u)-np.outer(np.sin(t)/width, v)
+        sector = polar(np.linspace(i*pi/4, (i+1)*pi/4, steps+1))
+        r = np.linspace(.14 if radius == .75 else .12, radius-.058, steps+1)
+        h = steps//2
+        frame = np.vstack((sector[h:]*r[0], np.outer(r[1:],sector[-1]),
+                           sector[-2::-1]*r[-1], np.outer(r[-2::-1],sector[0]),
+                           sector[1:h+1]*r[0]))
+        frame[abs(frame)<1e-12] = 0
+        hole[-1] = hole[0]
+        result.append(strip(frame+.795*axis, hole+.795*axis, axis))
+        result.append(strip(hole+.795*axis, hole+.709*axis, unit(toward)))
+    return np.concatenate(result)
+
+
+def balance(axis, angle, span, steps):
+    arc = polar(np.linspace(angle-span/2, angle+span/2, steps+1))
+    a, b = .745*axis+.68*arc, .835*axis+.68*arc
+    chord = unit(arc[0]+arc[-1])
+    return np.concatenate([fan(b[0], b[1:], axis), fan(a[0], a[1:], -axis),
+                           strip(a, b, arc), strip(a[::steps], b[::steps], -chord)])
+
+
+def wheelset(number, level, original_steel):
+    radius = {1:.46, 7:.56}.get(number, .75)
+    driver = radius == .75
+    k = (96, 48, 32)[level] if driver else (80, 48, 32)[level]
+    radial, small = circle(k), circle(k//2)
+    hub = .15 if driver else .13
+    steel = [lathe(0*X, Z, small, [(-.684,.085), (.684,.085)])]
+    wheel, tread, tyre, caps, back = [], [], [], [], []
+    for side in (1, -1):
+        axis = Z*side
+        tread.append(lathe(0*X, axis, radial, [(.68,radius), (.807,radius), (.815,radius-.008)]))
+        tyre.append(lathe(0*X, axis, radial, [(.815,radius-.008), (.815,radius-.06),
+                                             (.81,radius-.065), (.68,radius-.065)]))
+        back.append(fan(.71*axis, .71*axis+radial*(radius-.065), axis))
+        wheel.extend([web(radius, axis, k), fan(.68*axis, .68*axis+radius*radial, -axis),
+                      lathe(0*X, axis, small, [(.689,hub), (.853,hub), (.86,hub-.006), (.86,0)])])
+        caps.append(lathe(0*X, axis, small, [(.859,hub*.90), (.864,hub*.90),
+                                             (.868,hub*.85), (.868,0)]))
+        if driver:
+            # Preserve the quartering and larger middle driver's balance weight.
+            phase = .60840734641 + (pi/2 if side < 0 else 0)
+            crank = -.36*polar([phase])[0]
+            wheel.extend([balance(axis, phase, 2.5 if number == 4 else 1.9, k//3),
+                          lathe(crank, axis, small, [(.709,.13), (.875,.13), (.885,.12), (.885,0)])])
+            stop = 1.025 if number == 4 else .959
+            steel.append(lathe(crank, axis, circle(k//4), [(.878,.05), (stop,.05), (stop,0)]))
+    if number == 4:
+        # Keep eccentric arms and return crank hardware; only replace the pins.
+        assert len(original_steel) == 200
+        steel.extend([original_steel[28:106], original_steel[122:]])
+    return dict(wheel=np.concatenate(wheel), steel=np.concatenate(steel), hub=np.concatenate(caps),
+                coal=np.concatenate(back), tread=np.concatenate(tread), tyre=np.concatenate(tyre))
+
+
+
+def rebuild(d, blocks):
+    """Emit three meshes per moving part. The packer folds them into index LODs."""
+    nodes = d['nodes']
+
+    def read(node):
+        prim, = d['meshes'][node['mesh']]['primitives']
+        return np.concatenate([np.frombuffer(blocks[prim['attributes'][key]], '<f4').reshape(-1,3,3)
+                               for key in ('POSITION','NORMAL')], axis=2)
+
+    def bake(parent, names, levels):
+        for name in levels[0]:
+            node = names[name]
+            prim, = d['meshes'][node['mesh']]['primitives']
+            counts = []
+            for level, parts in enumerate(levels):
+                rows = parts[name]
+                counts.append(len(rows))
+                p, n = rows[:,:,:3], rows[:,:,3:]
+                cross = np.cross(p[:,1]-p[:,0], p[:,2]-p[:,0])
+                assert np.allclose(np.linalg.norm(n,axis=2),1,atol=2e-5)
+                assert np.all((cross*n.mean(1)).sum(1)>0), (name,level)
+                attrs = prim['attributes'] if not level else {}
+                for key, array in [('POSITION',p), ('NORMAL',n)]:
+                    if level:
+                        attrs[key] = len(blocks)
+                        d['accessors'].append(dict(bufferView=len(blocks),componentType=5126,type='VEC3'))
+                        d['bufferViews'].append(dict(buffer=0,byteStride=12,target=34962))
+                        blocks.append(None)
+                    idx = attrs[key]
+                    values = array.reshape(-1,3).astype('<f4')
+                    d['accessors'][idx].update(count=len(values), min=values.min(0).tolist(), max=values.max(0).tolist())
+                    blocks[idx] = values.tobytes()
+                if level:
+                    parent['children'].append(len(nodes))
+                    nodes.append(dict(name=f'Detail{level}_{name}', mesh=len(d['meshes'])))
+                    d['meshes'].append(dict(primitives=[dict(mode=4, attributes=attrs, material=prim['material'])]))
+            assert counts[0] > counts[1] > counts[2], (name, counts)
+        print(parent['name'], [sum(map(len, parts.values())) for parts in levels])
+
+    for parent in nodes.copy():
+        name = parent['name']
+        children = {nodes[i]['name']:nodes[i] for i in parent.get('children',[])}
+        if name == 'body':
+            white, black, steel, dark = [read(children[m]) for m in ('white','black','steel','dark')]
+            assert (len(white),len(black),len(steel),len(dark)) == (494,428,100,68)
+            # After the artwork cut, retain deflector edge trims and running boards.
+            trim = white[np.r_[84:96,132:144,350:398]]
+            assert np.allclose(white[294:350,:,0],7.476)
+            levels = []
+            for level in range(3):
+                case, rim, liner, lens, markers, left, right = lamps(level)
+                levels.append(dict(white=np.concatenate([trim,rails(level),markers]),
+                                   black=np.concatenate([black[:128],black[224:],case]),
+                                   steel=np.concatenate([steel[:48],steel[76:],liner]),
+                                   dark=np.concatenate([dark[:12],dark[24:],left]),
+                                   lampHead=lens, lampRim=rim, marker=right))
+            bake(parent, children, levels)
+        elif name.startswith('wheelset-'):
+            steel = read(children['steel'])
+            bake(parent, children, [wheelset(int(name.split('-')[1]), i, steel) for i in range(3)])
+        elif name in ('bogie0','bogie2'):
+            # The stationary inner backing rings were independently faceted.
+            r = .452 if name == 'bogie0' else .552
+            levels = []
+            for k in (80,48,32):
+                ring = circle(k)
+                levels.append(dict(tread=np.concatenate([
+                    strip(.009*Y+.678*s*Z+r*ring, .009*Y+.678*s*Z+(r-.062)*ring, -s*Z)
+                    for s in (-1,1)])))
+            bake(parent, children, levels)
+

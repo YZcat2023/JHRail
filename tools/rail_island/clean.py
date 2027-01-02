@@ -164,6 +164,9 @@ def clean(source, dest, key):
     if key == "china-star":
         from china_star import rebuild
         rebuild(d, blocks)
+    if key == "qj":
+        from qj_detail import rebuild as rebuild_qj
+        rebuild_qj(d, blocks)
     write(dest, d, blocks)
     assert read(dest) == (d, blocks)
     print(key, sum(counts.values()), counts)
