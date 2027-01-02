@@ -5,12 +5,29 @@
 	"schema": "jhrail.vehicle/1",
 	"vehicles": {
 		"china_star": {
+			"animations": [
+				{
+					"autoplay": false,
+					"clip": "pantograph1",
+					"driver": "pantograph"
+				}
+			],
 			"bogey": [
 				"bogey_A",
 				"bogey_B"
 			],
+			"cab_lights": "CabLighting",
+			"camera": {
+				"driver_seat": true,
+				"eye_local": [
+					-0.680000245571136,
+					2.88199996948242,
+					-5.83500003814697
+				]
+			},
 			"cargo": "动车",
 			"display_name": "中华之星",
+			"integrated_interior": true,
 			"kind": "powered",
 			"length_m": 21.54,
 			"mass_t": 80,

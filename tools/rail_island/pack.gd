@@ -121,6 +121,86 @@ func mount(bogie:Node3D, key:String, tag:String) -> void:
 				roller.set_meta("roll_radius",maxf(radius,float(roller.get_meta("roll_radius",0.))))
 		mi.free()
 
+const CAB_EYE := Vector3(5.755,2.882,-.68)
+const CAB_LAYER := 1 << 16
+
+func fit_star(body: Node3D) -> void:
+	# As on 25G, tint and specular are independent of the filtered pass.
+	# Only exterior faces get the latter: never blur the driver's view.
+	var transmission := ShaderMaterial.new()
+	transmission.shader = Shader.new()
+	transmission.shader.code = """
+shader_type spatial;
+render_mode unshaded, fog_disabled, depth_draw_never, cull_back;
+uniform sampler2D background : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+void fragment() {
+	float haze = 1.0 - exp(-0.10 * max(length(VERTEX)-1.0,0.0));
+	ALBEDO = textureLod(background, SCREEN_UV, haze*1.7).rgb;
+	ALPHA = 0.58 * sqrt(haze);
+}
+"""
+	transmission.render_priority = -2
+	# Lining and upholstery are enclosed, not exterior paint. Keep direct
+	# skylight subdued even in the unshadowed vehicle selection preview.
+	var lining := Shader.new()
+	lining.code = """
+shader_type spatial;
+render_mode cull_back, diffuse_burley;
+uniform vec4 tint : source_color;
+uniform float finish;
+uniform float metal;
+void fragment() {
+	ALBEDO = tint.rgb;
+	ROUGHNESS = finish;
+	METALLIC = metal;
+	AO = 0.48;
+}
+void light() {
+	float flux = LIGHT_IS_DIRECTIONAL ? 0.19 : 1.0;
+	float nl = max(dot(NORMAL,LIGHT),0.0);
+	DIFFUSE_LIGHT += LIGHT_COLOR * (ATTENUATION * flux * nl / PI);
+	float nh = max(dot(NORMAL,normalize(VIEW+LIGHT)),0.0);
+	SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * flux * nl * (0.025+metal*0.09) *
+		pow(nh,mix(70.0,8.0,finish));
+}
+"""
+	for mi:MeshInstance3D in body.find_children("*","MeshInstance3D",true,false):
+		var mat := mi.mesh.surface_get_material(0) as StandardMaterial3D
+		mat.set_meta("jhrail_no_vehicle_bump", true)
+		if mat.resource_name in ["screenGlass","cabGlass","CabInnerGlass"]:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mat.resource_name!="CabInnerGlass":
+				mat.next_pass = transmission
+			else:
+				mat.set_meta("jhrail_rain_beads",false)
+		elif mat.resource_name in ["louvreDark","grille"]:
+			assert(mat.albedo_texture!=null)
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			mat.alpha_scissor_threshold = .5
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		elif mat.resource_name.begins_with("Cab"):
+			mi.layers |= CAB_LAYER
+			var inside := ShaderMaterial.new()
+			inside.resource_name = mat.resource_name
+			inside.shader = lining
+			inside.set_shader_parameter("tint",mat.albedo_color)
+			inside.set_shader_parameter("finish",mat.roughness)
+			inside.set_shader_parameter("metal",mat.metallic)
+			mi.mesh.surface_set_material(0,inside)
+	var lights := branch(body,"CabLighting")
+	lights.visible = false
+	for side in [-1,1]:
+		var light := OmniLight3D.new()
+		light.name = "CeilingLeft" if side<0 else "CeilingRight"
+		light.position = Vector3(5.40,3.244,side*.64)
+		light.light_cull_mask = CAB_LAYER
+		light.light_volumetric_fog_energy = 0
+		light.light_color = Color("ffeac8")
+		light.light_energy = .86
+		light.omni_range = 2.63
+		lights.add_child(light)
+
 func fit_steam(scene: Node3D, body: Node3D) -> void:
 	# The original distance-driven valve gear is retained. Wheelset roll is
 	# applied by TrainNode on all seven named axles from each tread radius.
@@ -238,6 +318,8 @@ func bake() -> void:
 						branch(body,"light_"+tier+"_"+str(side+1),anchor).rotation.y = -PI/2
 		body.rotation.y = PI/2
 		body.position.z = aabb.get_center().x
+		var eye := body.transform * CAB_EYE
+		if key=="china-star": fit_star(body)
 		if key=="qj": fit_steam(scene,body)
 		var bogeys := []
 		for i in range(4 if key=="hxd2" else 2):
@@ -265,6 +347,11 @@ func bake() -> void:
 			"length_m":snappedf(aabb.size.x,.001),"mass_t":cfg[3],"max_speed_kmh":cfg[2],
 			"bogey":bogeys,
 		}
+		if key=="china-star":
+			spec.animations = [{"clip":"pantograph1","driver":"pantograph","autoplay":false}]
+			spec.integrated_interior = true
+			spec.camera = {"eye_local":[eye.x,eye.y,eye.z],"driver_seat":true}
+			spec.cab_lights = "CabLighting"
 		if powered:
 			spec.traction = {"type":"diesel" if id in DIESEL else "electric","power_kw":cfg[4],"max_traction_kn":cfg[5]}
 		if id=="qj":

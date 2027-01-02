@@ -63,10 +63,12 @@ def read(path):
     assert tag == b"BIN\0" and length == len(buf)-28-size
     data = buf[28+size:]
     blocks = []
-    assert len(doc["accessors"]) == len(doc["bufferViews"])
-    for i, a in enumerate(doc["accessors"]):
-        assert a["bufferView"] == i and not a.get("byteOffset", 0)
-        v = doc["bufferViews"][i]
+    images = {im["bufferView"] for im in doc.get("images", [])}
+    assert len(doc["accessors"]) + len(images) == len(doc["bufferViews"])
+    for i, v in enumerate(doc["bufferViews"]):
+        if i not in images:
+            a = doc["accessors"][i]
+            assert a["bufferView"] == i and not a.get("byteOffset", 0)
         start = v.get("byteOffset", 0)
         blocks.append(data[start:start+v["byteLength"]])
     return doc, blocks
@@ -166,7 +168,9 @@ def clean(source, dest, key):
     smooth(d, blocks, key)
     if key == "china-star":
         from china_star import rebuild
+        from star_cab import fit_cab
         rebuild(d, blocks)
+        fit_cab(d, blocks)
     if key == "qj":
         from qj_detail import rebuild as rebuild_qj
         rebuild_qj(d, blocks)
