@@ -92,9 +92,10 @@ def optics(origin, glass, r, sag, depth):
     if glass=='head':
         lathe('seal',origin,[(.988*r,-.015),(.992*r,.002),(r,.004),(1.012*r,.002),(1.018*r,-.012)])
     else:
-        # One narrow, rolled nickel retainer. No exposed rubber or white band.
-        lathe('nickel',origin,[(r-.001,-.008),(r-.001,-.003),(r+.0005,-.0018),
-                               (r+.0023,-.0025),(r+.003,-.0065)])
+        # One pale rolled retainer, 8 mm across. The return laps the metal
+        # face even in the troughs of the corrugations. No second dark band.
+        lathe('nickel',origin,[(r-.001,-.009),(r-.001,-.002),(r+.0005,-.0006),
+                               (r+.0055,-.0004),(r+.007,-.0025),(r+.007,-.009)])
     # Concave mirrored dish, recessed socket and separate opal bulb.
     s = lin(.20,1.015,count+1)
     lathe('silver', origin,
@@ -103,6 +104,38 @@ def optics(origin, glass, r, sag, depth):
     lathe('bulb',origin,
           [(0,-.53*depth),(.062*r,-.55*depth),(.097*r,-.62*depth),(.108*r,-.72*depth)])
 
+
+
+def marker_panel(center, radius):
+    # One continuous pressed sheet, two holes. All dimensions in metres.
+    # Sample the vertical flutes in one phase across both holes. The frame
+    # overlaps the plate by 3 mm and its return is below the deepest trough.
+    pitch = .508/18
+    depth = [.00185, .00105, 0.][lod]
+    freq = 2*PI/pitch
+    stations = lin(-.254, .254, [145,73,15][lod])
+    seat = radius+.001
+
+    def strip(z, low, high):
+        offset = -.006 + depth*np.cos(z*freq)
+        normal = unit(X + (depth*freq*np.sin(z*freq))[:,None]*Z)
+        base = center + offset[:,None]*X + z[:,None]*Z
+        grid('plate',[base+np.asarray(y)[...,None]*Y for y in (low,high)],X,normal)
+
+    left = -.254
+    for axis in (-.127,.127):
+        l,h = axis-seat,axis+seat
+        strip(np.r_[left,stations[(stations>left)&(stations<l)],l],-.126,.126)
+        # Interleave exact circular stations near the tangencies. The hole
+        # stays behind the rolled rim as the press profile simplifies at range.
+        arc = axis + seat*np.cos(lin(0,PI,[20,10,6][lod]+1))
+        z = np.unique(np.round(np.r_[arc,stations[(stations>l)&(stations<h)]],8))
+        cut = np.sqrt(np.maximum(0,seat**2-(z-axis)**2))
+        cut[[0,-1]] = 0
+        strip(z,cut,.126)
+        strip(z,-.126,-cut)
+        left = h
+    strip(np.r_[left,stations[(stations>left)&(stations<.254)],.254],-.126,.126)
 
 
 def lamps():
@@ -125,18 +158,12 @@ def lamps():
                 rings.append(c+x*X+uv[:,:1]*Z+uv[:,1:]*Y)
             grid(mat,rings,X,None,True)
         frame('paint',[(.009,-.007),(.008,-.018),(.012,-.418)])
-        frame('polish',[(.022,-.006),(.018,.005),(.013,.009),(.005,.008),(0,.003),(0,-.012),(.004,-.018)])
-        # Two pierced aluminium escutcheons. Map the circular seat to a
-        # rectangular half-panel, stopping beneath the rolled lip.
+        # The fluted plate is set slightly behind the narrow folded border.
+        frame('polish',[(.014,-.009),(.013,.001),(.010,.004),(.005,.005),
+                        (.001,.002),(0,-.009),(.004,-.018)])
+        marker_panel(c,marker_radius)
         for slot in [-1,1]:
             lamp = c+Z*side*slot*.127
-            a = lin(0,2*PI,[41,21,11][lod])[:,None]
-            # Include all panel corners; otherwise the two halves leave a notch.
-            angle = np.arctan2(.121,.127)
-            a = np.sort(np.r_[a[:,0],angle,PI-angle,PI+angle,2*PI-angle])[:,None]
-            rad = Y*np.sin(a)+Z*np.cos(a)
-            outer = np.minimum(.121/np.maximum(abs(rad[:,1:2]),1.e-7),.127/np.maximum(abs(rad[:,2:]),1.e-7))
-            grid('plate',[lamp+rad*marker_radius-X*.006,lamp+rad*outer-X*.006],X,X)
             optics(lamp,'ruby' if slot<0 else 'clear',marker_radius,.035,.049)
         if lod==0:
             for z in [-.222,.222]:

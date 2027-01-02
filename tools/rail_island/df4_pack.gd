@@ -66,15 +66,16 @@ func finish(key: String, body: Node3D) -> Material:
 		"joint":["791b12",.14,.51], "duct":["542621",.20,.53], "screen":["74332a",.21,.47],
 		"radiator":["291f1b",.29,.60], "machinery":["333737",.12,.58], "gasket":["242326",0,.48],
 		"fastener":["ad3926",.36,.32], "rail":["d8dad7",.62,.26],
-		"seal":["212127",0,.49], "silver":["c9c7c1",.70,.235], "nickel":["9e988b",.82,.245],
+		"seal":["212127",0,.49], "silver":["c9c7c1",.70,.235], "nickel":["fffef9",.22,.24],
 		"socket":["353332",.47,.31], "bulb":["fff4d9",.06,.28],
-		"polish":["c6c5bc",.69,.235], "plate":["989994",.31,.41], "steel":["aaaeb1",.59,.3],
+		"polish":["c6c5bc",.69,.235], "plate":["deded6",.25,.325], "steel":["aaaeb1",.59,.3],
 		"lining":["51585c",0,.65], "wiper":["35383b",.48,.38], "desk":["263335",0,.57],
 	}
 	var m := StandardMaterial3D.new()
 	var v: Array = finishes[key]
 	m.resource_name = "DF4_" + key
 	m.albedo_color = Color(v[0])
+	m.vertex_color_use_as_albedo = key=="plate"
 	m.metallic = v[1]
 	m.roughness = v[2]
 	if key=="screen":
@@ -137,6 +138,17 @@ func install(body: Node3D, car: Node, path: String, names: Array) -> void:
 			else: levels[[0.,.028,.115][i]] = idx
 		arr[Mesh.ARRAY_VERTEX] = pos
 		arr[Mesh.ARRAY_NORMAL] = normals
+		if key=="plate":
+			# Derive soft self-occlusion from the pressed profile. Use one
+			# neutral finish, attenuating the recesses only; no stripe map.
+			var bounds := AABB(pos[0],Vector3.ZERO)
+			for vertex in pos: bounds = bounds.expand(vertex)
+			var occlusion := PackedColorArray()
+			for vertex in pos:
+				var valley := (bounds.get_center().x - vertex.x) / bounds.size.x
+				var shade := 1.0 - .17 * smoothstep(-.36,.5,valley)
+				occlusion.append(Color(shade,shade,shade))
+			arr[Mesh.ARRAY_COLOR] = occlusion
 		if key=="screen":
 			var uv := PackedVector2Array()
 			for v in pos: uv.append(Vector2(v.x,v.y)*7.0)
