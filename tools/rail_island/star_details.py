@@ -12,152 +12,214 @@ def mirror(data):
     return np.vstack((tris,tris[:,::-1]*[1,1,-1,1,1,-1])).reshape(-1,6)
 
 
-def paint_joint(f):
-    # The original white wall tipped two normals up by 38 and 21 degrees
-    # at the belt. Match the actual section, including the paint split.
-    body = f.geometry('body')
-    teal = f.geometry('teal').reshape(-1,3,6)
-    x,y,z = teal[:,:,:3].mean(1).T
-    replace = (x>4.18)&(x<4.93)&(y>1.3001)&(y<1.38)&(abs(z)>1.59)
-    assert replace.sum()==10
-    points = teal[replace].reshape(-1,6)
-    base = np.unique(points[(points[:,2]>0)&np.isclose(points[:,1],1.30)],axis=0)
-    assert len(base)==2
-    for sign in (-1,1):
-        i = np.flatnonzero((body[:,0]>=4.18)&(body[:,0]<=4.93)&
-                           (body[:,1]>1.372)&(body[:,1]<=1.38)&(body[:,2]*sign>1.59))
-        edge = body[i]
-        t = (edge[:,0]-4.18)/.75
-        body[i,3:] = unit(np.column_stack((.0013-.0005*t,.0048+.0117*t,sign*np.ones(len(i)))))
-        if sign==1:
-            top = np.unique(body[i],axis=0)
-    assert len(top)==4
-    band = [[base[0],base[1],top[-1]]]+[[base[0],b,a] for a,b in zip(top,top[1:])]
-    f.mesh(f.root,'teal',np.vstack((teal[~replace].reshape(-1,6),mirror(band))))
-    f.mesh(f.root,'body',body)
+def panel(border, hole=None):
+    """Triangulate between two closed profiles, retaining every shared vertex."""
+    loops = [border] if hole is None else [border, hole]
+    region = sh.Polygon(border[:, :2], [p[:, :2] for p in loops[1:]])
+    assert region.is_valid
+    faces = sh.constrained_delaunay_triangles(region)
+    xy = sh.get_coordinates(faces).reshape(-1, 4, 2)[:, :3]
+    lookup = {tuple(v[:2]): v for ring in loops for v in ring}
+    v = np.array([lookup[tuple(q)] for q in xy.reshape(-1, 2)]).reshape(-1, 3, 6)
+    return oriented(v)
 
 
-
-def surface_patch(data, shape, depth):
-    skin=np.asarray(data).reshape(-1,3,6)
-    projected=skin[:,:,:2]
-    e1=projected[:,1]-projected[:,0]
-    e2=projected[:,2]-projected[:,0]
-    det=e1[:,0]*e2[:,1]-e1[:,1]*e2[:,0]
-    valid=abs(det)>1e-10
-    pieces=[]
-    for polygon in sh.get_parts(shape):
-        if polygon.is_empty or polygon.area<1e-10:continue
-        faces=sh.get_parts(sh.constrained_delaunay_triangles(polygon))
-        xy=sh.get_coordinates(faces).reshape(-1,4,2)[:,:3]
-        mapped=np.empty((len(xy),3,6))
-        flat=mapped.reshape(-1,6)
-        for j,q in enumerate(xy.reshape(-1,2)):
-            v=q-projected[:,0]
-            w1=np.zeros(len(skin));w2=np.zeros(len(skin))
-            w1[valid]=(v[valid,0]*e2[valid,1]-v[valid,1]*e2[valid,0])/det[valid]
-            w2[valid]=(e1[valid,0]*v[valid,1]-e1[valid,1]*v[valid,0])/det[valid]
-            w0=1-w1-w2
-            inside=valid&(w0>=-1e-5)&(w1>=-1e-5)&(w2>=-1e-5)&(skin[:,:,2].mean(1)>1.2)
-            ids=np.flatnonzero(inside)
-            if ids.size:
-                i=ids[np.argmax(skin[ids,:,2].mean(1))]
-                w=np.array([w0[i],w1[i],w2[i]])
-            else:
-                weights=np.column_stack((w0,w1,w2))
-                weights=np.clip(weights,0,1)
-                weights/=np.maximum(weights.sum(1,keepdims=True),1e-12)
-                foot=np.einsum('ij,ijk->ik',weights,projected)
-                distance=np.linalg.norm(foot-q,axis=1)
-                distance[(skin[:,:,2].mean(1)<1.2)|~valid]=np.inf
-                i=int(distance.argmin())
-                assert distance[i]<.04,(q,distance[i])
-                w=weights[i]
-            flat[j]=w@skin[i]
-        mapped[:,:,0:3]+=depth*mapped[:,:,3:6]
-        mapped[:,:,3:6]=unit(mapped[:,:,3:6])
-        cross=np.cross(mapped[:,1,:3]-mapped[:,0,:3],mapped[:,2,:3]-mapped[:,0,:3])
-        flip=(cross*mapped[:,:,3:6].mean(1)).sum(1)<0
-        mapped[flip]=mapped[flip,::-1]
-        pieces.append(mapped.reshape(-1,6))
-    return np.vstack(pieces)
+def oriented(v):
+    cross = np.cross(v[:, 1, :3]-v[:, 0, :3], v[:, 2, :3]-v[:, 0, :3])
+    flip = (cross*v[:, :, 3:].mean(1)).sum(1) < 0
+    v[flip] = v[flip, ::-1]
+    return v
 
 
-def side_window(f):
-    """True rounded rectangular aperture with a deep black return."""
-    outer = sh.Polygon([(5.34,2.45),(5.34,3.17),(6.04,3.17),(6.04,2.45)]).buffer(-.045).buffer(.045)
-    opening = outer.buffer(-.045)
-    glass = opening.buffer(-.010)
-
-    def cut_surface(name):
-        data=f.geometry(name).reshape(-1,3,6).astype(float)
-        x,y,z=data[:,:,:3].transpose(2,0,1)
-        l,b,r,t=opening.bounds
-        region=(x.max(1)>l)&(x.min(1)<r)&(y.max(1)>b)&(y.min(1)<t)
-        front=region&(z.min(1)>1.2)
-        back=region&(z.max(1)<-1.2)
-        pieces=[data[~(front|back)]]
-        for tri in data[front]:
-            poly=sh.Polygon(tri[:,:2])
-            diff=poly.difference(opening) if poly.intersects(opening) else poly
-            if diff.area>1e-11:
-                pieces.extend(transfer(tri,p,0) for p in sh.get_parts(diff) if p.area>1e-11)
-        positive=np.concatenate([p.reshape(-1,6) for p in pieces if p.size])
-        f.mesh(f.root,name,np.vstack((positive,mirror(positive))))
-
-    skin=np.vstack((f.geometry('body'),f.geometry('blue'))).reshape(-1,3,6)
-    skin=skin[skin[:,:,2].min(1)>1.2].reshape(-1,6)
-    cut_surface('body')
-    cut_surface('blue')
-    for name in ('CabSeal','CabPillar','cabGlass','CabInnerGlass'):
-        data=f.geometry(name).reshape(-1,3,6)
-        x,y,z=data[:,:,:3].mean(1).T
-        keep=~((x>5.18)&(x<6.20)&(y>2.30)&(y<3.30)&(abs(z)>1.30))
-        if not np.all(keep): f.mesh(f.root,name,data[keep].reshape(-1,6))
-
-    f.mesh(f.root,'SideWindowSeal',mirror(surface_patch(skin,outer.difference(opening),.002)),'CabSeal')
-    f.mesh(f.root,'SideWindowPane',mirror(surface_patch(skin,glass,-.046)),'cabGlass')
-    f.mesh(f.root,'SideWindowInnerPane',mirror(surface_patch(skin,glass,-.054)),'CabInnerGlass')
-
-    # Sample the outer gasket edge on the curved body to form a real tunnel.
-    count=120
-    line=sh.LineString(outer.exterior.coords)
-    xy=np.asarray([line.interpolate(i/float(count),normalized=True).coords[0] for i in range(count)])
-    tri=skin.reshape(-1,3,6)
-    pts,normals=[],[]
-    d=tri[:,1,:2]-tri[:,0,:2]; e=tri[:,2,:2]-tri[:,0,:2]
+def surface_at(data, xy):
+    triangles=np.asarray(data).reshape(-1,3,6).astype(float)
+    x,y,z=triangles[:,:,:3].transpose(2,0,1)
+    ids=np.flatnonzero((z.mean(1)>1.15)&
+        (x.min(1)<xy[:,0].max()+.02)&(x.max(1)>xy[:,0].min()-.02)&
+        (y.min(1)<xy[:,1].max()+.02)&(y.max(1)>xy[:,1].min()-.02))
+    tri=triangles[ids]
+    d=tri[:,1,:2]-tri[:,0,:2]
+    e=tri[:,2,:2]-tri[:,0,:2]
     det=d[:,0]*e[:,1]-d[:,1]*e[:,0]
-    valid=abs(det)>1e-10
+    valid=abs(det)>1e-12
+    out=[]
     for q in xy:
         v=q-tri[:,0,:2]
-        w1=np.zeros(len(tri));w2=np.zeros(len(tri))
+        w1,w2=np.zeros(len(tri)),np.zeros(len(tri))
         w1[valid]=(v[valid,0]*e[valid,1]-v[valid,1]*e[valid,0])/det[valid]
         w2[valid]=(d[valid,0]*v[valid,1]-d[valid,1]*v[valid,0])/det[valid]
         w0=1-w1-w2
-        ok=valid&(w0>=-1e-5)&(w1>=-1e-5)&(w2>=-1e-5)&(tri[:,:,2].mean(1)>1.2)
-        ids=np.flatnonzero(ok)
-        if ids.size:
-            i=ids[np.argmax(tri[ids,:,2].mean(1))]
-            w=np.array([w0[i],w1[i],w2[i]])
-        else:
-            weights=np.clip(np.column_stack((w0,w1,w2)),0,1)
-            weights/=np.maximum(weights.sum(1,keepdims=True),1e-12)
-            foot=np.einsum('ij,ijk->ik',weights,tri[:,:,:2])
-            distance=np.linalg.norm(foot-q,axis=1)
-            distance[(tri[:,:,2].mean(1)<1.2)|~valid]=np.inf
-            i=int(distance.argmin())
-            assert distance[i]<.04,(q,distance[i])
-            w=weights[i]
-        pts.append(w@tri[i,:,:3]);normals.append(unit(w@tri[i,:,3:]))
-    pts=np.asarray(pts);normals=np.asarray(normals)
-    inner=pts-.048*normals
-    j=np.roll(np.arange(count),-1)
-    triangles=np.stack((pts,pts[j],inner[j],pts,inner[j],inner),axis=1).reshape(-1,3,3)
-    normal=unit(np.cross(triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,0]))
-    sides=np.column_stack((triangles.reshape(-1,3),np.repeat(normal,3,axis=0)))
-    assert np.isfinite(sides).all()
-    f.mesh(f.root,'SideWindowTunnel',mirror(sides),'CabSeal')
+        inside=valid&(w0>=-1e-4)&(w1>=-1e-4)&(w2>=-1e-4)
+        hits=np.flatnonzero(inside)
+        assert len(hits),(q,xy[[0,-1]])
+        i=hits[np.argmax(tri[hits,:,:3].mean(1)[:,2])]
+        out.append(np.array([w0[i],w1[i],w2[i]])@tri[i])
+    result=np.asarray(out)
+    result[:,3:6]=unit(result[:,3:6])
+    return result
 
+
+def ribbon(row, edge):
+    cells=np.stack((row[:-1],row[1:],edge[1:],
+                    row[:-1],edge[1:],edge[:-1]),axis=1).reshape(-1,3,6)
+    return oriented(cells)
+
+
+def paint_joint(f):
+    """Share the exact edge vertices at the white, blue, and teal boundaries."""
+    body = f.geometry('body')
+    teal_tris = f.geometry('teal').reshape(-1, 3, 6)
+    x, y, z = teal_tris[:, :, :3].transpose(2, 0, 1)
+    replace = (x.min(1)>4.179) & (x.max(1)<6.181) & (y.max(1)>1.3001) & (abs(z).min(1)>1.59)
+    assert replace.sum()==32
+
+    # Align the lower paint seam to the cab shell and split both rows identically.
+    x, y, z = body[:, :3].T
+    guide = [4.18, 4.93, 5.58, 6.18]
+    belt = np.interp(x, guide, [1.38, 1.37367, 1.35610, 1.31283])
+    at_belt = (x>=4.17999) & (x<=6.18001) & (abs(y-belt)<1e-5) & (abs(z)>1.59)
+    rear = at_belt & (x<=4.93001)
+    t = (x[rear]-4.18)/.75
+    body[rear, 3:] = unit(np.column_stack((.00131-.00036*t, .0048+.0117*t, np.sign(z[rear]))))
+    top = np.unique(body[at_belt & (z>0)], axis=0)
+    _, indices = np.unique(top[:,0].round(5), return_index=True)
+    top = top[indices]
+    assert len(top)==12
+    flat_teal = teal_tris.reshape(-1,6)
+    for v in (body, flat_teal):
+        at_tip = (abs(v[:,0]-6.18)<1e-5) & (abs(v[:,1]-top[-1,1])<1e-5) & (abs(v[:,2])>1.59)
+        side = np.sign(v[at_tip,2])
+        v[at_tip] = top[-1]
+        v[at_tip,2::3] *= side[:,None]
+    base = surface_at(flat_teal, np.column_stack((top[:,0],np.full(len(top),1.30))))
+    assert np.max(abs(base[:,1]-1.30))<1e-5
+    teal_result = np.vstack((teal_tris[~replace].reshape(-1,6),mirror(ribbon(base,top))))
+    f.mesh(f.root,'teal',teal_result,'teal')
+
+    # Match the denser roof edge to the white cab side, preserving its curve.
+    blue = f.geometry('blue')
+    def roof_edge(v):
+        x,y,z = v[:,:3].T
+        height = np.interp(x,guide,[3.20,3.20084,3.20,3.11767])
+        return (x<6.18001)&(abs(y-height)<1e-5)&(abs(z)>1.35)&(abs(v[:,5])>.5)
+    wall = np.unique(body[roof_edge(body)&(body[:,2]>0)],axis=0)
+    roof = np.unique(blue[roof_edge(blue)&(blue[:,2]>0)],axis=0)
+    stations = np.unique(np.r_[wall[:,0],roof[:,0]])
+    def sample(v):
+        return np.column_stack([np.interp(stations,v[:,0],col) for col in v.T])
+    seam = sample(wall)
+    seam[:,3:] = unit(seam[:,3:]+sample(roof)[:,3:])
+    for name,v in [('body',body),('blue',blue)]:
+        sel=roof_edge(v)
+        side=np.sign(v[sel,2])
+        v[sel]=seam[np.searchsorted(stations,v[sel,0])]
+        v[sel,2::3]*=side[:,None]
+        tris=v.reshape(-1,3,6)
+        mask=sel.reshape(-1,3)
+        split=mask.sum(1)==2
+        parts=[tris[~split]]
+        for tri,on_edge in zip(tris[split],mask[split]):
+            tip,a,b=np.roll(tri,-np.argmin(on_edge),axis=0)
+            lo,hi=sorted((a[0],b[0]))
+            row=seam[(stations>=lo)&(stations<=hi)].copy()
+            row[:,2::3]*=np.sign(a[2])
+            if a[0]>b[0]: row=row[::-1]
+            parts.append(np.stack((np.broadcast_to(tip,row[:-1].shape),row[:-1],row[1:]),axis=1))
+        f.mesh(f.root,name,np.concatenate(parts).reshape(-1,6),name)
+
+
+def side_window(f):
+    """Replace both sloping window cutouts, including the matching cab liner."""
+    # Recover the actual side section through the old aperture. The original
+    # pane samples sit 9 mm below the paint measured along the surface normal.
+    glass = f.geometry('cabGlass')
+    glass[:, :3] += .009*glass[:, 3:]
+    body = f.geometry('body')
+    data = np.vstack((body, glass))
+    data = data[(data[:, 2]>1.3) & (data[:, 1]>2.1) & (data[:, 1]<3.21)]
+    stations = [5.15, 5.37, 5.58, 5.73, 5.89, 6.04, 6.11]
+    sections = []
+    for x in stations:
+        section = data[abs(data[:, 0]-x)<1e-5]
+        sections.append(section[section[:, 1].argsort()])
+
+    def on_shell(xy, depth=0):
+        x, y = xy.T
+        samples = np.array([[np.interp(y, s[:, 1], col) for col in s[:, 2:].T] for s in sections])
+        i = np.searchsorted(stations, x)-1
+        j = np.arange(len(x))
+        u = (x-np.take(stations, i))/(np.take(stations, i+1)-np.take(stations, i))
+        values = (1-u[:, None])*samples[i, :, j] + u[:, None]*samples[i+1, :, j]
+        return np.column_stack((xy, values[:, 0]-depth, unit(values[:, 1:])))
+
+    # The XY silhouette stays square to the vehicle axes at every depth.
+    # A shared set of samples carries the curved skin into the stepped reveal.
+    def ring(inset, depth):
+        r = .065-inset
+        arc = np.linspace(0, np.pi/2, 13)
+        corners = []
+        for k, center in enumerate([(5.98, 3.045), (5.415, 3.045),
+                                    (5.415, 2.515), (5.98, 2.515)]):
+            a = arc+k*np.pi/2
+            corners.append(center+r*np.column_stack((np.cos(a), np.sin(a))))
+        xy = []
+        for a, b in zip(corners, corners[1:]+corners[:1]):
+            xy.extend((a, np.linspace(a[-1], b[0], 9)[1:-1]))
+        return on_shell(np.vstack(xy), depth)
+
+    outer = ring(0, 0)
+    pane = ring(.039, .032)
+    inside = ring(.039, .040)
+    liner = ring(.028, .049)
+    for name, edge, ceiling in [('body', outer, 3.202), ('CabLiner', liner, 3.197)]:
+        tris = f.geometry(name).reshape(-1, 3, 6)
+        x, y, z = tris[:, :, :3].transpose(2, 0, 1)
+        cut = ((x.min(1)>5.13) & (x.max(1)<6.12) & (y.min(1)>2.09) &
+               ((y+.137*np.maximum(0, x-5.58)).max(1)<ceiling) & (abs(z).min(1)>1.25))
+        patch = tris[cut & (z.min(1)>0)]
+        region = sh.union_all(sh.polygons(patch[:, :, :2]))
+        assert len(region.interiors)==1 and len(patch)*2==cut.sum()
+        lookup = {tuple(v[:2]): v for v in patch.reshape(-1, 6)}
+        border = np.array([lookup[q] for q in list(region.exterior.coords)[:-1]])
+        if name=='CabLiner':
+            edge[:, 3:] *= -1
+        wall = panel(border, edge)
+        f.mesh(f.root, name, np.vstack((tris[~cut].reshape(-1, 6), mirror(wall))))
+
+    def strip(a, b):
+        # Counterclockwise rings seen from outside. Winding faces into the reveal.
+        p, q = a[:, :3], b[:, :3]
+        pn, qn = np.roll(p, -1, axis=0), np.roll(q, -1, axis=0)
+        t = np.stack((p, pn, qn, p, qn, q), axis=1).reshape(-1, 3, 3)
+        normal = unit(np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]))
+        return np.concatenate((t, np.repeat(normal[:, None], 3, axis=1)), axis=2)
+
+    steps = [outer, ring(.005, -.002), ring(.015, -.002), ring(.022, .003),
+             ring(.026, .023), ring(.039, .026), pane, inside, liner]
+    rim = np.concatenate([strip(a, b) for a, b in zip(steps, steps[1:])])
+
+    # Reuse the glass node so that no old pane survives the rebuild. Preserve
+    # the windshield and all interior trim outside this single side aperture.
+    for name in ('CabSeal', 'CabPillar', 'CabInnerGlass'):
+        t = f.geometry(name).reshape(-1, 3, 6)
+        x, y, z = t[:, :, :3].transpose(2, 0, 1)
+        old = ((x.min(1)>5.48) & (x.max(1)<6.10) & (y.min(1)>2.44) &
+               (y.max(1)<3.20) & (abs(z).min(1)>1.35))
+        assert old.sum()=={'CabSeal':1076, 'CabPillar':484, 'CabInnerGlass':236}[name]
+        f.mesh(f.root, name, t[~old].reshape(-1, 6))
+    f.mesh(f.root, 'SideWindowSeal', mirror(rim), 'CabSeal')
+
+    # Include interior samples so there is no diagonal crease across the glass.
+    grid = np.mgrid[5.45:5.98:.075, 2.55:3.04:.07].reshape(2, -1).T
+    points = np.vstack((pane[:, :2], grid))
+    faces = sh.delaunay_triangles(sh.multipoints(points))
+    xy = sh.get_coordinates(faces).reshape(-1, 4, 2)[:, :3]
+    glass = oriented(on_shell(xy.reshape(-1, 2), .032).reshape(-1, 3, 6))
+    inner = glass[:, ::-1].copy()
+    inner[:, :, 2] -= .008
+    inner[:, :, 3:] *= -1
+    f.mesh(f.root, 'cabGlass', mirror(glass))
+    f.mesh(f.root, 'SideWindowInnerPane', mirror(inner), 'CabInnerGlass')
 
 
 def transfer(triangles, shape, depth, uv=False):
@@ -218,7 +280,9 @@ def door_details(f, panels):
         rest = transfer(tri,a-cut,0)
         kept.append(rest)
         outline.extend(rest.reshape(-1,6)[:,:3])
-    points = np.unique(np.asarray(outline).round(8),axis=0)
+    points = np.asarray(outline)
+    _, ids = np.unique(points.round(8), axis=0, return_index=True)
+    points = points[ids]
     points = points[sh.distance(sh.points(points[:,:2]),cut.boundary)<1e-7]
     ring = points[np.argsort(np.arctan2(points[:,1]-1.168,points[:,0]-3.27))]
     assert len(ring)>=24
@@ -254,8 +318,8 @@ def markings(f):
 
     # The off-white triangular service cover sits forward of the window,
     # rather than on top of the glass. Keep the fastener on its own panel.
-    contour = sh.Polygon([(6.136,3.078),(6.335,2.89),(6.66,2.609),
-                          (6.815,2.435),(6.136,2.435)]).buffer(-.033).buffer(.033)
+    contour = sh.Polygon([(6.136,3.094),(6.335,2.89),(6.66,2.609),
+                          (6.815,2.450),(6.136,2.450)]).buffer(-.033).buffer(.033)
     face = transfer(wall,contour,.005)
     f.mesh(f.root,'SideAccessCover',mirror(face),'body')
     # Close every perimeter edge back to the actual curved paint surface.

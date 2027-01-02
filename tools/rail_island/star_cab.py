@@ -87,50 +87,7 @@ class Assembly:
 
 
 
-def window_edges(data, side):
-    """Directed open edges of a side-window part in the fitted cab."""
-    tri = data[:, :3].reshape(-1, 3, 3)
-    x, y, z = tri.mean(1).T
-    tri = tri[(y > 2.44) & (y < 3.20) & (z*side > 1.32) & (x > 5.45) & (x < 6.10)]
-    points, ids = np.unique(tri.reshape(-1, 3), axis=0, return_inverse=True)
-    ids = ids.reshape(-1, 3)
-    edges = np.stack((ids, np.roll(ids, -1, axis=1)), axis=-1).reshape(-1, 2)
-    _, index, count = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
-    return points[edges[index[count == 1]]]
-
-
-def window_returns(pillar, seal, glass):
-    """Close both steps of the recessed rim without obscuring the glazing."""
-    strips = [seal]
-    for side in (-1, 1):
-        edges = window_edges(pillar, side)
-        pane = window_edges(glass, side)
-        rubber = window_edges(seal, side)
-        # The glass is 5 mm behind the reveal, the outer seal 4 mm above.
-        # Match the entire opposite edge, not just a corner at a tight radius.
-        def pair(other):
-            diff = edges[:, None] - other[None, :, ::-1]
-            dist = np.linalg.norm(diff, axis=-1).max(2)
-            j = dist.argmin(1)
-            return dist.min(1), other[j, ::-1]
-        gap, inner = pair(pane)
-        step, outer = pair(rubber)
-        inside = gap < .0051
-        assert inside.sum() == len(pane) and step[~inside].max() < .0041
-        target = np.where(inside[:, None, None], inner, outer)
-        target[inside,:,2] -= .021*side
-        a, b = edges.transpose(1, 0, 2)
-        c, d = target.transpose(1, 0, 2)
-        tris = np.stack((b, a, c, b, c, d), axis=1).reshape(-1, 3, 3)
-        normal = unit(np.cross(tris[:, 1]-tris[:, 0], tris[:, 2]-tris[:, 0]))
-        strips.append(np.column_stack((tris.reshape(-1, 3), normal.repeat(3, axis=0))))
-    return np.vstack(strips)
-
-
 def shell(f, surfaces):
-    # Aperture, rebate, gasket and both panes must share the same warp.
-    # Moving only the glass assembly leaves a wedge of open air at the sill.
-    wall = window_fit(surfaces['body'])
     for mat in json.loads(surfaces['materials'].item()):
         if mat['name']=='louvreDark':
             mat['pbrMetallicRoughness']['baseColorTexture']['index'] = 1
@@ -141,13 +98,9 @@ def shell(f, surfaces):
     for name in surfaces.files:
         if name in ('materials','perforation'):
             continue
-        data = wall if name == 'body' else surfaces[name]
+        data = surfaces[name]
         if name == 'blue':
             data = refine_roof(data)
-        if name in ('cabGlass','CabInnerGlass','CabSeal','CabPillar','CabLiner'):
-            data = window_fit(data)
-        if name == 'CabSeal':
-            data = window_returns(window_fit(surfaces['CabPillar']), data, window_fit(surfaces['cabGlass']))
         if name in ('body','blue'):
             data = join_sections(data)
         parent = f.root
@@ -636,7 +589,7 @@ def refine_roof(data):
 def join_sections(data):
     """Match the two different edge samplings at the nose/side station."""
     faces = data.reshape(-1,3,6)
-    join = (np.abs(faces[:,:,0]-6.18)<.000003)&(faces[:,:,1]>2.0)
+    join = (np.abs(faces[:,:,0]-6.18)<.000003)&(faces[:,:,1]>1.30)
     # The two shoulder profiles can sample the same height a fraction
     # of a millimetre apart, in reverse order along the arc. Weld these
     # pairs before inserting the intermediate points, avoiding folded slivers.
@@ -671,24 +624,6 @@ def join_sections(data):
     return np.concatenate(pieces).reshape(-1,6)
 
 
-def window_fit(data):
-    # Side elevation from the supplied museum views: the forward jamb rakes
-    # back at the sill, the rear jamb is almost vertical. Keep the seal and
-    # both faces of the glass on the very same aperture.
-    x,y,z = data[:,:3].T
-    mask = (x>5.28)&(x<6.36)&(y>2.26)&(y<3.20)&(abs(z)>1.32)
-    x,y,z = data[mask,:3].T
-    x = np.array(x,copy=True)
-    height = np.clip((y-2.46)/.652,0,1)
-    front = smoothstep((x-5.56)/.42)
-    falloff = (smoothstep((6.1799-x)/.091)*smoothstep((x-5.28)/.19)*
-               smoothstep((y-2.26)/.19))
-    delta = -.095*front*(1-height)*falloff
-    data[mask,0] = x + delta
-    data[mask,2] -= np.sign(z)*(delta*(.13+.075*height))
-    return data
-
-
 def fit_cab(doc,blocks):
     f = Assembly(doc,blocks)
     for name,code,rough,metal in [
@@ -712,8 +647,8 @@ def fit_cab(doc,blocks):
         collector(f)
         coupler_pocket(f, skirt_band(f))
         end_fittings(f)
-        star_details.paint_joint(f)
         star_details.side_window(f)
+        star_details.paint_joint(f)
         star_details.markings(f)
         star_details.roof(f)
         f.textures([('DJJ2_perforation',surfaces['perforation'].tobytes()),
