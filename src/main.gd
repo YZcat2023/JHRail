@@ -1694,6 +1694,7 @@ func _free_click_at(screen_pos: Vector2) -> void:
 			_free_tap_index == hit
 			and now - _free_tap_last_ms <= CameraRig.FREE_FOLLOW_DOUBLE_MS
 			and _free_tap_pos.distance_to(screen_pos) <= CameraRig.FREE_FOLLOW_DOUBLE_PX)
+	print("[cam] 自由视角车体单击：第 %d 节，双击=%s" % [hit + 1, str(dbl)])
 	if not dbl:
 		_free_tap_index = hit
 		_free_tap_last_ms = now
@@ -2700,6 +2701,7 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 				_cam_press_on_blank = hit < 0
 				if hit >= 0:
 					_blank_click_count = 0
+					print("[cam] 环绕视角单击换焦点 → 第 %d 节" % (hit + 1))
 					cam_rig.focus_vehicle(hit, hit != cam_rig.orbit_target)
 					cam_rig.begin_hold(hit)
 				else:
