@@ -2,7 +2,7 @@
   "schema": "jhrail.vehicle/1",
   "id": "ss9",
   "name": "韶山9型电力机车 · 0076 / 0006",
-  "description": "SS9-0006 重制车体、分色涂装和司机室，SS9-0076 保留原模型。采用源 ENG 运行参数。",
+  "description": "SS9-0076 红白涂装、SS9-0006 蓝白涂装。两车均已重制车体与司机室，保留各自的走行部和受电弓动画，采用源 ENG 运行参数。",
   "vehicles": {
     "ss9_0076": {
       "role": "base",
@@ -14,6 +14,9 @@
       "vehicle_class": "locomotive",
       "cargo": "电力机车",
       "length_m": 22.1,
+      "integrated_interior": true,
+      "camera": {"driver_seat": true, "eye_local": [-0.81, 3.02, -9.19]},
+      "cab_lights": "CabFixtures",
       "mass_t": 126,
       "max_speed_kmh": 170,
       "bogey": ["bogey_A", "bogey_B"],

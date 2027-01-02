@@ -1,7 +1,30 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="PackedScene" path="res://plugins/vehicles/ss9/ss9_0076.scn" id="1"]
-[ext_resource type="Script" path="res://plugins/vehicles/ss9/locomotive.gd" id="2"]
+[ext_resource type="Script" path="res://plugins/vehicles/ss9/unit_0006.gd" id="2"]
 
 [node name="ss9_0076" instance=ExtResource("1")]
 script = ExtResource("2")
+half_length_m = 11.05
+hook_tip_m = 11.1965
+
+[node name="CabFixtures" type="Node3D" parent="."]
+visible = false
+
+[node name="CabA" type="OmniLight3D" parent="CabFixtures"]
+position = Vector3(0, 3.405, -8.717)
+light_color = Color(1, 0.87, 0.68, 1)
+light_energy = 1.85
+light_volumetric_fog_energy = 0.0
+shadow_enabled = true
+shadow_bias = 0.025
+omni_range = 2.45
+
+[node name="CabB" type="OmniLight3D" parent="CabFixtures"]
+position = Vector3(0, 3.405, 8.717)
+light_color = Color(1, 0.87, 0.68, 1)
+light_energy = 1.85
+light_volumetric_fog_energy = 0.0
+shadow_enabled = true
+shadow_bias = 0.025
+omni_range = 2.45

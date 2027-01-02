@@ -22,6 +22,7 @@ const FINISH := {
 }
 var mats := {}
 var meshes := {}
+var palette := FINISH.duplicate()
 var vehicle: Node3D
 var scratch: String
 
@@ -29,7 +30,7 @@ func finish(key:String) -> StandardMaterial3D:
 	if mats.has(key): return mats[key]
 	var m := StandardMaterial3D.new()
 	m.resource_name = key
-	var f: Array = FINISH[key.trim_prefix("Lit")]
+	var f: Array = palette[key.trim_prefix("Lit")]
 	m.albedo_color = Color(f[0])
 	m.metallic = f[1]
 	m.roughness = f[2]
@@ -67,7 +68,7 @@ func read_parts() -> void:
 		mesh.surface_set_material(i,finish(s[1]))
 		mesh.surface_set_name(i,s[1])
 
-func auxiliary(part:MeshInstance3D, source:Mesh) -> ArrayMesh:
+func auxiliary(part:MeshInstance3D, source:Mesh, running_gear:=false) -> ArrayMesh:
 	# Several original render groups mix parts from above and below the
 	# floor. Keep the mechanical faces only. No traced UV colours.
 	var output:=ArrayMesh.new()
@@ -84,7 +85,9 @@ func auxiliary(part:MeshInstance3D, source:Mesh) -> ArrayMesh:
 			var r:=v[idx[k+2]]
 			var c:Vector3=part.transform*((p+q+r)/3)
 			var mat:="Iron"
-			if name in ["GROUP03","GROUP06","GROUP07","GROUP08"]:
+			if running_gear:
+				mat="Iron" if absf(c.x)<1.29 else ("Cast" if c.y<.68 else "Returns")
+			elif name in ["GROUP03","GROUP06","GROUP07","GROUP08"]:
 				if c.y>1.49 or (name=="GROUP03" and absf(c.z)<1.9): continue
 				mat="Cast" if c.y<.85 else "Iron"
 			elif name=="GROUP02":
@@ -156,10 +159,13 @@ func fit_vehicle() -> void:
 	top.owner=vehicle
 
 func _initialize():
+	bake("0006", "E78EFE3B9527279C9B77A7712B2046DCF5CBF67272F17A5E7D2B3C8F09281285")
+
+func bake(number:String, original_sha:String) -> void:
 	var args:=OS.get_cmdline_user_args()
 	scratch=args[0]
-	if args[1]==args[2] or FileAccess.get_sha256(args[1]).to_upper()!="E78EFE3B9527279C9B77A7712B2046DCF5CBF67272F17A5E7D2B3C8F09281285":
-		push_error("Expected a separate original SS9-0006 scene")
+	if args[1]==args[2] or FileAccess.get_sha256(args[1]).to_upper()!=original_sha:
+		push_error("Expected a separate original SS9-"+number+" scene")
 		quit(1)
 		return
 	vehicle=load(args[1]).instantiate()
@@ -168,7 +174,7 @@ func _initialize():
 	var pack:=PackedScene.new()
 	var result:=pack.pack(vehicle)
 	if result==OK: result=ResourceSaver.save(pack,args[2],ResourceSaver.FLAG_COMPRESS)
-	print("BAKED SS9-0006: ",result," ",vehicle.get_child_count()," root children")
+	print("BAKED SS9-",number,": ",result," ",vehicle.get_child_count()," root children")
 	vehicle.free()
 	quit(result)
 

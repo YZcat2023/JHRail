@@ -326,12 +326,12 @@ def front_shell():
         rod('Iron',h,h+Z*.017,.033)
 
 
-def optic(c,axis,r,depth,kind):
+def optic(c,axis,r,depth,kind,reflector='Mirror'):
     # SS9 specific dimensions. Parabolic reflector + socket + pear bulb.
     # The glazing is a shallow pressed crown below the retaining ring.
     lathe('Seal',c,axis,[(r*1.085,-depth),(r*1.085,.002),(r*1.04,.009),(r,.007),(r*.96,-.012),(r*.96,-depth)],40)
     lathe('Nickel',c,axis,[(r*1.018,.006),(r*1.016,.009),(r*.978,.009),(r*.963,.004)],40)
-    lathe('Mirror',c,axis,[(t*r,depth*(-1+.81*t*t)) for t in lin(1,.16,10)],40)
+    lathe(reflector,c,axis,[(t*r,depth*(-1+.81*t*t)) for t in lin(1,.16,10)],40)
     lathe('Iron',c,axis,[(.17*r,-depth),(.17*r,-.78*depth),(0,-.78*depth)],20)
     lathe(kind,c,axis,[(.105*r,-.80*depth),(.14*r,-.66*depth),(.12*r,-.58*depth),(.08*r,-.54*depth),(0,-.52*depth)],24)
     if kind=='Ruby':
@@ -491,6 +491,14 @@ def prism(mat, outline, bottom, top, bevel):
 
 
 def drawgear():
+    drawbox()
+    knuckle()
+    train_pipe()
+    skirt()
+    wheel_dish()
+
+
+def drawbox():
     global group,copies
     copies=ENDS
     group='Drawbox'
@@ -504,6 +512,10 @@ def drawgear():
         block('Blue',[0,y,10.572],[.634,.064,.136])
         for x in [-.189,0,.189]:
             block('Shadow',[x,y+.033,10.572],[.121,.003,.065])
+
+
+def knuckle():
+    global group,copies
     # Source GROUP12: 200 mm shank, offset 411 mm head, pivot left
     # of centre. Atlas lower row shows two relief pockets and a curved jaw.
     copies=ONE
@@ -526,6 +538,10 @@ def drawgear():
     for x,z,h,r in [(-.107,10.933,1.149,.043),(.022,10.839,1.134,.028)]:
         lathe('Worn',X*x+Y*h+Z*z,Y,[(r,-.454),(r,0),(r*.89,.006),(0,.006)],20)
     rod('Iron',X*.025+Y*.721+Z*10.852,X*.025+Y*.621+Z*10.852,.026)
+
+
+def train_pipe():
+    global group,copies
     copies=ENDS
     group='TrainPipe'
     rod('Iron',X*.47+Y*.938,X*.47+Y*.938+Z*10.57,.033)
@@ -551,6 +567,11 @@ def drawgear():
     for i in range(10):
         a=lin(0,2*PI,13)[:,None]
         sweep('Worn',X*.058+Y*(.633-i*.043)+Z*10.68+Y*.029*np.cos(a)+(X if i%2 else Z)*.015*np.sin(a),.004,Z if i%2 else X,6,False)
+
+
+def skirt():
+    global group,copies
+    copies=ENDS
     group='Skirt'
     # Tapered pilot and the underfloor return below the sloped cab skirt.
     block('Iron',[0,1.295,4.515],[3.06,.08,9.03])
@@ -568,6 +589,10 @@ def drawgear():
     for z in [.21,.74,1.27]:
         block('Iron',[1.33,.89,z],[.035,.681,.484])
         block('Satin',[1.355,.94,z],[.023,.036,.102])
+
+
+def wheel_dish():
+    global group,copies
     # Flange/tyre geometry is retained on each original spinning axle.
     # Raised wheel dish, hub and pin circle replace the lost atlas shading.
     group='WheelDish'
@@ -581,11 +606,10 @@ def drawgear():
     copies=ALL
 
 
-def artwork():
-    global group,copies
+def strokes_from_svg(filename):
     import xml.etree.ElementTree as ET
-    from shapely import LineString,transform
-    svg=ET.parse(Path(__file__).with_name('insignia.svg')).getroot()
+    from shapely import LineString
+    svg=ET.parse(Path(__file__).with_name(filename)).getroot()
     marks={}
     for g in svg:
         strokes=[]
@@ -595,6 +619,13 @@ def artwork():
                 v=np.fromstring(s,sep=' ').reshape(-1,2)
                 strokes.append(LineString(v).buffer(w/2,quad_segs=5))
         marks[g.get('id')]=union_all(strokes)
+    return marks
+
+
+def artwork():
+    global group,copies
+    from shapely import transform
+    marks=strokes_from_svg('insignia.svg')
 
     def label(key,u,y,w,h,mirror=1,face=False):
         art=marks[key]
@@ -631,9 +662,9 @@ def export():
         dots=(unit(cross[ok])*a[:,:,3:].mean(1)).sum(1)
         assert np.min(dots)>0,(name,mat,np.min(dots),a[dots.argmin()])
         total+=len(a)
-        if mat in ['Crystal','Ruby','RedLens'] and name in ['Canopy','TwinLamps']:
+        if mat in ['Crystal','Ruby','RedLens','Reflector'] and name in ['Canopy','TwinLamps']:
             # Only front whites and rear markers receive switched emission.
-            lit_end=1 if mat!='Crystal' else -1
+            lit_end=1 if mat in ['Ruby','RedLens'] else -1
             mask=lit_end*a[:,:,2].mean(1)>0
             data_sets=[(mat,a[~mask]),('Lit'+mat,a[mask])]
         else:

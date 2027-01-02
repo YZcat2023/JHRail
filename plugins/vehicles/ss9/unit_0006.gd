@@ -1,8 +1,8 @@
 extends "res://plugins/vehicles/ss9/locomotive.gd"
-## SS9-0006. All visible bodywork is baked. Only suspension/collector,
+## SS9. All visible bodywork is baked. Only suspension/collector,
 ## lamps and flexible pipe connections change in service.
-const HALF := 10.8
-const HOOK := 11.146
+@export var half_length_m := 10.8
+@export var hook_tip_m := 11.146
 const HOSE_SEGMENTS := 12
 var _links := {}
 var _hoses := {}
@@ -14,12 +14,14 @@ var _night := false
 func _ready() -> void:
 	super()
 	# Materials must not share light state across parked and driven units.
-	for part: MeshInstance3D in [$CabWindows,$Clerestory,$Canopy,$TwinLamps,$CabInterior]:
+	var parts := [$CabWindows,$Canopy,$TwinLamps,$CabInterior]
+	if has_node("Clerestory"): parts.append($Clerestory)
+	for part: MeshInstance3D in parts:
 		for i in part.mesh.get_surface_count():
 			var mat := part.mesh.surface_get_material(i) as StandardMaterial3D
 			var key := mat.resource_name
 			if key.begins_with("Lit"):
-				var tier := 2 if key != "LitCrystal" else (0 if part == $Canopy else 1)
+				var tier := 2 if key in ["LitRuby","LitRedLens"] else (0 if part == $Canopy else 1)
 				var lens := mat.duplicate() as StandardMaterial3D
 				part.set_surface_override_material(i,lens)
 				_lamp_faces[tier].append(lens)
@@ -62,7 +64,7 @@ func _sync_cab() -> void:
 func _make_hose(end:int) -> void:
 	var joint := Node3D.new()
 	joint.name = "Hose%d" % end
-	joint.position = Vector3(.47*end,.938,HALF*end)
+	joint.position = Vector3(.47*end,.938,half_length_m*end)
 	add_child(joint)
 	var rubber := CylinderMesh.new()
 	rubber.radial_segments = 10
@@ -95,10 +97,10 @@ func link_end(end:int, other:Node3D, half:=0.) -> void:
 
 func _place_hook(end:int, joined:bool) -> void:
 	var hook := get_node("Knuckle%d"%end) as MeshInstance3D
-	# Meet the neighbour at the standard gap midpoint, leaving the 0006
+	# Meet the neighbour at the standard gap midpoint, leaving the
 	# drawbox in place. Only extend the shank when the vehicle is coupled.
 	var scale_z := global_basis.z.length()
-	var extra := (HALF+Consist.VEHICLE_GAP_M*.5)/scale_z-HOOK if joined else 0.
+	var extra := (half_length_m+Consist.VEHICLE_GAP_M*.5)/scale_z-hook_tip_m if joined else 0.
 	hook.position = Vector3(0,Consist.COUPLER_Y/global_basis.y.length()-.925,extra*end)
 
 func _fit_end(end:int) -> void:
