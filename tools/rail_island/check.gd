@@ -26,6 +26,32 @@ func verify_nose(scene:Node3D) -> void:
 	assert(pairs>200)
 	print("China Star matching nose normals=",pairs)
 
+func verify_star_end(scene: Node3D) -> void:
+	# Test the packed model in body coordinates. An oblique photo shifts
+	# protruding parts sideways, so compare mounting planes and axes instead.
+	var frame := (scene.find_child("RearGangwayRubber",true,false) as MeshInstance3D).get_aabb()
+	var opening := (scene.find_child("RearEndEquipmentFace",true,false) as MeshInstance3D).get_aabb()
+	assert(absf(frame.get_center().z)<.001 and absf(opening.get_center().z)<.001)
+	assert(absf(frame.position.y-opening.end.y)<.001 and frame.end.y>3.2)
+	var fittings := scene.find_child("RearEndRing",true,false) as MeshInstance3D
+	var tip := AABB()
+	var found := false
+	for p in fittings.mesh.get_faces():
+		if p.x > frame.position.x: continue
+		tip = tip.expand(p) if found else AABB(p,Vector3.ZERO)
+		found = true
+	assert(found and absf(tip.get_center().z)<.001)
+	assert(tip.end.y<frame.position.y and tip.position.y>opening.position.y)
+	var plugs := scene.find_child("RearEndSocket",true,false) as MeshInstance3D
+	var seats := {}
+	for p in plugs.mesh.get_faces():
+		assert(p.y>1.38)
+		var side := "left" if p.z<0 else ("inner" if p.z<1.04 else "outer")
+		seats[side] = seats[side].expand(p) if seats.has(side) else AABB(p,Vector3.ZERO)
+	assert(seats.size()==3 and absf(seats.left.end.y-seats.outer.end.y)<.001)
+	assert(seats.outer.end.y>seats.inner.end.y+.1)
+	print("China Star rear: centred coupler, clear sill and staggered plugs")
+
 func verify_shading(scene:Node3D) -> int:
 	var smooth := 0
 	for mi:MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
@@ -91,6 +117,7 @@ func run() -> void:
 			scene = lead.loco_model
 			if id=="china_star":
 				verify_nose(scene)
+				verify_star_end(scene)
 				assert(scene.find_children("light_l_*","Node3D",true,false).size()==2)
 				assert(scene.find_children("light_m_*","Node3D",true,false).size()==2)
 				var lens := scene.find_child("lampLens",true,false) as MeshInstance3D

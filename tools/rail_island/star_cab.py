@@ -47,7 +47,8 @@ class Assembly:
         prim['material'] = self.materials[material or name]
         attrs = prim['attributes']
         assert np.isfinite(data).all() and np.allclose(np.linalg.norm(data[:,3:6],axis=1),1,atol=2e-5),name
-        for key,vec in zip(('POSITION','NORMAL','TEXCOORD_0'),(data[:,:3],data[:,3:6],data[:,6:])):
+        for key,vec in (('POSITION',data[:,:3]), ('NORMAL',data[:,3:6]),
+                        ('TEXCOORD_0',data[:,6:8]), ('TANGENT',data[:,8:12])):
             if not vec.size:
                 continue
             if key not in attrs:
@@ -174,7 +175,13 @@ def shell(f, surfaces):
             c = p[:,:,:3].mean(1)
             flank = (c[:,0]>5.38)&(c[:,0]<6.67)&(c[:,1]>2.18)&(c[:,1]<3.24)&(abs(c[:,2])>1.25)
             end_cap = np.all(np.abs(p[:,:,:3][:,:,0]+10.6) < .0002,axis=1)
-            data = p[~(flank | end_cap)].reshape(-1,pwidth)
+            # The grey strips hovering over the skirt are replaced by the
+            # paint's normal map, not another layer of coplanar geometry.
+            skirt = (p[:,:,1].max(1)<.96) & (abs(p[:,:,2]).min(1)>1.4)
+            data = p[~(flank | end_cap | skirt)].reshape(-1,pwidth)
+            if not len(data):
+                f.remove((name,))
+                continue
         if name=='louvreDark':
             x,y,z = data[:,:3].T
             panel = np.floor((x+7.96)/1.212)
@@ -286,81 +293,67 @@ def collector(f):
     clip['samplers'].append(dict(input=sampler['input'],output=idx,interpolation='LINEAR'))
 
 
+# Station in the fitted shell; +Z is right as seen looking at the rear.
+END_X = -10.60
+BELT = 1.38
+SILL = 1.015
+CROWN = 3.595
+COUPLER_Y = .82
+POCKET_BOTTOM = .535
+POCKET_HALF = .51
+
+
+def gangway(parts):
+    """Sweep a continuous section from the wall over the bead to the jamb."""
+    # Each ring is a parallel offset of the same rounded rectangle. The
+    # outer and inner returns land at the wall/leaf, not out in free air.
+    radius = .195
+    half = .64
+    arc = np.linspace(0, np.pi/2, 10)
+    centers, radial = [], []
+    for i, (y, z) in enumerate([(CROWN-radius, half-radius), (CROWN-radius, radius-half),
+                                (SILL+radius, radius-half), (SILL+radius, half-radius)]):
+        t = arc+i*np.pi/2
+        centers.extend([(y, z)]*len(t))
+        radial.extend(zip(np.sin(t), np.cos(t)))
+    radial = np.array(radial)
+    # (projection, inset), from the outer bead to the inside return.
+    section = np.array([
+        (0, .012), (.13, .012), (.145, .018), (.16, .018), (.18, .004),
+        (.205, 0), (.24, .004), (.26, .014), (.275, .034), (.28, .059),
+        (.28, .093), (.276, .108), (.264, .118), (.251, .119),
+        (.242, .125), (.237, .139), (.222, .15), (.20, .155), (.01, .155)])
+    normals = unit(np.diff(section, axis=0))
+    normals = unit(np.vstack((normals[0], normals[:-1]+normals[1:], normals[-1])))
+    rings = []
+    for (depth, inset), (dx, dr) in zip(section, normals):
+        rings.append(np.column_stack((np.full(len(radial), END_X-depth),
+                                      centers+(radius-inset)*radial,
+                                      np.full(len(radial), -dr), dx*radial)))
+    j = np.arange(len(radial))
+    k = (j+1) % len(j)
+    for i,(a,b) in enumerate(zip(rings, rings[1:])):
+        mat = 'GangwayRib' if section[i,1] >= .118 else 'GangwayRubber'
+        parts[mat].append(np.stack((a[j],a[k],b[k],a[j],b[k],b[j]),1).reshape(-1,6))
+
+
 def rounded_door(f):
-    """Rebuild the end vestibule as a narrow flexible gangway, as photographed."""
+    """Plain recessed vestibule leaf behind the flexible frame."""
     f.remove(('bellows','diaphragm','clearPane','rubber','endDoor','underframe','knuckle'))
-    angles = np.linspace(0,np.pi/2,9)
-    loops = []
-    specs = [
-        (-10.79,.67,3.31,.69,.25),
-        (-10.69,.72,3.27,.65,.24),
-        (-10.77,.77,3.22,.61,.22),
-        (-10.65,.82,3.16,.58,.20),
-    ]
-    for x,low,high,width,radius in specs:
-        ring = []
-        for cy,cz,start in [
-            (high-radius,width-radius,0),
-            (high-radius,-width+radius,np.pi/2),
-            (low+radius,-width+radius,np.pi),
-            (low+radius,width-radius,3*np.pi/2),
-        ]:
-            t = start+angles
-            ring.extend(np.column_stack((np.full(len(t),x),
-                                         cy+radius*np.sin(t),
-                                         cz+radius*np.cos(t))))
-        loops.append(np.asarray(ring))
 
-    bands = []
-    for i,(outer,inner) in enumerate(zip(loops[:-1],loops[1:])):
-        # Rounded-rectangle points are ordered clockwise from the end view.
-        a,b = outer,inner
-        center = np.array([2.0,0.0])
-        for j in range(len(a)):
-            k = (j+1)%len(a)
-            faces = [(a[j],b[j],b[k]),(a[j],b[k],a[k])]
-            for face in faces:
-                tri = np.asarray(face)
-                normal = unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
-                if normal[0] > 0:
-                    tri = tri[::-1]
-                    normal *= -1
-                # Soft rubber changes direction across its folded depth.
-                radial = unit(np.array([0.,tri[:,1].mean()-center[0],
-                                         tri[:,2].mean()]))
-                normal = unit(normal*.74+radial*.66)
-                bands.extend(np.column_stack((tri,np.tile(normal,(3,1)))))
-        f.mesh(f.root,'GangwayFold'+str(i),np.asarray(bands), 'GangwayRubber' if i%2==0 else 'GangwayRib')
-        bands.clear()
+    def panel(name, depth, lo, hi, left, right, material):
+        p = np.array([[END_X-depth, y, z, -1., 0, 0]
+                      for y,z in [(lo,left),(lo,right),(hi,right),(hi,left)]])
+        f.mesh(f.root, name, p[[0,1,2,0,2,3]], material)
 
-    # The target has a plain opaque vestibule leaf. Its lower turquoise
-    # kick panel is continuous with the lower end livery; there is no window.
-    def quad(name, corners, material):
-        p = np.asarray(corners,float)
-        tris = []
-        for ids in ((0,1,2),(0,2,3)):
-            tri = p[list(ids)]
-            normal = unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
-            if normal[0] > 0:
-                tri = tri[::-1]
-                normal *= -1
-            tris.append(np.column_stack((tri,np.tile(normal,(3,1)))))
-        f.mesh(f.root,name,np.vstack(tris),material)
-    quad('VestibuleDoor',[
-        [-10.625,.82,-.575],[-10.625,.82,.575],
-        [-10.625,3.16,.575],[-10.625,3.16,-.575]],'EndDoorPanel')
-    quad('VestibuleKick',[
-        [-10.632,.82,-.575],[-10.632,.82,.575],
-        [-10.632,1.015,.575],[-10.632,1.015,-.575]],'EndDoorKick')
-    # A narrow sliding seam and low door pull replace the incorrect glazed
-    # rectangle while leaving the broad, quiet door plane from the photo.
-    quad('VestibuleSlideSeam',[
-        [-10.632,.99,.43],[-10.632,.99,.435],
-        [-10.632,3.0,.435],[-10.632,3.0,.43]],'DoorEdge')
+    panel('VestibuleDoor', .010, SILL+.12, CROWN-.12, -.52, .52, 'EndDoorPanel')
+    panel('VestibuleKick', .012, SILL+.12, BELT, -.52, .52, 'EndDoorKick')
+    panel('VestibuleSlideSeam', .012, BELT, CROWN-.12, .423, .428, 'DoorEdge')
 
 
 def end_fittings(f):
     parts = defaultdict(list)
+    gangway(parts)
 
     def tube(mat, path, r, count=12):
         path = np.array(path,float)
@@ -385,9 +378,11 @@ def end_fittings(f):
 
     out,up,across = np.array([-1.,0,0]),np.array([0,1.,0]),np.array([0,0,1.])
     def cable(points):
-        t = np.linspace(0,1,25)
+        t = np.linspace(0,1,19)
         weights = np.stack([(1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3],1)
-        tube('EndRubber',weights @ points,.012,12)
+        segments = [weights @ points[i:i+4] for i in range(0,len(points)-1,3)]
+        path = np.vstack([segments[0]]+[seg[1:] for seg in segments[1:]])
+        tube('EndRubber',path,.012)
 
     def box(center,size,mat):
         c=np.asarray(center,float);h=np.asarray(size,float)/2
@@ -403,83 +398,195 @@ def end_fittings(f):
                     out.append(np.r_[corners[k],n])
         parts[mat].append(np.array(out))
 
-    # The photographed end is deliberately asymmetric: one high insulator
-    # and two offset sockets on the equipment side; one small socket opposite.
-    box([-10.632,2.690,1.105],[.068,.510,.365],'EndMount')
-    for z in (1.025,1.185):
-        for lo,hi,radius in [(2.40,2.49,.067),(2.49,2.88,.049),(2.88,2.97,.067)]:
-            rod('EndCeramic',[-10.671,lo,z],[-10.671,hi,z],radius,16)
-        for y in (2.465,2.915):
-            rod('EndMount',[-10.682,y,z-.054],[-10.682,y,z+.054],.013,12)
-    box([-10.668,2.384,1.105],[.112,.060,.425],'EndMount')
-    box([-10.668,2.986,1.105],[.112,.060,.425],'EndMount')
-    layouts = {
-        -1:[(1.56,-1.06)],
-        1:[(1.62,.78),(1.32,1.04)],
-    }
-    for side,positions in layouts.items():
-        for index,(y,z) in enumerate(positions):
-            wall = np.array([-10.592,y,z])
-            for start,end,r,mat in [(0,.019,.094,'EndRing'),(.019,.034,.079,'EndRubber'),
-                    (.034,.106,.077,'EndSocket'),(.106,.114,.078,'EndRing'),(.114,.144,.072,'EndSocket')]:
-                rod(mat,wall+out*start,wall+out*end,r,20)
-            pivot = wall+out*.121+up*.015
-            hinge = pivot+up*.058
-            rod('EndRing',hinge-across*.029,hinge+across*.029,.011)
-            for s in (-1,1):
-                lug = pivot+across*.072*s
-                rod('EndRing',lug-across*.018,lug+across*.018,.012)
-            # The two return bends are circular and tangent to the three
-            # straight sections, all in the plane of the tilted bail.
-            drop = unit(out*.70-up)
-            radius = .019
-            run = .176
-            centers = []
-            for sign in (-1,1):
-                angle = np.linspace(0,np.pi/2,9)
-                bend = (pivot + drop*(run-radius+radius*np.sin(angle[:,None]))
-                        + across*sign*(.081-radius+radius*np.cos(angle[:,None])))
-                leg = np.vstack((pivot+across*sign*.081,bend))
-                centers.extend(leg[:: -sign])
-            tube('EndSocket',centers,.006,10)
+    # Locate the equipment on its *wall* flanges, not the apparent ends of
+    # the projecting plugs in the oblique photograph. Both outboard flanges
+    # share a datum. The low inboard bail just clears the turquoise belt.
+    left = (BELT+.355, -1.18)
+    inner = (BELT+.175, .90)
+    outer = (left[0], 1.185)
+    for y,z in (left, inner, outer):
+        wall = np.array([END_X,y,z])
+        for start,end,r,mat in [(0,.020,.094,'EndRing'),(.020,.034,.079,'EndRubber'),
+                                (.034,.106,.077,'EndSocket'),(.106,.114,.078,'EndRing'),
+                                (.114,.144,.072,'EndSocket')]:
+            rod(mat,wall+out*start,wall+out*end,r,20)
+        pivot = wall+out*.121+up*.015
+        hinge = pivot+up*.058
+        rod('EndRing',hinge-across*.029,hinge+across*.029,.011)
+        for s in (-1,1):
+            lug = pivot+across*.072*s
+            rod('EndRing',lug-across*.018,lug+across*.018,.012)
+        # Two tangent quarter turns, in the plane of the tilted bail.
+        drop = unit(out*.70-up)
+        centers = []
+        for sign in (-1,1):
+            angle = np.linspace(0,np.pi/2,9)
+            bend = (pivot + drop*(.157+.019*np.sin(angle[:,None]))
+                    + across*sign*(.062+.019*np.cos(angle[:,None])))
+            leg = np.vstack((pivot+across*sign*.081,bend))
+            centers.extend(leg[::-sign])
+        tube('EndSocket',centers,.006,10)
 
-    # Short service leads follow the two distinct device groups; no loop
-    # crosses the face and no pipe runs through the locomotive body.
-    cable([[-10.646,1.62,.78],[-10.65,1.86,.80],[-10.65,2.10,.94],[-10.64,2.37,1.05]])
-    cable([[-10.648,1.32,1.04],[-10.66,1.42,.98],[-10.65,1.53,.81],[-10.65,1.62,.78]])
-    cable([[-10.648,1.56,-1.06],[-10.67,1.68,-1.10],
-           [-10.69,1.70,-1.18],[-10.67,1.65,-1.24]])
+    # The porcelain assembly straddles the blue/white paint break. Both
+    # mounting shoes bear on the end sheet, independent of the cable cleat.
+    post_z = 1.065
+    box([-10.695,2.495,post_z],[.190,.220,.305],'EndMount')
+    box([-10.710,2.620,post_z],[.220,.040,.345],'EndCeramic')
+    box([-10.690,3.440,post_z],[.180,.100,.256],'EndMount')
+    for z in (post_z-.071,post_z+.071):
+        rod('EndMount',[-10.724,2.634,z],[-10.724,3.436,z],.028)
+        rod('EndCeramic',[-10.724,2.704,z],[-10.724,3.360,z],.056,20)
+        for y in (2.706,3.354):
+            rod('EndCeramic',[-10.724,y-.017,z],[-10.724,y+.017,z],.063,20)
+        rod('EndMount',[-10.712,3.46,z],[-10.712,3.552,z],.022)
+    for y in (2.45,2.54):
+        for z in (post_z-.096,post_z+.096):
+            rod('EndRing',[-10.79,y,z],[-10.81,y,z],.017)
 
-    # Lower end skin stays turquoise. Put the small dark coupler box off
-    # centre as in the photo, above the retained central knuckle casting.
-    box([-10.697,.765,.73],[.194,.560,.820],'EndEquipmentBox')
-    box([-10.804,.765,.73],[.026,.494,.744],'EndEquipmentFace')
-    box([-10.69,.735,.23],[.165,.380,.315],'EndRing')
-    rod('EndRing',[-10.77,.735,.23],[-10.99,.735,.23],.092,20)
-    rod('EndSocket',[-10.99,.735,.23],[-11.055,.735,.23],.056,20)
-    rod('EndRing',[-11.057,.735,.23],[-11.066,.735,.23],.068,20)
+    # Separate wall cleats below the upper assembly. The two branches
+    # leave the right cleat together, one returning under the outer plug.
+    for sign in (-1,1):
+        a = np.array([END_X,2.21,sign*1.231])
+        b = np.array([-10.671,2.052,sign*1.231])
+        rod('EndCeramic',a,b,.047)
+        box([-10.644,2.043,sign*1.231],[.088,.028,.162],'EndMount')
+    cable([[-10.645,*left],[-10.66,1.94,-1.18],[-10.66,1.97,-1.224],[-10.66,2.045,-1.224]])
+    cable([[-10.646,*inner],[-10.664,1.94,.94],[-10.656,2.032,1.01],[-10.65,2.043,1.18]])
+    cable([[-10.66,2.042,1.268],[-10.669,1.915,1.271],[-10.68,1.875,1.405],
+           [-10.68,1.681,1.352],[-10.68,1.487,1.299],[-10.67,1.425,1.176],[-10.65,1.49,1.105],
+           [-10.63,1.555,1.034],[-10.645,1.603,1.166],[-10.645,*outer]])
+
+    # The projecting coupler shares the vestibule centre plane. The yoke
+    # sits in the pocket, with the top of the casting clear of the sill.
+    axis = np.array([END_X,COUPLER_Y,0.])
+    box(axis-out*.156,[.132,.312,.374],'EndEquipmentBox')
+    rod('EndRing',axis-out*.10,axis+out*.295,.108,20)
+    box(axis+out*.294,[.085,.256,.258],'EndRing')
+    for start,end,r in [(.335,.379,.101),(.379,.444,.073),(.444,.466,.060)]:
+        rod('EndRing',axis+out*start,axis+out*end,r,20)
+    for sign in (-1,1):
+        for side in (-1,1):
+            p = axis+out*.335+up*.092*sign+across*.092*side
+            rod('EndRing',p,p+out*.028,.020)
+
     for mat,groups in parts.items():
         f.mesh(f.root,'Rear'+mat,np.vstack(groups),mat)
-    # The source underbody carries a coplanar dark end cap over the turquoise
-    # end skin. Keep the longitudinal underfloor and remove only that cap.
+
+
+def skirt_normals():
+    """Tangent-space gradients of recessed joints, with no colour stripe."""
+    # A 512 texel/m atlas spans the centre skirt. Clamped U continues the
+    # horizontal joint over the wheel wells without repeating vertical ones.
+    u = (np.arange(4096,dtype=np.float32)+.5)/512 - 5.10
+    v = (np.arange(640,dtype=np.float32)+.5)/512 - 1.42
+
+    def valley(d, halfwidth, depth):
+        t = np.pi*np.clip(d/halfwidth,-1,1)
+        return -depth*.5*(1+np.cos(t))
+
+    vertical = sum(valley(u-x,.007,.003) for x in (-2.12,-.62,.88))
+    horizontal = valley(v+.950,.008,.0035)
+    fade = smoothstep((-v-.295)/.012)*smoothstep((v+.951)/.011)
+    h = horizontal[:,None]+fade[:,None]*vertical
+    dv,du = np.gradient(h,1/512)
+    normal = unit(np.stack((-du,-dv,np.ones_like(h)),axis=-1))
+    rgb = np.rint(127.5*(normal+1)).astype(np.uint8)
+    stream = BytesIO()
+    Image.fromarray(rgb).save(stream,format='PNG')
+    return stream.getvalue()
+
+
+def skirt_band(f):
+    """Carry the cab's lower side section through to the rear end sheet."""
+    # The old strips met at y=1.08 but at two different half widths
+    # (1.568 and 1.5984 m). Replace both and their old transverse caps;
+    # leave the steps, bogie openings and the skirt below the lip intact.
+    teal = f.geometry('teal').reshape(-1,3,6)
+    x,y,z = teal[:,:,:3].transpose(2,0,1)
+    band = ((y.min(1) >= .94) & (y.max(1) > .941) & (y.max(1) <= BELT)
+            & (abs(z).max(1) > 1.58))
+    old = band & (x.max(1) <= 4.18)
+    cab = teal[band & ~old].reshape(-1,6)
+    front = np.unique(cab[np.isclose(cab[:,0],4.18) & (cab[:,2] > 1.58)],axis=0)
+    assert old.sum() == 198 and len(front) == 6
+    rear = front.copy()
+    rear[:,0] = END_X
+    rear[:,3] = 0
+    rear[:,3:] = unit(rear[:,3:])
+    rear[0,2] = 1.5975
+    # Match each wheel-well corner on the lower edge and use the single
+    # long edge of the white wall above. No dangling or overlapping faces.
+    middle = ((x.min(1) >= -4.88) & (x.max(1) <= 2.26) & (y.max(1) <= .94)
+              & (y.min(1) < .94) & (abs(z).min(1) > 1.35))
+    assert middle.sum() == 16
+    lower = teal[~old].reshape(-1,6)
+    lip = np.unique(lower[(lower[:,0] < 4.179) & np.isclose(lower[:,1],.94)
+                          & np.isclose(lower[:,2],rear[0,2]),0])
+    assert np.allclose(lip, [END_X,-8.82,-4.88,2.26])
+    bottom = np.repeat(rear[:1],len(lip)+1,axis=0)
+    bottom[:-1,0] = lip
+    bottom[-1] = front[0]
+    tris = [[a,b,front[1]] for a,b in zip(bottom[:-1],bottom[1:])]
+    tris.append([rear[0],front[1],rear[1]])
+    for i in range(1,len(front)-1):
+        tris.extend([[rear[i],front[i],front[i+1]],[rear[i],front[i+1],rear[i+1]]])
+    side = np.asarray(tris)
+    mirror = side[:,::-1]*[1,1,-1,1,1,-1]
+    rim = teal[~(old | middle)].reshape(-1,6)
+    joint = np.isclose(rim[:,0],4.18) & np.isclose(abs(rim[:,2]),rear[0,2])
+    rim[joint,2] = np.sign(rim[joint,2])*front[0,2]
+    f.mesh(f.root,'teal',rim)
+    painted = np.vstack((side,mirror,teal[middle])).reshape(-1,6)
+    uv = np.column_stack(((painted[:,0]+5.10)/8, (1.42-painted[:,1])/1.25))
+    # U follows the train, V runs down. Supply the actual tangent frame:
+    # the runtime GLB loader's default tangent can point down the side.
+    n = painted[:,3:6]
+    tangent = unit([1,0,0]-n*n[:,:1])
+    f.material(dict(f.d['materials'][f.materials['teal']],name='SkirtEnamel',
+                    normalTexture=dict(index=3)))
+    f.mesh(f.root,'SkirtPanels',np.column_stack((painted,uv,tangent,-np.sign(n[:,2]))),'SkirtEnamel')
+
+    # The paint boundary is not a crease. Use the same position and
+    # smooth normal on both colours, keeping the transverse end face hard.
+    body = f.geometry('body')
+    for edge in (rear[-1],front[-1]):
+        for sign in (-1,1):
+            mask = (np.isclose(body[:,0],edge[0]) & np.isclose(body[:,1],BELT)
+                    & (body[:,2]*sign > 1.59))
+            match = edge*[1,1,sign,1,1,sign]
+            body[mask,:3] = match[:3]
+            body[mask & (body[:,5]*sign > .5),3:] = match[3:]
+    f.mesh(f.root,'body',body)
+    return rear[::-1,1:3]
+
+
+def coupler_pocket(f, belt_profile):
+    """Cut the pocket out of the lower end sheet and return all four edges."""
+    import shapely as sh
     under = f.geometry('under').reshape(-1,3,6)
-    end_cap = np.all(np.abs(under[:,:,0]+10.6)<.0002,axis=1)
+    end_cap = np.all(np.abs(under[:,:,0]-END_X)<.0002,axis=1)
     f.mesh(f.root,'under',under[~end_cap].reshape(-1,6))
-    # The cap's cutback leaves a flat lower gap in the source shell. Extend
-    # the turquoise end sheet down to the rounded bottom edge instead.
-    profile = [(1.08,1.5680),(.94,1.5975),(.70,1.5880),
-               (.45,1.5300),(.28,1.4300),(.20,1.3550)]
-    tris = []
-    for (y0,z0),(y1,z1) in zip(profile[:-1],profile[1:]):
-        a=np.array([-10.600,y0,-z0])
-        b=np.array([-10.600,y0,z0])
-        c=np.array([-10.600,y1,z1])
-        d=np.array([-10.600,y1,-z1])
-        for tri in (np.array([a,b,c]),np.array([a,c,d])):
-            n=unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
-            if n[0] > 0: tri=tri[::-1]
-            tris.append(np.column_stack((tri,np.tile([-1.,0,0],(3,1)))))
-    f.mesh(f.root,'RearLowerSkin',np.vstack(tris),'teal')
+
+    profile = belt_profile.tolist()+[(.70,1.5880),(.45,1.5300),(.28,1.4300),(.20,1.3550)]
+    sheet = sh.Polygon(profile+[(y,-z) for y,z in reversed(profile)])
+    r = .043
+    opening = sh.box(POCKET_BOTTOM+r, -POCKET_HALF+r, SILL-r, POCKET_HALF-r).buffer(r,quad_segs=4)
+    back = END_X+.218
+
+    def panel(shape,x):
+        yz = sh.get_coordinates(sh.constrained_delaunay_triangles(shape)).reshape(-1,4,2)[:,:3]
+        p = np.insert(yz,0,x,axis=2)
+        flip = np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0])[:,0] > 0
+        p[flip] = p[flip,::-1]
+        return np.column_stack((p.reshape(-1,3),np.tile([-1.,0.,0.],(len(p)*3,1))))
+
+    f.mesh(f.root,'RearLowerSkin',panel(sheet-opening,END_X),'teal')
+    yz = np.array(sh.orient_polygons(opening).exterior.coords)
+    a,b = (np.column_stack((np.full(len(yz),x),yz)) for x in (END_X,back))
+    tris = np.stack((a[:-1],b[:-1],b[1:],a[:-1],b[1:],a[1:]),1).reshape(-1,3,3)
+    normal = unit(np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0]))
+    sides = np.column_stack((tris.reshape(-1,3),normal.repeat(3,axis=0)))
+    f.mesh(f.root,'RearEndEquipmentFace',np.vstack((panel(opening,back),sides)),'EndEquipmentFace')
 
 
 def smoothstep(t):
@@ -640,6 +747,8 @@ def fit_cab(doc,blocks):
         rounded_door(f)
         logo(f,surfaces['body'])
         collector(f)
+        coupler_pocket(f, skirt_band(f))
         end_fittings(f)
         f.textures([('DJJ2_perforation',surfaces['perforation'].tobytes()),
-                    ('RoofSlots',slots()),('StarLogo',(HERE/'china_star.png').read_bytes())])
+                    ('RoofSlots',slots()),('StarLogo',(HERE/'china_star.png').read_bytes()),
+                    ('SkirtRecessNormal',skirt_normals())])

@@ -174,6 +174,14 @@ void light() {
 				mat.next_pass = transmission
 			else:
 				mat.set_meta("jhrail_rain_beads",false)
+		elif mat.resource_name == "SkirtEnamel":
+			# Extend only the horizontal recess above the wheel wells.
+			# Runtime GLB import leaves the texture repeating without mips.
+			var grooves := mat.normal_texture.get_image()
+			grooves.generate_mipmaps(true)
+			mat.normal_texture = ImageTexture.create_from_image(grooves)
+			mat.texture_repeat = false
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		elif mat.resource_name in ["louvreDark","grille"]:
 			assert(mat.albedo_texture!=null)
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
