@@ -87,8 +87,7 @@ def rails(level):
     # Original anchor centres. Sink the lower feet into the beam, and return
     # the short outer grabs into the deflector edge rather than stopping shy.
     sides, steps = [(16, 10), (10, 6), (6, 3)][level]
-    paths = [([(6.64,2.41,.56), (6.72,2.41,.53), (6.72,2.41,-.53),
-               (6.64,2.41,-.56)], .018, .042)]
+    paths = []
     for s in (-1, 1):
         paths.extend([
             ([(6.58,3.058,1.027*s), (7.39,2.34,1.15*s), (7.39,1.42,1.15*s),
@@ -102,40 +101,6 @@ def rails(level):
             ([(-6.09,3.8513,.8593*s), (3.97,3.8513,.8593*s)], .022, .06),
         ])
     return np.concatenate([handrail(p, r, bend, sides, steps) for p, r, bend in paths])
-
-
-def lamps(level):
-    # Revolve about the actual lamp axis, not the locomotive's origin.
-    k = (80, 48, 24)[level]
-    c = 3.41*Y
-    radial = circle(k, Y, Z)
-    shell = lathe(c, X, radial, [(6.89,0), (6.89,.135), (6.93,.187), (6.99,.2115),
-                                 (7.22,.21825), (7.235,.24), (7.265,.24525)])
-    rim = lathe(c, X, radial, [(7.265,.24525), (7.296,.241), (7.31,.2295),
-                               (7.314,.221), (7.314,.205), (7.31,.198), (7.30,.196)])
-    liner = lathe(c, X, radial, [(7.30,.196), (7.294,.181), (7.294,.157), (7.30,.153)])
-    # Shallow convex lens, analytic tangent at each concentric ring.
-    lens = []
-    last = c + 7.30*X + .153*radial
-    normal = unit(X+.36*radial)
-    for t in np.linspace(1, 0, (10, 6, 3)[level]+1)[1:]:
-        center = c+(7.30+.02754*(1-t*t))*X
-        ring = center+.153*t*radial
-        n = unit(X+.36*t*radial)
-        if t:
-            lens.append(strip(last, ring, normal, n))
-        else:
-            ns = np.stack([normal[:-1], normal[1:], n[:-1]], 1)
-            lens.append(faces(np.stack([last[:-1], last[1:], ring[:-1]], 1), ns))
-        last, normal = ring, n
-    marks, bezels = [], []
-    for side in (-1, 1):
-        base = 1.09*Y+side*1.36*Z
-        ring = circle(k//2, Y, Z)
-        bezels.append(lathe(base, X, ring, [(7.466,.082), (7.477,.082), (7.485,.076),
-                                            (7.485,.056), (7.479,.052)]))
-        marks.append(lathe(base, X, ring, [(7.479,.052), (7.484,.04), (7.487,0)]))
-    return shell, rim, liner, np.concatenate(lens), np.concatenate(bezels), *marks
 
 
 def web(radius, axis, k):
@@ -271,19 +236,13 @@ def rebuild(d, blocks):
         name = parent['name']
         children = {nodes[i]['name']:nodes[i] for i in parent.get('children',[])}
         if name == 'body':
-            white, black, steel, dark = [read(children[m]) for m in ('white','black','steel','dark')]
-            assert (len(white),len(black),len(steel),len(dark)) == (494,428,100,68)
-            # After the artwork cut, retain deflector edge trims and running boards.
-            trim = white[np.r_[84:96,132:144,350:398]]
-            assert np.allclose(white[294:350,:,0],7.476)
+            from qj_front import build
+            source = {key:read(node) for key,node in children.items() if 'mesh' in node}
             levels = []
             for level in range(3):
-                case, rim, liner, lens, markers, left, right = lamps(level)
-                levels.append(dict(white=np.concatenate([trim,rails(level),markers]),
-                                   black=np.concatenate([black[:128],black[224:],case]),
-                                   steel=np.concatenate([steel[:48],steel[76:],liner]),
-                                   dark=np.concatenate([dark[:12],dark[24:],left]),
-                                   lampHead=lens, lampRim=rim, marker=right))
+                parts = build(level, source)
+                parts['white'].append(rails(level))
+                levels.append({key:np.concatenate(rows) for key,rows in parts.items()})
             bake(parent, children, levels)
         elif name.startswith('wheelset-'):
             steel = read(children['steel'])

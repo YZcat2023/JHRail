@@ -202,6 +202,26 @@ void light() {
 		lights.add_child(light)
 
 func fit_steam(scene: Node3D, body: Node3D) -> void:
+	# The single upper lamp is centered on the real reflector, not the beam.
+	branch(body,"light_l_center",Vector3(7.135,3.725,0)).rotation.y = -PI/2
+	for part: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+		var mat := part.mesh.surface_get_material(0) as StandardMaterial3D
+		match mat.resource_name:
+			"lampHead":
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.albedo_color = Color(.40,.48,.54,.32)
+				mat.roughness = .075
+				mat.metallic_specular = .86
+				mat.set_meta("jhrail_no_vehicle_bump", true)
+				part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			"lampRim":
+				mat.roughness = .29
+				mat.metallic = .54
+			"pilot":
+				mat.albedo_color = Color("a02e24")
+				mat.roughness = .55
+			"rib":
+				mat.albedo_color = Color("45494d")
 	# The original distance-driven valve gear is retained. Wheelset roll is
 	# applied by TrainNode on all seven named axles from each tread radius.
 	var player := scene.find_children("*","AnimationPlayer",true,false)[0] as AnimationPlayer
@@ -265,9 +285,9 @@ func pack_qj_detail(scene: Node3D) -> bool:
 		discard.append_array(levels.slice(1))
 		groups += 1
 	for part in discard: part.free()
-	assert(groups == 59 and scene.find_children("Detail*", "MeshInstance3D", true, false).is_empty())
+	assert(groups == 70 and scene.find_children("Detail*", "MeshInstance3D", true, false).is_empty())
 	print("QJ index LOD: ", counts)
-	return groups == 59 and counts.x > counts.y and counts.y > counts.z
+	return groups == 70 and counts.x > counts.y and counts.y > counts.z
 
 func bake() -> void:
 	var src := OS.get_cmdline_user_args()[0]

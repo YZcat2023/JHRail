@@ -69,7 +69,7 @@ def headlamp(out, level, k):
     out['black'].append(block([6.975,3.348,0],[.108,.3,.279]))
     out['plate'].append(block([7.046,3.346,0],[.04,.26,.54]))
     for side in (-1,1):
-        out['steel'].append(pin([7.065,3.346,side*.246],X,.011,.009,k//8))
+        out['plate'].append(pin([7.065,3.346,side*.246],X,.011,.009,k//8))
 
 
 def smokebox(out, level, k):
@@ -140,13 +140,152 @@ def deflectors(out, level):
                 for inner in (False,True):
                     axis = s*Z*(-1 if inner else 1)
                     base = (1.57 if inner else 1.60)*s*Z+y*Y
-                    width, rise = (.034,.016) if inner else (.039,.024)
+                    width, rise = (.034,.016) if inner else (.039,.026)
                     rows, normals = [], []
                     for x, scale, slope in [(lo,0,0),(lo+.029,.5,25),(lo+.058,1,0),
                                              (hi-.058,1,0),(hi-.029,.5,-25),(hi,0,0)]:
                         h = rise*(1+np.cos(v))*.5
                         rows.append(base+x*X+np.outer(v*width/pi,Y)+np.outer(h*scale-.0006,axis))
                         normals.append(unit(axis+np.outer(np.sin(v)*scale*rise*pi/(2*width),Y)-np.outer(h*slope,X)))
-                    out['rib' if not inner else 'seam'].extend(strip(u,w,r,tan) for u,w,r,tan in
-                        zip(rows, rows[1:], normals, normals[1:]))
+                    for u,w,r,tan in zip(rows,rows[1:],normals,normals[1:]):
+                        if inner:
+                            out['seam'].append(strip(u,w,r,tan))
+                        else:
+                            # Under the rolled shoulder the paint is in shade even in
+                            # diffuse garage light. Preserve the smooth shared normals.
+                            j0 = (len(v)-1)//2
+                            out['black'].append(strip(u[:j0+1],w[:j0+1],r[:j0+1],tan[:j0+1]))
+                            out['rib'].append(strip(u[j0:],w[j0:],r[j0:],tan[j0:]))
 
+
+
+def apron(out, level):
+    """Cast pilot. Each cell joins its rim to a rounded through opening."""
+    steps = (8,5,3)[level]
+    a = np.concatenate([np.linspace(i*pi/2,(i+1)*pi/2,steps+1) for i in range(4)])
+    c,s = np.cos(a),np.sin(a)
+    # Walk the four corners in (transverse,height) coordinates.
+    signs = np.repeat([[1,1],[-1,1],[-1,-1],[1,-1]],steps+1,axis=0)
+    def surface(z,y):
+        return np.column_stack((7.75-.40*(y-.10)-.26*z*z, y,z))
+
+    def cell(z0,z1,y0,y1,margin=.026,cap=.048,shift=0.,edges=(0,2)):
+        # Taper the outer wings toward the top. Lay out the holes within the
+        # same tapered domain so the top and bottom webs stay continuous.
+        def warp(z,y):
+            return z + shift*(y-y0)/(y1-y0)*(z-z0)/(z1-z0)
+        def outline(inset):
+            r = min(.036-inset, (z1-z0)/2-margin-inset-.001, cap-inset)
+            z = (z0+z1)*.5+signs[:,0]*((z1-z0)*.5-margin-inset-r)+r*c
+            y = (y0+y1)*.5+signs[:,1]*((y1-y0)*.5-cap-inset-r)+r*s
+            return surface(warp(z,y),y)
+        p = np.array([[z1,y1],[z0,y1],[z0,y0],[z1,y0]])
+        p[:,0] = warp(p[:,0],p[:,1])
+        boundary = surface(p[:,0],p[:,1])
+        loop = outline(0)
+        hole = outline(.008)
+        # Subdivide around each curved corner without a zero-length outer edge.
+        for sign,off in ((1,0),(-1,-.064)):
+            pts = loop if sign==1 else hole
+            f = []
+            for i in range(4):
+                start = i*(steps+1)
+                for j in range(start,start+steps):
+                    f.append([boundary[i],pts[j],pts[j+1]])
+                end = start+steps
+                f.extend([[boundary[i],pts[end],boundary[(i+1)%4]],
+                          [boundary[(i+1)%4],pts[end],pts[(end+1)%len(pts)]]])
+            tri = np.array(f)+off*X
+            normal = unit(X+.40*Y+.52*tri[:,:,2,None]*Z)
+            out['pilot'].append(faces(tri,sign*normal))
+        lip = hole-.010*X
+        for j in range(len(loop)):
+            ids = [j,(j+1)%len(loop)]
+            edge = hole[ids[1]]-hole[j]
+            toward = unit(np.cross(edge,X))
+            out['pilot'].append(strip(loop[ids],lip[ids],unit(toward+X)))
+            out['pilot'].append(strip(lip[ids],hole[ids]-.064*X,toward))
+        for j in edges:
+            pair = boundary[[j,(j+1)%4]]
+            out['pilot'].append(strip(pair,pair-.064*X,unit(np.cross(X,pair[1]-pair[0]))))
+    for i in range(-5,5):
+        cell(i*.126,(i+1)*.126,.135,.663,.025,.05)
+    for side in (-1,1):
+        # Two flared wings, each with a tall and a short lightening port.
+        for low,high in [(.135,.326),(.326,.663)]:
+            width = .27-.19*(low-.135)/.528
+            shrink = -.19*(high-low)/.528
+            start = len(out['pilot'])
+            cell(.63,.63+width,low,high,.043,.038,shrink,(2,3) if low==.135 else (0,3))
+            if side<0:
+                for piece in out['pilot'][start:]:
+                    piece[:,:,[2,5]] *= -1
+                    piece[:] = piece[:,::-1].copy()
+        for z in (.406,.526,.646):
+            out['pilot'].append(block([7.494,.906,side*z],[.112,.565,.072]))
+            for y in (.793,1.102):
+                out['beam'].append(pin([7.545,y,side*z],X,.021,.022,(12,8,5)[level]))
+    # Rolled lower wear strip across the entire curved leading edge.
+    z = np.linspace(-.903,.903,(48,28,16)[level]+1)
+    edge = surface(z,np.full_like(z,.135))
+    profile = [(-.073,.032),(.002,.032),(.021,.019),(.026,-.03),(-.073,-.03),(-.073,.032)]
+    loops = [edge+x*X+y*Y for x,y in profile]
+    for left,right in zip(loops,loops[1:]):
+        out['beam'].append(strip(left,right,unit(np.cross(Z-.52*z[:,None]*X,right-left))))
+    for i,sign in [(0,-1),(-1,1)]:
+        pts = np.array([l[i] for l in loops])
+        out['beam'].append(fan(pts[:-1].mean(0),pts,sign*Z))
+
+
+def buffer_beam(out, level):
+    k = (16,10,6)[level]
+    out['beam'].append(block([7.39,1.09,0],[.16,.30,3.24]))
+    for y in (.948,1.232):
+        out['beam'].append(block([7.398,y,0],[.175,.017,3.244]))
+    out['beam'].append(handrail([(7.454,1.117,-1),(7.52,1.117,-1),(7.52,1.30,-1),
+                                 (7.52,1.30,1),(7.52,1.117,1),(7.454,1.117,1)],.016,.048,k,(8,5,3)[level]))
+    for side in (-1,1):
+        out['beam'].append(block([7.48,1.26,side*.45],[.106,.12,.05]))
+        out['beam'].append(block([7.473,.916,side*.516],[.078,.486,.338]))
+        out['fitting'].append(block([7.574,.901,side*.29],[.14,.406,.059]))
+        for y in (.76,1.049):
+            out['knuckle'].append(pin([7.638,y,side*.29],X,.033,.029,k))
+    # Rounded cast shoulders, jaw pivot and retaining pin on the existing coupler.
+    out['knuckle'].append(pin([7.886,.656,.091],Y,.096,.424,k*2))
+    out['fitting'].append(pin([7.886,1.078,.091],Y,.057,.022,k))
+    out['knuckle'].append(pin([7.918,.691,-.177],Y,.075,.342,k*2))
+    out['dark'].append(block([7.672,.877,0],[.026,.297,.406]))
+    out['pipe'].append(handrail([(7.46,1.113,-.737),(7.634,1.113,-.737),
+                                 (7.725,.898,-.575),(7.832,.545,-.492),
+                                 (7.87,.19,-.363),(7.853,.105,-.351)],.035,.103,k,(10,6,3)[level]))
+    out['pipe'].append(pin([7.458,1.113,-.737],X,.058,.114,k))
+    out['fitting'].append(pin([7.869,.198,-.365],unit(-Y-.2*X+.12*Z),.046,.098,k))
+    apron(out,level)
+
+
+def build(level, source):
+    out = defaultdict(list)
+    k = (96,56,32)[level]
+    headlamp(out,level,k)
+    smokebox(out,level,k)
+    deflectors(out,level)
+    buffer_beam(out,level)
+    # Retain unrelated surfaces from the same source material batches.
+    for name, count, keep in [
+        ('black',428,np.r_[0:88,224:428]), ('steel',100,np.r_[0:48,76:100]),
+        ('dark',68,np.r_[0:12,48:68]), ('smokebox',178,np.r_[0:96]),
+        ('fitting',1194,np.r_[0:428,544:1194]), ('sheet',412,np.r_[0:56,204:412]),
+        ('seam',996,np.r_[0:370,418:450,498:530,660:996]), ('plate',36,np.r_[0:24]),
+        ('pipe',1088,np.r_[0:568,632:1088]), ('knuckle',44,np.r_[0:44]),
+        ('white',494,np.r_[84:96,132:144,350:398])]:
+        assert len(source[name])==count, name
+        out[name].append(source[name][keep])
+    for name,count in [('beam',66),('pilot',414),('door',152),('rib',212)]:
+        assert len(source[name])==count, name
+    for side in (-1,1):
+        base = 1.09*Y+side*1.36*Z
+        ring = circle(k//2, Y, Z)
+        out['white'].append(lathe(base, X, ring, [(7.466,.096), (7.477,.096), (7.49,.088),
+                                                   (7.49,.063), (7.479,.056)]))
+        out['dark' if side<0 else 'marker'].append(dome(base+7.479*X,.056,.009,ring,(6,4,2)[level]))
+    return out
