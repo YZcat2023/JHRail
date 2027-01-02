@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="640" viewBox="0 0 28000 4375">
+  <!-- Orthographic side in mm: (14000 - Z, 4200 - Y). Both door leaves use closed coordinates. -->
+  <path fill="#d4d5d5" d="M0 0H28000V4375H0Z"/>
+  <path id="glazing-band" fill="#22232a" d="M0 1420H15800C18700 1420 21500 1735 23440 2628C20600 2398 17500 2370 15800 2370H0Z"/>
+  <path id="belt" fill="#ce1026" d="M0 2435H15800C18700 2435 22330 2570 24450 2780L24750 2940C21500 2680 18200 2585 15800 2585H0Z"/>
+  <path id="wing" fill="#ce1026" d="M19850 1575C22250 1810 23300 2140 26080 3085L24050 2890C23350 2310 22000 1910 19850 1575Z"/>
+</svg>

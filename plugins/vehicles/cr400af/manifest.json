@@ -1,30 +1,30 @@
 {
-	"description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
-	"id": "cr400af",
-	"name": "CR400AF",
-	"schema": "jhrail.vehicle/1",
-	"vehicles": {
-		"cr400af": {
-			"bogey": [
-				"bogey_A",
-				"bogey_B"
-			],
-			"cargo": "动车",
-			"display_name": "CR400AF",
-			"kind": "powered",
-			"length_m": 27.534,
-			"mass_t": 56,
-			"max_speed_kmh": 350,
-			"model_name": "CR400AF",
-			"model_path": "res://plugins/vehicles/cr400af/lod0.scn",
-			"role": "base",
-			"scene_trailer": false,
-			"traction": {
-				"max_traction_kn": 70,
-				"power_kw": 1250,
-				"type": "electric"
-			},
-			"vehicle_class": "passenger"
-		}
-	}
+  "description": "Rail Island · 单车 LOD0，运行参数为模拟预设。",
+  "id": "cr400af",
+  "name": "CR400AF",
+  "schema": "jhrail.vehicle/1",
+  "vehicles": {
+    "cr400af": {
+      "bogey": [
+        "bogey_A",
+        "bogey_B"
+      ],
+      "cargo": "动车",
+      "display_name": "CR400AF",
+      "kind": "powered",
+      "length_m": 27.534,
+      "mass_t": 56,
+      "max_speed_kmh": 350,
+      "model_name": "CR400AF",
+      "model_path": "lod0_bogie.scn",
+      "role": "base",
+      "scene_trailer": false,
+      "traction": {
+        "max_traction_kn": 70,
+        "power_kw": 1250,
+        "type": "electric"
+      },
+      "vehicle_class": "passenger"
+    }
+  }
 }
