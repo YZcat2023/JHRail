@@ -144,7 +144,9 @@ func _test_motion(page) -> void:
 	for i in 4:
 		tap(blank)
 	tap(body)
-	check(not v.free_view and page.is_inside_tree(), "点准实心车体回到环绕")
+	check(v.free_view, "自由视角下单击展车不再回环绕")
+	tap(body)
+	check(not v.free_view and page.is_inside_tree(), "自由视角下双击展车才回到环绕")
 
 func _test_banners(page) -> void:
 	var view = page.view

@@ -39,6 +39,10 @@ var _moved := false
 var _blank_press := false
 var _click_count := 0
 var _last_click := 0
+## 自由视角里双击展车才回环绕跟随，单击不再跳动（和驾驶画面的规则一致）。
+var _free_tap_index := -1
+var _free_tap_ms := 0
+var _free_tap_pos := Vector2.ZERO
 var _orbit_box := EMPTY_BOUNDS
 var _cars: Array[VehicleSpec] = []
 var rig := GarageRig.new()
@@ -340,6 +344,7 @@ func reset_view() -> void:
 func exit_free() -> void:
 	_click_count = 0
 	_pressed = false
+	_free_tap_index = -1
 	rig.exit_free()
 	_frame()
 	mode_changed.emit()
@@ -361,7 +366,23 @@ func _register_click(pixel: Vector2) -> void:
 		crane_clicked.emit(crane)
 		return
 	if free_view:
-		rig.free_click_move(pixel)
+		var hit := rig.pick_car(pixel, true)
+		if hit < 0:
+			_free_tap_index = -1
+			rig.free_click_move(pixel)
+			return
+		var now := Time.get_ticks_msec()
+		var dbl := (
+				_free_tap_index == hit
+				and now - _free_tap_ms <= CameraRig.FREE_FOLLOW_DOUBLE_MS
+				and _free_tap_pos.distance_to(pixel) <= CameraRig.FREE_FOLLOW_DOUBLE_PX)
+		if dbl:
+			_free_tap_index = -1
+			_focus_car(hit)
+			return
+		_free_tap_index = hit
+		_free_tap_ms = now
+		_free_tap_pos = pixel
 		return
 	if not _blank_press or rig.pick_car(pixel, false) >= 0:
 		_click_count = 0
@@ -446,6 +467,7 @@ func _gui_input(event: InputEvent) -> void:
 		_moved = _moved or event.position.distance_to(_press_pos) > threshold
 		if not _moved:
 			return
+		_free_tap_index = -1
 		if free_view:
 			rig.free_drag(event.relative)
 		else:
@@ -467,8 +489,6 @@ func _gui_input(event: InputEvent) -> void:
 				_blank_press = hit < 0
 				if hit >= 0:
 					_click_count = 0
-					if free_view and hall.pick_crane(camera, pixel, rig.solids) < 0:
-						_focus_car(hit)
 			else:
 				if _pressed and not _moved and not event.canceled:
 					_register_click(pixel)
