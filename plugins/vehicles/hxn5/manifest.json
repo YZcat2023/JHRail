@@ -1,0 +1,30 @@
+{
+  "description": "Rail Island · HXN5 单车插件",
+  "id": "hxn5",
+  "name": "HXN5",
+  "schema": "jhrail.vehicle/1",
+  "vehicles": {
+    "hxn5": {
+      "bogey": [
+        "bogie0",
+        "bogie1"
+      ],
+      "cargo": "内燃机车",
+      "display_name": "HXN5",
+      "kind": "powered",
+      "length_m": 22.295,
+      "mass_t": 150,
+      "max_speed_kmh": 120,
+      "model_name": "HXN5",
+      "model_path": "res://plugins/vehicles/hxn5/vehicle.tscn",
+      "role": "base",
+      "scene_trailer": false,
+      "traction": {
+        "max_traction_kn": 620,
+        "power_kw": 3475,
+        "type": "diesel"
+      },
+      "vehicle_class": "locomotive"
+    }
+  }
+}

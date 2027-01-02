@@ -1,0 +1,32 @@
+{
+  "description": "Rail Island · HXD1 单车插件",
+  "id": "hxd1",
+  "name": "HXD1",
+  "schema": "jhrail.vehicle/1",
+  "vehicles": {
+    "hxd1": {
+      "bogey": [
+        "bogie0",
+        "bogie1",
+        "bogie2",
+        "bogie3"
+      ],
+      "cargo": "电力机车",
+      "display_name": "HXD1",
+      "kind": "powered",
+      "length_m": 35.222,
+      "mass_t": 200,
+      "max_speed_kmh": 120,
+      "model_name": "HXD1",
+      "model_path": "res://plugins/vehicles/hxd1/vehicle.tscn",
+      "role": "base",
+      "scene_trailer": false,
+      "traction": {
+        "max_traction_kn": 760,
+        "power_kw": 9600,
+        "type": "electric"
+      },
+      "vehicle_class": "locomotive"
+    }
+  }
+}
