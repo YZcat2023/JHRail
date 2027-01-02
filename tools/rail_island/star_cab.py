@@ -405,15 +405,17 @@ def end_fittings(f):
 
     # The photographed end is deliberately asymmetric: one high insulator
     # and two offset sockets on the equipment side; one small socket opposite.
-    box([-10.636,2.680,1.105],[.095,.526,.245],'EndRing')
-    for lo,hi,radius in [(2.40,2.51,.074),(2.51,2.88,.052),(2.88,2.98,.080)]:
-        rod('EndCeramic',[-10.661,lo,1.105],[-10.661,hi,1.105],radius,16)
-    rod('EndRing',[-10.652,2.47,1.105],[-10.652,2.92,1.105],.017,12)
-    box([-10.638,2.384,1.105],[.128,.070,.325],'EndRing')
-    box([-10.638,2.991,1.105],[.128,.070,.325],'EndRing')
+    box([-10.632,2.690,1.105],[.068,.510,.365],'EndMount')
+    for z in (1.025,1.185):
+        for lo,hi,radius in [(2.40,2.49,.067),(2.49,2.88,.049),(2.88,2.97,.067)]:
+            rod('EndCeramic',[-10.671,lo,z],[-10.671,hi,z],radius,16)
+        for y in (2.465,2.915):
+            rod('EndMount',[-10.682,y,z-.054],[-10.682,y,z+.054],.013,12)
+    box([-10.668,2.384,1.105],[.112,.060,.425],'EndMount')
+    box([-10.668,2.986,1.105],[.112,.060,.425],'EndMount')
     layouts = {
         -1:[(1.56,-1.06)],
-        1:[(1.62,.78),(1.12,1.04)],
+        1:[(1.62,.78),(1.32,1.04)],
     }
     for side,positions in layouts.items():
         for index,(y,z) in enumerate(positions):
@@ -444,7 +446,7 @@ def end_fittings(f):
     # Short service leads follow the two distinct device groups; no loop
     # crosses the face and no pipe runs through the locomotive body.
     cable([[-10.646,1.62,.78],[-10.65,1.86,.80],[-10.65,2.10,.94],[-10.64,2.37,1.05]])
-    cable([[-10.648,1.12,1.04],[-10.66,1.34,.98],[-10.65,1.53,.81],[-10.65,1.62,.78]])
+    cable([[-10.648,1.32,1.04],[-10.66,1.42,.98],[-10.65,1.53,.81],[-10.65,1.62,.78]])
     cable([[-10.648,1.56,-1.06],[-10.67,1.68,-1.10],
            [-10.69,1.70,-1.18],[-10.67,1.65,-1.24]])
 
@@ -452,10 +454,10 @@ def end_fittings(f):
     # centre as in the photo, above the retained central knuckle casting.
     box([-10.697,.765,.73],[.194,.560,.820],'EndEquipmentBox')
     box([-10.804,.765,.73],[.026,.494,.744],'EndEquipmentFace')
-    box([-10.69,.735,.10],[.165,.380,.315],'EndRing')
-    rod('EndRing',[-10.77,.735,.10],[-10.99,.735,.10],.092,20)
-    rod('EndSocket',[-10.99,.735,.10],[-11.055,.735,.10],.056,20)
-    rod('EndRing',[-11.057,.735,.10],[-11.066,.735,.10],.068,20)
+    box([-10.69,.735,.23],[.165,.380,.315],'EndRing')
+    rod('EndRing',[-10.77,.735,.23],[-10.99,.735,.23],.092,20)
+    rod('EndSocket',[-10.99,.735,.23],[-11.055,.735,.23],.056,20)
+    rod('EndRing',[-11.057,.735,.23],[-11.066,.735,.23],.068,20)
     for mat,groups in parts.items():
         f.mesh(f.root,'Rear'+mat,np.vstack(groups),mat)
     # The source underbody carries a coplanar dark end cap over the turquoise
@@ -465,19 +467,18 @@ def end_fittings(f):
     f.mesh(f.root,'under',under[~end_cap].reshape(-1,6))
     # The cap's cutback leaves a flat lower gap in the source shell. Extend
     # the turquoise end sheet down to the rounded bottom edge instead.
-    profile = [(1.08,1.5984),(.94,1.5975),(.70,1.5880),
+    profile = [(1.08,1.5680),(.94,1.5975),(.70,1.5880),
                (.45,1.5300),(.28,1.4300),(.20,1.3550)]
     tris = []
     for (y0,z0),(y1,z1) in zip(profile[:-1],profile[1:]):
-        for side in (-1,1):
-            a=np.array([-10.602,y0,side*z0])
-            b=np.array([-10.602,y0,-side*z0])
-            c=np.array([-10.602,y1,-side*z1])
-            d=np.array([-10.602,y1,side*z1])
-            for tri in (np.array([a,b,c]),np.array([a,c,d])):
-                n=unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
-                if n[0] > 0: tri=tri[::-1]
-                tris.append(np.column_stack((tri,np.tile([-1.,0,0],(3,1)))))
+        a=np.array([-10.600,y0,-z0])
+        b=np.array([-10.600,y0,z0])
+        c=np.array([-10.600,y1,z1])
+        d=np.array([-10.600,y1,-z1])
+        for tri in (np.array([a,b,c]),np.array([a,c,d])):
+            n=unit(np.cross(tri[1]-tri[0],tri[2]-tri[0]))
+            if n[0] > 0: tri=tri[::-1]
+            tris.append(np.column_stack((tri,np.tile([-1.,0,0],(3,1)))))
     f.mesh(f.root,'RearLowerSkin',np.vstack(tris),'teal')
 
 
@@ -627,7 +628,8 @@ def fit_cab(doc,blocks):
         ('EndRubber','202322',.66,.03),('EndCeramic','cdd2ce',.30,.2),
         ('GangwayRubber','141617',.70,.02),('GangwayRib','252728',.60,.03),
         ('EndDoorPanel','606a6d',.63,.06),('EndDoorKick','08778b',.52,.18),
-        ('DoorEdge','555d60',.46,.35),('EndEquipmentBox','202322',.73,.04),
+        ('DoorEdge','555d60',.46,.35),('EndMount','858a8a',.55,.32),
+        ('EndEquipmentBox','202322',.73,.04),
         ('EndEquipmentFace','111415',.78,.02)]:
         rgb = np.frombuffer(bytes.fromhex(code),dtype=np.uint8).astype(float)/255
         linear = np.where(rgb<.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
