@@ -44,7 +44,7 @@ func finish(key: String, body: Node3D) -> Material:
 		return body.get_node(key).mesh.surface_get_material(0)
 	var glass := {
 		# Colour, physical thickness, transmission diffusion, surface roughness, flow.
-		"head":["b5c2c9",.010,4.65,.39,.085], "clear":["fffaf3",.005,6.75,.405,.095],
+		"head":["262a2d",.010,1.10,.23,.035], "clear":["fffaf3",.005,6.75,.405,.095],
 		"ruby":["820711",.005,6.75,.42,.085], "window":["b5cfe4",.008,.065,.088,.047],
 	}
 	if glass.has(key):
@@ -101,8 +101,7 @@ func bake() -> void:
 		body.get_node("EngineRoom").free()
 	else:
 		trim(body)
-	# ArrayMesh LOD survives the garage's mesh-only copy; per-node visibility
-	# ranges do not. Both ends share the same resources and real index buffers.
+	# Keep this DF4 revision as one fixed mesh per generated assembly.
 	install(body,car,args[0].path_join("ends.bin"),["CabEndA","CabEndB"])
 	install(body,car,args[0].path_join("sides.bin"),["EngineRoom"])
 	finish_scene(car,body)
@@ -110,34 +109,19 @@ func bake() -> void:
 func install(body: Node3D, car: Node, path: String, names: Array) -> void:
 	var opaque := ArrayMesh.new()
 	var glass := ArrayMesh.new()
-	var totals := [0,0,0]
+	var triangles := 0
 	var f := FileAccess.open(path,FileAccess.READ)
 	while f.get_position()<f.get_length():
-		var key := ""
-		var pos := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var levels := {}
+		var header := f.get_line().split(" ")
+		var key := header[0]
+		var size := int(header[1])
+		var pos := f.get_buffer(size*12).to_vector3_array()
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
-		for i in 3:
-			var header := f.get_line().split(" ")
-			if i==0: key = header[0]
-			assert(key==header[0])
-			var size := int(header[1])
-			if i>0 and int(header[2])>=arr[Mesh.ARRAY_INDEX].size():
-				f.seek(f.get_position()+size*24+int(header[2])*4)
-				totals[i] += arr[Mesh.ARRAY_INDEX].size()/3
-				continue
-			var offset := pos.size()
-			pos.append_array(f.get_buffer(size*12).to_vector3_array())
-			normals.append_array(f.get_buffer(size*12).to_vector3_array())
-			var idx := f.get_buffer(int(header[2])*4).to_int32_array()
-			for j in idx.size(): idx[j] += offset
-			totals[i] += idx.size()/3
-			if i==0: arr[Mesh.ARRAY_INDEX] = idx
-			else: levels[[0.,.028,.115][i]] = idx
 		arr[Mesh.ARRAY_VERTEX] = pos
-		arr[Mesh.ARRAY_NORMAL] = normals
+		arr[Mesh.ARRAY_NORMAL] = f.get_buffer(size*12).to_vector3_array()
+		arr[Mesh.ARRAY_INDEX] = f.get_buffer(int(header[2])*4).to_int32_array()
+		triangles += int(header[2])/3
 		if key=="plate":
 			# Derive soft self-occlusion from the pressed profile. Use one
 			# neutral finish, attenuating the recesses only; no stripe map.
@@ -156,10 +140,10 @@ func install(body: Node3D, car: Node, path: String, names: Array) -> void:
 		var material := finish(key,body)
 		var mesh := glass if material is ShaderMaterial else opaque
 		var index := mesh.get_surface_count()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr,[],levels)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
 		mesh.surface_set_material(index,material)
 		mesh.surface_set_name(index,key)
-	print(path," ",totals)
+	print(path," ",triangles," triangles")
 	for end in names:
 		var node := Node3D.new()
 		node.name = end

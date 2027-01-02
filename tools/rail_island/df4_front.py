@@ -45,27 +45,34 @@ def grid(mat, xyz, facing, normals=None, wrap=False):
     batches[mat].append(t[keep])
 
 
-def tube(mat, path, r, axis, count=None):
+def tube(mat, path, r, axis, count=9):
     path = np.array(path)
     tangent = unit(np.gradient(path,axis=0))
     u = unit(np.cross(tangent,axis))[:,None,:]
     v = np.cross(tangent[:,None,:],u)
-    a = lin(0,2*PI,(count or [9,6,4][lod])+1)[None,:,None]
+    a = lin(0,2*PI,count+1)[None,:,None]
     n = u*np.cos(a)+v*np.sin(a)
     grid(mat,path[:,None,:]+n*r,None,n)
 
 
-def lathe(mat, origin, profile, sign=1, count=None):
-    # Profile goes from the axis outwards (front) or from back to front (barrel).
+def lathe(mat, origin, profile, count, lift=None):
+    # Profiles run outwards across a face, or rearwards along the housing.
     radius,depth = np.array(profile).T[:,:,None,None]
-    a = lin(0,2*PI,(count or [40,20,10][lod])+1)[None,:,None]
+    a = lin(0,2*PI,count+1)[None,:,None]
     radial = Y*np.sin(a)+Z*np.cos(a)
-    n = sign*unit(X*np.gradient(radius,axis=0)-radial*np.gradient(depth,axis=0))
-    grid(mat, origin+radial*radius+X*depth, None,n)
+    p = origin+radial*radius+X*depth
+    axial = np.gradient(radius,axis=0)
+    if lift is not None:
+        # Tilt the normals with the rising centreline before orienting triangles.
+        rise = np.asarray(lift)[:,None,None]
+        p += Y*rise
+        axial = axial + np.sin(a)*np.gradient(rise,axis=0)
+    n = unit(X*axial-radial*np.gradient(depth,axis=0))
+    grid(mat,p,None,n)
 
 
 def outline(w,h,r):
-    a = lin(0,PI/2,[6,4,2][lod])
+    a = lin(0,PI/2,6)
     arcs = []
     for i,(u,v) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)]):
         t = a+i*PI/2
@@ -78,10 +85,10 @@ def optics(origin, glass, r, sag, depth):
     # Spherical segment, not a hemisphere. Both faces are concentric.
     # Analytic normals allow a coarser crown. Internal parts behind
     # frosted glass do not need the rim tessellation.
-    count = [4,3,2][lod]
-    segments = [24,16,10][lod] if glass=='head' else [20,14,9][lod]
-    dish_segments = [8,6,5][lod]
-    core_segments = [6,5,4][lod]
+    count = 4
+    segments = 24 if glass=='head' else 20
+    dish_segments = 8
+    core_segments = 6
     R = (r*r+sag*sag)/(2*sag)
     wall = .005 if r<.1 else .010
     a = lin(0,np.arcsin(r/R),count+1)[:,None,None]
@@ -94,13 +101,15 @@ def optics(origin, glass, r, sag, depth):
     grid(glass,[outer[-1],inner[-1]],X,unit(n[-1]-X*np.cos(a[-1])))
     # Only the roof lamp has an exposed seal.
     if glass=='head':
-        lathe('seal',origin,[(.988*r,-.015),(.992*r,.002),(r,.004),(1.012*r,.002),(1.018*r,-.012)],count=segments)
+        lathe('seal',origin,[(.178,-.060),(.182,-.035),(.184,-.008),
+                             (.195,.006),(.226,.006),(.242,-.012),
+                             (.242,-.043),(.232,-.060),(.178,-.060)],count=segments)
     else:
         # One pale rolled retainer, 8 mm across. The return laps the metal
         # face even in the troughs of the corrugations. No second dark band.
         lathe('nickel',origin,[(r-.001,-.009),(r+.0005,-.0006),(r+.007,-.0025),(r+.007,-.009)],count=segments)
     # Concave mirrored dish, recessed socket and separate opal bulb.
-    s = lin(.20,1.055,[3,2,2][lod])
+    s = lin(.20,1.055,3)
     lathe('silver', origin,
           list(zip(r*s,-depth+(.72*depth)*s*s)),count=dish_segments)
     lathe('socket',origin,[(0,-.68*depth),(.23*r,-depth)],count=core_segments)
@@ -115,9 +124,9 @@ def marker_panel(center, radius):
     # overlaps the plate by 3 mm and its return is below the deepest trough.
     flutes = 9
     pitch = .508/flutes
-    depth = [.00185, .00105, 0.][lod]
+    depth = .00185
     freq = 2*PI/pitch
-    stations = lin(-.254, .254, [2,2,1][lod]*flutes+1)
+    stations = lin(-.254, .254, 2*flutes+1)
     seat = radius+.001
 
     def strip(z, low, high):
@@ -132,7 +141,7 @@ def marker_panel(center, radius):
         strip(np.r_[left,stations[(stations>left)&(stations<l)],l],-.126,.126)
         # Interleave exact circular stations near the tangencies. The hole
         # stays behind the rolled rim as the press profile simplifies at range.
-        arc = axis + seat*np.cos(lin(0,PI,[10,8,6][lod]+1))
+        arc = axis + seat*np.cos(lin(0,PI,11))
         z = np.unique(np.round(np.r_[arc,stations[(stations>l)&(stations<h)]],8))
         cut = np.sqrt(np.maximum(0,seat**2-(z-axis)**2))
         cut[[0,-1]] = 0
@@ -144,14 +153,12 @@ def marker_panel(center, radius):
 
 def lamps():
     o = 10.145*X+4.155*Y
-    lathe('roof',o,[(.228,-.008),(.234,-.024),(.25,-.725),(.10,-1.195)],1,count=[10,8,6][lod])
-    # Raise the far end of the barrel into the existing roof fairing.
-    barrel = batches['roof'][-1]
-    barrel[:,:,1] += np.interp(barrel[:,:,0],[8.95,9.42,10.121],[.185,.045,0])
-    barrel[:,:,3] += np.where(barrel[:,:,0]<9.42,.298,.064)*barrel[:,:,4]
-    barrel[:,:,3:] = unit(barrel[:,:,3:])
-    lathe('seal',o,[(.217,-.032),(.219,.001),(.223,.004),(.228,.002),(.231,-.026)],count=[20,14,10][lod])
-    optics(o,'head',.217,.048,.102)
+    # One roof-painted pressing from the dark retaining ring to the fairing.
+    # Match the ring's angular stations; there is no joint at the taper.
+    lathe('roof',o,[(.225,-.030),(.243,-.046),(.247,-.11),(.247,-.69),
+                    (.224,-.82),(.18,-.98),(.09,-1.18)],
+          count=24,lift=[0,.0014,.0055,.043,.073,.121,.181])
+    optics(o,'head',.184,.038,.102)
     marker_radius = .086
     for side in [-1,1]:
         c = X*10.335+Y*2.2525+Z*side*1.156
@@ -168,10 +175,9 @@ def lamps():
         for slot in [-1,1]:
             lamp = c+Z*side*slot*.127
             optics(lamp,'ruby' if slot<0 else 'clear',marker_radius,.035,.049)
-        if lod==0:
-            for z in [-.222,.222]:
-                for y in [-.099,.099]:
-                    lathe('steel',c+Z*z+Y*y,[(0,-.003),(.005,-.004),(.006,-.007)],count=4)
+        for z in [-.222,.222]:
+            for y in [-.099,.099]:
+                lathe('steel',c+Z*z+Y*y,[(0,-.003),(.005,-.004),(.006,-.007)],count=4)
 
 
 # The cab is parameterised by distance around the lower sill. Upper and
@@ -202,8 +208,8 @@ def cab(side):
     for j,(lo,hi,bt,tp,r) in enumerate(windows):
         l,h = edges[j:j+2]
         r = min(r,(hi-lo)*.48)
-        a = lin(0,PI/2,[6,4,2][lod])
-        u = np.r_[lo+r-r*np.cos(a),lin(lo+r,hi-r,[10,6,4][lod])[1:-1],hi-r+r*np.sin(a)]
+        a = lin(0,PI/2,6)
+        u = np.r_[lo+r-r*np.cos(a),lin(lo+r,hi-r,10)[1:-1],hi-r+r*np.sin(a)]
         u = np.unique(np.r_[u,station[(station>lo)&(station<hi)]])
         dy = r-np.sqrt(np.maximum(0,r*r-np.maximum(0,np.maximum(lo+r-u,u-hi+r))**2))
         facing = X if j==0 else (X+side*Z if j==1 else side*Z)
@@ -242,7 +248,7 @@ def cab(side):
             p[...,1] = 2.84
             p[...,0] += np.interp(u,[0,station[-2],station[-1]],[.047,.047,0])
             return p
-        a = lin(0,PI/2,[6,4,2][lod])
+        a = lin(0,PI/2,6)
         us = np.r_[start+.036*(1-np.cos(a)),lin(start+.036,end-.036,10)[1:-1],end-.036+.036*np.sin(a)]
         out = np.r_[.019+.036*np.sin(a),np.full(8,.055),.019+.036*np.cos(a)]
         tube('polish',np.vstack([rail(start,-.01),rail(us,out),rail(end,-.01)]),.013,Y)
@@ -265,9 +271,8 @@ def interior():
     for s in (-1,1):
         box('desk',X*9.86+Y*2.96+Z*s*.63,np.array([.39,.07,1.05]))
         box('desk',X*9.13+Y*3.13+Z*s*.75,np.array([.12,.46,.45]))
-        if lod<2:
-            box('socket',X*9.135+Y*3.402+Z*s*.75,np.array([.12,.108,.294]))
-            box('wiper',X*9.82+Y*3.027+Z*s*.65,np.array([.165,.091,.51]))
+        box('socket',X*9.135+Y*3.402+Z*s*.75,np.array([.12,.108,.294]))
+        box('wiper',X*9.82+Y*3.027+Z*s*.65,np.array([.165,.091,.51]))
 
 
 
@@ -281,7 +286,7 @@ def ribs(side):
     tangent[0] = [0,1]
     out = tangent[:,1:]*X-side*tangent[:,:1]*Z
     for j,(low,high,last) in enumerate([(1.375,1.457,9),(1.457,1.53,11),(1.53,1.625,13)]):
-        samples = [9,5,3][lod]
+        samples = 9
         a = lin(0,1,samples)[:,None,None]
         y = low+(high-low)*a
         p = path[:last+1]
@@ -320,7 +325,7 @@ def pilot(side):
         left,right = .252+.098*j,1.197+.086*j
         for l,h in [(0,left),(right,knots[-1])]:
             patch(np.r_[l,knots[(knots>l)&(knots<h)],h],bt,tp)
-        a = lin(0,PI/2,[6,4,2][lod])
+        a = lin(0,PI/2,6)
         r=.037
         u = np.unique(np.r_[left+r*(1-np.cos(a)),knots[(knots>left+r)&(knots<right-r)],right-r+r*np.sin(a)])
         dy = np.sqrt(np.maximum(0,r*r-np.maximum(0,np.maximum(left+r-u,u-right+r))**2))
@@ -342,39 +347,34 @@ def pilot(side):
 
 
 def build(folder):
-    global lod,batches
+    global batches
     from df4_sides import build as sides
-    levels=[]
-    side_levels=[]
-    for lod in range(3):
-        batches=defaultdict(list)
-        lamps()
-        interior()
-        for side in (-1,1):
-            cab(side)
-            ribs(side)
-            pilot(side)
-        levels.append({k:np.concatenate(v).astype('<f4') for k,v in batches.items()})
-        print('LOD',lod,sum(len(t) for t in levels[-1].values()),'triangles per end')
-        batches=defaultdict(list)
-        sides(globals(),lod)
-        side_levels.append({k:np.concatenate(v).astype('<f4') for k,v in batches.items()})
-        print('LOD',lod,sum(len(t) for t in side_levels[-1].values()),'triangles both sides')
-    write_batch(folder/'ends.bin',levels)
-    write_batch(folder/'sides.bin',side_levels)
+    batches=defaultdict(list)
+    lamps()
+    interior()
+    for side in (-1,1):
+        cab(side)
+        ribs(side)
+        pilot(side)
+    write_batch(folder/'ends.bin',batches)
+    batches=defaultdict(list)
+    sides(globals())
+    write_batch(folder/'sides.bin',batches)
 
 
-def write_batch(path,levels):
+def write_batch(path,parts):
+    total=0
     with path.open('wb') as f:
-        for k in sorted(levels[0]):
-            for level in levels:
-                data=level[k]
-                assert np.isfinite(data).all() and np.allclose(np.linalg.norm(data[:,:,3:],axis=2),1),k
-                points,idx=np.unique(data.reshape(-1,6),axis=0,return_inverse=True)
-                f.write((k+' '+str(len(points))+' '+str(idx.size)+chr(10)).encode())
-                points[:,:3].tofile(f)
-                points[:,3:].tofile(f)
-                idx.astype('<i4').tofile(f)
+        for k in sorted(parts):
+            data=np.concatenate(parts[k]).astype('<f4')
+            assert np.isfinite(data).all() and np.allclose(np.linalg.norm(data[:,:,3:],axis=2),1),k
+            points,idx=np.unique(data.reshape(-1,6),axis=0,return_inverse=True)
+            f.write((k+' '+str(len(points))+' '+str(idx.size)+chr(10)).encode())
+            points[:,:3].tofile(f)
+            points[:,3:].tofile(f)
+            idx.astype('<i4').tofile(f)
+            total+=len(data)
+    print(path.name,total,'triangles')
 
 
 if __name__=='__main__':

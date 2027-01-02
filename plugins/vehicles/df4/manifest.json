@@ -1,5 +1,5 @@
 {
-	"description": "Rail Island · 车端及侧墙三级 LOD，运行参数为模拟预设。",
+	"description": "Rail Island · 车端及侧墙单一网格，运行参数为模拟预设。",
 	"id": "df4",
 	"name": "东风4型 DF4",
 	"schema": "jhrail.vehicle/1",
