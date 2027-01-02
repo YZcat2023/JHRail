@@ -145,6 +145,8 @@ func run() -> void:
 	check(not main._veg_mode_active and rig.mode == CameraRig.Mode.FREE,"无画刷的信号页保留自由机位")
 	var yaw2 := rig.free_yaw
 	var blank := Vector2(1440,100)
+	check(not rig.follow_allowed,"编辑器里相机禁止跟随")
+	check(not rig.focus_from_free(0) and rig.mode == CameraRig.Mode.FREE,"编辑器内追求目标被拒绝，仍在自由视角")
 	check(rig.pick_vehicle_strict(blank) == -1,"环顾测试从空白处起拖")
 	mouse(blank,MOUSE_BUTTON_LEFT,true)
 	motion(blank+Vector2(35,0),Vector2(35,0),MOUSE_BUTTON_MASK_LEFT)

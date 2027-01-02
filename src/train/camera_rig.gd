@@ -2,8 +2,8 @@ class_name CameraRig
 extends Node3D
 ## 相机控制：默认绕车自由旋转（环绕）；另含车内、自由视角与旧追尾/司机室/线路旁，按 C 依次切换。
 ## - 环绕视角（默认）：点击任意一节车即以其为轴心，左键拖动自由旋转、滚轮缩放；在车上长按 1.2 秒，或不断拉近到相机贴近/切入车体时，自动进入该车车内。
-## - 自由视角：在空白处连续点击 4 下进入；相机脱离列车停在原地，左键拖动环顾、滚轮缩放视野，点击任意车体即可重新追随该车回到环绕视角。
-## - 车内视角：极简程序化内饰（见 VehicleInterior），拖动环顾、滚轮缩放视野，右键 / Esc 返回环绕视角。
+## - 自由视角：在空白处连续点击 4 下进入；相机脱离列车停在原地，左键拖动环顾、滚轮缩放视野，点空白地面滑行移动，双击任意车体（同一节、间隔 420ms 内）才重新追随该车回到环绕视角。
+## - 车内视角：极简程序化内饰（见 VehicleInterior），拖动环顾、滚轮缩放视野，Esc 返回环绕视角（右键没有绑定返回）。
 ## - 环绕只在手动取景、换车或切机位时防穿地；松手后保持相对车体的取景，允许切入地形。
 ##   隧道洞身里的地表其实是洞顶，下方是空腔，这种位置不做抬升（由主场景注入 ground_open 判定）。
 
@@ -32,6 +32,9 @@ const INTERIOR_LOOK_YAW_LIMIT := 2.6
 const INTERIOR_LOOK_PITCH_LIMIT := 1.15
 const BLANK_CLICKS_FOR_FREE := 4
 const BLANK_CLICK_INTERVAL_MS := 800
+## 自由视角跟随改为双击：同一节车体、两次点击间隔与落点位移都在阈值内才算双击。
+const FREE_FOLLOW_DOUBLE_MS := 420
+const FREE_FOLLOW_DOUBLE_PX := 36.0
 const FREE_DRAG_THRESHOLD := 2.0
 const FREE_LOOK_PITCH_LIMIT := 1.45
 const FREE_FOV_MIN := 28.0
@@ -53,6 +56,10 @@ const COACH_LOOK_YAW_LIMIT := 2.2
 const COACH_LOOK_PITCH_LIMIT := 1.0
 
 var mode: int = Mode.ORBIT
+## 线路编辑器里禁止跟随：置 false 后 focus_from_free 一律拒绝，双击也回不到环绕。
+var follow_allowed := true
+## 有限场地（线路编辑器）自由视角的实体约束：世界坐标 AABB，机位照车库那套推出车体。
+var free_solids: Array[AABB] = []
 var cam: Camera3D
 var train_node: TrainNode
 var track: TrackPath
@@ -203,6 +210,8 @@ func _apply_free_pose() -> void:
 	cam.fov = free_fov
 	free_pos.y = _free_ground_y(free_pos.x, free_pos.z) + free_agl
 	free_pos = _push_out_of_train(free_pos)
+	for box in free_solids:
+		free_pos = push_out_of_body(free_pos, box)
 	_clamp_free_height()
 	var pos := free_pos
 	var dir := _free_look_dir()
@@ -275,6 +284,9 @@ func _clamp_free_height() -> void:
 const FREE_BODY_CLEARANCE := 0.85
 func _push_out_of_train(p: Vector3) -> Vector3:
 	if train_node == null or not is_instance_valid(train_node):
+		return p
+	# 编辑器里列车是隐藏的：不可见的车体不该再挡相机。
+	if not train_node.visible:
 		return p
 	var out_pos := p
 	for i in _vehicle_count():
@@ -412,10 +424,10 @@ func pick_vehicle_strict(screen_pos: Vector2) -> int:
 			best = i
 	return best
 
-## 自由视角下点击车体：重新追随该车并回到环绕视角（默认舒适机位）。
+## 自由视角下双击车体：重新追随该车并回到环绕视角（默认舒适机位）；单击不再触发。
 func focus_from_free(idx: int) -> bool:
 	var n := _vehicle_count()
-	if mode != Mode.FREE or n <= 0 or idx < 0 or idx >= n:
+	if not follow_allowed or mode != Mode.FREE or n <= 0 or idx < 0 or idx >= n:
 		return false
 	orbit_target = idx
 	mode = Mode.ORBIT
@@ -1049,7 +1061,7 @@ func get_focus_info() -> Dictionary:
 	var hint := ""
 	if mode == Mode.FREE:
 		vname = "自由视角"
-		hint = "自由视角 · 拖动环顾 · 滚轮缩放 · ↑/↓ 升降高度 · 点击地面移动 · 点准车体重新跟随 · Esc 返回环绕"
+		hint = "自由视角 · 拖动环顾 · 滚轮缩放 · ↑/↓ 升降高度 · 点击地面移动 · 双击车体跟随 · Esc 返回环绕"
 	elif mode == Mode.ORBIT:
 		hint = "环绕视角 · %s · 点车厢切换 · 拖动旋转 · 滚轮缩放（切到车体自动入车）· 长按 1.2 秒入车 · 空白处连点 4 下进入自由视角" % vname
 	elif mode == Mode.INTERIOR:

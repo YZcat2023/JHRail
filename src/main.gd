@@ -189,6 +189,11 @@ var _coach_tap_last_ms := 0
 var _coach_tap_index := -1
 const COACH_TAPS := 3
 const COACH_TAP_INTERVAL_MS := 1000
+## 自由视角双击跟随的连击状态：单击车体不再跟随，只有同一节车连点两下才回环绕。
+var _free_tap_index := -1
+var _free_tap_last_ms := 0
+var _free_tap_pos := Vector2.ZERO
+var _free_follow_hint_shown := false
 
 func _ready() -> void:
 	var startup = get_meta("startup_overlay",null) if has_meta("startup_overlay") else null
@@ -1671,6 +1676,38 @@ func _coach_tap_at(screen_pos: Vector2) -> void:
 		_coach_tap_count = 0
 		_coach_tap_index = -1
 
+## 自由视角单击落点：空白处照旧滑行到地面落点；车体要连点两下（同一节、间隔与位移都在
+## CameraRig.FREE_FOLLOW_DOUBLE_* 阈值内）才回到环绕跟随。线路编辑器里禁止跟随，
+## 任何点击都只当点地面处理。
+func _free_click_at(screen_pos: Vector2) -> void:
+	if cam_rig == null or cam_rig.mode != CameraRig.Mode.FREE:
+		return
+	var hit := -1
+	if not (_editor_open() or capture_mode) and cam_rig.follow_allowed:
+		hit = cam_rig.pick_vehicle_strict(screen_pos)
+	if hit < 0:
+		_free_tap_index = -1
+		cam_rig.free_click_move(screen_pos)
+		return
+	var now := Time.get_ticks_msec()
+	var dbl := (
+			_free_tap_index == hit
+			and now - _free_tap_last_ms <= CameraRig.FREE_FOLLOW_DOUBLE_MS
+			and _free_tap_pos.distance_to(screen_pos) <= CameraRig.FREE_FOLLOW_DOUBLE_PX)
+	if not dbl:
+		_free_tap_index = hit
+		_free_tap_last_ms = now
+		_free_tap_pos = screen_pos
+		if not _free_follow_hint_shown:
+			_free_follow_hint_shown = true
+			if hud != null:
+				hud.show_toast("自由视角：双击车体跟随该车（单击不再切换）", "info")
+		return
+	_free_tap_index = -1
+	var prev := cam_rig.mode
+	if cam_rig.focus_from_free(hit):
+		_after_camera_mode_change(prev)
+
 ## 视角切换后统一收口：重置输入/光标状态、同步 HUD 与偏好、打印日志。
 func _after_camera_mode_change(prev_mode: int) -> void:
 	_last_cam_mode = cam_rig.mode
@@ -1681,6 +1718,8 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 	_blank_click_count = 0
 	_coach_tap_count = 0
 	_coach_tap_index = -1
+	_free_tap_index = -1
+	_free_follow_hint_shown = false
 	_last_hover_target = -2
 	cam_rig.hover_target = -1
 	_clear_coupler_hover()
@@ -1693,7 +1732,7 @@ func _after_camera_mode_change(prev_mode: int) -> void:
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.COACH_CAB:
 			hud.show_toast("已离开车厢驾驶位：%s" % String(cam_rig.get_focus_info()["target_name"]), "info")
 		elif cam_rig.mode == CameraRig.Mode.INTERIOR and prev_mode != CameraRig.Mode.INTERIOR:
-			hud.show_toast("已进入 %s 车内 · 拖动环顾，右键 / Esc 返回环绕" % String(cam_rig.get_focus_info()["target_name"]), "success")
+			hud.show_toast("已进入 %s 车内 · 拖动环顾，Esc 返回环绕" % String(cam_rig.get_focus_info()["target_name"]), "success")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.FREE:
 			hud.show_toast("已重新跟随：%s" % String(cam_rig.get_focus_info()["target_name"]), "success")
 		elif cam_rig.mode == CameraRig.Mode.ORBIT and prev_mode == CameraRig.Mode.INTERIOR:
@@ -2687,22 +2726,16 @@ func _handle_camera_mouse_button(mb: InputEventMouseButton) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_blank_release_pending = false
-				var fhit := cam_rig.pick_vehicle_strict(mb.position)
-				if fhit >= 0:
-					var prev_free := cam_rig.mode
-					if cam_rig.focus_from_free(fhit):
-						_after_camera_mode_change(prev_free)
-					return
 				_cam_pointer_down = true
 				_cam_press_pos = mb.position
 				_cam_drag_moved = false
 			else:
-				var was_blank_click := _blank_release_pending or (_cam_pointer_down and not _cam_drag_moved)
+				var was_click := _blank_release_pending or (_cam_pointer_down and not _cam_drag_moved)
 				_blank_release_pending = false
 				_cam_pointer_down = false
 				_cam_drag_moved = false
-				if was_blank_click:
-					cam_rig.free_click_move(mb.position)
+				if was_click:
+					_free_click_at(mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_rig.orbit_zoom(1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -2796,6 +2829,8 @@ func _handle_camera_mouse_motion(mm: InputEventMouseMotion) -> void:
 		if _cam_pointer_down:
 			if not _cam_drag_moved and mm.position.distance_to(_cam_press_pos) > CameraRig.FREE_DRAG_THRESHOLD:
 				_cam_drag_moved = true
+				# 拖动起手就不算连击，免得环顾后紧接着一敲被误判成双击跟随。
+				_free_tap_index = -1
 			if _cam_drag_moved:
 				cam_rig.free_drag(mm.relative)
 		else:
@@ -3108,10 +3143,13 @@ func _enter_editor_mode() -> void:
 	if cam_rig != null:
 		cam_rig.enter_free()
 		cam_rig.hover_target = -1
+		cam_rig.follow_allowed = false
+		cam_rig.free_solids.clear()
 	if train_node != null:
 		train_node.visible = false
 	_reset_player()
 	sync_static_vehicles(current_route_doc)
+	_refresh_editor_free_solids()
 	_clear_coupler_hover()
 	if home != null and home.is_open():
 		home.close_home()
@@ -3123,6 +3161,9 @@ func _enter_editor_mode() -> void:
 
 func _on_editor_closed() -> void:
 	_editor_camera_locked = false
+	if cam_rig != null:
+		cam_rig.follow_allowed = true
+		cam_rig.free_solids.clear()
 	if train_node != null:
 		train_node.visible = current_route_id != "blank"
 		if train_node.model_root != null: train_node.model_root.visible = true
@@ -4710,6 +4751,24 @@ func _resolve_yard_motion(previous:float,events:Array)->void:
 	if hud!=null and absf(previous-contact)>.00001:
 		hud.show_toast("已在车钩处停车，使用列尾倒车联挂","warning")
 
+## 线路编辑器自由视角的穿模限制：把编辑器里摆着的车体包围盒交给相机，机位照车库那套
+## CameraRig.push_out_of_body 推出，和车库展车同一套判定。
+func _refresh_editor_free_solids() -> void:
+	if cam_rig == null:
+		return
+	cam_rig.free_solids.clear()
+	if not _route_camera_active():
+		return
+	for node in _static_cars.values():
+		var car := node as Node3D
+		if car == null or not is_instance_valid(car):
+			continue
+		var box: AABB = car.get_meta("pick_bounds", AABB())
+		if box.size.x <= 0.05 or box.size.y <= 0.05 or box.size.z <= 0.05:
+			continue
+		# 和车库一样把包围盒向下延到地坪以下：机位永远从侧面或车顶出去，不会被贴地限制顶回车底。
+		cam_rig.free_solids.append(car.global_transform * box.expand(box.position + Vector3.DOWN * 5.0))
+
 func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 	var pending := _static_cars
 	var editable := {}
@@ -4823,6 +4882,7 @@ func sync_static_vehicles(doc: JHRailRouteDoc, positions_only := false) -> void:
 	for car in pending.values():
 		car.hide()
 		car.queue_free()
+	_refresh_editor_free_solids()
 
 var _prop_groups := {}
 

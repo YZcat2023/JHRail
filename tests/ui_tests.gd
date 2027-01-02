@@ -1548,8 +1548,15 @@ func _test_camera_orbit_interior(main) -> void:
 			picked_sp = sp_i
 			break
 	ok(picked_idx >= 0, "自由视角下至少有一节车体可点中 (%d)" % picked_idx)
+	# 单击车体不再跟随：机位与朝向都不动
+	var single_pos: Vector3 = cam.global_position
+	var single_yaw: float = rig.free_yaw
 	_click_at(main, picked_sp)
-	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == picked_idx, "自由视角下点击车体：重新追随该车回到环绕视角")
+	ok(rig.mode == CameraRig.Mode.FREE and cam.global_position.distance_to(single_pos) < 0.05 and is_equal_approx(rig.free_yaw, single_yaw),
+			"自由视角下单击车体不再跟随")
+	# 同一节车连点两下才回环绕跟随
+	_click_at(main, picked_sp)
+	ok(rig.mode == CameraRig.Mode.ORBIT and rig.orbit_target == picked_idx, "自由视角下双击车体：重新追随该车回到环绕视角")
 	ok(approx(rig.orbit_dist, node.vehicle_length(picked_idx) * 1.15 + 8.0, 0.01), "重新追随车体后恢复该车默认环绕距离")
 	# 再次连点 4 下进入自由视角，Esc 返回环绕
 	rig.focus_vehicle(0, true)

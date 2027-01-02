@@ -9,11 +9,11 @@ const QUAD_SIZE := Vector2(6.0, 1.8)
 const GROUND_CLEARANCE := 0.35
 ## 地表采样步长（m）：地形网格 4 m，2 m 步长足以覆盖每个峰点。
 const GROUND_SAMPLE_STEP := 2.0
-const SUBTEXT_DEFAULT := "自由视角 · 点击车体重新跟随"
+const SUBTEXT_DEFAULT := "自由视角 · 双击车体跟随"
 
 class BeaconFace extends Control:
 	var main_text := ""
-	var sub_text := "自由视角 · 点击车体重新跟随"
+	var sub_text := "自由视角 · 双击车体跟随"
 	var title_font: SystemFont
 	var body_font: SystemFont
 
