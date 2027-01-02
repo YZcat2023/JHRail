@@ -419,11 +419,6 @@ def sill(s):
         return np.array(pts)
     if s<0:
         vents=[(1450,1780),(2725,2925),(4200,4510)]
-    if head:
-        # The lead car nose has a continuous lower fairing. The generic
-        # coach cooling banks created tall framed slabs in the red-marked
-        # area, which are absent on the real CRH2A nose.
-        vents=[]
     if not head:
         vents=([(1460,1760),(1830,2130),(3770,4070),(4140,4440)] if motor else [(2090,2360),(3340,3640)])
         if car==5: vents=[(1530,1880),(2530,2880),(3580,3930)]
@@ -431,12 +426,14 @@ def sill(s):
         if s<0 and motor and car in (2,6): vents=[(1560,1810),(2640,2860),(4150,4500)]
     last=62
     for a,b in vents:
-        patch(last,a,bottom,rail)
-        patch(a,b,bottom,fixed(693))
-        patch(a,b,fixed(781),rail)
+        fairing_inset=-.018 if head else 0
+        patch(last,a,bottom,rail,'white',fairing_inset)
+        patch(a,b,bottom,fixed(693),'white',fairing_inset)
+        patch(a,b,fixed(781),rail,'white',fairing_inset)
         # The oblique cooling bank has actual blades; flat punched covers use alpha.
         fins = s<0 and b>4400 and level<2
-        panel=patch(a,b,fixed(693),fixed(781),'slots' if not fins else 'under',-.083 if fins else 0)
+        panel=patch(a,b,fixed(693),fixed(781),'slots' if not fins else 'under',
+                   (-.083 if fins else fairing_inset))
         if fins:
             panel[:,:,0]+=s*.083
             for v in np.linspace(696,778,13):
@@ -444,13 +441,18 @@ def sill(s):
                 inside=lip-[s*.052,.023,0]
                 grid('white',np.stack((lip,inside)),(s*.4,-1,0)/np.linalg.norm([.4,1,0]))
                 grid('metal',np.stack((lip,inside))-[s*.001,0,0],(-s*.4,1,0)/np.linalg.norm([.4,1,0]))
-        wall=patch(a,b,fixed(693),fixed(781),'under',-.085)
+        wall=patch(a,b,fixed(693),fixed(781),'under',-.105 if head else -.085)
         for edge,back,n in [(panel[0],wall[0],(0,0,-1)),(panel[-1],wall[-1],F),
                             (panel[:,0],wall[:,0],(0,-1,0)),(panel[:,-1],wall[:,-1],U)]:
             grid('frame',np.stack((edge,back),axis=1),n)
         last=b
-    patch(last,5855 if head else 5938,bottom,rail)
-    if level==0 and not head:
+    # Lead-car skirt sits just outside the shell as a visible continuous
+    # fairing; the old zero-offset patch was coplanar and disappeared.
+    patch(last,5855 if head else 5938,bottom,rail,'white',-.018 if head else 0)
+    if head and level<2:
+        for edge in (rail,bottom):
+            tube('seam',[lower(u,edge(u),.037) for u in np.linspace(62,5855,48)],.005,6,False)
+    if level==0:
         if not head:
             for a,b in [(351,416),(2945,3020),(3130,3186),(4565,4623),(5650,5720)]:
                 if any(max(a,start)<min(b,stop) for start,stop in vents): continue
@@ -479,6 +481,15 @@ def sill(s):
         grid('white',p,unit(normals))
         grid('under',np.stack((p[:,-1],p[:,-1]+[0,0,.25]),axis=1),(0,-1,0))
         if level<2:
+            # Small paired inspection plates at the nose, not a long side
+            # cooling bank. They sit on the skirt with a shallow frame.
+            plate=patch(5710,5815,fixed(704),fixed(758),'slots',.045)
+            back=patch(5710,5815,fixed(704),fixed(758),'under',.030)
+            for edge,inside,n in [(plate[0],back[0],(0,0,-1)),
+                                  (plate[-1],back[-1],F),
+                                  (plate[:,0],back[:,0],(0,-1,0)),
+                                  (plate[:,-1],back[:,-1],U)]:
+                grid('frame',np.stack((edge,inside),axis=1),n)
             path=[pilot(f,t) for f in (.39,.65) for t in (np.linspace(1,.74,6) if f==.39 else np.linspace(.74,1,6))]
             tube('joint',path,.004,5,False)
             for f in np.linspace(.435,.615,4):
